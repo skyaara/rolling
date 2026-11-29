@@ -1,3 +1,4 @@
+import AVKit
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
@@ -64,7 +65,19 @@ final class StudioModel: ObservableObject {
   @Published private(set) var canvas = CGSize(width: 1920, height: 1080)
   @Published private(set) var preview: NSImage?
   @Published private(set) var progress: Double?
-  @Published private(set) var output: URL?
+  @Published private(set) var output: URL? { didSet { if output != oldValue { loadPlayer() } } }
+  @Published var mode = Mode.preview { didSet { if mode != oldValue { switched(from: oldValue) } } }
+  @Published private(set) var player: AVPlayer?
+  /// The options the last render here used, to tell when the video is behind.
+  @Published private(set) var renderedWith: RenderOptions?
+
+  enum Mode: String, CaseIterable, Identifiable {
+    case preview = "Preview", video = "Video"
+    var id: String { rawValue }
+  }
+
+  /// Whether the settings changed since the video was rendered here.
+  var videoIsBehind: Bool { renderedWith.map { $0 != options } ?? false }
   @Published var message: String?
 
   private var session: Session?
@@ -133,6 +146,8 @@ final class StudioModel: ObservableObject {
 
   private func load() {
     output = nil
+    renderedWith = nil
+    mode = .preview
     guard let dir = selected, let session = try? Session.load(dir) else {
       session = nil
       preview = nil
@@ -181,7 +196,9 @@ final class StudioModel: ObservableObject {
     var options = self.options
     options.output = nil
     progress = 0
+    // Let go of the old file before the render writes over it.
     output = nil
+    mode = .preview
     work.async { [weak self] in
       do {
         let renderer = try Renderer(session: session, dir: dir, options: options)
@@ -190,8 +207,11 @@ final class StudioModel: ObservableObject {
         }
         DispatchQueue.main.async {
           self?.progress = nil
+          self?.renderedWith = options
           self?.output = url
           self?.message = "Rendered \(url.lastPathComponent)"
+          self?.mode = .video
+          self?.player?.play()
         }
       } catch {
         DispatchQueue.main.async {
@@ -199,6 +219,24 @@ final class StudioModel: ObservableObject {
           self?.message = "\(error)"
         }
       }
+    }
+  }
+
+  private func loadPlayer() {
+    player?.pause()
+    player = output.map { AVPlayer(playerItem: AVPlayerItem(asset: AVURLAsset(url: $0))) }
+  }
+
+  /// Leaving the video opens the same moment in the preview; leaving the
+  /// preview starts the video where the preview was.
+  private func switched(from old: Mode) {
+    guard let player else { return }
+    if old == .video {
+      player.pause()
+      let seconds = player.currentTime().seconds
+      if seconds.isFinite { time = min(seconds, duration) }
+    } else {
+      player.seek(to: CMTime(seconds: time, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
     }
   }
 
@@ -368,17 +406,41 @@ struct StudioView: View {
 
   private var stage: some View {
     VStack(spacing: 12) {
+      HStack {
+        Picker("", selection: $model.mode) {
+          ForEach(StudioModel.Mode.allCases) { Text($0.rawValue).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .frame(width: 200)
+        .disabled(model.output == nil && model.mode == .preview)
+        if model.mode == .video, model.videoIsBehind {
+          Label("Settings changed since this render", systemImage: "exclamationmark.circle").font(.caption).foregroundStyle(.orange)
+        }
+        Spacer()
+      }
       ZStack {
         RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .underPageBackgroundColor))
-        if let preview = model.preview {
-          Image(nsImage: preview).resizable().interpolation(.high).aspectRatio(contentMode: .fit).padding(12)
-        } else {
-          Text(model.selected == nil ? "Open a recording to start" : "Drawing…").foregroundStyle(.secondary)
+        switch model.mode {
+        case .preview:
+          if let preview = model.preview {
+            Image(nsImage: preview).resizable().interpolation(.high).aspectRatio(contentMode: .fit).padding(12)
+          } else {
+            Text(model.selected == nil ? "Open a recording to start" : "Drawing…").foregroundStyle(.secondary)
+          }
+        case .video:
+          if let player = model.player {
+            PlayerView(player: player).clipShape(RoundedRectangle(cornerRadius: 8))
+          } else {
+            Text("Render the video to play it here").foregroundStyle(.secondary)
+          }
         }
       }
-      HStack(spacing: 10) {
-        Slider(value: $model.time, in: 0...max(0.1, model.duration))
-        Text(String(format: "%.1f / %.1fs", model.time, model.duration)).monospacedDigit().font(.caption).frame(width: 90, alignment: .trailing)
+      if model.mode == .preview {
+        HStack(spacing: 10) {
+          Slider(value: $model.time, in: 0...max(0.1, model.duration))
+          Text(String(format: "%.1f / %.1fs", model.time, model.duration)).monospacedDigit().font(.caption).frame(width: 90, alignment: .trailing)
+        }
       }
       HStack(spacing: 10) {
         Text("\(Int(model.canvas.width))×\(Int(model.canvas.height))").font(.caption).foregroundStyle(.secondary)
@@ -386,7 +448,7 @@ struct StudioView: View {
         Spacer()
         if let output = model.output {
           Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([output]) }
-          Button("Play") { NSWorkspace.shared.open(output) }
+          if model.mode == .preview { Button("Play") { model.mode = .video; model.player?.play() } }
         }
         if let progress = model.progress {
           ProgressView(value: progress).frame(width: 160)
@@ -397,6 +459,26 @@ struct StudioView: View {
       }
     }
     .padding(16)
+  }
+}
+
+/// The system player: scrubbing, full screen, picture in picture, and space
+/// to play and pause.
+struct PlayerView: NSViewRepresentable {
+  let player: AVPlayer
+
+  func makeNSView(context: Context) -> AVPlayerView {
+    let view = AVPlayerView()
+    view.controlsStyle = .floating
+    view.videoGravity = .resizeAspect
+    view.showsFullScreenToggleButton = true
+    view.allowsPictureInPicturePlayback = true
+    view.player = player
+    return view
+  }
+
+  func updateNSView(_ view: AVPlayerView, context: Context) {
+    if view.player !== player { view.player = player }
   }
 }
 

@@ -133,7 +133,10 @@ change the background (presets, your own colours and angle, a picture, the
 desktop wallpaper, blur and dim), the shape (16:9, 4:3, 1:1, 9:16, 21:9 or the
 window's own), size, padding, corners, shadow, cursor, click rings, key pills,
 zoom and pause cutting, with a live preview you can scrub. **Render video**
-writes `demo.mp4`; **Save as default** makes the choices every render's
+writes `demo.mp4` and plays it in the window's **Video** tab (the system
+player: scrubbing, full screen, picture in picture, space to pause); switching
+back to **Preview** opens the frame you stopped on, and a note says when the
+settings have changed since the render. **Save as default** makes the choices every render's
 starting point (`~/.demorec/settings.json`); **Save to this recording** keeps
 them with that recording only.
 
