@@ -597,16 +597,12 @@ struct KitStatus: View {
   var tone: Tone = .quiet
 
   var body: some View {
-    HStack(spacing: Kit.Space.s) {
-      Rectangle().fill(color).frame(width: 6, height: 6)
-      Text(text).font(Kit.Font.mono(11.5)).foregroundStyle(Kit.Palette.mutedForeground).lineLimit(1)
-    }
+    Text(text).font(Kit.Font.mono(11.5)).foregroundStyle(color).lineLimit(1)
   }
 
   private var color: Color {
     switch tone {
-    case .quiet: return Kit.Palette.subtle
-    case .good: return Kit.Palette.success
+    case .quiet, .good: return Kit.Palette.mutedForeground
     case .warning: return Kit.Palette.warning
     }
   }

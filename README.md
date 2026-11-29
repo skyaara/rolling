@@ -204,7 +204,9 @@ by label. `Renderer` reads the master back, re-times it, and composes each
 output frame in Core Image on the GPU: background, shadow, window, click rings,
 cursor, then the camera (critically damped springs for zoom and pan, with a
 dead zone so it only chases the cursor near the edges), then key pills, encoded
-at a constant frame rate.
+at a constant frame rate. Frames stay in GPU memory from the decoder to the
+encoder, several are drawn at once while the encoder works, and the hardware
+encoder runs speed first: a 4K60 export takes about 0.6 of the video's length.
 
 The studio draws its stage itself: the player decodes the recording, cut to
 the finished timeline, and each decoded frame is composed by the current

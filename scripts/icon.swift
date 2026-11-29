@@ -65,17 +65,12 @@ for (i, alpha) in [0.16, 0.30, 0.52].enumerated() {
   ctx.drawLinearGradient(gradient([color(0xe8c15a, alpha * 1.2), color(0xd9ad3c, alpha * 0.75)]), start: CGPoint(x: box.minX, y: box.maxY), end: CGPoint(x: box.maxX, y: box.minY), options: [])
   ctx.restoreGState()
   ctx.addPath(pane)
-  ctx.setStrokeColor(color(0xfff4d6, 0.22 + Double(i) * 0.1))
+  ctx.setStrokeColor(color(0xf0d48a, 0.16 + Double(i) * 0.08))
   ctx.setLineWidth(3)
   ctx.strokePath()
 }
 ctx.restoreGState()
 
-// A hairline edge, as macOS icons have.
-ctx.addPath(tilePath)
-ctx.setStrokeColor(color(0xffffff, 0.10))
-ctx.setLineWidth(2)
-ctx.strokePath()
 
 let image = ctx.makeImage()!
 let rep = NSBitmapImageRep(cgImage: image)
