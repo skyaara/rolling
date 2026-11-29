@@ -916,6 +916,10 @@ struct StudioView: View {
   /// The side columns' widths, as last dragged.
   @AppStorage("studio.sidebarWidth") private var sidebarWidth = Double(Kit.Size.sidebar)
   @AppStorage("studio.panelWidth") private var panelWidth = Double(Kit.Size.panel)
+  /// Appearance's colours: a change redraws the columns in the new accent
+  /// and the stage on its new backdrop.
+  @AppStorage(Appearance.accentKey) private var accent = Appearance.standardAccent
+  @AppStorage(Appearance.stageKey) private var stageColour = Appearance.standardStage
 
   /// The least the stage keeps between the side columns.
   private static let stageMin = 360.0
@@ -938,6 +942,7 @@ struct StudioView: View {
     .preferredColorScheme(.dark)
     .tint(Kit.Palette.primary)
     .frame(minWidth: 1000, minHeight: 620)
+    .onChange(of: stageColour) { model.live.restage() }
   }
 
   /// The three columns. Each side column is as wide as it was dragged,
@@ -952,9 +957,10 @@ struct StudioView: View {
     return HStack(spacing: 0) {
       Sidebar(model: model)
         .frame(width: sidebar)
+        .id(accent)
       KitResizeRule(width: $sidebarWidth, shown: sidebar, range: sidebarRange, standard: Double(Kit.Size.sidebar), grows: 1)
       VStack(spacing: 0) {
-        StageHeader(model: model)
+        StageHeader(model: model).id(accent)
         KitRule()
         ZStack {
           StageView(live: model.live)
@@ -966,12 +972,13 @@ struct StudioView: View {
           }
         }
         KitRule()
-        Transport(model: model, playhead: model.playhead)
+        Transport(model: model, playhead: model.playhead).id(accent)
       }
       .background(Kit.Palette.background)
       KitResizeRule(width: $panelWidth, shown: inspector, range: panelRange, standard: Double(Kit.Size.panel), grows: -1)
       InspectorPanel(model: model)
         .frame(width: inspector)
+        .id(accent)
     }
   }
 }
@@ -1131,10 +1138,14 @@ struct InspectorPanel: View {
   var body: some View {
     VStack(spacing: 0) {
       KitBar {
-        Text("Look").font(Kit.Font.section).foregroundStyle(Kit.Palette.foreground)
         Spacer()
+        KitIconButton(systemName: "gearshape", help: "Settings: safety guards, appearance and the save folder (⌘,)") {
+          SettingsWindow.show(studio: model)
+        }
+        .accessibilityLabel("Settings")
       }
-      .padding(.horizontal, Kit.Space.xl)
+      .padding(.leading, Kit.Space.xl)
+      .padding(.trailing, Kit.Space.s)
       .background(Kit.Palette.sidebar)
       KitRule()
       ScrollView {

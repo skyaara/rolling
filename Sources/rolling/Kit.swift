@@ -14,9 +14,10 @@ enum Kit {
     static let background = hex(0x09090b)  // zinc-950
     static let foreground = hex(0xfafafa)  // zinc-50
     static let popover = hex(0x0c0c0e)
-    /// The one accent: a darkish yellow, with near-black text on it.
-    static let primary = hex(0xd9ad3c)
-    static let primaryForeground = hex(0x1c1606)
+    /// The one accent: a darkish yellow unless Appearance changed it, with
+    /// near-black or white text on it, whichever reads.
+    static var primary: Color { KitHex.color(Appearance.accent) }
+    static var primaryForeground: Color { Appearance.accentIsLight ? hex(0x1c1606) : hex(0xfafafa) }
     static let secondary = hex(0x18181b)  // zinc-900
     static let muted = hex(0x18181b)
     static let mutedForeground = hex(0xa1a1aa)  // zinc-400

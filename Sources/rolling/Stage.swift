@@ -33,7 +33,13 @@ final class LivePlayer: NSObject, MTKViewDelegate {
     CIContext(mtlDevice: $0, options: [.cacheIntermediates: false, .outputColorSpace: CGColorSpace(name: CGColorSpace.sRGB)!])
   }
   /// shadcn's `--background`, zinc-950.
-  private let stage = CIColor(red: 9 / 255, green: 9 / 255, blue: 11 / 255)
+  private var stage = Appearance.stageColor
+
+  /// Takes up a new backdrop colour from Appearance.
+  func restage() {
+    stage = Appearance.stageColor
+    dirty = true
+  }
 
   override init() {
     super.init()

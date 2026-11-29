@@ -87,6 +87,8 @@ final class SettingsModel: ObservableObject {
 
 struct SettingsView: View {
   @ObservedObject var model: SettingsModel
+  @AppStorage(Appearance.accentKey) private var accent = Appearance.standardAccent
+  @AppStorage(Appearance.stageKey) private var stage = Appearance.standardStage
 
   var body: some View {
     VStack(spacing: 0) {
@@ -101,8 +103,10 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 0) {
           now
           limits
+          appearance
           folder
         }
+        .id(accent)
       }
     }
     .background(Kit.Palette.sidebar)
@@ -154,7 +158,9 @@ struct SettingsView: View {
   // MARK: Limits
 
   private var limits: some View {
-    KitSection(title: "Recordings stop by themselves") {
+    KitSection(title: "Safety guards") {
+      KitNote(text: "Every recording stops by itself, and keeps what it recorded, when one of these is reached:")
+        .fixedSize(horizontal: false, vertical: true)
       KitField(label: "Longest recording") {
         KitDropdown(selection: model.binding(\.maxMinutes, 30), options: Self.choices([5, 10, 15, 20, 30, 45, 60, 90, 120, 240, 480], keeping: model.settings.max, label: Self.minutes))
       }
@@ -178,6 +184,30 @@ struct SettingsView: View {
       Button("Reset to defaults") { model.settings = RecordingSettings() }
         .buttonStyle(KitButtonStyle(kind: .ghost, wide: true))
         .disabled(model.settings == RecordingSettings())
+    }
+  }
+
+  // MARK: Appearance
+
+  private var appearance: some View {
+    KitSection(title: "Appearance") {
+      KitField(label: "Accent") {
+        KitColorWell(hex: $accent, label: "Accent")
+      }
+      HStack(spacing: Kit.Space.s) {
+        ForEach(Appearance.accents, id: \.self) { colour in
+          KitColorChip(hex: colour, chosen: KitHex.normal(accent) == colour) { accent = colour }
+        }
+      }
+      KitField(label: "Behind the video") {
+        KitColorWell(hex: $stage, label: "Behind the video")
+      }
+      Button("Reset appearance") {
+        accent = Appearance.standardAccent
+        stage = Appearance.standardStage
+      }
+      .buttonStyle(KitButtonStyle(kind: .ghost, wide: true))
+      .disabled(KitHex.normal(accent) == Appearance.standardAccent && KitHex.normal(stage) == Appearance.standardStage)
     }
   }
 
