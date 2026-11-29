@@ -66,7 +66,7 @@ enum Kit {
     static let caption = sans(12)
     static let value = mono(12)
     /// Section labels: small mono capitals.
-    static let section = mono(11, .medium)
+    static let section = sans(13, .bold)
 
     static func sans(_ size: CGFloat, _ weight: SwiftUI.Font.Weight = .regular) -> SwiftUI.Font {
       Fonts.ready ? .custom("Manrope", size: size).weight(weight) : .system(size: size, weight: weight)
@@ -100,7 +100,7 @@ enum Fonts {
 
 // MARK: Layout
 
-/// A block of settings: a mono label, its controls, and a rule below that
+/// A block of settings: a bold heading, its controls, and a rule below that
 /// runs the panel's full width.
 struct KitSection<Content: View>: View {
   let title: String
@@ -108,7 +108,7 @@ struct KitSection<Content: View>: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: Kit.Space.l) {
-      Text(title.uppercased()).font(Kit.Font.section).tracking(0.8).foregroundStyle(Kit.Palette.subtle)
+      Text(title).font(Kit.Font.section).foregroundStyle(Kit.Palette.foreground)
       content
     }
     .frame(maxWidth: .infinity, alignment: .leading)

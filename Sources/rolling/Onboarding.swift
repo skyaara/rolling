@@ -44,7 +44,6 @@ struct Onboarding: View {
   private var panel: some View {
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: Kit.Space.m) {
-        Text("ROLLING").font(Kit.Font.section).tracking(1.2).foregroundStyle(Kit.Palette.subtle)
         Spacer()
         if step < steps - 1 {
           Button("Skip") { model.finishOnboarding(folder: folder) }

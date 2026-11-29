@@ -829,9 +829,9 @@ struct Sidebar: View {
       .background(Kit.Palette.sidebar)
       KitRule()
       HStack {
-        Text("RECORDINGS").font(Kit.Font.section).tracking(0.8).foregroundStyle(Kit.Palette.subtle)
+        Text("Recordings").font(Kit.Font.section).foregroundStyle(Kit.Palette.foreground)
         Spacer()
-        Text("\(model.recordings.count)").font(Kit.Font.section).foregroundStyle(Kit.Palette.subtle)
+        Text("\(model.recordings.count)").font(Kit.Font.caption).foregroundStyle(Kit.Palette.subtle)
       }
       .padding(.horizontal, Kit.Space.l)
       .frame(height: 32)
@@ -968,7 +968,7 @@ struct InspectorPanel: View {
   var body: some View {
     VStack(spacing: 0) {
       KitBar {
-        Text("LOOK").font(Kit.Font.section).tracking(0.8).foregroundStyle(Kit.Palette.subtle)
+        Text("Look").font(Kit.Font.section).foregroundStyle(Kit.Palette.foreground)
         Spacer()
       }
       .padding(.horizontal, Kit.Space.xl)
