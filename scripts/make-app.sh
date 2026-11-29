@@ -23,6 +23,14 @@ cp "$bin" "$app/Contents/MacOS/rolling"
 # Manrope and Geist Mono (SIL OFL), which the studio registers at launch.
 cp -R "$root/Resources/Fonts" "$app/Contents/Resources/Fonts"
 
+# The welcome's stage shader. Built when the Metal toolchain is there
+# (xcodebuild -downloadComponent MetalToolchain); without it the stage is flat.
+if xcrun metal -c Resources/Shaders/Stage.metal -o "$work/Stage.air" 2>/dev/null; then
+  xcrun metallib "$work/Stage.air" -o "$app/Contents/Resources/Stage.metallib"
+else
+  echo "no Metal toolchain: the welcome's stage stays flat" >&2
+fi
+
 # The icon, at every size macOS asks for.
 swift scripts/icon.swift "$work/icon.png"
 set_dir="$work/rolling.iconset"

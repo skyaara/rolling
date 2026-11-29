@@ -1052,7 +1052,7 @@ struct InspectorPanel: View {
       KitDropdown(selection: model.style, options: StudioModel.Style.allCases.map { ($0, $0.rawValue) }, wide: true)
       switch model.style.wrappedValue {
       case .preset:
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Kit.Space.s), count: 4), spacing: Kit.Space.m) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Kit.Space.s), count: 4), spacing: Kit.Space.s) {
           ForEach(Backgrounds.presets, id: \.name) { preset in
             KitSwatch(
               name: preset.name,

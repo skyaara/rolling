@@ -570,13 +570,13 @@ struct KitSwatch: View {
         .overlay(
           Rectangle().strokeBorder(selected ? Kit.Palette.primary : (hovering ? Kit.Palette.borderStrong : .clear), lineWidth: 1)
         )
-        Text(name).font(Kit.Font.mono(10.5)).foregroundStyle(selected ? Kit.Palette.foreground : Kit.Palette.subtle)
-          .padding(.leading, 2)
       }
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
     .onHover { hovering = $0 }
+    .help(name)
+    .accessibilityLabel(name)
   }
 }
 

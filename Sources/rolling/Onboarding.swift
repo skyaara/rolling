@@ -275,7 +275,8 @@ private struct OnboardingArt: View {
           let center = CGPoint(
             x: size.width * 0.5 + m.x * 16 * unit, y: size.height * 0.5 + m.y * 10 * unit + sin(t * 0.6) * 3 * unit)
           let iso = Iso(origin: center, unit: unit)
-          Art.backdrop(&ctx, size, t, m)
+          // The stage runs on the wall clock, so it flows on unbroken from step to step.
+          Art.backdrop(&ctx, size, timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3600), m)
           Art.grid(&ctx, iso, t)
           Art.motes(&ctx, iso, t)
           switch step {
@@ -357,8 +358,23 @@ private enum Art {
 
   // MARK: Stage
 
-  /// The dark stage, a faint light that leans with the mouse.
+  /// The stage shader (Resources/Shaders/Stage.metal), when the app was
+  /// built with it.
+  static let stageShader: ShaderFunction? = {
+    guard let url = Bundle.main.url(forResource: "Stage", withExtension: "metallib") else { return nil }
+    return ShaderFunction(library: ShaderLibrary(url: url), name: "rollingStage")
+  }()
+
+  /// The dark stage: a halftone cloud drifting under a light that leans
+  /// with the mouse, or, without the shader, the light alone.
   static func backdrop(_ ctx: inout GraphicsContext, _ size: CGSize, _ t: Double, _ m: CGPoint) {
+    if let stageShader {
+      let shader = Shader(
+        function: stageShader,
+        arguments: [.float2(size), .float(t), .float2(m), .color(stage), .color(ink)])
+      ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .shader(shader))
+      return
+    }
     ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(stage))
     let c = CGPoint(x: size.width * (0.5 + 0.03 * sin(t * 0.2)) - m.x * 30, y: size.height * 0.42 - m.y * 20)
     let r = max(size.width, size.height) * 0.6
@@ -515,6 +531,11 @@ private enum Art {
     ctx.draw(Text(text).font(Kit.Font.mono(size)).foregroundColor(ink.opacity(alpha)), at: p, anchor: anchor)
   }
 
+  /// A block's name, under it.
+  static func name(_ ctx: inout GraphicsContext, _ text: String, at p: CGPoint, alpha: Double) {
+    ctx.draw(Text(text).font(Kit.Font.sans(13, .medium)).foregroundColor(ink.opacity(alpha)), at: p)
+  }
+
   /// A block: a slab at `center` on the floor with `icon` drawn on its top
   /// face, and its name under it. Returns the face's plane rectangle.
   @discardableResult
@@ -533,7 +554,7 @@ private enum Art {
     icon(&face, rect)
     let low = iso.p(rect.maxX, rect.maxY, lift)
     let mid = iso.p(rect.midX, rect.midY, 0)
-    label(&ctx, name, at: CGPoint(x: mid.x, y: low.y + 20), alpha: 0.75 * draw, size: 11)
+    Art.name(&ctx, name, at: CGPoint(x: mid.x, y: low.y + 20), alpha: 0.8 * draw)
     return rect
   }
 
@@ -731,7 +752,7 @@ private enum Art {
     }
     let low = iso.p(c.x + 52, c.y + 52, 0)
     let mid = iso.p(c.x, c.y, 0)
-    label(&ctx, "ROLLING", at: CGPoint(x: mid.x, y: low.y + 20), alpha: 0.85 * draw, size: 11)
+    Art.name(&ctx, "Rolling", at: CGPoint(x: mid.x, y: low.y + 20), alpha: 0.9 * draw)
   }
 
   // MARK: Diagrams
@@ -745,7 +766,7 @@ private enum Art {
       link(&ctx, iso, [CGPoint(x: 62, y: 0), CGPoint(x: 150, y: 0)], label: "render", t: t, draw: reveal(t, 1.2, 0.6), pass: pass)
     }
     links(.line)
-    block(&ctx, iso, "YOUR APP", at: app, size: CGSize(width: 150, height: 110), draw: reveal(t, 0)) { face, r in
+    block(&ctx, iso, "Your app", at: app, size: CGSize(width: 150, height: 110), draw: reveal(t, 0)) { face, r in
       windowIcon(&face, r, t: t)
     }
     engine(&ctx, iso, at: .zero, t: t, draw: reveal(t, 0.35))
@@ -778,11 +799,11 @@ private enum Art {
         live: screen, side: 1, mark: screen, pass: pass)
     }
     links(.line)
-    block(&ctx, iso, "AGENT", at: agent, size: CGSize(width: 130, height: 90), draw: reveal(t, 0)) { face, r in
+    block(&ctx, iso, "Agent", at: agent, size: CGSize(width: 130, height: 90), draw: reveal(t, 0)) { face, r in
       terminalIcon(&face, r, t: t)
     }
     engine(&ctx, iso, at: .zero, t: t, draw: reveal(t, 0.3))
-    block(&ctx, iso, "YOUR APP", at: app, size: CGSize(width: 140, height: 110), draw: reveal(t, 0.8)) { face, r in
+    block(&ctx, iso, "Your app", at: app, size: CGSize(width: 140, height: 110), draw: reveal(t, 0.8)) { face, r in
       windowIcon(&face, r, t: t)
     }
     links(.label)
@@ -807,12 +828,12 @@ private enum Art {
         side: -1, pass: pass)
     }
     links(.line)
-    block(&ctx, iso, "STUDIO", at: CGPoint(x: 40, y: -270), size: CGSize(width: 130, height: 86), draw: reveal(t, 0.8)) { face, r in
+    block(&ctx, iso, "Studio", at: CGPoint(x: 40, y: -270), size: CGSize(width: 130, height: 86), draw: reveal(t, 0.8)) { face, r in
       studioIcon(&face, r, t: t)
     }
     engine(&ctx, iso, at: CGPoint(x: -250, y: 0), t: t, draw: reveal(t, 0))
     box(&ctx, iso, t, at: folder, name: name, draw: reveal(t, 0.3))
-    block(&ctx, iso, "AGENT", at: CGPoint(x: 40, y: 270), size: CGSize(width: 130, height: 86), draw: reveal(t, 1.0)) { face, r in
+    block(&ctx, iso, "Agent", at: CGPoint(x: 40, y: 270), size: CGSize(width: 130, height: 86), draw: reveal(t, 1.0)) { face, r in
       terminalIcon(&face, r, t: t)
     }
     links(.label)
