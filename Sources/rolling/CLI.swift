@@ -67,6 +67,9 @@ let usage = """
         Says it, printing how fast and when each word is said.
     rolling say NAME --at SECONDS TEXT [--voice NAME] [--pace X]
         Narrates a recording after the fact; --clear takes its narration out.
+    rolling say NAME --revoice [--voice NAME] [--pace X]
+        Says all its narration again in another voice or pace; a line the one
+        before now runs into waits for it.
     rolling mark say TEXT [--voice NAME]
         Narrates the live recording from now, after any line still being said.
     rolling sync NAME [render options] [--preview [--stills DIR]]
@@ -147,6 +150,15 @@ let usage = """
     --no-cursor  --no-clicks  --no-keys  --no-shadow  --no-smooth-cursor  --no-hide-indicator  --no-title-bar
     --no-captions           leave the narration's captions out (.srt and .vtt are still written)
     --no-narration          leave the narration's audio out
+    --caption-font NAME     system, rounded, serif, mono, or an installed family
+    --caption-weight W      regular, medium, semibold (default), bold, heavy
+    --caption-size X        times the default size, 0.5 to 2
+    --caption-color HEX     words said (#ffffff); --caption-highlight HEX the
+                            word being said (#ffd64a); --caption-upcoming X
+                            how much words to come show, 0 to 1 (0.62)
+    --caption-plate HEX     the plate behind them (#121217);
+                            --caption-plate-opacity X, 0 outlines the words
+    --caption-position P    bottom (default) or top
     --fps N  --codec hevc|h264  --quality BITS_PER_PIXEL  --output FILE
     --preset NAME           a named look; the options above override it
   """
@@ -162,6 +174,8 @@ struct Args {
       "padding", "zoom-scale", "cut-idle", "cursor-scale", "quality", "output", "dir", "aspect",
       "background-angle", "background-blur", "background-dim", "radius", "shadow-opacity", "shadow-size", "frame",
       "preset", "from", "base", "name", "folder", "time", "png", "max", "idle-stop", "at", "box", "voice", "speed", "pace", "stills",
+      "caption-font", "caption-weight", "caption-size", "caption-color", "caption-highlight", "caption-upcoming", "caption-plate",
+      "caption-plate-opacity", "caption-position",
     ]
     var i = 0
     while i < raw.count {
@@ -230,6 +244,16 @@ struct Args {
     o.titleBar = toggle("title-bar")
     o.captions = toggle("captions")
     o.narration = toggle("narration")
+    o.captionFont = flags["caption-font"]
+    o.captionWeight = flags["caption-weight"]
+    o.captionSize = try double("caption-size")
+    o.captionColor = flags["caption-color"]
+    o.captionHighlight = flags["caption-highlight"]
+    o.captionUpcoming = try double("caption-upcoming")
+    o.captionPlate = flags["caption-plate"]
+    o.captionPlateOpacity = try double("caption-plate-opacity")
+    o.captionPosition = flags["caption-position"]
+    try CaptionStyle.check(o)
     o.fps = try double("fps").map { Int($0) }
     o.codec = flags["codec"]
     o.quality = try double("quality")
@@ -804,7 +828,7 @@ func mark(_ args: Args) async throws {
     guard !text.isEmpty else { throw RollingError("mark say needs the text to say") }
     let marks = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
     let speaking = marks.split(separator: "\n").compactMap { try? JSONDecoder().decode(Event.self, from: Data($0.utf8)) }
-      .filter { $0.kind == .say }.map { $0.t + ($0.duration ?? 0) + 0.35 }.max() ?? 0
+      .filter { $0.kind == .say }.map { $0.t + ($0.duration ?? 0) + Voice.tail }.max() ?? 0
     event = try await narration(text, at: max(asked, speaking), args: args, into: URL(fileURLWithPath: dir))
   default:
     throw RollingError("mark takes zoom, marker or say, not \(kind)")

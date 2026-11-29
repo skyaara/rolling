@@ -52,6 +52,9 @@ enum Kit {
     static let row: CGFloat = 30
     static let panel: CGFloat = 304
     static let sidebar: CGFloat = 232
+    /// How far the side columns can be dragged.
+    static let panelRange: ClosedRange<Double> = 260...560
+    static let sidebarRange: ClosedRange<Double> = 180...420
     /// The bars along the window's top edge, in the title bar.
     static let bar: CGFloat = 44
     /// The bars along its bottom edge: one line across all three columns.
@@ -101,19 +104,48 @@ enum Fonts {
 // MARK: Layout
 
 /// A block of settings: a heading, its controls, and a rule below that
-/// runs the panel's full width.
+/// runs the panel's full width. Clicking the heading folds the block away;
+/// it stays folded, by its title, until it is opened again.
 struct KitSection<Content: View>: View {
   let title: String
-  @ViewBuilder let content: Content
+  let content: Content
+  @AppStorage private var folded: Bool
+  @State private var hovered = false
+
+  init(title: String, @ViewBuilder content: () -> Content) {
+    self.title = title
+    self.content = content()
+    _folded = AppStorage(wrappedValue: false, "section.folded." + title)
+  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: Kit.Space.l) {
-      Text(title).font(Kit.Font.section).foregroundStyle(Kit.Palette.foreground)
-      content
+      Button {
+        withAnimation(.easeOut(duration: 0.16)) { folded.toggle() }
+      } label: {
+        HStack(spacing: Kit.Space.s) {
+          Text(title).font(Kit.Font.section).foregroundStyle(Kit.Palette.foreground)
+          Spacer(minLength: Kit.Space.s)
+          Image(systemName: "chevron.down")
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(hovered ? Kit.Palette.foreground : Kit.Palette.mutedForeground)
+            .rotationEffect(.degrees(folded ? -90 : 0))
+        }
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .onHover { hovered = $0 }
+      .help(folded ? "Show \(title)" : "Hide \(title)")
+      .accessibilityLabel(title)
+      .accessibilityValue(folded ? "folded" : "open")
+      if !folded {
+        content
+      }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .padding(Kit.Space.xl)
     .overlay(alignment: .bottom) { KitRule() }
+    .clipped()
   }
 }
 
@@ -122,6 +154,41 @@ struct KitRule: View {
   var vertical = false
   var body: some View {
     Rectangle().fill(Kit.Palette.border).frame(width: vertical ? 1 : nil, height: vertical ? nil : 1)
+  }
+}
+
+/// The rule between two columns, which drags to resize one of them;
+/// a double-click puts its width back. `grows` is 1 when the column is to
+/// the rule's left (dragging right widens it), -1 when to its right.
+struct KitResizeRule: View {
+  @Binding var width: Double
+  /// The width it has on screen, which a small window can hold under `width`.
+  let shown: Double
+  let range: ClosedRange<Double>
+  let standard: Double
+  let grows: Double
+  @State private var start: Double?
+
+  var body: some View {
+    KitRule(vertical: true)
+      .overlay {
+        Color.clear
+          .frame(width: 9)
+          .contentShape(Rectangle())
+          .pointerStyle(.columnResize)
+          .gesture(
+            DragGesture(minimumDistance: 1, coordinateSpace: .global)
+              .onChanged { drag in
+                let from = start ?? shown
+                start = from
+                width = min(range.upperBound, max(range.lowerBound, (from + grows * drag.translation.width).rounded()))
+              }
+              .onEnded { _ in start = nil }
+          )
+          .onTapGesture(count: 2) { width = standard }
+          .help("Drag to resize; double-click for the usual width")
+      }
+      .zIndex(1)
   }
 }
 

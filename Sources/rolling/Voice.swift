@@ -30,6 +30,77 @@ enum Voice {
     }).sorted()
   }
 
+  /// A voice's name for people: `bm_george` is "George, British man".
+  static func label(_ name: String) -> String {
+    let parts = name.split(separator: "_", maxSplits: 1)
+    guard parts.count == 2, parts[0].count == 2 else { return name }
+    let accent = ["a": "American", "b": "British"][String(parts[0].prefix(1))] ?? ""
+    let who = parts[0].hasSuffix("f") ? "woman" : parts[0].hasSuffix("m") ? "man" : ""
+    return "\(parts[1].capitalized), \([accent, who].filter { !$0.isEmpty }.joined(separator: " "))"
+  }
+
+  /// The pause after a line before the next may start, as scripts keep.
+  static let tail = 0.35
+
+  /// Says every narration line of the recording in `dir` again in `voice`
+  /// at `pace`. Each keeps the start it was given unless the line before
+  /// now runs into it; then it waits for that one, keeping the gap it had
+  /// up to `tail`, and remembers where it belongs for a later revoice.
+  /// The new clips replace the old only once all are made.
+  static func revoice(_ dir: URL, voice: String, pace: Double) async throws -> (lines: Int, moved: Int) {
+    guard names.contains(voice) else { throw RollingError("no voice named \(voice); `rolling voice list` shows them") }
+    guard (0.5...2).contains(pace) else { throw RollingError("the pace has to be 0.5 to 2") }
+    var session = try Session.load(dir)
+    let said = session.events.indices.filter { session.events[$0].kind == .say }.sorted { session.events[$0].t < session.events[$1].t }
+    guard !said.isEmpty else { return (0, 0) }
+    try FileManager.default.createDirectory(at: dir.appendingPathComponent("narration"), withIntermediateDirectories: true)
+    var made: [String] = []
+    var lines: [(index: Int, event: Event)] = []
+    var moved = 0
+    var oldEnd: Double?, newEnd: Double?
+    do {
+      for index in said {
+        let old = session.events[index]
+        let speech = try await say(old.text ?? "", voice: voice, speed: pace)
+        let clip = "narration/\(UUID().uuidString.prefix(8).lowercased()).m4a"
+        try speech.write(to: dir.appendingPathComponent(clip))
+        made.append(clip)
+        // Where it was meant to start, before any earlier revoice moved it.
+        let want = old.asked ?? old.t
+        var t = want
+        if let oldEnd, let newEnd {
+          // The breath it had after the line before, up to `tail`; one an
+          // earlier revoice ran into gets the whole tail.
+          let gap = want >= oldEnd ? min(tail, want - oldEnd) : tail
+          t = max(want, newEnd + gap)
+        }
+        if t > want + 0.0005 { moved += 1 }
+        oldEnd = old.t + (old.duration ?? 0)
+        newEnd = t + speech.duration
+        var line = old
+        line.t = t
+        line.asked = t > want + 0.0005 ? want : nil
+        line.duration = speech.duration
+        line.clip = clip
+        line.voice = voice
+        line.pace = pace == 1 ? nil : pace
+        line.words = speech.words
+        lines.append((index, line))
+      }
+    } catch {
+      for clip in made { try? FileManager.default.removeItem(at: dir.appendingPathComponent(clip)) }
+      throw error
+    }
+    let replaced = said.compactMap { session.events[$0].clip }
+    for (index, line) in lines { session.events[index] = line }
+    session.events.sort { $0.t < $1.t }
+    try session.save(dir)
+    for clip in replaced where clip.hasPrefix("narration/") && !clip.contains("..") {
+      try? FileManager.default.removeItem(at: dir.appendingPathComponent(clip))
+    }
+    return (lines.count, moved)
+  }
+
   /// Whether everything is downloaded.
   static var downloaded: Bool {
     let fm = FileManager.default
@@ -292,15 +363,17 @@ func voiceCommand(_ args: Args) async throws {
 /// `dir`'s narration folder, and returns its event at `t`.
 func narration(_ text: String, at t: Double, args: Args, into dir: URL) async throws -> Event {
   let voice = args.flags["voice"] ?? Voice.standard
-  let speech = try await Voice.say(text, voice: voice, speed: try args.double("pace") ?? 1)
+  let pace = try args.double("pace") ?? 1
+  let speech = try await Voice.say(text, voice: voice, speed: pace)
   let name = "narration/\(UUID().uuidString.prefix(8).lowercased()).m4a"
   try FileManager.default.createDirectory(at: dir.appendingPathComponent("narration"), withIntermediateDirectories: true)
   try speech.write(to: dir.appendingPathComponent(name))
-  return Event(t: t, kind: .say, text: text, duration: speech.duration, clip: name, voice: voice, words: speech.words)
+  return Event(t: t, kind: .say, text: text, duration: speech.duration, clip: name, voice: voice, pace: pace == 1 ? nil : pace, words: speech.words)
 }
 
 /// `rolling say NAME --at SECONDS TEXT [--voice NAME] [--pace X]`: narrates a
-/// recording after the fact; `--clear` takes all its narration out.
+/// recording after the fact; `--clear` takes all its narration out, and
+/// `--revoice [--voice NAME] [--pace X]` says it all again in another voice.
 func sayCommand(_ args: Args) async throws {
   guard let name = args.positional.dropFirst().first else { throw RollingError("say needs a recording") }
   let dir = try Library.find(name)
@@ -313,6 +386,13 @@ func sayCommand(_ args: Args) async throws {
       try? FileManager.default.removeItem(at: dir.appendingPathComponent(clip))
     }
     print("removed \(said.count) narration line\(said.count == 1 ? "" : "s") from \(dir.lastPathComponent)")
+    return
+  }
+  if args.switches.contains("revoice") {
+    let voice = args.flags["voice"] ?? Voice.standard
+    let (lines, moved) = try await Voice.revoice(dir, voice: voice, pace: try args.double("pace") ?? 1)
+    print(lines == 0 ? "\(dir.lastPathComponent) has no narration" :
+      "said \(lines) line\(lines == 1 ? "" : "s") again as \(Voice.label(voice))" + (moved > 0 ? "; \(moved) moved later so none talks over another" : ""))
     return
   }
   let text = args.positional.dropFirst(2).joined(separator: " ")

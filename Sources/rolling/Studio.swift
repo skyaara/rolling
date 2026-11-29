@@ -164,6 +164,14 @@ final class StudioModel: ObservableObject {
   let playhead = Playhead()
   let live = LivePlayer()
 
+  /// The voice and pace narration is said in: the recording's own until
+  /// changed here.
+  @Published var voice = Voice.standard
+  @Published var pace = 1.0
+  /// What the voice is doing now ("Saying 3 lines…"), while it works.
+  @Published private(set) var voicing: String?
+  private var sample: AVAudioPlayer?
+
   private var session: Session?
   private var cache: RenderCache?
   private let work = DispatchQueue(label: "rolling.studio", qos: .userInteractive)
@@ -437,6 +445,10 @@ final class StudioModel: ObservableObject {
     }
     self.session = session
     cache = RenderCache()
+    if let said = session.events.first(where: { $0.kind == .say }) {
+      voice = said.voice ?? Voice.standard
+      pace = said.pace ?? 1
+    }
     let existing = dir.appendingPathComponent("demo.mp4")
     output = FileManager.default.fileExists(atPath: existing.path) ? existing : nil
     message = nil
@@ -701,6 +713,80 @@ final class StudioModel: ObservableObject {
     }
   }
 
+  // MARK: Narration
+
+  /// The recording's narration lines.
+  var narrationLines: [Event] { session?.events.filter { $0.kind == .say } ?? [] }
+
+  /// Says a sample in the chosen voice and pace.
+  func hear() {
+    guard voicing == nil else { return }
+    let voice = self.voice, pace = self.pace
+    voicing = Voice.downloaded ? "Warming up the voice…" : "Downloading the voices, about 240 MB…"
+    Task { @MainActor in
+      defer { voicing = nil }
+      do {
+        let speech = try await Voice.say("Hi, I'm \(Voice.label(voice).split(separator: ",")[0]). This is how your narration will sound.", voice: voice, speed: pace)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("rolling-voice-sample.m4a")
+        try speech.write(to: url)
+        sample?.stop()
+        sample = try AVAudioPlayer(contentsOf: url)
+        sample?.play()
+      } catch {
+        message = "\(error)"
+      }
+    }
+  }
+
+  /// Says the recording's narration again in the chosen voice and pace.
+  func revoice() {
+    guard let dir = selected, voicing == nil, progress == nil else { return }
+    let count = narrationLines.count
+    guard count > 0 else { return }
+    let voice = self.voice, pace = self.pace
+    voicing = "Saying \(count) line\(count == 1 ? "" : "s") again…"
+    Task { @MainActor in
+      defer { voicing = nil }
+      do {
+        let (lines, moved) = try await Voice.revoice(dir, voice: voice, pace: pace)
+        guard selected == dir, let session = try? Session.load(dir) else { return }
+        self.session = session
+        // A new player item: the clips changed under the same timeline.
+        liveTimeline = []
+        rebuild()
+        say("Said \(lines) line\(lines == 1 ? "" : "s") again" + (moved > 0 ? "; \(moved) moved later to fit" : ""))
+      } catch {
+        message = "\(error)"
+      }
+    }
+  }
+
+  func resetCaptionStyle() {
+    options.captionFont = nil
+    options.captionWeight = nil
+    options.captionSize = nil
+    options.captionPosition = nil
+    options.captionColor = nil
+    options.captionHighlight = nil
+    options.captionUpcoming = nil
+    options.captionPlate = nil
+    options.captionPlateOpacity = nil
+  }
+
+  /// A colour option as `#rrggbb`, its default when unset.
+  func hexValue(_ path: WritableKeyPath<RenderOptions, String?>, _ fallback: String) -> Binding<String> {
+    Binding(
+      get: { KitHex.normal(self.options[keyPath: path] ?? fallback) },
+      set: { self.options[keyPath: path] = $0 })
+  }
+
+  /// The typefaces to offer, keeping one a preset or flag chose.
+  var captionFonts: [(String, String)] {
+    let chosen = options.captionFont ?? "system"
+    return CaptionStyle.fonts.contains { $0.value == chosen } ? CaptionStyle.fonts.map { ($0.value, $0.label) }
+      : CaptionStyle.fonts.map { ($0.value, $0.label) } + [(chosen, chosen)]
+  }
+
   var presetChoice: Binding<String> {
     Binding(get: { self.options.preset ?? "" }, set: { self.choosePreset($0.isEmpty ? nil : $0) })
   }
@@ -774,16 +860,17 @@ final class StudioModel: ObservableObject {
     }
   }
 
-  func color(_ index: Int) -> Binding<Color> {
+  /// One of the gradient's colours, as `#rrggbb`.
+  func gradient(_ index: Int) -> Binding<String> {
     Binding(
       get: {
         let hexes = self.colors
-        return Color(cgColor: Backgrounds.cgColor(index < hexes.count ? hexes[index] : hexes.last ?? "#111111"))
+        return KitHex.normal(index < hexes.count ? hexes[index] : hexes.last ?? "#111111")
       },
-      set: { color in
+      set: { hex in
         var hexes = self.colors
         while hexes.count <= index { hexes.append(hexes.last ?? "#111111") }
-        hexes[index] = Self.hex(color)
+        hexes[index] = hex
         self.options.background = hexes.joined(separator: ",")
       })
   }
@@ -797,11 +884,6 @@ final class StudioModel: ObservableObject {
         if !on, hexes.count >= 3 { hexes = [hexes.first!, hexes.last!] }
         self.options.background = hexes.joined(separator: ",")
       })
-  }
-
-  static func hex(_ color: Color) -> String {
-    let ns = NSColor(color).usingColorSpace(.sRGB) ?? .black
-    return String(format: "#%02x%02x%02x", Int((ns.redComponent * 255).rounded()), Int((ns.greenComponent * 255).rounded()), Int((ns.blueComponent * 255).rounded()))
   }
 
   /// Output resolution, by the short side; 0 lets rolling pick from the window.
@@ -831,11 +913,46 @@ final class StudioModel: ObservableObject {
 
 struct StudioView: View {
   @ObservedObject var model: StudioModel
+  /// The side columns' widths, as last dragged.
+  @AppStorage("studio.sidebarWidth") private var sidebarWidth = Double(Kit.Size.sidebar)
+  @AppStorage("studio.panelWidth") private var panelWidth = Double(Kit.Size.panel)
+
+  /// The least the stage keeps between the side columns.
+  private static let stageMin = 360.0
 
   var body: some View {
-    HStack(spacing: 0) {
+    GeometryReader { geo in
+      columns(geo.size.width)
+    }
+    .background(Kit.Palette.sidebar)
+    .overlay {
+      if model.onboarding { Onboarding(model: model).transition(.opacity) }
+    }
+    .overlay {
+      if let request = model.dialog {
+        KitDialog(request: request) { model.dialog = nil }
+      }
+    }
+    .animation(.smooth(duration: 0.22), value: model.dialog?.id)
+    .ignoresSafeArea()
+    .preferredColorScheme(.dark)
+    .tint(Kit.Palette.primary)
+    .frame(minWidth: 1000, minHeight: 620)
+  }
+
+  /// The three columns. Each side column is as wide as it was dragged,
+  /// within its range and leaving the stage its room.
+  private func columns(_ total: Double) -> some View {
+    let room = total - Self.stageMin - 2
+    let side = Kit.Size.sidebarRange, panel = Kit.Size.panelRange
+    let sidebarRange = side.lowerBound...max(side.lowerBound, min(side.upperBound, room - panel.lowerBound))
+    let sidebar = min(sidebarRange.upperBound, max(side.lowerBound, sidebarWidth))
+    let panelRange = panel.lowerBound...max(panel.lowerBound, min(panel.upperBound, room - sidebar))
+    let inspector = min(panelRange.upperBound, max(panel.lowerBound, panelWidth))
+    return HStack(spacing: 0) {
       Sidebar(model: model)
-      KitRule(vertical: true)
+        .frame(width: sidebar)
+      KitResizeRule(width: $sidebarWidth, shown: sidebar, range: sidebarRange, standard: Double(Kit.Size.sidebar), grows: 1)
       VStack(spacing: 0) {
         StageHeader(model: model)
         KitRule()
@@ -852,23 +969,10 @@ struct StudioView: View {
         Transport(model: model, playhead: model.playhead)
       }
       .background(Kit.Palette.background)
-      KitRule(vertical: true)
+      KitResizeRule(width: $panelWidth, shown: inspector, range: panelRange, standard: Double(Kit.Size.panel), grows: -1)
       InspectorPanel(model: model)
+        .frame(width: inspector)
     }
-    .background(Kit.Palette.sidebar)
-    .overlay {
-      if model.onboarding { Onboarding(model: model).transition(.opacity) }
-    }
-    .overlay {
-      if let request = model.dialog {
-        KitDialog(request: request) { model.dialog = nil }
-      }
-    }
-    .animation(.smooth(duration: 0.22), value: model.dialog?.id)
-    .ignoresSafeArea()
-    .preferredColorScheme(.dark)
-    .tint(Kit.Palette.primary)
-    .frame(minWidth: 1000, minHeight: 620)
   }
 }
 
@@ -939,7 +1043,7 @@ struct Sidebar: View {
       .padding(.horizontal, Kit.Space.l)
       .background(Kit.Palette.sidebar)
     }
-    .frame(width: Kit.Size.sidebar)
+    .frame(maxWidth: .infinity)
     .background(Kit.Palette.sidebar)
   }
 }
@@ -1039,6 +1143,8 @@ struct InspectorPanel: View {
           background
           layout
           input
+          narrationSection
+          captionsSection
           camera
           outputSection
         }
@@ -1053,7 +1159,7 @@ struct InspectorPanel: View {
       .padding(.horizontal, Kit.Space.s)
       .background(Kit.Palette.sidebar)
     }
-    .frame(width: Kit.Size.panel)
+    .frame(maxWidth: .infinity)
     .background(Kit.Palette.sidebar)
   }
 
@@ -1118,13 +1224,11 @@ struct InspectorPanel: View {
         }
         angle
       case .colors:
-        KitField(label: "Colours") {
-          HStack(spacing: Kit.Space.s) {
-            ColorPicker("", selection: model.color(0)).labelsHidden()
-            if model.colors.count >= 3 { ColorPicker("", selection: model.color(1)).labelsHidden() }
-            ColorPicker("", selection: model.color(max(1, model.colors.count - 1))).labelsHidden()
-          }
+        KitField(label: "From") { KitColorWell(hex: model.gradient(0), label: "Gradient start") }
+        if model.colors.count >= 3 {
+          KitField(label: "Through") { KitColorWell(hex: model.gradient(1), label: "Gradient middle") }
         }
+        KitField(label: "To") { KitColorWell(hex: model.gradient(max(1, model.colors.count - 1)), label: "Gradient end") }
         KitToggle(label: "Three colours", isOn: model.threeColors)
         angle
       case .shader:
@@ -1170,10 +1274,10 @@ struct InspectorPanel: View {
     }
     HStack(spacing: Kit.Space.s) {
       Button("New shader…") { model.newShader() }
-        .buttonStyle(KitButtonStyle(kind: .outline))
+        .buttonStyle(KitButtonStyle(kind: .outline, wide: true))
         .help("Copies this shader into the shaders folder and opens it to edit")
       Button("Show folder") { model.revealShaders() }
-        .buttonStyle(KitButtonStyle(kind: .ghost))
+        .buttonStyle(KitButtonStyle(kind: .ghost, wide: true))
         .help((Shaders.folder.path as NSString).abbreviatingWithTildeInPath)
     }
   }
@@ -1214,8 +1318,77 @@ struct InspectorPanel: View {
       KitToggle(label: "Click rings", isOn: model.value(\.clicks, true))
       KitToggle(label: "Key chords", isOn: model.value(\.keys, true))
       KitToggle(label: "Hide the recording pill", isOn: model.value(\.hideIndicator, true))
-      KitToggle(label: "Narration", isOn: model.value(\.narration, true))
-      KitToggle(label: "Captions", isOn: model.value(\.captions, true))
+    }
+  }
+
+  private var narrationSection: some View {
+    KitSection(title: "Narration") {
+      let lines = model.narrationLines
+      KitToggle(label: "In the video", isOn: model.value(\.narration, true))
+      KitField(label: "Voice") {
+        KitDropdown(selection: $model.voice, options: Voice.names.map { ($0, Voice.label($0)) })
+      }
+      KitValueSlider(label: "Pace", value: $model.pace, range: 0.5...2, format: "%.2f×", reset: 1)
+      HStack(spacing: Kit.Space.s) {
+        Button("Hear it") { model.hear() }
+          .buttonStyle(KitButtonStyle(kind: .outline, wide: true))
+          .disabled(model.voicing != nil)
+          .help("Says a sample in this voice and pace")
+        Button(lines.isEmpty ? "Say again" : "Say \(lines.count) line\(lines.count == 1 ? "" : "s") again") { model.revoice() }
+          .buttonStyle(KitButtonStyle(kind: .outline, wide: true))
+          .disabled(lines.isEmpty || model.voicing != nil || model.progress != nil)
+          .help("Says this recording's narration again in this voice and pace")
+      }
+      if let voicing = model.voicing {
+        KitStatus(text: voicing, tone: .quiet)
+      } else if lines.isEmpty {
+        KitNote(text: "No narration yet. Add lines with a script's say steps, `rolling say`, or `rolling mark say` while recording.")
+          .fixedSize(horizontal: false, vertical: true)
+      } else {
+        let voices = Set(lines.map { $0.voice ?? Voice.standard })
+        KitNote(text: "\(lines.count) line\(lines.count == 1 ? "" : "s"), " + (voices.count == 1 ? "said by \(Voice.label(voices.first!))." : "in \(voices.count) voices."))
+          .fixedSize(horizontal: false, vertical: true)
+      }
+    }
+  }
+
+  private var captionsSection: some View {
+    KitSection(title: "Captions") {
+      KitToggle(label: "Burned in", isOn: model.value(\.captions, true))
+      if model.options.captions ?? true {
+        KitField(label: "Font") {
+          KitDropdown(selection: model.value(\.captionFont, "system"), options: model.captionFonts)
+        }
+        KitField(label: "Weight") {
+          KitDropdown(selection: model.value(\.captionWeight, "semibold"), options: CaptionStyle.weights.map { ($0.name, $0.name.capitalized) })
+        }
+        KitValueSlider(label: "Size", value: model.value(\.captionSize, 1), range: 0.5...2, format: "%.2f×", reset: 1)
+        KitField(label: "Position") {
+          KitSegmented(selection: model.value(\.captionPosition, "bottom"), options: [("bottom", "Bottom"), ("top", "Top")]).frame(width: 140)
+        }
+        KitField(label: "Words") {
+          KitColorWell(hex: model.hexValue(\.captionColor, CaptionStyle.standardColor), label: "Words")
+        }
+        KitField(label: "Word being said") {
+          KitColorWell(hex: model.hexValue(\.captionHighlight, CaptionStyle.standardHighlight), label: "Word being said")
+        }
+        KitValueSlider(label: "Words to come", value: model.value(\.captionUpcoming, 0.62), range: 0...1, format: "%.2f", reset: 0.62)
+        KitField(label: "Plate") {
+          KitColorWell(hex: model.hexValue(\.captionPlate, CaptionStyle.standardPlate), label: "Plate")
+        }
+        KitValueSlider(
+          label: "Plate opacity", value: model.value(\.captionPlateOpacity, 0.82), range: 0...1, format: "%.2f", reset: 0.82,
+          note: "0 leaves the plate out and outlines the words")
+        if model.options.captionFont != nil || model.options.captionWeight != nil || model.options.captionSize != nil
+          || model.options.captionPosition != nil || model.options.captionColor != nil || model.options.captionHighlight != nil
+          || model.options.captionUpcoming != nil || model.options.captionPlate != nil || model.options.captionPlateOpacity != nil
+        {
+          Button("Reset caption style") { model.resetCaptionStyle() }
+            .buttonStyle(KitButtonStyle(kind: .ghost, wide: true))
+        }
+      } else {
+        KitNote(text: "The .srt and .vtt are still written beside the video.")
+      }
     }
   }
 

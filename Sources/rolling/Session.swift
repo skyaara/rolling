@@ -78,6 +78,11 @@ struct Event: Codable {
   /// in seconds from `t`.
   var clip: String? = nil
   var voice: String? = nil
+  /// How fast it was said, 1 normal (unset: 1).
+  var pace: Double? = nil
+  /// Where a line that was moved later to fit was meant to start, so it
+  /// goes back there when it fits again.
+  var asked: Double? = nil
   var words: [Speech.Word]? = nil
 }
 

@@ -130,6 +130,7 @@ rolling voice say "Hello there" --voice bm_george --out hi.m4a
 rolling say demo --at 2.5 "Open the palette with Command K"   # after recording
 rolling mark say "Now the export"                  # while recording
 rolling say demo --clear                           # take it out
+rolling say demo --revoice --voice bm_george --pace 1.1   # say it all again
 ```
 
 In a script, `{"say": "This is Rolling."}` narrates at that point; the speech
@@ -137,6 +138,10 @@ for every line is made before recording starts, and the next step waits until
 it has been said, plus `narrationTail` (0.35 s), unless `"overlap": true` lets
 the next steps run while it speaks. `voice` and `pace` (1 is normal, 0.5 to 2)
 can be set per step, and `voice` for the whole script.
+
+`--revoice` (or the studio's Narration block) says every line again in
+another voice or pace; a line the one before now runs into waits for it,
+and goes back to where it was asked for once it fits again.
 
 One voice at a time. A script line waits for the one before it, even after an
 `overlap`; `rolling mark say` lines queue behind any still being said, however
@@ -317,7 +322,11 @@ A small SwiftUI window over the same renderer: pick a recording, then
 change the background (presets, your own colours and angle, a moving shader,
 a picture, the desktop wallpaper, blur and dim), the shape (16:9, 4:3, 1:1, 9:16, 21:9 or the
 window's own), size, padding, corners, shadow, cursor, click rings, key pills,
-zoom and pause cutting. The stage is a live player: space or a click plays
+zoom and pause cutting, the narration's voice and pace, and the captions'
+font, weight, size, colours, plate and position. Each block of settings
+folds away by its heading, colours are picked in the app (a saturation and
+brightness square, hue, hex, a palette, recent colours and a screen dropper), and the columns either side of the stage drag to
+any width (double-click their edge for the usual one). The stage is a live player: space or a click plays
 the recording as it will render, each frame composed from the master with
 the settings as they are now, so a change shows from the next frame, playing
 or paused (drawn at up to 1920 px; the export keeps its full size). **Render
@@ -454,6 +463,13 @@ Set them in a script's `render`, or on `rolling render <dir>` to redo a video:
 | titleBar | `--no-title-bar` | on: off trims the window's title bar, pill and all. Its height is measured as it records; older recordings go by where the pill sits. A full-screen window has none to trim |
 | captions | `--no-captions` | on: burns in the narration's captions |
 | narration | `--no-narration` | on: mixes the narration's audio in |
+| captionFont | `--caption-font NAME` | `system`; also `rounded`, `serif`, `mono`, or an installed family |
+| captionWeight | `--caption-weight W` | `semibold`; `regular`, `medium`, `bold`, `heavy` |
+| captionSize | `--caption-size X` | 1 (3.6% of the short side), 0.5 to 2 |
+| captionColor, captionHighlight | `--caption-color HEX`, `--caption-highlight HEX` | words said `#ffffff`, the word being said `#ffd64a` |
+| captionUpcoming | `--caption-upcoming X` | 0.62: how much words still to come show |
+| captionPlate, captionPlateOpacity | `--caption-plate HEX`, `--caption-plate-opacity X` | `#121217` at 0.82; 0 outlines the words instead |
+| captionPosition | `--caption-position P` | `bottom` or `top` |
 | fps, codec, quality | `--fps 60`, `--codec hevc\|h264`, `--quality 0.08` | |
 | preset | `--preset launch` | a named look, under this layer (see Presets) |
 | output | `--output demo.mp4` | in the session folder |

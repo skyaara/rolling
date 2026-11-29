@@ -100,21 +100,29 @@ enum Overlays {
     return CIImage(cgImage: ctx.makeImage()!)
   }
 
-  /// A caption line on a dark rounded plate: the words said so far white,
-  /// the one being said lit, the rest dimmed.
-  static func caption(_ words: [String], current: Int, fontSize: Double, maxWidth: Double) -> CIImage {
-    let font = NSFont.systemFont(ofSize: fontSize, weight: .semibold)
-    let text = NSMutableAttributedString()
-    for (i, word) in words.enumerated() {
-      let colour: CGColor =
-        i == current ? CGColor(srgbRed: 1, green: 0.84, blue: 0.29, alpha: 1)
-        : i < current ? CGColor(gray: 1, alpha: 1) : CGColor(gray: 1, alpha: 0.62)
-      text.append(NSAttributedString(string: (i > 0 ? " " : "") + word, attributes: [
-        .font: font, NSAttributedString.Key(kCTForegroundColorAttributeName as String): colour,
-      ]))
+  /// A caption line in `style`: the words said so far in its colour, the
+  /// one being said lit, the rest dimmed, on a rounded plate, or outlined
+  /// when the plate is off.
+  static func caption(_ words: [String], current: Int, style: CaptionStyle, fontSize: Double, maxWidth: Double) -> CIImage {
+    let font = style.font(fontSize)
+    func text(outline: Bool) -> NSAttributedString {
+      let text = NSMutableAttributedString()
+      for (i, word) in words.enumerated() {
+        let colour: CGColor =
+          i == current ? style.highlight : i < current ? style.color : style.color.copy(alpha: style.upcoming) ?? style.color
+        var attributes: [NSAttributedString.Key: Any] = [.font: font, NSAttributedString.Key(kCTForegroundColorAttributeName as String): colour]
+        if outline {
+          attributes[NSAttributedString.Key(kCTStrokeWidthAttributeName as String)] = 22.0
+          attributes[NSAttributedString.Key(kCTStrokeColorAttributeName as String)] = CGColor(gray: 0, alpha: 0.85)
+        }
+        text.append(NSAttributedString(string: (i > 0 ? " " : "") + word, attributes: attributes))
+      }
+      return text
     }
+    let plated = style.plateOpacity > 0
     let padX = fontSize * 0.75, padY = fontSize * 0.42
-    let setter = CTFramesetterCreateWithAttributedString(text)
+    let fill = text(outline: false)
+    let setter = CTFramesetterCreateWithAttributedString(fill)
     let fit = CTFramesetterSuggestFrameSizeWithConstraints(
       setter, CFRange(location: 0, length: 0), nil, CGSize(width: maxWidth - padX * 2, height: .greatestFiniteMagnitude), nil)
     let width = fit.width.rounded(.up) + padX * 2
@@ -122,18 +130,27 @@ enum Overlays {
     let margin = fontSize * 0.6
     let ctx = context(Int((width + margin * 2).rounded(.up)), Int((height + margin * 2).rounded(.up)))
     let rect = CGRect(x: margin, y: margin, width: width, height: height)
-    let shape = CGPath(roundedRect: rect, cornerWidth: fontSize * 0.45, cornerHeight: fontSize * 0.45, transform: nil)
-    ctx.saveGState()
-    ctx.setShadow(offset: CGSize(width: 0, height: -fontSize * 0.1), blur: fontSize * 0.5, color: CGColor(gray: 0, alpha: 0.35))
-    ctx.addPath(shape)
-    ctx.setFillColor(CGColor(srgbRed: 0.07, green: 0.07, blue: 0.09, alpha: 0.82))
-    ctx.fillPath()
-    ctx.restoreGState()
-    let frame = CTFramesetterCreateFrame(
-      setter, CFRange(location: 0, length: 0),
-      CGPath(rect: CGRect(x: rect.minX + padX, y: rect.minY + padY, width: fit.width.rounded(.up) + 1, height: fit.height.rounded(.up)), transform: nil),
-      [kCTFrameProgressionAttributeName: CTFrameProgression.topToBottom.rawValue] as CFDictionary)
-    CTFrameDraw(frame, ctx)
+    if plated {
+      let shape = CGPath(roundedRect: rect, cornerWidth: fontSize * 0.45, cornerHeight: fontSize * 0.45, transform: nil)
+      ctx.saveGState()
+      ctx.setShadow(offset: CGSize(width: 0, height: -fontSize * 0.1), blur: fontSize * 0.5, color: CGColor(gray: 0, alpha: 0.35 * style.plateOpacity))
+      ctx.addPath(shape)
+      ctx.setFillColor(style.plate.copy(alpha: style.plateOpacity) ?? style.plate)
+      ctx.fillPath()
+      ctx.restoreGState()
+    }
+    let box = CGPath(rect: CGRect(x: rect.minX + padX, y: rect.minY + padY, width: fit.width.rounded(.up) + 1, height: fit.height.rounded(.up)), transform: nil)
+    let progression = [kCTFrameProgressionAttributeName: CTFrameProgression.topToBottom.rawValue] as CFDictionary
+    if !plated {
+      // No plate: a dark outline and shadow keep the words readable over
+      // anything.
+      ctx.saveGState()
+      ctx.setShadow(offset: CGSize(width: 0, height: -fontSize * 0.06), blur: fontSize * 0.3, color: CGColor(gray: 0, alpha: 0.6))
+      ctx.setLineJoin(.round)
+      CTFrameDraw(CTFramesetterCreateFrame(CTFramesetterCreateWithAttributedString(text(outline: true)), CFRange(location: 0, length: 0), box, progression), ctx)
+      ctx.restoreGState()
+    }
+    CTFrameDraw(CTFramesetterCreateFrame(setter, CFRange(location: 0, length: 0), box, progression), ctx)
     return CIImage(cgImage: ctx.makeImage()!)
   }
 }

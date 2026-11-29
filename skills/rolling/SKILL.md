@@ -60,7 +60,10 @@ Script tips:
   start that fits. Keep lines short and say what the viewer is about to see.
   After rendering, `rolling sync <name>` checks every line is heard where the
   timeline puts it (`--preview --stills DIR` for the studio's preview). The
-  first ever narration downloads about 240 MB of models.
+  first ever narration downloads about 240 MB of models. Another voice
+  afterwards: `rolling say <name> --revoice --voice bm_george`. Caption
+  look: `--caption-font rounded --caption-position top --caption-highlight
+  '#4ade80'` and the other `--caption-*` options (`rolling` lists them).
 
 When you must drive the app live (computer use), record around it:
 `rolling record --app <App> &`, do the work, `rolling mark zoom` at key

@@ -176,7 +176,7 @@ struct SettingsView: View {
         KitStatus(text: error, tone: .warning)
       }
       Button("Reset to defaults") { model.settings = RecordingSettings() }
-        .buttonStyle(KitButtonStyle(kind: .ghost))
+        .buttonStyle(KitButtonStyle(kind: .ghost, wide: true))
         .disabled(model.settings == RecordingSettings())
     }
   }

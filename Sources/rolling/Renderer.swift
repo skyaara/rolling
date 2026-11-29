@@ -55,6 +55,25 @@ struct RenderOptions: Codable, Equatable {
   var captions: Bool?
   /// Puts the narration's audio in the video.
   var narration: Bool?
+  /// The captions' typeface: `system` (default), `rounded`, `serif`,
+  /// `mono`, or an installed family such as `Avenir Next`.
+  var captionFont: String?
+  /// `regular`, `medium`, `semibold` (default), `bold` or `heavy`.
+  var captionWeight: String?
+  /// 1 is the default size, 3.6% of the video's short side; 0.5 to 2.
+  var captionSize: Double?
+  /// Words already said, `#rrggbb` (white).
+  var captionColor: String?
+  /// The word being said (`#ffd64a`).
+  var captionHighlight: String?
+  /// How strongly words still to come show, 0 to 1 (0.62).
+  var captionUpcoming: Double?
+  /// The plate behind the words (`#121217`).
+  var captionPlate: String?
+  /// 0 leaves the plate out and outlines the words instead (0.82).
+  var captionPlateOpacity: Double?
+  /// `bottom` (default) or `top`.
+  var captionPosition: String?
   var fps: Int?
   /// `hevc` or `h264`.
   var codec: String?
@@ -77,7 +96,9 @@ struct RenderOptions: Codable, Equatable {
     fill(\.backgroundBlur); fill(\.backgroundDim); fill(\.padding); fill(\.radius); fill(\.shadow)
     fill(\.shadowOpacity); fill(\.shadowSize); fill(\.cursor); fill(\.cursorScale); fill(\.clicks)
     fill(\.keys); fill(\.autoZoom); fill(\.zoomScale); fill(\.cutIdle); fill(\.smoothCursor)
-    fill(\.hideIndicator); fill(\.titleBar); fill(\.captions); fill(\.narration); fill(\.fps); fill(\.codec); fill(\.quality); fill(\.output); fill(\.preset)
+    fill(\.hideIndicator); fill(\.titleBar); fill(\.captions); fill(\.narration);
+    fill(\.captionFont); fill(\.captionWeight); fill(\.captionSize); fill(\.captionColor); fill(\.captionHighlight)
+    fill(\.captionUpcoming); fill(\.captionPlate); fill(\.captionPlateOpacity); fill(\.captionPosition); fill(\.fps); fill(\.codec); fill(\.quality); fill(\.output); fill(\.preset)
     return r
   }
 
@@ -205,6 +226,7 @@ final class Renderer {
   /// The narration, as caption lines in master time.
   private let lines: [Caption]
   private var captionArt: [String: CIImage] = [:]
+  private lazy var captionStyle = CaptionStyle(o)
 
   private let cursorArt = Overlays.cursor()
   private let ring = Overlays.ring()
@@ -325,7 +347,7 @@ final class Renderer {
     var lift = 0.0
     if o.captions ?? true, let caption = caption(at: s) {
       frame = caption.composited(over: frame)
-      lift = caption.extent.maxY - short * 0.04
+      if !captionStyle.top { lift = caption.extent.maxY - short * 0.04 }
     }
     if o.keys ?? true, let pill = keyPill(at: s) {
       frame = pill.transformed(by: CGAffineTransform(translationX: 0, y: lift.rounded())).composited(over: frame)
@@ -1031,7 +1053,7 @@ final class Renderer {
     let line = lines[i]
     let current = line.words.lastIndex(where: { $0.start <= s }) ?? -1
     let key = "\(i)|\(current)"
-    let art = captionArt[key] ?? Overlays.caption(line.words.map(\.text), current: current, fontSize: short * 0.036, maxWidth: canvas.width * 0.84)
+    let art = captionArt[key] ?? Overlays.caption(line.words.map(\.text), current: current, style: captionStyle, fontSize: short * 0.036 * captionStyle.size, maxWidth: canvas.width * 0.84)
     captionArt[key] = art
     let alpha = min(1, (s - line.shown.lowerBound) / 0.12, (line.shown.upperBound - s) / 0.15)
     let x = (canvas.width - art.extent.width) / 2
@@ -1040,7 +1062,7 @@ final class Renderer {
         "inputRVector": CIVector(x: alpha, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: alpha, z: 0, w: 0),
         "inputBVector": CIVector(x: 0, y: 0, z: alpha, w: 0), "inputAVector": CIVector(x: 0, y: 0, z: 0, w: alpha),
       ])
-      .transformed(by: CGAffineTransform(translationX: x.rounded(), y: (short * 0.04).rounded()))
+      .transformed(by: CGAffineTransform(translationX: x.rounded(), y: (captionStyle.top ? canvas.height - short * 0.04 - art.extent.height : short * 0.04).rounded()))
   }
 
   // MARK: Camera
