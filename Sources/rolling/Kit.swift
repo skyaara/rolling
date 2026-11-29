@@ -187,7 +187,7 @@ struct KitResizeRule: View {
               .onEnded { _ in start = nil }
           )
           .onTapGesture(count: 2) { width = standard }
-          .help("Drag to resize; double-click for the usual width")
+          .help("Drag to resize")
       }
       .zIndex(1)
   }

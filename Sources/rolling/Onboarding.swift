@@ -103,15 +103,15 @@ struct Onboarding: View {
   private var welcome: some View {
     VStack(alignment: .leading, spacing: Kit.Space.l) {
       title("Demos that roll themselves")
-      paragraph("Rolling records an app's real window and turns it into a polished video: a soft background, a cursor that glides, zooms where you click.")
-      paragraph("Drive the app yourself, or hand it to an agent with the `rolling` command. Every look is a preset you can change and render again.")
+      paragraph("Record an app's window; get a polished demo video.")
+      paragraph("Drive it yourself, or let an agent run `rolling`.")
     }
   }
 
   private var permissions: some View {
     VStack(alignment: .leading, spacing: Kit.Space.l) {
       title("Let it see and press")
-      paragraph("Recording needs two permissions. The studio works without them, and Rolling asks again when it records.")
+      paragraph("Recording needs these two.")
       VStack(spacing: 0) {
         permission(
           "Screen Recording", detail: "To capture the window.", on: screen, pane: "Privacy_ScreenCapture"
@@ -123,14 +123,14 @@ struct Onboarding: View {
       }
       .background(Kit.Palette.background, ignoresSafeAreaEdges: [])
       .overlay(Rectangle().strokeBorder(Kit.Palette.border, lineWidth: 1))
-      note("macOS may ask to reopen Rolling after Screen Recording. Agents running `rolling` in a terminal need both turned on for that terminal too.")
+      note("Agents in a terminal need them for that terminal too.")
     }
   }
 
   private var saveFolder: some View {
     VStack(alignment: .leading, spacing: Kit.Space.l) {
       title("Where recordings go")
-      paragraph("Each recording is a folder: the captured window, its settings and the rendered demo.mp4.")
+      paragraph("One folder per recording.")
       HStack(spacing: Kit.Space.m) {
         Image(systemName: "folder.fill").font(.system(size: 13)).foregroundStyle(Kit.Palette.primary)
         Text((folder.path as NSString).abbreviatingWithTildeInPath)
@@ -155,7 +155,7 @@ struct Onboarding: View {
             .help("Where your earlier recordings are")
         }
       }
-      note("Agents save here too, or anywhere with `--out PATH`. Change it later with the folder button or `rolling folder set PATH`.")
+      note("Change it later with the folder button.")
     }
   }
 

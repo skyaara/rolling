@@ -103,7 +103,7 @@ struct SettingsView: View {
         if live.running, live.current.phase.stoppable {
           Button("Stop recording") { model.stop() }
             .buttonStyle(KitButtonStyle(kind: .outline, wide: true))
-            .help("Stops it as `rolling stop` does: it keeps what it recorded and renders it")
+            .help("Stops and saves it")
         }
       } else {
         Text("Not recording").font(Kit.Font.body).foregroundStyle(Kit.Palette.mutedForeground)
@@ -111,7 +111,7 @@ struct SettingsView: View {
       if let free = model.free {
         let needed = model.settings.limits.toStart
         KitStatus(
-          text: "\(Disk.size(free)) free for recordings" + (free < needed ? ", too little to start one (\(Disk.size(needed)))" : ""),
+          text: "\(Disk.size(free)) free" + (free < needed ? "; \(Disk.size(needed)) needed" : ""),
           tone: free < needed ? .warning : .quiet)
       }
     }
@@ -131,25 +131,19 @@ struct SettingsView: View {
 
   private var limits: some View {
     KitSection(title: "Safety guards") {
-      KitNote(text: "Every recording stops by itself, and keeps what it recorded, when one of these is reached:")
-        .fixedSize(horizontal: false, vertical: true)
-      KitField(label: "Longest recording") {
+      KitNote(text: "Recordings stop and save when:")
+      KitField(label: "Longest") {
         KitDropdown(selection: model.binding(\.maxMinutes, 30), options: Self.choices([5, 10, 15, 20, 30, 45, 60, 90, 120, 240, 480], keeping: model.settings.max, label: Self.minutes))
       }
       KitField(label: "Idle for") {
         KitDropdown(selection: model.binding(\.idleMinutes, 10), options: Self.choices([0, 1, 2, 5, 10, 15, 30, 60], keeping: model.settings.idle) { $0 == 0 ? "Never" : Self.minutes($0) })
       }
-      KitToggle(label: "When the screen stays locked", isOn: model.binding(\.stopWhenLocked, true))
-      KitField(label: "Keep free on the disk") {
+      KitToggle(label: "Screen locked", isOn: model.binding(\.stopWhenLocked, true))
+      KitField(label: "Disk space kept") {
         KitDropdown(selection: model.binding(\.keepFreeGB, 1), options: Self.choices([0.5, 1, 2, 5, 10, 20, 50], keeping: model.settings.keepFree) { String(format: "%g GB", $0) })
       }
-      KitNote(text: "Also when the Mac sleeps, the window closes, or the app quits. A recording that stops keeps what it recorded and renders it.")
+      KitNote(text: "Also on sleep, quit, or a closed window. Override with --max, --idle-stop.")
         .fixedSize(horizontal: false, vertical: true)
-      KitNote(text: "These apply to every recording, from the command line, scripts and agents alike. One recording can change them with its own flags:")
-        .fixedSize(horizontal: false, vertical: true)
-      Text("rolling record --max SECONDS --idle-stop SECONDS")
-        .font(Kit.Font.mono(11)).foregroundStyle(Kit.Palette.mutedForeground)
-        .lineLimit(1).minimumScaleFactor(0.8)
       if let error = model.error {
         KitStatus(text: error, tone: .warning)
       }

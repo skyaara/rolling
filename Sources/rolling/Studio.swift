@@ -393,7 +393,7 @@ final class StudioModel: ObservableObject {
   func rename(_ url: URL) {
     dialog = KitDialog.Request(
       title: "Rename recording",
-      message: "The recording's folder takes the new name.",
+      message: "Renames its folder.",
       field: url.lastPathComponent, confirm: "Rename"
     ) { [weak self] name in self?.rename(url, to: name) }
   }
@@ -415,7 +415,7 @@ final class StudioModel: ObservableObject {
   func trash(_ url: URL) {
     dialog = KitDialog.Request(
       title: "Move “\(url.lastPathComponent)” to the Trash?",
-      message: "Its recording, settings and rendered video go together. You can put it back from the Trash.",
+      message: "You can restore it from the Trash.",
       confirm: "Move to Trash", destructive: true
     ) { [weak self] _ in self?.moveToTrash(url) }
   }
@@ -727,7 +727,7 @@ final class StudioModel: ObservableObject {
   func hear() {
     guard voicing == nil else { return }
     let voice = self.voice, pace = self.pace
-    voicing = Voice.downloaded ? "Warming up the voice…" : "Downloading the voices, about 240 MB…"
+    voicing = Voice.downloaded ? "Loading the voice…" : "Downloading voices (240 MB)…"
     Task { @MainActor in
       defer { voicing = nil }
       do {
@@ -1030,7 +1030,7 @@ struct Sidebar: View {
         if model.recordings.isEmpty, !model.onboarding {
           VStack(alignment: .leading, spacing: Kit.Space.s) {
             Text("No recordings yet").font(Kit.Font.strong).foregroundStyle(Kit.Palette.mutedForeground)
-            Text("Record with `rolling record --app NAME`, or have an agent run a script. They land in this folder.")
+            Text("Run `rolling record --app NAME`.")
               .font(Kit.Font.caption).foregroundStyle(Kit.Palette.subtle)
               .fixedSize(horizontal: false, vertical: true)
           }
@@ -1144,12 +1144,12 @@ struct InspectorPanel: View {
     VStack(spacing: 0) {
       KitBar {
         if model.showingSettings {
-          KitIconButton(systemName: "chevron.left", help: "Back to the recording's look (⌘,)") { model.showingSettings = false }
+          KitIconButton(systemName: "chevron.left", help: "Back (⌘,)") { model.showingSettings = false }
             .accessibilityLabel("Back")
           Text("Settings").font(Kit.Font.section).foregroundStyle(Kit.Palette.foreground)
         }
         Spacer()
-        KitIconButton(systemName: model.showingSettings ? "gearshape.fill" : "gearshape", help: model.showingSettings ? "Back to the recording's look (⌘,)" : "Settings: safety guards, appearance and the save folder (⌘,)") {
+        KitIconButton(systemName: model.showingSettings ? "gearshape.fill" : "gearshape", help: model.showingSettings ? "Back (⌘,)" : "Settings (⌘,)") {
           model.showingSettings.toggle()
         }
         .accessibilityLabel("Settings")
@@ -1196,9 +1196,7 @@ struct InspectorPanel: View {
     KitSection(title: "Preset") {
       KitDropdown(selection: model.presetChoice, options: model.presetOptions, wide: true)
       if let name = model.options.preset, model.presetChanged {
-        KitNote(text: "Changed from \(name), not saved")
-      } else if model.options.preset == nil {
-        KitNote(text: "No preset: these settings stand on their own.")
+        KitNote(text: "\(name), changed")
       }
       if let typed = naming {
         HStack(spacing: Kit.Space.s) {
@@ -1269,7 +1267,7 @@ struct InspectorPanel: View {
       case .wallpaper:
         KitValueSlider(label: "Blur", value: model.value(\.backgroundBlur, 0), range: 0...0.06, format: "%.3f", reset: 0)
       case .none:
-        KitNote(text: "Just the window, at its own size.")
+        EmptyView()
       }
       if model.style.wrappedValue != .none {
         KitValueSlider(label: "Dim", value: model.value(\.backgroundDim, 0), range: 0...0.8, format: "%.2f", reset: 0)
@@ -1293,11 +1291,11 @@ struct InspectorPanel: View {
     if let chosen {
       let entry = try? Shaders.find(chosen)
       if let problem = entry.flatMap(Shaders.problem) ?? (entry == nil ? "no shader named \(chosen)" : nil) {
-        Text(problem + "\nShowing dark meanwhile.")
+        Text(problem + "\nShowing dark.")
           .font(Kit.Font.mono(11)).foregroundStyle(Kit.Palette.danger).textSelection(.enabled)
           .frame(maxWidth: .infinity, alignment: .leading)
-      } else if let entry {
-        KitNote(text: "\(entry.name)\(entry.builtIn ? ", built in" : ""): \(entry.summary.isEmpty ? "a moving background." : entry.summary) It moves as the video plays.")
+      } else if let entry, !entry.summary.isEmpty {
+        KitNote(text: entry.summary)
       }
     }
     HStack(spacing: Kit.Space.s) {
@@ -1341,11 +1339,11 @@ struct InspectorPanel: View {
       KitToggle(label: "Cursor", isOn: model.value(\.cursor, true))
       if model.options.cursor ?? true {
         KitValueSlider(label: "Cursor size", value: model.value(\.cursorScale, 1.25), range: 0.6...2.5, format: "%.2f×", reset: 1.25)
-        KitToggle(label: "Glide instead of jumping", isOn: model.value(\.smoothCursor, true))
+        KitToggle(label: "Smooth cursor", isOn: model.value(\.smoothCursor, true))
       }
       KitToggle(label: "Click rings", isOn: model.value(\.clicks, true))
       KitToggle(label: "Key chords", isOn: model.value(\.keys, true))
-      KitToggle(label: "Hide the recording pill", isOn: model.value(\.hideIndicator, true))
+      KitToggle(label: "Hide sharing pill", isOn: model.value(\.hideIndicator, true))
     }
   }
 
@@ -1361,21 +1359,19 @@ struct InspectorPanel: View {
         Button("Hear it") { model.hear() }
           .buttonStyle(KitButtonStyle(kind: .outline, wide: true))
           .disabled(model.voicing != nil)
-          .help("Says a sample in this voice and pace")
-        Button(lines.isEmpty ? "Say again" : "Say \(lines.count) line\(lines.count == 1 ? "" : "s") again") { model.revoice() }
+          .help("Play a sample")
+        Button("Re-voice") { model.revoice() }
           .buttonStyle(KitButtonStyle(kind: .outline, wide: true))
           .disabled(lines.isEmpty || model.voicing != nil || model.progress != nil)
-          .help("Says this recording's narration again in this voice and pace")
+          .help("Re-voice every line")
       }
       if let voicing = model.voicing {
         KitStatus(text: voicing, tone: .quiet)
       } else if lines.isEmpty {
-        KitNote(text: "No narration yet. Add lines with a script's say steps, `rolling say`, or `rolling mark say` while recording.")
-          .fixedSize(horizontal: false, vertical: true)
+        KitNote(text: "No narration yet.")
       } else {
         let voices = Set(lines.map { $0.voice ?? Voice.standard })
-        KitNote(text: "\(lines.count) line\(lines.count == 1 ? "" : "s"), " + (voices.count == 1 ? "said by \(Voice.label(voices.first!))." : "in \(voices.count) voices."))
-          .fixedSize(horizontal: false, vertical: true)
+        KitNote(text: "\(lines.count) line\(lines.count == 1 ? "" : "s") · " + (voices.count == 1 ? Voice.label(voices.first!) : "\(voices.count) voices"))
       }
     }
   }
@@ -1397,16 +1393,16 @@ struct InspectorPanel: View {
         KitField(label: "Words") {
           KitColorWell(hex: model.hexValue(\.captionColor, CaptionStyle.standardColor), label: "Words")
         }
-        KitField(label: "Word being said") {
-          KitColorWell(hex: model.hexValue(\.captionHighlight, CaptionStyle.standardHighlight), label: "Word being said")
+        KitField(label: "Current word") {
+          KitColorWell(hex: model.hexValue(\.captionHighlight, CaptionStyle.standardHighlight), label: "Current word")
         }
-        KitValueSlider(label: "Words to come", value: model.value(\.captionUpcoming, 0.62), range: 0...1, format: "%.2f", reset: 0.62)
+        KitValueSlider(label: "Upcoming words", value: model.value(\.captionUpcoming, 0.62), range: 0...1, format: "%.2f", reset: 0.62)
         KitField(label: "Plate") {
           KitColorWell(hex: model.hexValue(\.captionPlate, CaptionStyle.standardPlate), label: "Plate")
         }
         KitValueSlider(
           label: "Plate opacity", value: model.value(\.captionPlateOpacity, 0.82), range: 0...1, format: "%.2f", reset: 0.82,
-          note: "0 leaves the plate out and outlines the words")
+          note: "0 outlines the words")
         if model.options.captionFont != nil || model.options.captionWeight != nil || model.options.captionSize != nil
           || model.options.captionPosition != nil || model.options.captionColor != nil || model.options.captionHighlight != nil
           || model.options.captionUpcoming != nil || model.options.captionPlate != nil || model.options.captionPlateOpacity != nil
@@ -1415,7 +1411,7 @@ struct InspectorPanel: View {
             .buttonStyle(KitButtonStyle(kind: .ghost, wide: true))
         }
       } else {
-        KitNote(text: "The .srt and .vtt are still written beside the video.")
+        KitNote(text: ".srt and .vtt still saved")
       }
     }
   }
@@ -1425,7 +1421,7 @@ struct InspectorPanel: View {
       KitToggle(label: "Zoom in on clicks", isOn: model.value(\.autoZoom, false))
       KitValueSlider(label: "Zoom", value: model.value(\.zoomScale, 1.8), range: 1.2...3, format: "%.1f×", reset: 1.8)
       KitValueSlider(
-        label: "Cut pauses longer than", value: model.value(\.cutIdle, 0), range: 0...5, format: "%.1fs", reset: 0,
+        label: "Cut pauses over", value: model.value(\.cutIdle, 0), range: 0...5, format: "%.1fs", reset: 0,
         note: "0 keeps every pause")
     }
   }
