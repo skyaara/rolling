@@ -39,6 +39,12 @@ export function usage(): string {
 
 export { download }
 
+/**
+ * The zip's address with its checksum on the end, so a new release is a new
+ * URL and no cache can hand out the one before it.
+ */
+export const downloadFile = `${download.file}?v=${download.sha256.slice(0, 12)}`
+
 export const megabytes = (bytes: number) => `${(bytes / 1_000_000).toFixed(1)} MB`
 
 /** Rolling as schema.org describes software, for the pages that offer it. */

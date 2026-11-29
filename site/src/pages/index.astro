@@ -5,7 +5,7 @@ import Film from '../components/Film.astro'
 import { diagrams } from '../data/diagrams.js'
 import BaseLayout from '../layouts/BaseLayout.astro'
 import { sitePath } from '../lib/paths.js'
-import { download, megabytes, softwareApplication } from '../lib/sources.js'
+import { download, downloadFile, megabytes, softwareApplication } from '../lib/sources.js'
 
 type Spec = [string, string]
 
@@ -55,7 +55,7 @@ rolling stop                           # stops, renders, prints the file`
   title="Rolling · demos that roll themselves"
   description="Record any Mac app's real window and get a polished demo video with zooms, a smooth cursor, narration and captions, driven by you, a script, or an agent."
   current="home"
-  structured={softwareApplication(Astro.site, sitePath(download.file))}
+  structured={softwareApplication(Astro.site, sitePath(downloadFile))}
 >
   <div class="home prose">
     <section class="home-hero">
@@ -174,8 +174,12 @@ rolling stop                           # stops, renders, prints the file`
       > what breaks.
     </p>
     <p class="home-actions">
-      <a class="tag" href={sitePath(download.file)} download>Download Rolling.zip</a>
-      <span class="dp-detail">{megabytes(download.bytes)} · signed with a Developer ID</span>
+      <a class="tag" href={sitePath(downloadFile)} download>Download Rolling.zip</a>
+      <span class="dp-detail"
+        >{megabytes(download.bytes)} · {
+          download.notarized ? 'signed and notarized by Apple' : 'signed with a Developer ID'
+        }</span
+      >
     </p>
     <p>
       <a href={sitePath('/download')}>Installing it</a> covers the first launch and the two permissions

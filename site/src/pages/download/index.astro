@@ -1,7 +1,7 @@
 ---
 import CodeBlock from '../../components/CodeBlock.astro'
 import BaseLayout from '../../layouts/BaseLayout.astro'
-import { download, megabytes, softwareApplication } from '../../lib/sources.js'
+import { download, downloadFile, megabytes, softwareApplication } from '../../lib/sources.js'
 import { sitePath } from '../../lib/paths.js'
 
 const size = megabytes(download.bytes)
@@ -13,7 +13,7 @@ const cli = `sudo ln -s /Applications/Rolling.app/Contents/MacOS/rolling /usr/lo
 rolling check      # Screen Recording and Accessibility
 rolling voice get  # the voice models, about 240 MB, once`
 
-const app = softwareApplication(Astro.site, sitePath(download.file))
+const app = softwareApplication(Astro.site, sitePath(downloadFile))
 ---
 
 <BaseLayout
@@ -29,7 +29,7 @@ const app = softwareApplication(Astro.site, sitePath(download.file))
       binary. It needs macOS {download.macos} or later and a Mac with Apple silicon.
     </p>
     <p class="get">
-      <a class="tag" href={sitePath(download.file)} download>Download Rolling.zip</a>
+      <a class="tag" href={sitePath(downloadFile)} download>Download Rolling.zip</a>
       <span class="dp-detail">{size} · build {download.version} · {download.date}</span>
     </p>
 
@@ -38,7 +38,9 @@ const app = softwareApplication(Astro.site, sitePath(download.file))
       <li>Open <code>Rolling.zip</code> and drag <strong>Rolling.app</strong> into Applications.</li>
       <li>
         Open it. It is signed with a Developer ID{download.notarized ? ' and notarized' : ''}{
-          download.notarized ? '.' : ', but not notarized yet, so the first time macOS says it can’t check it.'
+          download.notarized
+            ? ' by Apple, so it opens like any other app.'
+            : ', but not notarized yet, so the first time macOS says it can’t check it.'
         }
         {
           !download.notarized && (

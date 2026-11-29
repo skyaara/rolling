@@ -2,7 +2,7 @@
 // (https://llmstxt.org).
 import type { APIRoute } from 'astro'
 
-import { download, megabytes } from '../lib/sources.js'
+import { download, downloadFile, megabytes } from '../lib/sources.js'
 
 export const GET: APIRoute = ({ site }) => {
   const url = (path: string) => new URL(path, site).href
@@ -29,7 +29,7 @@ Rolling never redraws the app: it records real frames with ScreenCaptureKit and 
 
 ## Download
 
-- [Rolling.zip](${url(download.file)}): Rolling.app ${download.version}, ${megabytes(download.bytes)}, signed with a Developer ID${download.notarized ? ' and notarized' : ', not yet notarized'}; SHA-256 ${download.sha256}
+- [Rolling.zip](${url(downloadFile)}): Rolling.app ${download.version}, ${megabytes(download.bytes)}, signed with a Developer ID${download.notarized ? ' and notarized' : ', not yet notarized'}; SHA-256 ${download.sha256}
 - [Download page](${url('/download')}): installing it and opening it the first time
 
 ## Optional
