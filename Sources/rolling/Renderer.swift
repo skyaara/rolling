@@ -432,8 +432,9 @@ final class Renderer {
 
     let url = outputURL()
     let expected = Int64(bitrate / 8 * duration)
-    if let free = Disk.free(url), free < expected + Disk.reserve {
-      throw RollingError("not enough space to render \(url.lastPathComponent): it needs about \(Disk.size(expected)) with \(Disk.size(Disk.reserve)) kept free, and \(Disk.size(free)) is free")
+    let keepFree = Limits.saved.keepFree
+    if let free = Disk.free(url), free < expected + keepFree {
+      throw RollingError("not enough space to render \(url.lastPathComponent): it needs about \(Disk.size(expected)) with \(Disk.size(keepFree)) kept free, and \(Disk.size(free)) is free")
     }
     // Rendered beside the output and moved over it once finished, so a
     // render that fails or is stopped leaves the last video as it was.
@@ -477,7 +478,7 @@ final class Renderer {
       }
 
       for n in 0..<count {
-        if n % 120 == 0, let free = Disk.free(partial), free < Disk.reserve / 2 {
+        if n % 120 == 0, let free = Disk.free(partial), free < keepFree / 2 {
           throw RollingError("stopped rendering: the disk is nearly full (\(Disk.size(free)) free)")
         }
         let s = timeline.source(at: Double(n) * dt)

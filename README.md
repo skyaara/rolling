@@ -99,23 +99,49 @@ A recording someone starts and forgets can't run on and fill the disk. A busy
 Retina window's master grows about 460 MB a minute (27 GB an hour), so every
 live recording stops by itself, keeps what it recorded, and renders it:
 
-| When | Default | Change it |
+| When | Default | Setting |
 |---|---|---|
-| It reaches its limit | 30 min, or `--for` when longer | `--max SECONDS` |
-| Nothing happens in the window: the cursor still, no clicks, scrolls or keys | 10 min | `--idle-stop SECONDS`, `0` never |
-| The screen stays locked | 30 s | |
+| It reaches its limit | 30 min, or `--for` when longer | Longest recording · `max-length` |
+| Nothing happens in the window: the cursor still, no clicks, scrolls or keys | 10 min | With nothing happening for · `idle-stop` (0 never) |
+| The screen stays locked | 30 s, on | When the screen stays locked · `lock-stop` |
+| The disk nears full | 1 GB free plus room to render it | Keep free on the disk · `keep-free` |
 | The Mac goes to sleep | on waking | |
 | The window closes or the app quits | 3 s | |
-| The disk nears full | 1 GB free plus room to render it | |
 
-It warns a minute before its limit. Only one recording runs at a time; a
-second `record` or `run` is refused until `rolling stop`. Ctrl-C, `rolling
-stop` and closing the terminal all stop it the same way, keeping the
-recording. A recording needs 2 GB free to start, and won't start while the
-screen is locked, since nothing can be captured then.
+Change them in the studio's **Settings** window (⌘,), or with `rolling
+settings`; they live in `~/.rolling/config.json`, so the studio, the command
+line and agents all use the same ones. One recording can override two of them
+with `--max SECONDS` and `--idle-stop SECONDS`.
 
 ```sh
-rolling status            # recording or not, for how long, its size, when it stops; space free
+rolling settings                       # the four settings
+rolling settings set max-length 60     # minutes; also idle-stop 0, lock-stop off, keep-free 2
+rolling settings reset
+```
+
+It warns a minute before its limit. Only one recording runs at a time (a lock
+the system lets go of if Rolling dies); a second `record` or `run` is refused
+until `rolling stop`. Ctrl-C, `rolling stop`, the Settings window's Stop button
+and closing the terminal all stop it the same way, keeping the recording. A
+recording needs 1 GB more than it keeps free (2 GB at least) to start, and
+won't start while the screen is locked, since nothing can be captured then.
+
+A recording moves through these phases, and `rolling status` and the Settings
+window show which one it's in:
+
+```
+starting ──► recording ──► stopping ──► saved ──► rendering ──► done
+   └──────────► failed ◄───────┘          └──────────────────► done
+```
+
+`saved` means `session.json` is written and the recording is safe; a render
+that fails after it ends `done` with the error, and the recording is kept.
+`failed` means nothing usable was recorded (the app didn't open, say). `rolling
+stop` stops a recording that is starting or recording, and waits for one
+already saving or rendering; `rolling mark` only counts while it records.
+
+```sh
+rolling status            # its phase, how long, its size, when it stops; space free
 rolling status --json     # the same, for agents
 ```
 

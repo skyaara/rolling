@@ -65,6 +65,7 @@ enum Studio {
     let appItem = NSMenuItem()
     main.addItem(appItem)
     let appMenu = NSMenu()
+    appMenu.addItem(actions.item("Settings…", key: ",") { SettingsWindow.show(studio: model) })
     appMenu.addItem(actions.item("Welcome…") { withAnimation(.smooth(duration: 0.45)) { model.onboarding = true } })
     appMenu.addItem(actions.item("Choose Save Folder…", key: "o", modifiers: [.command, .shift]) { model.chooseFolder() })
     appMenu.addItem(.separator())

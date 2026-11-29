@@ -11,10 +11,11 @@ let usage = """
                    [--fps N] [--codec hevc|prores] [--capture window|app] [--no-render]
                    [--max SECONDS] [--idle-stop SECONDS]
         Records while you or another agent drive the app. Stops after --for,
-        on Ctrl-C, on `rolling stop`, or by itself: at --max (30 min, or
-        --for when longer), after --idle-stop with nothing happening (10 min;
-        0 never), when the screen stays locked, the Mac sleeps, the window
-        closes, or the disk nears full. What it recorded is kept and rendered.
+        on Ctrl-C, on `rolling stop`, or by itself (see `rolling settings`;
+        --max SECONDS and --idle-stop SECONDS override it once): at its
+        limit, with nothing happening, when the screen stays locked, the Mac
+        sleeps, the window closes, or the disk nears full. What it recorded
+        is kept and rendered.
         A recording goes in the save folder as NAME (or the app's name and the
         time), or exactly at --out DIR, anywhere.
     rolling stop
@@ -22,6 +23,13 @@ let usage = """
     rolling status [--json]
         Whether something is recording, for how long, its size and when it
         stops by itself; and the space free for recordings.
+    rolling settings [--json]
+    rolling settings set max-length MINUTES | idle-stop MINUTES | lock-stop on|off | keep-free GB
+    rolling settings reset
+        When live recordings stop by themselves, for the studio, the command
+        line and agents alike: at max-length (30), after idle-stop minutes
+        with nothing happening (10; 0 never), when the screen stays locked
+        (on), and before the disk is down to keep-free GB (1).
     rolling recover [NAME]
         Puts back recordings cut off by a crash, a kill or a power cut, up to
         their last few seconds (all of them in the save folder, or NAME).
@@ -199,28 +207,6 @@ struct Args {
   }
 }
 
-/// Where the running recording is, for `stop` and `mark`.
-struct Current: Codable {
-  var dir: String
-  var pid: Int32
-
-  static let url = rollingHome.appendingPathComponent("current.json")
-
-  static func load() throws -> Current {
-    guard let data = try? Data(contentsOf: url), let current = try? JSONDecoder().decode(Current.self, from: data),
-      isRolling(current.pid)
-    else { throw RollingError("nothing is recording") }
-    return current
-  }
-
-  func save() throws {
-    try FileManager.default.createDirectory(at: Self.url.deletingLastPathComponent(), withIntermediateDirectories: true)
-    try JSONEncoder().encode(self).write(to: Self.url)
-  }
-
-  static func clear() { try? FileManager.default.removeItem(at: url) }
-}
-
 private var signalSources: [DispatchSourceSignal] = []
 
 /// Ctrl-C, `rolling stop` and a closed terminal (hang-up) all stop the
@@ -235,10 +221,10 @@ func stopOnSignals(_ fire: @escaping @Sendable (String) -> Void) {
   }
 }
 
-/// The limits `record` runs under: `--max` (else 30 min, or `--for` when
-/// that is longer) and `--idle-stop` (0 turns it off).
+/// The limits `record` runs under: the saved settings, with `--max` (or
+/// `--for` when that is longer) and `--idle-stop` (0 turns it off) over them.
 func limits(_ args: Args) throws -> Limits {
-  var limits = Limits()
+  var limits = Limits.saved
   if let seconds = try args.double("for") {
     guard seconds > 0 else { throw RollingError("--for needs a positive number of seconds") }
     limits.maxSeconds = max(limits.maxSeconds, seconds)
@@ -252,13 +238,6 @@ func limits(_ args: Args) throws -> Limits {
     limits.idleSeconds = idle == 0 ? nil : idle
   }
   return limits
-}
-
-/// Refuses to start a second recording while one runs.
-func refuseIfRecording() throws {
-  if let other = try? Current.load() {
-    throw RollingError("already recording into \(other.dir) (process \(other.pid)); `rolling stop` it first")
-  }
 }
 
 /// `--out DIR` exactly, else `--name NAME` in the save folder, else the
@@ -510,7 +489,6 @@ func runScript(_ args: Args) async throws {
   let url = URL(fileURLWithPath: path)
   let script = try Script.load(url)
   try requirePermissions(input: true)
-  try refuseIfRecording()
   await Recovery.recoverAll(in: Library.folder)
   let dir = try outputDir(args, name: url.deletingPathExtension().lastPathComponent)
   var saved = script.render ?? RenderOptions()
@@ -518,20 +496,25 @@ func runScript(_ args: Args) async throws {
   if let preset = try args.renderOptions().preset { saved.preset = preset }
   // A script ends itself, so only the time limit, the disk and the screen
   // stop it early.
-  var limits = Limits()
+  var limits = Limits.saved
   limits.idleSeconds = nil
-  if let max = try args.double("max") { limits.maxSeconds = max }
+  if let max = try args.double("max") {
+    guard max > 0 else { throw RollingError("--max needs a positive number of seconds") }
+    limits.maxSeconds = max
+  }
   let options = Capture.Options(
     app: script.app, title: script.window,
     size: script.size.flatMap { $0.count == 2 ? CGSize(width: $0[0], height: $0[1]) : nil },
     origin: script.position.flatMap { $0.count == 2 ? CGPoint(x: $0[0], y: $0[1]) : nil },
     fps: script.fps ?? 60, codec: Recorder.Codec(rawValue: script.codec ?? "hevc") ?? .hevc,
     mode: Recorder.Mode(rawValue: script.capture ?? "window") ?? .window, listen: false, limits: limits, render: saved)
-  let capture = try await Capture.begin(options, into: dir)
-  try Current(dir: dir.path, pid: getpid()).save()
-  defer { Current.clear() }
+  let life = try Lifecycle(dir: dir)
+  defer { life.end() }
+  let signal = StopSignal()
+  stopOnSignals { signal.fire($0) }
+  let capture = try await begin(options, dir: dir, life: life)
   // Ctrl-C, `rolling stop` or a limit stop the script before its next step.
-  stopOnSignals { capture.requestStop($0) }
+  Task.detached { capture.requestStop(await signal.wait()) }
   capture.watch { why in FileHandle.standardError.write(Data("rolling: stopping: \(why)\n".utf8)) }
   print("recording \(capture.app.localizedName ?? script.app) “\(capture.window.title ?? "")” into \(dir.path)")
   var failure: Error?
@@ -540,15 +523,18 @@ func runScript(_ args: Args) async throws {
   } catch {
     failure = error
   }
-  _ = try await capture.finish(render: saved)
-  if let failure { throw failure }
-  if !args.switches.contains("no-render") { try render(dir, options: try args.renderOptions()) }
+  try life.move(to: .stopping, reason: capture.stopReason ?? failure.map { "\($0)" } ?? "the script ended")
+  try await save(capture, render: saved, life: life)
+  if let failure {
+    try life.move(to: .done, error: "\(failure)")
+    throw failure
+  }
+  try finish(dir, args: args, life: life)
 }
 
 func record(_ args: Args) async throws {
   guard let app = args.flags["app"] else { throw RollingError("record needs --app") }
   try requirePermissions(input: false)
-  try refuseIfRecording()
   let limits = try limits(args)
   await Recovery.recoverAll(in: Library.folder)
   let dir = try outputDir(args, name: app)
@@ -559,10 +545,12 @@ func record(_ args: Args) async throws {
     app: app, title: args.flags["window"], size: try args.size("size"), origin: nil,
     fps: Int(try args.double("fps") ?? 60), codec: Recorder.Codec(rawValue: args.flags["codec"] ?? "hevc") ?? .hevc,
     mode: Recorder.Mode(rawValue: args.flags["capture"] ?? "window") ?? .window, listen: true, limits: limits, render: defaults)
+  let life = try Lifecycle(dir: dir)
+  defer { life.end() }
+  // Taken before starting, so a stop asked for while the app opens counts.
   let signal = StopSignal()
   stopOnSignals { signal.fire($0) }
-  let capture = try await Capture.begin(options, into: dir)
-  try Current(dir: dir.path, pid: getpid()).save()
+  let capture = try await begin(options, dir: dir, life: life)
   capture.watch { why in signal.fire(why) }
   if let seconds = try args.double("for") {
     DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { signal.fire("stopped") }
@@ -571,46 +559,102 @@ func record(_ args: Args) async throws {
   print("recording \(capture.app.localizedName ?? app) “\(capture.window.title ?? "")” into \(dir.path); stop with `rolling stop` or Ctrl-C (it stops by itself at \(Limits.minutes(limits.maxSeconds))\(idle))")
   let why = await signal.wait()
   if why != "stopped" { FileHandle.standardError.write(Data("rolling: stopping: \(why)\n".utf8)) }
-  defer { Current.clear() }
-  _ = try await capture.finish(render: defaults)
+  try life.move(to: .stopping, reason: why)
+  try await save(capture, render: defaults, life: life)
+  try finish(dir, args: args, life: life)
+}
+
+/// `starting` to `recording`, or to `failed` when the capture can't start.
+private func begin(_ options: Capture.Options, dir: URL, life: Lifecycle) async throws -> Capture {
+  do {
+    let capture = try await Capture.begin(options, into: dir)
+    try life.move(to: .recording, app: capture.app.localizedName)
+    return capture
+  } catch {
+    life.fail(error)
+    throw error
+  }
+}
+
+/// `stopping` to `saved`, or to `failed` when nothing could be kept.
+private func save(_ capture: Capture, render: RenderOptions?, life: Lifecycle) async throws {
+  do {
+    _ = try await capture.finish(render: render)
+    try life.move(to: .saved)
+  } catch {
+    life.fail(error)
+    throw error
+  }
   // The recording is safe; Ctrl-C now stops only the render.
   for sig in [SIGINT, SIGTERM, SIGHUP] { Darwin.signal(sig, SIG_DFL) }
-  if !args.switches.contains("no-render") { try render(dir, options: try args.renderOptions()) }
+}
+
+/// `saved` to `done`, through `rendering` unless `--no-render`.
+private func finish(_ dir: URL, args: Args, life: Lifecycle) throws {
+  guard !args.switches.contains("no-render") else {
+    try life.move(to: .done)
+    return
+  }
+  try life.move(to: .rendering)
+  do {
+    let session = try Session.load(dir)
+    _ = try Renderer(session: session, dir: dir, options: layered(try args.renderOptions(), session: session)).run { done in
+      life.progress(done)
+      FileHandle.standardError.write(Data(String(format: "\rrendering %3.0f%%", done * 100).utf8))
+    }
+    FileHandle.standardError.write(Data("\r".utf8))
+    try life.move(to: .done)
+  } catch {
+    life.fail(error)
+    throw error
+  }
 }
 
 func stop() throws {
-  let current = try Current.load()
-  kill(current.pid, SIGINT)
+  var last = try Current.load()
+  if last.phase.stoppable {
+    kill(last.pid, SIGINT)
+  } else {
+    FileHandle.standardError.write(Data("rolling: already \(last.phase.rawValue); waiting for it to finish\n".utf8))
+  }
   // Saving is quick; the render after it runs about as long as the video.
   let deadline = Date().addingTimeInterval(4 * 3600)
-  while kill(current.pid, 0) == 0, Date() < deadline { pause(0.1) }
-  let video = URL(fileURLWithPath: current.dir).appendingPathComponent("demo.mp4")
-  print(FileManager.default.fileExists(atPath: video.path) ? video.path : current.dir)
+  while isRolling(last.pid), Date() < deadline {
+    if let now = Current.read(), now.pid == last.pid { last = now }
+    pause(0.1)
+  }
+  if last.phase == .failed { throw RollingError(last.error ?? "the recording failed") }
+  if let error = last.error { FileHandle.standardError.write(Data("rolling: the recording is saved, but its render failed: \(error)\n".utf8)) }
+  let video = URL(fileURLWithPath: last.dir).appendingPathComponent("demo.mp4")
+  print(FileManager.default.fileExists(atPath: video.path) ? video.path : last.dir)
 }
 
-/// `rolling status`: what is recording, how big it is, when it stops by
-/// itself, and the space left.
+/// `rolling status`: what is recording and where it is in its life, when it
+/// stops by itself, and the space left.
 func status(_ args: Args) throws {
   var out: [String: Any] = ["recording": false]
-  if let current = try? Current.load() {
-    let dir = URL(fileURLWithPath: current.dir)
-    out["recording"] = true
-    out["dir"] = current.dir
-    out["pid"] = current.pid
-    let bytes = (try? dir.appendingPathComponent("master.mov").resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
-    out["bytes"] = bytes
-    if let pending = Pending.load(dir) {
-      let elapsed = hostNow() - pending.start
-      out["seconds"] = elapsed
-      out["maxSeconds"] = pending.limits.maxSeconds
-      out["idleStopSeconds"] = pending.limits.idleSeconds ?? NSNull()
-      out["app"] = pending.app
-    }
+  let live = LiveStatus.now()
+  if let live {
+    out["recording"] = live.running
+    out["phase"] = live.current.phase.rawValue
+    out["dir"] = live.current.dir
+    out["pid"] = live.current.pid
+    out["since"] = ISO8601DateFormatter().string(from: live.current.since)
+    out["bytes"] = live.bytes
+    out["app"] = live.app ?? NSNull()
+    out["seconds"] = live.seconds ?? NSNull()
+    out["maxSeconds"] = live.limits?.maxSeconds ?? NSNull()
+    out["idleStopSeconds"] = live.limits?.idleSeconds ?? NSNull()
+    out["reason"] = live.current.reason ?? NSNull()
+    out["error"] = live.current.error ?? NSNull()
+    out["progress"] = live.current.progress ?? NSNull()
   }
   let folder = Library.folder
   let free = Disk.free(folder)
+  let limits = Limits.saved
   out["folder"] = folder.path
   out["freeBytes"] = free ?? NSNull()
+  out["neededToStartBytes"] = limits.toStart
   let items = Library.list(folder)
   out["recordings"] = items.count
   out["recordingsBytes"] = items.reduce(Int64(0)) { $0 + $1.bytes }
@@ -620,17 +664,56 @@ func status(_ args: Args) throws {
     print(String(decoding: try JSONSerialization.data(withJSONObject: out, options: [.prettyPrinted, .sortedKeys]), as: UTF8.self))
     return
   }
-  if out["recording"] as? Bool == true {
-    let seconds = out["seconds"] as? Double ?? 0
-    let limit = out["maxSeconds"] as? Double
-    let left = limit.map { ", stops by itself in \(Limits.minutes(max(0, $0 - seconds)))" } ?? ""
-    print("recording \(out["app"] as? String ?? "") into \(out["dir"]!) for \(Limits.minutes(seconds)), \(Disk.size(out["bytes"] as? Int64 ?? 0))\(left)")
-  } else {
-    print("not recording")
-  }
+  print(live?.line ?? "not recording")
   print("\(folder.path): \(items.count) recording\(items.count == 1 ? "" : "s"), \(Disk.size(out["recordingsBytes"] as? Int64 ?? 0)); \(free.map(Disk.size) ?? "unknown") free")
-  if let free, free < Disk.toStart { print("too little space to start a recording (\(Disk.size(Disk.toStart)) needed)") }
+  if let free, free < limits.toStart { print("too little space to start a recording (\(Disk.size(limits.toStart)) needed)") }
   if !interrupted.isEmpty { print("cut off, not yet recovered: \(interrupted.joined(separator: ", ")); `rolling recover` puts them back") }
+}
+
+/// `rolling settings`: shows or changes when live recordings stop by
+/// themselves (the same settings as the studio's Settings window).
+func settings(_ args: Args) throws {
+  let words = Array(args.positional.dropFirst())
+  var settings = RecordingSettings.load()
+  switch words.first {
+  case nil:
+    break
+  case "set":
+    guard words.count == 3 else { throw RollingError("settings set takes a name and a value: max-length MINUTES, idle-stop MINUTES, lock-stop on|off, keep-free GB") }
+    let value = words[2]
+    func number() throws -> Double {
+      guard let n = Double(value.replacingOccurrences(of: "min", with: "").replacingOccurrences(of: "gb", with: "", options: .caseInsensitive)) else {
+        throw RollingError("\(words[1]) needs a number, not \(value)")
+      }
+      return n
+    }
+    switch words[1] {
+    case "max-length": settings.maxMinutes = try number()
+    case "idle-stop": settings.idleMinutes = try number()
+    case "lock-stop":
+      guard ["on", "off"].contains(value) else { throw RollingError("lock-stop takes on or off") }
+      settings.stopWhenLocked = value == "on"
+    case "keep-free": settings.keepFreeGB = try number()
+    default: throw RollingError("no setting named \(words[1]); they are max-length, idle-stop, lock-stop and keep-free")
+    }
+    try settings.save()
+  case "reset":
+    settings = RecordingSettings()
+    try settings.save()
+  case let other?:
+    throw RollingError("settings takes set or reset, not \(other)")
+  }
+  if args.switches.contains("json") {
+    let out: [String: Any] = [
+      "maxLengthMinutes": settings.max, "idleStopMinutes": settings.idle, "lockStop": settings.locked, "keepFreeGB": settings.keepFree,
+    ]
+    print(String(decoding: try JSONSerialization.data(withJSONObject: out, options: [.prettyPrinted, .sortedKeys]), as: UTF8.self))
+    return
+  }
+  print("max-length  \(Limits.minutes(settings.max * 60))   the longest a recording runs")
+  print("idle-stop   \(settings.idle > 0 ? Limits.minutes(settings.idle * 60) : "never")   stop when nothing happens this long")
+  print("lock-stop   \(settings.locked ? "on" : "off")   stop when the screen stays locked 30 s")
+  print("keep-free   \(String(format: "%g", settings.keepFree)) GB   always left free on the disk")
 }
 
 func recover(_ args: Args) async throws {
@@ -647,7 +730,14 @@ func recover(_ args: Args) async throws {
 }
 
 func mark(_ args: Args) throws {
-  let dir = try args.flags["dir"] ?? Current.load().dir
+  let dir: String
+  if let given = args.flags["dir"] {
+    dir = given
+  } else {
+    let current = try Current.load()
+    guard current.phase == .recording else { throw RollingError("the recording is \(current.phase.rawValue); marks only count while it records") }
+    dir = current.dir
+  }
   let kind = args.positional.dropFirst().first ?? "zoom"
   var event: Event
   switch kind {
@@ -723,6 +813,7 @@ struct Main {
       case "record": try await record(args)
       case "stop": try stop()
       case "status": try status(args)
+      case "settings": try settings(args)
       case "recover": try await recover(args)
       case "mark": try mark(args)
       case "render" where args.switches.contains("save-defaults"):

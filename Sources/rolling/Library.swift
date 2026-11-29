@@ -13,6 +13,8 @@ enum Library {
     var folder: String?
     /// The first-run welcome has been through.
     var onboarded: Bool?
+    /// When live recordings stop by themselves; unset is the defaults.
+    var recording: RecordingSettings?
   }
 
   static let url = rollingHome.appendingPathComponent("config.json")

@@ -50,8 +50,18 @@ struct Limits: Codable {
   /// Stops after this long with nothing happening (the cursor still, no
   /// clicks, scrolls or keys); nil never stops for that.
   var idleSeconds: Double? = 600
-  /// Stops once the screen has been locked this long.
-  var lockedSeconds = 30.0
+  /// Stops once the screen has been locked this long; nil never.
+  var lockedSeconds: Double? = 30
+  /// Space left free on the disk; nil for `Disk.reserve`.
+  var keepFreeBytes: Int64?
+
+  var keepFree: Int64 { keepFreeBytes ?? Disk.reserve }
+  /// Space a recording needs free to start: room for a few minutes over
+  /// what it keeps free.
+  var toStart: Int64 { max(Disk.toStart, keepFree + Disk.gb) }
+
+  /// The limits the saved settings set.
+  static var saved: Limits { RecordingSettings.load().limits }
 
   static func minutes(_ seconds: Double) -> String {
     seconds < 90 ? String(format: "%.0f s", seconds) : String(format: "%.0f min", seconds / 60)

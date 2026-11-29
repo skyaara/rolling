@@ -36,7 +36,7 @@ final class Capture {
     var mode = Recorder.Mode.window
     /// Listen for input the recorder didn't make.
     var listen = false
-    var limits = Limits()
+    var limits = Limits.saved
     /// The render options the recording keeps, also kept while it runs so
     /// a recording that is cut off renders the same way.
     var render: RenderOptions?
@@ -56,8 +56,8 @@ final class Capture {
 
   static func begin(_ o: Options, into dir: URL) async throws -> Capture {
     if Screen.isLocked { throw RollingError("the screen is locked, so nothing can be recorded; unlock it and run again") }
-    if let free = Disk.free(dir), free < Disk.toStart {
-      throw RollingError("only \(Disk.size(free)) is free on the disk for \(dir.path); a recording needs \(Disk.size(Disk.toStart)) to start. Free some space, or record elsewhere with --out")
+    if let free = Disk.free(dir), free < o.limits.toStart {
+      throw RollingError("only \(Disk.size(free)) is free on the disk for \(dir.path); a recording needs \(Disk.size(o.limits.toStart)) to start. Free some space, record elsewhere with --out, or keep less free in Settings")
     }
     let existed = FileManager.default.fileExists(atPath: dir.path)
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -173,7 +173,7 @@ final class Capture {
         lastFrames = frames
         if Screen.isLocked {
           lockedSince = lockedSince ?? now
-          if let since = lockedSince, now - since >= limits.lockedSeconds { fire("the screen was locked") }
+          if let since = lockedSince, let wait = limits.lockedSeconds, now - since >= wait { fire("the screen was locked") }
         } else {
           lockedSince = nil
         }
@@ -181,7 +181,7 @@ final class Capture {
           fire("nothing happened in the window for \(Limits.minutes(idle)) (--idle-stop sets another)")
         }
         if let free = Disk.free(dir) {
-          let keep = Disk.reserve + Int64(Double(recorder.bytes) * Disk.renderShare)
+          let keep = limits.keepFree + Int64(Double(recorder.bytes) * Disk.renderShare)
           if free < keep { fire("the disk is nearly full (\(Disk.size(free)) free), keeping room to render") }
         }
       }
