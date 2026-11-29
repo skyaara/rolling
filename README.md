@@ -336,11 +336,18 @@ key events (minimum-jerk mouse paths, seeded jitter), and `AX` finds elements
 by label, reading each element's role, frame, children and labels in one
 batched call, a tree level at a time in parallel. `Renderer` reads the master back, re-times it, and composes each
 output frame in Core Image on the GPU: background, shadow, window, click rings,
-cursor, then the camera (critically damped springs for zoom and pan, with a
-dead zone so it only chases the cursor near the edges), then key pills, encoded
+cursor, then the camera, then key pills, encoded
 at a constant frame rate. Frames stay in GPU memory from the decoder to the
 encoder, several are drawn at once while the encoder works, and the hardware
 encoder runs speed first: a 4K60 export takes about 0.6 of the video's length.
+
+The camera plans its shots before drawing anything. Each zoom gathers the
+clicks it covers, and the clicks become steady shots: one view stays put while
+the clicks fit inside it, and the camera only moves when the next click falls
+outside. It moves between views (centre and width together) through two
+chained critically damped springs, so a move starts from rest, eases in and
+settles without a bump. It always stays inside the canvas, so it never stops
+hard at an edge.
 
 The studio draws its stage itself: the player decodes the recording, cut to
 the finished timeline, and each decoded frame is composed by the current

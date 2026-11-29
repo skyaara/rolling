@@ -196,6 +196,8 @@ final class Renderer {
   private var background: CIImage??
   private var shadow: CIImage??
   private var patch: CIImage??
+  /// The zooms, planned as views once the window's place is known.
+  private var shots: [Shot] = []
   /// The camera at each output frame, for frames played in any order.
   private var cameras: [Camera] = []
 
@@ -239,6 +241,7 @@ final class Renderer {
       k = min((canvas.width - pad * 2) / masterSize.width, (canvas.height - pad * 2) / masterSize.height)
       base = CGPoint(x: ((canvas.width - masterSize.width * k) / 2).rounded(), y: ((canvas.height - masterSize.height * k) / 2).rounded())
     }
+    shots = planShots()
     return (asset, track)
   }
 
@@ -300,13 +303,13 @@ final class Renderer {
     let (asset, track) = try openMaster()
     var timeline = Span.Cursor(spans)
     let dt = 1 / Double(fps)
-    var camera = Camera()
+    var camera = Camera(canvas: canvas)
     // The camera is springs: play them up to `t` to know where it is.
     let steps = Int((min(t, duration) / dt).rounded())
     var s = timeline.source(at: 0)
     for n in 0...max(0, steps) {
       s = timeline.source(at: Double(n) * dt)
-      camera.step(target: zoomTarget(at: s, camera: camera), dt: dt)
+      camera.step(toward: view(at: s), dt: dt)
     }
     let generator = AVAssetImageGenerator(asset: asset)
     generator.requestedTimeToleranceBefore = .zero
@@ -336,12 +339,12 @@ final class Renderer {
     let (asset, track) = try openMaster()
     var timeline = Span.Cursor(spans)
     let dt = 1 / Double(fps)
-    var camera = Camera()
+    var camera = Camera(canvas: canvas)
     let count = max(1, Int((duration * Double(fps)).rounded()))
     cameras.reserveCapacity(count + 1)
     for n in 0...count {
       let s = timeline.source(at: Double(n) * dt)
-      camera.step(target: zoomTarget(at: s, camera: camera), dt: dt)
+      camera.step(toward: view(at: s), dt: dt)
       cameras.append(camera)
     }
     if !(o.hideIndicator ?? true) {
@@ -351,13 +354,13 @@ final class Renderer {
       patch = .some(cache.map { $0.patch(find) } ?? find())
     }
     let still = cache.map { $0.clean(loadClean) } ?? loadClean()
-    if let still { _ = compose(still, at: 0, time: 0, camera: Camera()) }
+    if let still { _ = compose(still, at: 0, time: 0, camera: Camera(canvas: canvas)) }
   }
 
   /// The finished frame at `t` seconds, from `captured`, the master's frame
   /// for that moment.
   func liveFrame(_ captured: CIImage, at t: Double) -> CIImage {
-    let camera = cameras.isEmpty ? Camera() : cameras[min(cameras.count - 1, max(0, Int((t * Double(fps)).rounded())))]
+    let camera = cameras.isEmpty ? Camera(canvas: canvas) : cameras[min(cameras.count - 1, max(0, Int((t * Double(fps)).rounded())))]
     let window = captured.transformed(by: CGAffineTransform(translationX: -captured.extent.minX, y: -captured.extent.minY))
     return compose(window, at: Span.source(spans, at: t), time: t, camera: camera)
   }
@@ -405,6 +408,13 @@ final class Renderer {
     return CIImage(cgImage: cg)
   }
 
+  /// ROLLING_CAMERA_LOG=FILE writes the camera's zoom and offset for every
+  /// frame, to measure how it moves.
+  private let cameraLog: FileHandle? = ProcessInfo.processInfo.environment["ROLLING_CAMERA_LOG"].flatMap {
+    FileManager.default.createFile(atPath: $0, contents: nil)
+    return FileHandle(forWritingAtPath: $0)
+  }
+
   /// Renders and returns the finished file, reporting progress from 0 to 1.
   func run(progress: ((Double) -> Void)? = nil) throws -> URL {
     let (asset, track) = try openMaster()
@@ -436,7 +446,7 @@ final class Renderer {
     writer.startSession(atSourceTime: .zero)
 
     var frames = FrameSource(output: output)
-    var camera = Camera()
+    var camera = Camera(canvas: canvas)
     let total = duration
     let count = max(1, Int((total * Double(fps)).rounded()))
     let dt = 1 / Double(fps)
@@ -461,7 +471,11 @@ final class Renderer {
     for n in 0..<count {
       let s = timeline.source(at: Double(n) * dt)
       guard let pixels = frames.frame(at: s) else { continue }
-      camera.step(target: zoomTarget(at: s, camera: camera), dt: dt)
+      camera.step(toward: view(at: s), dt: dt)
+      if let log = cameraLog {
+        let off = camera.offset(canvas: canvas)
+        log.write(Data(String(format: "%d %.5f %.2f %.2f\n", n, camera.zoom, off.x, off.y).utf8))
+      }
       let frame = compose(CIImage(cvPixelBuffer: pixels), at: s, time: Double(n) * dt, camera: camera)
 
       guard let pool = adaptor.pixelBufferPool else { throw RollingError("the writer has no buffers: \(writer.error?.localizedDescription ?? "")") }
@@ -660,72 +674,127 @@ final class Renderer {
 
   // MARK: Camera
 
-  private func zoomTarget(at s: Double, camera: Camera) -> Camera.Target {
-    guard let segment = zooms.last(where: { $0.start <= s && s < $0.end }) else {
-      return Camera.Target(zoom: 1, focus: camera.focus, snap: false)
+  /// Where the camera should be at master time `s`: inside a shot, its
+  /// view; otherwise the whole canvas.
+  private func view(at s: Double) -> CGRect {
+    shots.last(where: { $0.start <= s && s < $0.end })?.view ?? canvas
+  }
+
+  /// Plans the zooms as shots. The whole recording is known before the
+  /// first frame, so instead of chasing the cursor the camera frames what
+  /// each zoom is about: the clicks in it (or, for a zoom on the cursor
+  /// with no clicks, where the cursor goes), as close as the zoom asks and
+  /// loose enough to show them all: one steady view rather than many small
+  /// moves. Only clicks too far apart to share a view that's still zoomed
+  /// in become shots one after another, the camera moving on just before
+  /// the next click lands.
+  private func planShots() -> [Shot] {
+    var shots: [Shot] = []
+    for segment in zooms {
+      var points: [(t: Double, p: CGPoint)] = []
+      if !segment.follow, let x = segment.x, let y = segment.y {
+        points = [(segment.start, canvasPoint(x, y))]
+      } else {
+        for click in clicks where click.t >= segment.start && click.t < segment.end {
+          if let x = click.x, let y = click.y { points.append((click.t, canvasPoint(x, y))) }
+        }
+        if points.isEmpty {
+          for t in stride(from: segment.start, to: segment.end, by: 0.2) {
+            if let p = cursorPath.position(at: t) { points.append((t, canvasPoint(p.x, p.y))) }
+          }
+        }
+      }
+      guard !points.isEmpty else { continue }
+      var group: [CGPoint] = []
+      var start = segment.start
+      for point in points {
+        if !group.isEmpty, fitZoom(group + [point.p]) < min(segment.scale, max(1.3, segment.scale * 0.6)) {
+          let cut = max(start + 0.4, point.t - 0.75)
+          shots.append(Shot(start: start, end: cut, view: frame(group, scale: segment.scale)))
+          group = []
+          start = cut
+        }
+        group.append(point.p)
+      }
+      shots.append(Shot(start: start, end: segment.end, view: frame(group, scale: segment.scale)))
     }
-    var focus: CGPoint
-    if segment.follow, let p = cursorPath.position(at: s) {
-      let c = canvasPoint(p.x, p.y)
-      // Hold still while the cursor stays well inside the view; only
-      // chase it near the edges, so the picture doesn't swim.
-      let half = CGSize(width: canvas.width / segment.scale * 0.32, height: canvas.height / segment.scale * 0.32)
-      focus = camera.goal ?? c
-      if abs(c.x - focus.x) > half.width || abs(c.y - focus.y) > half.height || camera.zoom < 1.05 { focus = c }
-    } else if let x = segment.x, let y = segment.y {
-      focus = canvasPoint(x, y)
-    } else {
-      focus = camera.focus
-    }
-    return Camera.Target(zoom: segment.scale, focus: focus, snap: camera.zoom < 1.03)
+    return shots
+  }
+
+  /// How far in a view can go and still show `points` with room round them.
+  private func fitZoom(_ points: [CGPoint]) -> Double {
+    let xs = points.map(\.x), ys = points.map(\.y)
+    let w = (xs.max()! - xs.min()!) / 0.6
+    let h = (ys.max()! - ys.min()!) / 0.6
+    return min(w > 0 ? canvas.width / w : .infinity, h > 0 ? canvas.height / h : .infinity)
+  }
+
+  /// The view framing `points`, at most `scale` in, inside the canvas.
+  private func frame(_ points: [CGPoint], scale: Double) -> CGRect {
+    let z = max(1, min(scale, fitZoom(points)))
+    let w = canvas.width / z, h = canvas.height / z
+    let xs = points.map(\.x), ys = points.map(\.y)
+    let cx = min(max((xs.min()! + xs.max()!) / 2, w / 2), canvas.width - w / 2)
+    let cy = min(max((ys.min()! + ys.max()!) / 2, h / 2), canvas.height - h / 2)
+    return CGRect(x: cx - w / 2, y: cy - h / 2, width: w, height: h)
   }
 }
 
-/// The view: how far in, and where it looks, each eased by a critically
-/// damped spring so moves start soft and settle without overshoot.
+/// The view: the part of the canvas on screen, as its centre and width
+/// (its height keeps the canvas's shape). It eases toward the planned view
+/// through two critically damped springs in a row, so every move starts
+/// from rest, builds smoothly and settles without overshoot. Springs like
+/// these only ever blend views they were given, so a view that fits inside
+/// the canvas stays inside on the way: no clamping, no kinks.
 struct Camera {
-  var zoom = 1.0
-  private var zoomVelocity = 0.0
-  var focus = CGPoint.zero
-  private var focusVelocity = CGPoint.zero
-  /// Where the focus is heading.
-  private(set) var goal: CGPoint?
+  private let size: CGSize
+  private var lead: SIMD3<Double>
+  private var leadVelocity = SIMD3<Double>(0, 0, 0)
+  private var view: SIMD3<Double>
+  private var viewVelocity = SIMD3<Double>(0, 0, 0)
+  /// How quickly each spring answers; with two in a row a move takes about
+  /// three quarters of a second.
+  private static let omega = 8.0
 
-  struct Target {
-    var zoom: Double
-    var focus: CGPoint
-    /// Jump straight to the focus: nothing is zoomed yet, so no one sees it.
-    var snap: Bool
+  init(canvas: CGRect) {
+    size = canvas.size
+    lead = SIMD3(Double(canvas.midX), Double(canvas.midY), Double(canvas.width))
+    view = lead
   }
 
-  mutating func step(target: Target, dt: Double) {
-    goal = target.zoom > 1 ? target.focus : nil
-    if target.snap {
-      focus = target.focus
-      focusVelocity = .zero
-    }
-    (zoom, zoomVelocity) = Self.spring(zoom, zoomVelocity, target.zoom, omega: 6.5, dt: dt)
-    let (x, vx) = Self.spring(focus.x, focusVelocity.x, target.focus.x, omega: 5.5, dt: dt)
-    let (y, vy) = Self.spring(focus.y, focusVelocity.y, target.focus.y, omega: 5.5, dt: dt)
-    focus = CGPoint(x: x, y: y)
-    focusVelocity = CGPoint(x: vx, y: vy)
+  /// How far in: 1 shows the whole canvas.
+  var zoom: Double { size.width / view.z }
+
+  mutating func step(toward target: CGRect, dt: Double) {
+    let goal = SIMD3(Double(target.midX), Double(target.midY), Double(target.width))
+    (lead, leadVelocity) = Self.spring(lead, leadVelocity, goal, dt: dt)
+    (view, viewVelocity) = Self.spring(view, viewVelocity, lead, dt: dt)
   }
 
-  /// The translation that puts the focus in the middle, kept so the view
-  /// never leaves the canvas.
+  /// The translation that brings the view's corner to the canvas's.
   func offset(canvas: CGRect) -> CGPoint {
     let z = max(1, zoom)
-    let ox = min(0, max(canvas.width - canvas.width * z, canvas.midX - focus.x * z))
-    let oy = min(0, max(canvas.height - canvas.height * z, canvas.midY - focus.y * z))
-    return CGPoint(x: ox, y: oy)
+    let w = canvas.width / z
+    let h = canvas.height / z
+    // Inside already; this only guards against rounding.
+    let x0 = min(max(0, view.x - w / 2), canvas.width - w)
+    let y0 = min(max(0, view.y - h / 2), canvas.height - h)
+    return CGPoint(x: -x0 * z, y: -y0 * z)
   }
 
-  private static func spring(_ x: Double, _ v: Double, _ target: Double, omega: Double, dt: Double) -> (Double, Double) {
+  private static func spring(_ x: SIMD3<Double>, _ v: SIMD3<Double>, _ target: SIMD3<Double>, dt: Double) -> (SIMD3<Double>, SIMD3<Double>) {
     let y = x - target
     let e = exp(-omega * dt)
     let c = v + omega * y
     return (target + (y + c * dt) * e, (v - omega * c * dt) * e)
   }
+}
+
+/// A planned view, held from `start` to `end` in master time.
+struct Shot {
+  var start: Double
+  var end: Double
+  var view: CGRect
 }
 
 /// A stretch of the camera pushed in.
@@ -744,9 +813,11 @@ struct Segment {
     if autoZoom {
       var bursts: [Segment] = []
       for click in session.events where click.kind == .click || click.kind == .rightClick || click.kind == .scroll {
-        // Arrive as the click lands; let it sit long enough to read.
-        let s = Segment(start: click.t - 0.45, end: click.t + 2.2, scale: scale, x: click.x, y: click.y, follow: true)
-        if let last = bursts.last, s.start <= last.end + 0.9 {
+        // Set off early enough to be in as the click lands; let it sit
+        // long enough to read. Clicks close together share one zoom
+        // rather than pumping out and back in between them.
+        let s = Segment(start: click.t - 0.8, end: click.t + 2.2, scale: scale, x: click.x, y: click.y, follow: true)
+        if let last = bursts.last, s.start <= last.end + 1.8 {
           bursts[bursts.count - 1].end = s.end
         } else {
           bursts.append(s)
