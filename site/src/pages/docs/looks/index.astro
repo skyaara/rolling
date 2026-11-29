@@ -1,0 +1,120 @@
+---
+import CodeBlock from '../../../components/CodeBlock.astro'
+import DocsLayout from '../../../layouts/DocsLayout.astro'
+import { sitePath } from '../../../lib/paths.js'
+
+type Row = [string, string, string]
+
+const options: Row[] = [
+  ['background', '--background PRESET|#hex|#a,#b,#c|shader:NAME|wallpaper|PATH|none', 'dark'],
+  ['backgroundAngle', '--background-angle 135', 'gradient direction, as in CSS'],
+  ['backgroundBlur', '--background-blur 0.02', 'pictures and wallpaper'],
+  ['backgroundDim', '--background-dim 0.2', 'darkens the background'],
+  ['aspect', '--aspect 16:9|4:3|1:1|9:16|21:9|window', '16:9'],
+  ['size', '--size 3840x2160', '2160 tall for Retina windows, else 1080'],
+  ['padding', '--padding 0.075', 'a fraction of the short side'],
+  ['radius', '--radius 14', 'the window’s own corners'],
+  ['shadow', '--no-shadow, --shadow-opacity 0.62, --shadow-size 0.022', 'on'],
+  ['autoZoom', '--auto-zoom / --no-auto-zoom', 'on live, off for scripts'],
+  ['zoomScale', '--zoom-scale 1.8', ''],
+  ['cutIdle', '--cut-idle 1.5', '1.5 live, 0 for scripts'],
+  ['cursor', '--no-cursor, --cursor-scale 1.25', 'on'],
+  ['clicks, keys', '--no-clicks, --no-keys', 'on'],
+  ['smoothCursor', '--no-smooth-cursor', 'on'],
+  ['hideIndicator', '--no-hide-indicator', 'on: covers macOS’s purple sharing pill'],
+  ['titleBar', '--no-title-bar', 'on'],
+  ['captions, narration', '--no-captions, --no-narration', 'on'],
+  ['captionFont, captionWeight', '--caption-font NAME, --caption-weight W', 'system, semibold'],
+  ['captionSize', '--caption-size 1.4', '1, from 0.5 to 2'],
+  ['captionColor, captionHighlight', '--caption-color HEX, --caption-highlight HEX', '#ffffff, #ffd64a'],
+  ['captionUpcoming', '--caption-upcoming 0.62', 'how much words to come show'],
+  ['captionPlate, captionPlateOpacity', '--caption-plate HEX, --caption-plate-opacity X', '#121217 at 0.82'],
+  ['captionPosition', '--caption-position top|bottom', 'bottom'],
+  ['fps, codec, quality', '--fps 60, --codec hevc|h264, --quality 0.08', ''],
+  ['preset', '--preset launch', 'a named look'],
+  ['output', '--output demo.mp4', 'in the recording’s folder'],
+]
+
+const render = `rolling render calc --frame 3 --background brass --radius 18 --output look.png   # one frame, fast
+rolling render calc --background wallpaper --background-blur 0.02 --aspect 1:1
+rolling render --save-defaults --background ink --padding 0.06               # every render's start`
+
+const presets = `rolling preset list                     # names and what each sets; --json for agents
+rolling preset save talk --background ocean --padding 0.1 --auto-zoom
+rolling preset save talk --from calc    # the look a recording renders with
+rolling preset apply talk calc napdock  # recordings follow it
+rolling render calc --preset vertical   # one export`
+
+const shaders = `rolling shader list
+rolling shader new glow --from drift    # ~/.rolling/shaders/glow.metal, to edit
+rolling shader check glow --png glow.png --time 4
+rolling render calc --background shader:glow`
+
+const metal = `// What it is, in one line (the studio and \`shader list\` show it).
+float4 background(float2 uv, float2 size, float time) {
+  // uv: (0, 0) top left to (1, 1) bottom right; size: the video in pixels;
+  // time: seconds into the video. Return (r, g, b, 1), each 0 to 1.
+  float v = 0.5 + 0.5 * sin(uv.x * 6.0 + time) * cos(uv.y * 4.0 - time * 0.7);
+  return float4(mix(float3(0.10, 0.10, 0.30), float3(0.50, 0.20, 0.60), v), 1.0);
+}`
+---
+
+<DocsLayout
+  title="Looks"
+  description="Render options, presets and moving shader backgrounds: everything that decides how a Rolling recording looks."
+  section="looks"
+>
+  <h1>Looks</h1>
+  <p>
+    A look is chosen when a recording renders, not when it’s recorded, so you can change it any time.
+    Options layer: the command line over the recording’s own options, over your saved defaults, over
+    Rolling’s.
+  </p>
+
+  <h2 id="render">Rendering</h2>
+  <CodeBlock code={render} label="Terminal" lang="bash" />
+
+  <h2 id="presets">Presets</h2>
+  <p>
+    A preset is a named look. Built in: <code>studio</code>, <code>launch</code> (sunset, zoom on
+    clicks), <code>minimal</code>, <code>square</code>, <code>vertical</code> and <code>raw</code>.
+    A recording that names a preset keeps only its own changes on top of it, so editing the preset
+    later changes every recording that uses it.
+  </p>
+  <CodeBlock code={presets} label="Terminal" lang="bash" />
+
+  <h2 id="shaders">Shader backgrounds</h2>
+  <p>
+    A shader is a small Metal function Rolling runs for every pixel of every frame, at that frame’s
+    time, so the background moves while the window sits on it. Rendering again gives the same video.
+    Four come built in: <code>drift</code>, <code>waves</code>, <code>halftone</code> and
+    <code>contours</code>. Each costs a few milliseconds per 1080p frame.
+  </p>
+  <CodeBlock code={shaders} label="Terminal" lang="bash" />
+  <CodeBlock code={metal} label="glow.metal" lang="cpp" />
+  <p>
+    <code>rolling::hash</code>, <code>rolling::noise</code> and <code>rolling::fbm</code> are there to
+    use. A shader that doesn’t compile shows its errors, with line numbers, and renders as
+    <code>dark</code> until it is fixed.
+  </p>
+
+  <h2 id="options">Every option</h2>
+  <p>
+    In a script’s <code>render</code>, a preset’s file, or as flags on <code>rolling render</code>.
+    <a href={sitePath('/controls')}>Controls</a> shows where each one is in the studio.
+  </p>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Option</th><th>Flag</th><th>Default</th></tr></thead>
+      <tbody>
+        {options.map(([name, flag, standard]) => (
+          <tr><td><code>{name}</code></td><td><code>{flag}</code></td><td>{standard}</td></tr>
+        ))}
+      </tbody>
+    </table>
+  </div>
+  <p>
+    Backgrounds: dark, light, slate, sand, ink, midnight, ember, brass, sunset, rose, grape, aurora,
+    ocean, cobalt, mint and forest.
+  </p>
+</DocsLayout>

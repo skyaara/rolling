@@ -4,3 +4,9 @@ recordings/
 *.mov
 *.mp4
 .DS_Store
+
+# The site: its build and packages stay out; its films are part of it.
+site/node_modules/
+site/dist/
+site/.astro/
+!site/public/films/*.mp4

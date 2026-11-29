@@ -1,0 +1,73 @@
+---
+// A film made with Rolling: its poster until played, then the video with its
+// sound. `loop` films play muted on their own once in view, like a moving
+// picture; the rest wait for a click.
+import { sitePath } from '../lib/paths.js'
+
+interface Props {
+  name: string
+  title: string
+  width: number
+  height: number
+  caption?: string
+  loop?: boolean
+}
+
+const { name, title, width, height, caption, loop = false } = Astro.props
+---
+
+<figure class="film" style={`--ratio: ${width} / ${height}`} data-film={loop ? 'loop' : 'click'}>
+  <video
+    src={sitePath(`/films/${name}.mp4`)}
+    poster={sitePath(`/films/${name}.jpg`)}
+    width={width}
+    height={height}
+    preload={loop ? 'metadata' : 'none'}
+    playsinline
+    controls
+    muted={loop}
+    loop={loop}
+    aria-label={title}></video>
+  {caption && <figcaption>{caption}</figcaption>}
+</figure>
+
+<script>
+  function wire() {
+    const still = matchMedia('(prefers-reduced-motion: reduce)').matches
+    for (const figure of document.querySelectorAll<HTMLElement>('[data-film="loop"]')) {
+      if (figure.dataset.wired || still) continue
+      figure.dataset.wired = ''
+      const video = figure.querySelector('video')
+      if (!video || !('IntersectionObserver' in window)) continue
+      new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) video.play().catch(() => {})
+          else video.pause()
+        }
+      }, { threshold: 0.35 }).observe(figure)
+    }
+  }
+  document.addEventListener('astro:page-load', wire)
+</script>
+
+<style>
+  .film {
+    margin: var(--space-8) 0;
+  }
+
+  .film video {
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: var(--ratio);
+    background: #09090b;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 24px 48px -24px rgba(0, 0, 0, 0.45);
+  }
+
+  .film figcaption {
+    margin-top: var(--space-3);
+    color: var(--muted);
+    font-size: 15px;
+    line-height: 22px;
+  }
+</style>

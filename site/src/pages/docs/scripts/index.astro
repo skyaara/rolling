@@ -1,0 +1,110 @@
+---
+import CodeBlock from '../../../components/CodeBlock.astro'
+import DocsLayout from '../../../layouts/DocsLayout.astro'
+
+type Row = [string, string]
+
+const script = `{
+  "app": "Calculator",
+  "size": [460, 820],
+  "render": { "background": "grape" },
+  "steps": [
+    { "click": "All Clear" },
+    { "click": { "text": "1", "role": "button" } },
+    { "zoom": { "scale": 1.7, "duration": 3 } },
+    { "click": "Multiply" },
+    { "type": "34" },
+    { "key": "return" },
+    { "pause": 1.5 }
+  ]
+}`
+
+const steps: Row[] = [
+  ['{"pause": 1.5}', 'waits'],
+  ['{"move": T}', 'glides the mouse to T'],
+  ['{"click": T}', 'glides there and clicks; also doubleClick, rightClick'],
+  ['{"type": "hello\\n", "cps": 14}', 'types; \\n is Return'],
+  ['{"key": "cmd+shift+k"}', 'presses a chord, shown as a pill'],
+  ['{"scroll": {"dy": 400, "at": T}}', 'scrolls smoothly; positive is down'],
+  ['{"drag": {"from": T, "to": T}}', 'drags'],
+  ['{"zoom": {"scale": 2, "at": T, "duration": 3}}', 'pushes the camera in; later steps keep running'],
+  ['{"zoom": {"at": T, "track": true, "duration": 6}}', 'follows whatever is at T as it moves'],
+  ['{"zoomOut": true}', 'ends a zoom that has no duration'],
+  ['{"wait": T, "timeout": 10}', 'waits for an element to appear'],
+  ['{"marker": "chapter 2"}', 'names a moment'],
+  ['{"say": "Text", "voice": "af_heart", "overlap": false}', 'narrates, with captions; waits until it has been said unless overlap is set'],
+]
+
+const top: Row[] = [
+  ['app', 'name or bundle id'],
+  ['window', 'part of its title'],
+  ['size, position', 'points, centred on screen unless placed'],
+  ['fps, codec', '60; hevc or prores'],
+  ['capture', 'window, or app to also show menus and popovers'],
+  ['preroll, postroll', '0.8 s and 1.2 s around the steps'],
+  ['seed, speed', 'the same jitter every time; 1 is a human pace'],
+  ['voice, narrationTail', 'the narration voice; 0.35 s after each line'],
+  ['render', 'any render option, or a preset'],
+]
+
+const live = `rolling record --app Safari --size 1440x900 &   # starts recording the window
+# … drive the app: computer use, a person, anything …
+rolling mark zoom --scale 2 --for 3              # zoom on the cursor now
+rolling mark say "Now the export"                # narrate now
+rolling stop                                     # stops, renders, prints the file`
+
+const track = `rolling track demo --at 3 --x 742 --y 398 --for 6.6 --scale 2.2   # after recording
+rolling mark zoom --x 742 --y 398 --track --for 6                   # while recording
+rolling track demo --clear                                          # take them out`
+---
+
+<DocsLayout
+  title="Scripts and live"
+  description="Record a Mac app from a script an agent writes, or live while a person or an agent drives it, and follow things that move."
+  section="scripts"
+>
+  <h1>Scripts and live</h1>
+
+  <h2 id="script">A script</h2>
+  <p>
+    The agent does its thinking while it writes the script, so the recording has no dead pauses.
+    The mouse moves along eased curves at 120 Hz, text types at a human pace, and the same script
+    records the same way twice.
+  </p>
+  <CodeBlock code={script} label="calculator.json" lang="json" />
+  <p>
+    A target <code>T</code> is an element found through Accessibility, such as <code>"Save"</code>,
+    <code>{'{"text": "Save", "role": "button"}'}</code> or <code>{'{"id": "saveButton"}'}</code>,
+    or a point in window coordinates, <code>{'{"x": 300, "y": 200}'}</code>.
+    <code>rolling elements --app NAME</code> lists what is there.
+  </p>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Step</th><th>Does</th></tr></thead>
+      <tbody>{steps.map(([step, does]) => <tr><td><code>{step}</code></td><td>{does}</td></tr>)}</tbody>
+    </table>
+  </div>
+  <p>The top of a script:</p>
+  <dl class="specs">
+    {top.map(([key, value]) => <div><dt><code>{key}</code></dt><dd>{value}</dd></div>)}
+  </dl>
+
+  <h2 id="live">Live</h2>
+  <p>
+    Start recording, drive the app any way you like, then stop. Live recordings render with zooms
+    on clicks and with pauses longer than 1.5 s cut to a beat, so an agent’s thinking time
+    disappears. Cursor jumps, such as computer use teleporting the mouse, become glides that land
+    just as the click happens. Only chords with ⌘, ⌃ or ⌥ and named keys are logged, never plain
+    typing.
+  </p>
+  <CodeBlock code={live} label="Terminal" lang="bash" />
+
+  <h2 id="track">Following something that moves</h2>
+  <p>
+    A tracking zoom keeps a moving thing in the middle of the view: a ball, a card being dragged, a
+    dialog sliding in. Point at where it is at one moment. Rolling follows it by its colours, speed
+    and heading, keeps the right one when two similar things cross, and carries it along its heading
+    for up to 1.5 s while it is hidden.
+  </p>
+  <CodeBlock code={track} label="Terminal" lang="bash" />
+</DocsLayout>

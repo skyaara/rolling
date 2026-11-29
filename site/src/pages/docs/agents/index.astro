@@ -1,0 +1,83 @@
+---
+import CodeBlock from '../../../components/CodeBlock.astro'
+import Explainer from '../../../components/Explainer.astro'
+import { diagrams } from '../../../data/diagrams.js'
+import DocsLayout from '../../../layouts/DocsLayout.astro'
+
+type Row = [string, string, string]
+
+const loop = `rolling check                          # permissions, before anything else
+rolling elements --app Notes --json    # what an agent can click, by label
+rolling run demo.json --name onboarding
+rolling status --json                  # its phase, length, size, when it stops
+rolling list --json                    # recordings, newest first
+rolling preset list --json             # looks it can choose
+rolling render onboarding --preset vertical`
+
+const guards: Row[] = [
+  ['It runs too long', '30 min', 'max-length'],
+  ['Nothing happens in the window', '10 min', 'idle-stop (0 is never)'],
+  ['The screen stays locked', '30 s, on', 'lock-stop'],
+  ['The disk nears full', '1 GB free, plus room to render', 'keep-free'],
+  ['The Mac sleeps', 'on waking', ''],
+  ['The window closes or the app quits', '3 s', ''],
+]
+
+const settings = `rolling settings                       # the four guards
+rolling settings set max-length 60     # minutes; also idle-stop 0, lock-stop off, keep-free 2
+rolling settings reset
+rolling run demo.json --max 120 --idle-stop 30   # one recording's own limits`
+---
+
+<DocsLayout
+  title="Agents and safety"
+  description="How agents drive Rolling from the command line with JSON output, and the guards that stop and save every recording."
+  section="agents"
+>
+  <h1>Agents and safety</h1>
+  <p>
+    Rolling is built to be driven by an agent. Every command that lists something takes
+    <code>--json</code>, errors say what to do next, and the studio follows whatever an agent does
+    from the command line as it happens. The repository ships a skill, <code>skills/rolling</code>,
+    that teaches an agent the whole loop.
+  </p>
+
+  <h2 id="loop">The loop</h2>
+  <CodeBlock code={loop} label="Terminal" lang="bash" />
+  <p>
+    An agent writes the script, so its thinking time never shows up in the recording. When it works
+    live instead, through computer use, Rolling cuts the pauses and turns its cursor jumps into
+    glides. Narration that needs the voice models tells the agent to run
+    <code>rolling voice get</code> rather than downloading 240 MB without asking.
+  </p>
+
+  <h2 id="guards">Recordings stop by themselves</h2>
+  <p>
+    A recording that nobody stops still ends. Each guard stops it and saves what was recorded, and
+    the studio, the command line and agents all share the same settings.
+  </p>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>When</th><th>After</th><th>Setting</th></tr></thead>
+      <tbody>
+        {guards.map(([when, after, setting]) => (
+          <tr><td>{when}</td><td>{after}</td><td>{setting && <code>{setting}</code>}</td></tr>
+        ))}
+      </tbody>
+    </table>
+  </div>
+  <CodeBlock code={settings} label="Terminal" lang="bash" />
+  <p>
+    It warns a minute before the limit. Only one recording runs at a time, and a second
+    <code>record</code> or <code>run</code> is refused until <code>rolling stop</code>.
+  </p>
+
+  <h2 id="phases">Phases</h2>
+  <Explainer explained={diagrams.phases} />
+  <p>
+    If Rolling is killed or the Mac loses power mid-recording, the master keeps everything up to its
+    last 5-second fragment, and the input is written out every second. <code>rolling recover</code>,
+    or the next <code>rolling list</code>, <code>record</code> or opening the app, turns them back
+    into normal recordings.
+  </p>
+</DocsLayout>

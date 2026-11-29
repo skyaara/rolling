@@ -1,0 +1,221 @@
+---
+import CodeBlock from '../components/CodeBlock.astro'
+import Explainer from '../components/Explainer.astro'
+import Film from '../components/Film.astro'
+import { diagrams } from '../data/diagrams.js'
+import BaseLayout from '../layouts/BaseLayout.astro'
+import { sitePath } from '../lib/paths.js'
+
+type Spec = [string, string]
+
+const recordSpecs: Spec[] = [
+  ['Capture', 'ScreenCaptureKit, just the window, full Retina resolution, up to 60 fps'],
+  ['Master', 'HEVC with the window’s transparent corners, or ProRes 4444'],
+  ['Input', 'Cursor at 120 Hz; clicks, scrolls and ⌘/⌃/⌥ chords on the same clock'],
+  ['Driving', 'Eased mouse paths, seeded jitter, typing at a human pace'],
+  ['Finding things', 'Elements by their Accessibility label, a tree level at a time'],
+  ['Safe stops', 'Time limit, idle, screen lock, low disk, sleep, quit and closed windows'],
+]
+
+const renderSpecs: Spec[] = [
+  ['Camera', 'Zooms gathered into steady shots, moved by critically damped springs'],
+  ['Cursor', 'Drawn, smoothed, never jumping; click rings and key pills'],
+  ['Backgrounds', '16 presets, your colours, a picture, the wallpaper, or a moving Metal shader'],
+  ['Shapes', '16:9, 4:3, 1:1, 9:16, 21:9 or the window’s own'],
+  ['Pauses', 'Idle stretches cut to a beat, never in the middle of narration'],
+  ['Speed', 'GPU-composed frames into the hardware encoder; 4K60 in about 0.6× real time'],
+]
+
+const quickScript = `{
+  "app": "Calculator",
+  "render": { "background": "shader:waves", "autoZoom": true },
+  "steps": [
+    { "say": "Watch this calculator." },
+    { "click": "All Clear" },
+    { "click": { "text": "1", "role": "button" } },
+    { "click": "Multiply" },
+    { "type": "34" },
+    { "say": "Every shortcut shows up on screen.", "overlap": true },
+    { "key": "cmd+c" },
+    { "pause": 1.5 }
+  ]
+}`
+
+const quickRun = `rolling run calculator.json            # records, renders, prints demo.mp4
+rolling render calculator --aspect 9:16 # the same recording, vertical`
+
+const liveRun = `rolling record --app Safari &          # starts recording the window
+# … drive it yourself, or let an agent use the computer …
+rolling mark say "Now the export"      # narrate while it records
+rolling stop                           # stops, renders, prints the file`
+---
+
+<BaseLayout
+  title="Rolling · demos that roll themselves"
+  description="Record any Mac app's real window and get a polished demo video with zooms, a smooth cursor, narration and captions, driven by you, a script, or an agent."
+  current="home"
+>
+  <div class="home prose">
+    <section class="home-hero">
+      <h1>Demos that roll themselves</h1>
+      <p class="home-lede">
+        Rolling records <span class="dp-marker dp-marker-yellow dp-marker-inline"
+          >any Mac app’s real window</span
+        > and turns it into a demo people actually watch: a moving background, a camera that zooms
+        to every click, a cursor that glides, a voice made on your Mac, and captions that light up
+        word by word. Drive the app yourself, hand an agent a script, or let it work live.
+      </p>
+      <p class="home-actions">
+        <a class="tag" href={sitePath('/recordings')}>Watch the recordings</a>
+        <a class="dp-link" href={sitePath('/docs')}>Get started</a>
+      </p>
+    </section>
+
+    <Film
+      name="hero"
+      title="Napdock, recorded and narrated by Rolling"
+      width={1600}
+      height={900}
+      loop
+      caption="Napdock, recorded by Rolling: a waves shader, zooms on every click, a ⌘K pill, and narration with hot-pink captions. The sound is on in the player."
+    />
+
+    <h2 id="how">How it fits together</h2>
+    <p>
+      You record once and render as often as you like. The recording keeps the real frames and
+      everything that happened. The look is chosen afterwards, so you can change it any time.
+    </p>
+    <Explainer explained={diagrams.pipeline} />
+
+    <h2 id="script">Hand an agent a script</h2>
+    <p>
+      The agent does its thinking while it writes the script, so the recording has no dead pauses.
+      Rolling performs it: the mouse moves along eased curves at 120 Hz, text types at a human pace,
+      and the same script records the same way twice.
+    </p>
+    <CodeBlock code={quickScript} label="calculator.json" lang="json" />
+    <CodeBlock code={quickRun} label="Terminal" lang="bash" />
+
+    <h2 id="live">Or drive it live</h2>
+    <p>
+      Record while you, or an agent using the computer, work in the app. When Rolling renders, pauses
+      longer than a beat are cut, cursor jumps become glides, and it zooms to each click on its own.
+    </p>
+    <CodeBlock code={liveRun} label="Terminal" lang="bash" />
+    <dl class="specs">
+      {
+        recordSpecs.map(([key, value]) => (
+          <div>
+            <dt>{key}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))
+      }
+    </dl>
+
+    <h2 id="voice">A voice, and captions that keep up</h2>
+    <p>
+      Narration is Kokoro, running on the Mac’s Neural Engine: 28 voices, about 30 times faster than
+      they speak, and nothing sent anywhere. Each caption word lights up exactly as it’s said, in any
+      font, colour and position. The same recording renders tall for social or square for a feed.
+    </p>
+    <div class="pair">
+      <Film
+        name="vertical"
+        title="A vertical cut of the calculator, with a halftone shader and top captions"
+        width={720}
+        height={1280}
+        caption="9:16, halftone shader, captions on top."
+      />
+      <Film
+        name="square"
+        title="A square cut of the calculator, with a contours shader and lime captions"
+        width={900}
+        height={900}
+        caption="1:1, contours shader, Futura captions."
+      />
+    </div>
+    <Explainer explained={diagrams.narration} />
+
+    <h2 id="studio">The studio</h2>
+    <p>
+      A native Mac window that uses the same renderer. Pick a recording and change anything, and the
+      stage shows it from the next frame. <a href={sitePath('/controls')}>Every control</a> is listed
+      with its command-line flag, so you and an agent are always using the same settings.
+    </p>
+    <Film
+      name="studio"
+      title="The Rolling studio changing backgrounds and corners"
+      width={1600}
+      height={900}
+      caption="Picking backgrounds and rounding corners in the studio, narrated by Emma."
+    />
+    <dl class="specs">
+      {
+        renderSpecs.map(([key, value]) => (
+          <div>
+            <dt>{key}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))
+      }
+    </dl>
+
+    <h2 id="get">Get it</h2>
+    <p>
+      Rolling is a Swift command-line tool and a Mac app built from the same binary, for macOS 14 or
+      later. It is in private preview while it settles; <a
+        href="https://www.aakashreddy.com"
+        target="_blank"
+        rel="noopener noreferrer">ask me</a
+      > if you would like to try it. <a href={sitePath('/docs')}>Getting started</a> covers building it,
+      the two permissions it needs, and your first recording.
+    </p>
+  </div>
+</BaseLayout>
+
+<style>
+  .home {
+    padding-top: var(--space-18);
+  }
+
+  .home-lede {
+    margin: 0;
+  }
+
+  .home-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3) var(--space-6);
+    margin: var(--space-8) 0 0;
+  }
+
+  /* The tall and square cuts side by side, lined up at the bottom. */
+  .pair {
+    display: grid;
+    grid-template-columns: 9fr 16fr;
+    align-items: end;
+    gap: var(--space-6);
+  }
+
+  .pair :global(.film) {
+    margin: var(--space-6) 0;
+  }
+
+  @media (max-width: 52rem) {
+    .home {
+      padding-top: 4rem;
+      font-size: 1.125rem;
+      line-height: 1.75rem;
+    }
+
+    .home h2 {
+      margin-top: 5rem;
+    }
+
+    .pair {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>

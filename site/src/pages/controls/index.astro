@@ -1,0 +1,271 @@
+---
+import Explainer from '../../components/Explainer.astro'
+import { diagrams } from '../../data/diagrams.js'
+import BaseLayout from '../../layouts/BaseLayout.astro'
+import { sitePath } from '../../lib/paths.js'
+
+type Row = [control: string, does: string, flag: string]
+type Block = { id: string; title: string; note: string; rows: Row[] }
+
+const blocks: Block[] = [
+  {
+    id: 'preset',
+    title: 'Preset',
+    note: 'A named look. Pick one, then tell when the settings have moved off it.',
+    rows: [
+      ['Preset menu', 'studio, launch, minimal, square, vertical, raw, or your own', '--preset NAME'],
+      ['Save / Save as…', 'Saves the current look into the preset, or a new one', 'rolling preset save'],
+      ['Delete / Reset', 'Removes a saved preset, or restores a built-in you replaced', 'rolling preset delete'],
+    ],
+  },
+  {
+    id: 'background',
+    title: 'Background',
+    note: 'What the window sits on.',
+    rows: [
+      ['Built-in', '16 swatches, from dark and brass to aurora and sunset', '--background aurora'],
+      ['Custom gradient', 'Two or three colours of your own, picked in the app', '--background "#a,#b,#c"'],
+      ['Shader', 'A moving Metal background: drift, waves, halftone, contours, or yours', '--background shader:waves'],
+      ['Picture / Wallpaper', 'Any image, or the desktop’s, with blur', '--background wallpaper'],
+      ['None', 'The window alone, at its own size', '--background none'],
+      ['Angle', 'Which way a gradient runs', '--background-angle 135'],
+      ['Dim', 'Darkens the background under the window', '--background-dim 0.2'],
+      ['New shader…', 'Copies a starter into your shaders folder to edit; the stage reloads on save', 'rolling shader new'],
+    ],
+  },
+  {
+    id: 'frame',
+    title: 'Frame',
+    note: 'The video’s shape, and the window in it.',
+    rows: [
+      ['Shape', '16:9, 4:3, 1:1, 9:16, 21:9, or fit the window', '--aspect 9:16'],
+      ['Size', 'Auto, 1080p, 1440p or 4K', '--size 3840x2160'],
+      ['Padding', 'Room around the window', '--padding 0.075'],
+      ['Title bar', 'Keep or trim the window’s title bar', '--no-title-bar'],
+      ['Corner radius', 'Rounds the window’s own corners', '--radius 14'],
+      ['Shadow', 'Strength and softness of the shadow under it', '--shadow-opacity 0.62'],
+    ],
+  },
+  {
+    id: 'cursor',
+    title: 'Cursor and input',
+    note: 'What shows of the mouse and keyboard.',
+    rows: [
+      ['Cursor', 'Draws the cursor, at any size', '--cursor-scale 1.25'],
+      ['Smooth cursor', 'Glides instead of jumping, landing just as a click happens', '--no-smooth-cursor'],
+      ['Click rings', 'A ring where each click lands', '--no-clicks'],
+      ['Key chords', 'A pill for ⌘, ⌃ and ⌥ shortcuts. Plain typing is never logged', '--no-keys'],
+      ['Hide sharing pill', 'Covers the purple pill macOS adds to a recorded window', '--no-hide-indicator'],
+    ],
+  },
+  {
+    id: 'narration',
+    title: 'Narration',
+    note: 'The recording’s voice.',
+    rows: [
+      ['In the video', 'Mixes the narration into the render', '--no-narration'],
+      ['Voice', '28 voices, American and British, women and men', 'rolling say … --voice bm_george'],
+      ['Pace', 'From half speed to double', 'rolling say … --pace 1.1'],
+      ['Hear it', 'Plays a sample in that voice and pace', 'rolling voice say'],
+      ['Re-voice', 'Says every line again; a line that now runs long moves later to fit', 'rolling say NAME --revoice'],
+    ],
+  },
+  {
+    id: 'captions',
+    title: 'Captions',
+    note: 'Burned-in captions, each word lit as it’s said.',
+    rows: [
+      ['Burned in', 'Draws captions into the video; .srt and .vtt are written either way', '--no-captions'],
+      ['Font / Weight', 'System, rounded, serif, mono, any installed family; regular to heavy', '--caption-font Futura'],
+      ['Size', 'Half to double the usual size', '--caption-size 1.4'],
+      ['Position', 'Bottom or top', '--caption-position top'],
+      ['Words / Current word', 'The colour of words said, and of the word being said', '--caption-highlight "#ff5ad1"'],
+      ['Upcoming words', 'How much the words still to come show', '--caption-upcoming 0.62'],
+      ['Plate', 'A colour behind the words, or 0 to outline them instead', '--caption-plate-opacity 0'],
+    ],
+  },
+  {
+    id: 'camera',
+    title: 'Camera',
+    note: 'Where the view goes, and what it leaves out.',
+    rows: [
+      ['Zoom in on clicks', 'Gathers clicks into steady shots and springs between them', '--auto-zoom'],
+      ['Zoom', 'How close it goes', '--zoom-scale 1.8'],
+      ['Cut pauses over', 'Cuts idle stretches longer than this to a beat', '--cut-idle 1.5'],
+    ],
+  },
+  {
+    id: 'export',
+    title: 'Export',
+    note: 'The file itself.',
+    rows: [
+      ['Frame rate', '30 or 60', '--fps 60'],
+      ['Codec', 'HEVC or H.264', '--codec h264'],
+      ['Render video', 'Writes demo.mp4 with the settings as they are (⌘R)', 'rolling render NAME'],
+      ['Save to recording', 'Keeps these settings with the recording for next time', 'saved in session.json'],
+    ],
+  },
+]
+
+const settings: Block[] = [
+  {
+    id: 'guards',
+    title: 'Safety guards',
+    note: 'A recording stops and saves itself when one of these happens. The studio, the command line and agents all share them.',
+    rows: [
+      ['Longest', 'The longest a recording runs', 'max-length (30 min)'],
+      ['Idle for', 'No cursor, clicks, scrolls or keys for this long', 'idle-stop (10 min)'],
+      ['Screen locked', 'The screen stays locked for 30 s', 'lock-stop (on)'],
+      ['Disk space kept', 'Free space to leave on the disk', 'keep-free (1 GB)'],
+      ['Stop recording', 'Stops and saves the one running now', 'rolling stop'],
+    ],
+  },
+  {
+    id: 'appearance',
+    title: 'Appearance',
+    note: 'The studio’s own colours, applied immediately.',
+    rows: [
+      ['Accent', 'The studio’s highlight colour, from the picker or nine swatches', 'appearance.accent'],
+      ['Behind the video', 'The backdrop around the stage', 'appearance.stage'],
+    ],
+  },
+  {
+    id: 'folder',
+    title: 'Save folder',
+    note: 'Where new recordings go: one folder each.',
+    rows: [['Choose…', '~/Documents/Rolling to start with', 'rolling folder set PATH']],
+  },
+]
+
+const keys: [string, string][] = [
+  ['Space', 'Play or pause the stage'],
+  ['⌘R', 'Render the video'],
+  ['⌘,', 'Settings, in the panel'],
+  ['⇧⌘O', 'Choose the save folder'],
+  ['⌘⌫', 'Move the recording to the Trash'],
+  ['Double-click', 'Resets a slider, or a column’s width'],
+]
+---
+
+<BaseLayout
+  title="Controls · Rolling"
+  description="Every control in Rolling's studio, from backgrounds and shaders to narration voices and caption styles, with the command-line flag that sets the same thing."
+  current="controls"
+>
+  <article class="page prose">
+    <h1>Controls</h1>
+    <p class="intro">
+      The studio is a window onto the same renderer the command line uses. Every control below has a
+      matching flag, so a look you tune by hand is one an agent can reproduce, and the other way
+      round. Each block folds away by its heading, and both side columns can be dragged wider.
+    </p>
+    <Explainer explained={diagrams.studio} />
+
+    <h2 id="panel">The panel</h2>
+    {
+      blocks.map((block) => (
+        <section class="block">
+          <h3 id={block.id}>{block.title}</h3>
+          <p class="muted">{block.note}</p>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Control</th>
+                  <th>What it does</th>
+                  <th>Same thing from the command line</th>
+                </tr>
+              </thead>
+              <tbody>
+                {block.rows.map(([control, does, flag]) => (
+                  <tr>
+                    <td>{control}</td>
+                    <td>{does}</td>
+                    <td>
+                      <code>{flag}</code>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ))
+    }
+
+    <h2 id="settings">Settings</h2>
+    <p>
+      The gear at the top of the panel, or ⌘,, swaps the panel for Settings in the same window. Back
+      returns to the look.
+    </p>
+    {
+      settings.map((block) => (
+        <section class="block">
+          <h3 id={block.id}>{block.title}</h3>
+          <p class="muted">{block.note}</p>
+          <div class="table-scroll">
+            <table>
+              <tbody>
+                {block.rows.map(([control, does, flag]) => (
+                  <tr>
+                    <td>{control}</td>
+                    <td>{does}</td>
+                    <td>
+                      <code>{flag}</code>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ))
+    }
+
+    <h2 id="keys">Keys</h2>
+    <dl class="specs">
+      {
+        keys.map(([key, does]) => (
+          <div>
+            <dt>{key}</dt>
+            <dd>{does}</dd>
+          </div>
+        ))
+      }
+    </dl>
+    <p>
+      Colours anywhere in the studio use Rolling’s own picker: a saturation and brightness square, a
+      hue strip, the hex, a palette, your recent colours and a dropper for anything on screen.
+      <a href={sitePath('/docs/looks')}>Looks</a> has the full list of render options.
+    </p>
+  </article>
+</BaseLayout>
+
+<style>
+  .intro {
+    margin-top: var(--space-18);
+  }
+
+  .block h3 {
+    margin-bottom: 0.25rem;
+  }
+
+  .block table {
+    width: 100%;
+  }
+
+  .block td:first-child {
+    width: 11rem;
+    color: var(--ink-strong);
+  }
+
+  .block td:last-child {
+    width: 18rem;
+  }
+
+  @media (max-width: 52rem) {
+    .intro {
+      margin-top: 4rem;
+    }
+  }
+</style>
