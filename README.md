@@ -200,7 +200,8 @@ the encoder doesn't band it.
 in real time. `Sampler` samples the cursor at 120 Hz and, for live recordings,
 listens to input through a listen-only event tap. `Driver` posts mouse and
 key events (minimum-jerk mouse paths, seeded jitter), and `AX` finds elements
-by label. `Renderer` reads the master back, re-times it, and composes each
+by label, reading each element's role, frame, children and labels in one
+batched call, a tree level at a time in parallel. `Renderer` reads the master back, re-times it, and composes each
 output frame in Core Image on the GPU: background, shadow, window, click rings,
 cursor, then the camera (critically damped springs for zoom and pan, with a
 dead zone so it only chases the cursor near the edges), then key pills, encoded

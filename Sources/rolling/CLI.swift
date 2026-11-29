@@ -312,11 +312,16 @@ func listWindows() async throws {
 
 func listElements(_ args: Args) async throws {
   guard let name = args.flags["app"] ?? args.positional.dropFirst().first else { throw RollingError("elements needs --app") }
-  try requirePermissions(input: true)
+  // Reading the tree needs Accessibility only, not Screen Recording.
+  guard AX.isTrusted(prompt: true) else {
+    throw RollingError("Accessibility is off for the app running rolling; turn it on in System Settings › Privacy & Security, then run again")
+  }
   guard let app = Apps.running(name) else { throw RollingError("\(name) isn't running") }
-  let (window, _) = try await Apps.window(of: app, title: args.flags["window"])
-  let root = AX.window(app.processIdentifier, near: window.frame) ?? AX.app(app.processIdentifier)
-  for line in AX.describe(root, origin: window.frame.origin) { print(line) }
+  let title = args.flags["window"]
+  guard let window = await AX.window(app, title: title), let frame = AX.frame(window) else {
+    throw RollingError("no window of \(app.localizedName ?? name)\(title.map { " titled \"\($0)\"" } ?? "") is on screen")
+  }
+  for line in AX.describe(window, origin: frame.origin) { print(line) }
 }
 
 func check() {

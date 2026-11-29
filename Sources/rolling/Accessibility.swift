@@ -26,6 +26,54 @@ enum AX {
     value(element, attribute) as? String
   }
 
+  /// What the tree walks need of one element, read in a single round trip
+  /// to the app (one call instead of one per attribute: each is a message
+  /// the app's main thread has to answer).
+  struct Node {
+    let element: AXUIElement
+    let role: String?
+    let children: [AXUIElement]
+    let frame: CGRect?
+    /// Title, description, value, placeholder, identifier, help: the texts
+    /// a script can name it by, in that order of preference.
+    let title: String?, description: String?, value: String?, placeholder: String?, identifier: String?, help: String?
+
+    var labels: [String] { [title, description, value, placeholder, identifier, help].compactMap { $0 } }
+  }
+
+  private static let nodeAttributes = [
+    kAXRoleAttribute, kAXChildrenAttribute, kAXPositionAttribute, kAXSizeAttribute, kAXTitleAttribute,
+    kAXDescriptionAttribute, kAXValueAttribute, kAXPlaceholderValueAttribute, kAXIdentifierAttribute, kAXHelpAttribute,
+  ] as CFArray
+
+  static func node(_ element: AXUIElement) -> Node {
+    var out: CFArray?
+    let read = AXUIElementCopyMultipleAttributeValues(element, nodeAttributes, AXCopyMultipleAttributeOptions(rawValue: 0), &out)
+    let values = (read == .success ? out as? [AnyObject] : nil) ?? []
+    func at(_ i: Int) -> AnyObject? {
+      guard i < values.count else { return nil }
+      let v = values[i]
+      // A missing attribute comes back as an AXValue holding its error.
+      if CFGetTypeID(v) == AXValueGetTypeID(), AXValueGetType(v as! AXValue) == .axError { return nil }  // swiftlint:disable:this force_cast
+      return v
+    }
+    func text(_ i: Int) -> String? {
+      guard let s = (at(i) as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty else { return nil }
+      return s
+    }
+    var frame: CGRect?
+    if let p = at(2), let z = at(3), CFGetTypeID(p) == AXValueGetTypeID(), CFGetTypeID(z) == AXValueGetTypeID() {
+      var point = CGPoint.zero
+      var size = CGSize.zero
+      AXValueGetValue(p as! AXValue, .cgPoint, &point)  // swiftlint:disable:this force_cast
+      AXValueGetValue(z as! AXValue, .cgSize, &size)  // swiftlint:disable:this force_cast
+      frame = CGRect(origin: point, size: size)
+    }
+    return Node(
+      element: element, role: at(0) as? String, children: (at(1) as? [AXUIElement]) ?? [], frame: frame,
+      title: text(4), description: text(5), value: text(6), placeholder: text(7), identifier: text(8), help: text(9))
+  }
+
   static func children(_ element: AXUIElement) -> [AXUIElement] {
     (value(element, kAXChildrenAttribute) as? [AXUIElement]) ?? []
   }
@@ -104,28 +152,28 @@ enum AX {
     var exact: [AXUIElement] = []
     var partial: [AXUIElement] = []
     var queue: [(AXUIElement, Int)] = [(root, 0)]
-    var visited = 0
     var head = 0
-    while head < queue.count, visited < 25_000 {
+    while head < queue.count, head < 25_000 {
       let (element, depth) = queue[head]
       head += 1
-      visited += 1
+      let n = node(element)
       if depth < 60 {
-        for child in children(element) { queue.append((child, depth + 1)) }
+        for child in n.children { queue.append((child, depth + 1)) }
       }
-      if let wantRole, string(element, kAXRoleAttribute) != wantRole { continue }
-      if let id = query.id, string(element, kAXIdentifierAttribute) != id { continue }
-      guard let frame = frame(element), frame.width > 0, frame.height > 0 else { continue }
+      if let wantRole, n.role != wantRole { continue }
+      if let id = query.id, n.identifier != id { continue }
+      guard let frame = n.frame, frame.width > 0, frame.height > 0 else { continue }
       if let bounds, !bounds.insetBy(dx: -4, dy: -4).intersects(frame) { continue }
       guard let needle else {
         exact.append(element)
+        if exact.count > query.index { break }
         continue
       }
-      let labels = [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute, kAXIdentifierAttribute, kAXPlaceholderValueAttribute, kAXHelpAttribute]
-        .compactMap { string(element, $0)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-        .filter { !$0.isEmpty }
+      let labels = n.labels.map { $0.lowercased() }
       if labels.contains(needle) {
         exact.append(element)
+        // Exact matches outrank partial ones, so the one asked for is found.
+        if exact.count > query.index { break }
       } else if labels.contains(where: { $0.contains(needle) }) {
         partial.append(element)
       }
@@ -139,21 +187,68 @@ enum AX {
   /// role, label and centre in points relative to `origin`.
   static func describe(_ root: AXUIElement, origin: CGPoint, limit: Int = 400) -> [String] {
     var lines: [String] = []
-    var queue: [AXUIElement] = [root]
-    var head = 0
-    while head < queue.count, lines.count < limit, head < 25_000 {
-      let element = queue[head]
-      head += 1
-      queue += children(element)
-      guard let frame = frame(element), frame.width > 0, frame.height > 0 else { continue }
-      let label = [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute, kAXPlaceholderValueAttribute, kAXIdentifierAttribute]
-        .compactMap { string(element, $0)?.trimmingCharacters(in: .whitespacesAndNewlines) }
-        .first { !$0.isEmpty && $0.count < 80 }
-      guard let label else { continue }
-      let role = (string(element, kAXRoleAttribute) ?? "?").replacingOccurrences(of: "AX", with: "")
+    walk(root) { n in
+      guard lines.count < limit else { return false }
+      guard let frame = n.frame, frame.width > 0, frame.height > 0 else { return true }
+      let label = [n.title, n.description, n.value, n.placeholder, n.identifier].compactMap { $0 }.first { $0.count < 80 }
+      guard let label else { return true }
+      let role = (n.role ?? "?").replacingOccurrences(of: "AX", with: "")
       lines.append(String(format: "%-14@ %-40@ x %4.0f  y %4.0f", role as NSString, "\"\(label)\"" as NSString, frame.midX - origin.x, frame.midY - origin.y))
+      return true
     }
     return lines
+  }
+
+  /// Every element under `root`, breadth first. Each level's elements are
+  /// read in parallel: the app answers them one at a time, but the round
+  /// trips overlap instead of queueing behind each other.
+  /// `visit` sees them in order and returns false to stop.
+  static func walk(_ root: AXUIElement, maxDepth: Int = 60, maxNodes: Int = 25_000, visit: (Node) -> Bool) {
+    var seen = 0
+    var level = [root]
+    var depth = 0
+    while !level.isEmpty, depth <= maxDepth, seen < maxNodes {
+      let current = level
+      let read = UnsafeMutableBufferPointer<Node?>.allocate(capacity: current.count)
+      read.initialize(repeating: nil)
+      DispatchQueue.concurrentPerform(iterations: current.count) { i in read[i] = node(current[i]) }
+      let nodes = read.compactMap { $0 }
+      read.deallocate()
+      for n in nodes {
+        seen += 1
+        if !visit(n) { return }
+      }
+      level = nodes.flatMap(\.children)
+      depth += 1
+    }
+  }
+
+  /// The window `rolling elements` reads, found through Accessibility alone
+  /// (no screen-capture query): the one titled `title`, else the focused or
+  /// main window, else the largest. Waits for it only while the app is still
+  /// starting up.
+  static func window(_ app: NSRunningApplication, title: String?) async -> AXUIElement? {
+    let pid = app.processIdentifier
+    let starting = app.launchDate.map { Date().timeIntervalSince($0) < 5 } ?? false
+    let deadline = Date().addingTimeInterval(starting ? 5 : 0.25)
+    while true {
+      let candidates = windows(pid).filter { w in
+        guard let f = frame(w) else { return false }
+        return f.width >= 80 && f.height >= 60 && (value(w, kAXMinimizedAttribute) as? Bool) != true
+      }
+      var pick: AXUIElement?
+      if let title {
+        let lower = title.lowercased()
+        pick = candidates.first { (string($0, kAXTitleAttribute) ?? "").lowercased().contains(lower) }
+      } else if let focused = focusedWindow(pid), candidates.contains(where: { CFEqual($0, focused) }) {
+        pick = focused
+      }
+      func area(_ w: AXUIElement) -> Double { frame(w).map { $0.width * $0.height } ?? 0 }
+      pick = pick ?? candidates.max { area($0) < area($1) }
+      if let pick { return pick }
+      if Date() > deadline { return nil }
+      try? await Task.sleep(nanoseconds: 50_000_000)
+    }
   }
 
   private static func normalizeRole(_ role: String) -> String {
