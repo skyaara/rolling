@@ -132,11 +132,10 @@ A small SwiftUI window over the same renderer: pick a recording, then
 change the background (presets, your own colours and angle, a picture, the
 desktop wallpaper, blur and dim), the shape (16:9, 4:3, 1:1, 9:16, 21:9 or the
 window's own), size, padding, corners, shadow, cursor, click rings, key pills,
-zoom and pause cutting, with a live preview you can scrub. **Render video**
-writes `demo.mp4` and plays it in the window's **Video** tab (the system
-player: scrubbing, full screen, picture in picture, space to pause); switching
-back to **Preview** opens the frame you stopped on, and a note says when the
-settings have changed since the render. **Save as default** makes the choices every render's
+zoom and pause cutting. The stage is the player: space or a click plays the
+rendered `demo.mp4` in place, with the timeline under it. Change a setting
+and the stage draws your change at that moment instead, until **Render
+again** (⌘R) brings the video up to date and plays it. **Save as default** makes the choices every render's
 starting point (`~/.demorec/settings.json`); **Save to this recording** keeps
 them with that recording only.
 
