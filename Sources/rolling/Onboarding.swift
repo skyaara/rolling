@@ -17,7 +17,7 @@ struct Onboarding: View {
   var body: some View {
     HStack(spacing: 0) {
       ZStack {
-        OnboardingArt(step: step, folderName: folder.lastPathComponent)
+        OnboardingArt(step: step, folderName: folder.lastPathComponent, screen: screen, accessibility: accessibility)
           .id(step)
           .transition(.opacity)
       }
@@ -221,14 +221,18 @@ struct Onboarding: View {
 
 // MARK: Art
 
-/// The welcome's moving pictures, isometric line drawings redrawn each
-/// frame on a floor of faint grid lines with small outlines rising off it: the logo's three
-/// slabs floating and turning, a window being captured and clicked, and
-/// recordings dropping into their folder. The scene leans a little toward
-/// the mouse. Under each, a `rolling` command types itself out.
+/// The welcome's moving pictures: isometric line diagrams of how Rolling
+/// works, redrawn each frame on a floor of faint grid lines. What it does
+/// (your app, captured, rendered into a demo video), how an agent drives it
+/// and the two permissions it needs (their links turn solid once they're
+/// on), and where recordings go and what looks after them. The scene leans
+/// a little toward the mouse. Under each, a `rolling` command types itself
+/// out.
 private struct OnboardingArt: View {
   let step: Int
   let folderName: String
+  let screen: Bool
+  let accessibility: Bool
   @State private var start = Date()
   @State private var lean = Lean()
 
@@ -268,17 +272,17 @@ private struct OnboardingArt: View {
       ZStack(alignment: .bottomLeading) {
         Canvas { ctx, size in
           let m = lean.advance(to: timeline.date)
-          let unit = min(size.width, size.height) / 640
+          let unit = min(size.width / 800, size.height / 640)
           let center = CGPoint(
-            x: size.width * 0.5 + m.x * 16 * unit, y: size.height * 0.56 + m.y * 10 * unit + sin(t * 0.6) * 3 * unit)
+            x: size.width * 0.5 + m.x * 16 * unit, y: size.height * 0.5 + m.y * 10 * unit + sin(t * 0.6) * 3 * unit)
           let iso = Iso(origin: center, unit: unit)
           Art.backdrop(&ctx, size, t, m)
           Art.grid(&ctx, iso, t)
           Art.motes(&ctx, iso, t)
           switch step {
-          case 0: Art.stack(&ctx, iso, t)
-          case 1: Art.capture(&ctx, iso, t)
-          default: Art.box(&ctx, iso, t, name: folderName)
+          case 0: Art.pipeline(&ctx, iso, t)
+          case 1: Art.connections(&ctx, iso, t, screen: screen, accessibility: accessibility)
+          default: Art.library(&ctx, iso, t, name: folderName)
           }
         }
         command(t)
@@ -391,13 +395,13 @@ private enum Art {
   /// Small outlined diamonds drifting up off the floor.
   static func motes(_ ctx: inout GraphicsContext, _ iso: Iso, _ t: Double) {
     let height = 320.0
-    for i in 0..<30 {
+    for i in 0..<16 {
       let x = (hash(i, 1) - 0.5) * 440
       let y = (hash(i, 2) - 0.5) * 440
       let speed = 8 + hash(i, 3) * 12
       let z = (t * speed + hash(i, 4) * height).truncatingRemainder(dividingBy: height)
       let sway = sin(t * 0.7 + Double(i)) * 6
-      let alpha = sin(.pi * z / height) * (0.2 + 0.4 * hash(i, 5))
+      let alpha = sin(.pi * z / height) * (0.12 + 0.25 * hash(i, 5))
       let side = 3 + hash(i, 6) * 3
       let rect = CGRect(x: x + sway - side / 2, y: y - side / 2, width: side, height: side)
       ctx.stroke(Path(rect).applying(iso.plane(z)), with: .color(ink.opacity(alpha)), lineWidth: 0.8)
@@ -492,147 +496,6 @@ private enum Art {
       style: StrokeStyle(lineWidth: 1, dash: [3, 5]))
   }
 
-  // MARK: Scenes
-
-  /// The logo as three slabs, drawn in, falling into a stack with a spring,
-  /// then floating and turning, each a beat behind the one below. Dashed
-  /// drop lines tie them to their footprint on the floor.
-  static func stack(_ ctx: inout GraphicsContext, _ iso: Iso, _ t: Double) {
-    let side = 190.0
-    let rect = CGRect(x: -side / 2, y: -side / 2, width: side, height: side)
-    var slabs: [([CGPoint], Double, Double)] = []
-    for i in 0..<3 {
-      let k = Double(i)
-      let land = spring((t - 0.2 - k * 0.25) / 1.2)
-      let bob = sin(t * 1.2 - k * 0.8) * 9
-      let z = 22 + k * 52 + bob + (1 - land) * 220
-      let angle = (sin(t * 0.4 - k * 0.4) * 12 + (1 - land) * 30) * .pi / 180
-      let shift = sin(t * 0.8 + k) * 5
-      slabs.append((outline(rect.offsetBy(dx: shift, dy: -shift), radius: side * 0.3, angle: angle), z, smooth((t - k * 0.3) / 1.3)))
-    }
-    let base = slabs[0].0
-    footprint(&ctx, iso, base, alpha: 0.22 * slabs[0].2)
-    // Drop lines from the lowest slab's near corners to the floor.
-    if let near = base.max(by: { $0.x + $0.y < $1.x + $1.y }) {
-      for p in [near, base.max(by: { $0.x - $0.y < $1.x - $1.y })!, base.min(by: { $0.x - $0.y < $1.x - $1.y })!] {
-        var drop = Path()
-        drop.move(to: iso.p(p.x, p.y, 0))
-        drop.addLine(to: iso.p(p.x, p.y, slabs[0].1))
-        ctx.stroke(drop, with: .color(ink.opacity(0.18 * slabs[0].2)), style: StrokeStyle(lineWidth: 1, dash: [2, 4]))
-      }
-    }
-    for (i, (shape, z, draw)) in slabs.enumerated() {
-      slab(&ctx, iso, shape, z: z, depth: 12, draw: draw, alpha: 0.55 + 0.17 * Double(i), hatch: i == 2 ? 0.16 : 0.07)
-    }
-  }
-
-  /// A window lying on the floor, a capture frame round it and a dashed line
-  /// sweeping across; the cursor hovers over, dips to click each of three
-  /// keys in turn, which sink and ring.
-  static func capture(_ ctx: inout GraphicsContext, _ iso: Iso, _ t: Double) {
-    let draw = smooth(t / 1.3)
-    let w = 330.0, h = 230.0
-    let win = CGRect(x: -w / 2, y: -h / 2, width: w, height: h)
-    let topZ = 14.0
-    let shape = outline(win, radius: 14)
-    slab(&ctx, iso, shape, z: 0, depth: topZ, draw: draw, alpha: 0.85)
-
-    var face = ctx
-    face.concatenate(iso.plane(topZ))
-    let detail = ink.opacity(0.45 * draw)
-    for i in 0..<3 {
-      face.stroke(Path(ellipseIn: CGRect(x: win.minX + 16 + Double(i) * 15, y: win.minY + 14, width: 8, height: 8)), with: .color(detail), lineWidth: 1)
-    }
-    var bar = Path()
-    bar.move(to: CGPoint(x: win.minX, y: win.minY + 34))
-    bar.addLine(to: CGPoint(x: win.maxX, y: win.minY + 34))
-    let sidebar = CGRect(x: win.minX, y: win.minY + 34, width: w * 0.28, height: h - 34)
-    bar.move(to: CGPoint(x: sidebar.maxX, y: sidebar.minY))
-    bar.addLine(to: CGPoint(x: sidebar.maxX, y: sidebar.maxY))
-    face.stroke(bar.trimmedPath(from: 0, to: draw), with: .color(ink.opacity(0.35)), lineWidth: 1)
-    var text = Path()
-    for i in 0..<5 {
-      let y = sidebar.minY + 20 + Double(i) * 22
-      text.move(to: CGPoint(x: sidebar.minX + 14, y: y))
-      text.addLine(to: CGPoint(x: sidebar.minX + 14 + sidebar.width * (i % 2 == 0 ? 0.6 : 0.42) * draw, y: y))
-    }
-    let body = CGRect(x: sidebar.maxX + 18, y: sidebar.minY + 18, width: win.maxX - sidebar.maxX - 36, height: h - 66)
-    for i in 0..<3 {
-      let y = body.minY + Double(i) * 16
-      text.move(to: CGPoint(x: body.minX, y: y))
-      text.addLine(to: CGPoint(x: body.minX + body.width * [0.9, 0.62, 0.78][i] * draw, y: y))
-    }
-    face.stroke(text, with: .color(ink.opacity(0.3)), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
-
-    let keys = (0..<3).map { i in
-      CGRect(x: body.minX + Double(i) * (body.width / 3), y: body.maxY - 44, width: body.width / 3 - 10, height: 30)
-    }
-    // The cursor's round: glide (arcing up), dip, click, rise.
-    let period = 1.9
-    let phase = max(0, t - 0.8) / period
-    let index = Int(phase) % 3
-    let local = phase - floor(phase)
-    let glide = smooth(local / 0.5)
-    let from = keys[(index + 2) % 3], to = keys[index]
-    let px = from.midX + (to.midX - from.midX) * glide
-    let py = from.midY + (to.midY - from.midY) * glide
-    let press = local < 0.5 ? 0 : sin(clamp((local - 0.5) / 0.3) * .pi)
-    let hover = 36 + sin(glide * .pi) * 28 - press * 32
-
-    for (i, key) in keys.enumerated() {
-      let pressed = i == index ? press : 0
-      let lit = i == index && local > 0.55 ? clamp((local - 0.55) / 0.1) * (1 - clamp((local - 0.9) / 0.1)) : 0
-      slab(
-        &ctx, iso, outline(key, radius: 5), z: topZ, depth: 5 - pressed * 4.5, draw: draw, alpha: 0.6 + 0.35 * lit,
-        hatch: 0.08 + 0.35 * lit)
-    }
-    if local > 0.55 {
-      let r = smooth((local - 0.55) / 0.45)
-      let radius = 6 + 42 * r
-      face.stroke(
-        Path(ellipseIn: CGRect(x: to.midX - radius, y: to.midY - radius, width: radius * 2, height: radius * 2)),
-        with: .color(ink.opacity(0.8 * (1 - r))), lineWidth: 1.2)
-    }
-    // A dashed line sweeping across, as if being recorded.
-    let sweep = smooth((t / 3.4).truncatingRemainder(dividingBy: 1))
-    let sx = win.minX + 8 + (w - 16) * sweep
-    var scan = Path()
-    scan.move(to: CGPoint(x: sx, y: win.minY + 6))
-    scan.addLine(to: CGPoint(x: sx, y: win.maxY - 6))
-    face.stroke(scan, with: .color(ink.opacity(0.35 * draw)), style: StrokeStyle(lineWidth: 1, dash: [4, 4], dashPhase: t * 20))
-
-    // Capture frame round it, on the floor, breathing.
-    var floorCtx = ctx
-    floorCtx.concatenate(iso.plane(0))
-    let pad = 20 + 5 * sin(t * 2)
-    let frame = win.insetBy(dx: -pad, dy: -pad)
-    let arm = 26.0 * draw
-    var corners = Path()
-    for (x, y, dx, dy) in [(frame.minX, frame.minY, 1.0, 1.0), (frame.maxX, frame.minY, -1, 1), (frame.minX, frame.maxY, 1, -1), (frame.maxX, frame.maxY, -1, -1)] {
-      corners.move(to: CGPoint(x: x + dx * arm, y: y))
-      corners.addLine(to: CGPoint(x: x, y: y))
-      corners.addLine(to: CGPoint(x: x, y: y + dy * arm))
-    }
-    floorCtx.stroke(corners, with: .color(ink.opacity(0.9)), style: StrokeStyle(lineWidth: 1.6, lineCap: .square))
-
-    // The cursor's dashed drop line to the window, then the cursor itself.
-    var drop = Path()
-    drop.move(to: iso.p(px, py, topZ))
-    drop.addLine(to: iso.p(px, py, topZ + hover))
-    ctx.stroke(drop, with: .color(ink.opacity(0.25 * draw)), style: StrokeStyle(lineWidth: 1, dash: [2, 3]))
-    let mark = 4.0
-    face.stroke(Path(ellipseIn: CGRect(x: px - mark, y: py - mark, width: mark * 2, height: mark * 2)), with: .color(ink.opacity(0.4 * draw)), lineWidth: 1)
-    pointer(&ctx, at: iso.p(px, py, topZ + hover), scale: iso.unit * 1.25, alpha: draw)
-
-    // A running clock above the back corner.
-    let tag = iso.p(frame.minX, frame.minY, 40)
-    let clock = String(format: "REC  00:%04.1f", t.truncatingRemainder(dividingBy: 60))
-    let dot = CGRect(x: tag.x - 15, y: tag.y - 4, width: 8, height: 8)
-    ctx.stroke(Path(ellipseIn: dot), with: .color(ink.opacity(0.8 * draw)), lineWidth: 1)
-    if Int(t * 2) % 2 == 0 { ctx.fill(Path(ellipseIn: dot.insetBy(dx: 2, dy: 2)), with: .color(ink.opacity(0.8 * draw))) }
-    ctx.draw(Text(clock).font(Kit.Font.mono(11)).foregroundColor(ink.opacity(0.6 * draw)), at: tag, anchor: .leading)
-  }
-
   /// The arrow pointer in line: the stage's colour inside, a white edge.
   static func pointer(_ ctx: inout GraphicsContext, at p: CGPoint, scale: Double, alpha: Double) {
     let pts: [(Double, Double)] = [(0, 0), (0, 17), (4.2, 13), (7.2, 19.5), (10, 18.3), (7.1, 12), (12.5, 12)]
@@ -644,65 +507,370 @@ private enum Art {
     ctx.stroke(arrow, with: .color(ink.opacity(alpha)), lineWidth: 1.3)
   }
 
-  /// An open box on the floor, labelled with the save folder's name.
-  /// Recordings, as thin slabs, drop in one by one with a bounce and stack
-  /// up, then the stack settles down into the box and the next round starts.
-  static func box(_ ctx: inout GraphicsContext, _ iso: Iso, _ t: Double, name: String) {
-    let draw = smooth(t / 1.3)
-    let bw = 270.0, bd = 190.0, wall = 74.0
-    let r = CGRect(x: -bw / 2, y: -bd / 2, width: bw, height: bd)
-    let line = ink.opacity(0.85)
+  // MARK: Diagram pieces
 
-    func quad(_ a: (Double, Double, Double), _ b: (Double, Double, Double), _ c: (Double, Double, Double), _ d: (Double, Double, Double)) -> Path {
-      polygon([iso.p(a.0, a.1, a.2), iso.p(b.0, b.1, b.2), iso.p(c.0, c.1, c.2), iso.p(d.0, d.1, d.2)])
+  /// How far along a piece has drawn in, `delay` seconds into the step.
+  static func reveal(_ t: Double, _ delay: Double, _ length: Double = 0.9) -> Double { smooth((t - delay) / length) }
+
+  static func label(_ ctx: inout GraphicsContext, _ text: String, at p: CGPoint, alpha: Double, size: Double = 11, anchor: UnitPoint = .center) {
+    ctx.draw(Text(text).font(Kit.Font.mono(size)).foregroundColor(ink.opacity(alpha)), at: p, anchor: anchor)
+  }
+
+  /// A block: a slab at `center` on the floor with `icon` drawn on its top
+  /// face, and its name under it. Returns the face's plane rectangle.
+  @discardableResult
+  static func block(
+    _ ctx: inout GraphicsContext, _ iso: Iso, _ name: String, at center: CGPoint, size: CGSize, depth: Double = 12,
+    lift: Double = 0, draw: Double, icon: (inout GraphicsContext, CGRect) -> Void
+  ) -> CGRect {
+    let rect = CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height)
+    guard draw > 0 else { return rect }
+    let shape = outline(rect, radius: 10)
+    if lift > 0 { footprint(&ctx, iso, shape, alpha: 0.2 * draw) }
+    slab(&ctx, iso, shape, z: lift, depth: depth, draw: draw, alpha: 0.85)
+    var face = ctx
+    face.concatenate(iso.plane(lift + depth))
+    face.opacity = draw
+    icon(&face, rect)
+    let low = iso.p(rect.maxX, rect.maxY, lift)
+    let mid = iso.p(rect.midX, rect.midY, 0)
+    label(&ctx, name, at: CGPoint(x: mid.x, y: low.y + 20), alpha: 0.75 * draw, size: 11)
+    return rect
+  }
+
+  /// A labelled link along the floor through `points` (plane), drawn in up
+  /// to `draw`, an arrow at its end, packets flowing along it when `live`.
+  static func link(
+    _ ctx: inout GraphicsContext, _ iso: Iso, _ points: [CGPoint], label text: String, t: Double, draw: Double,
+    live: Bool = true, side: Double = -1, speed: Double = 0.55, mark: Bool? = nil, pass: Pass = .line, at place: Double = 0.5
+  ) {
+    guard draw > 0, points.count >= 2 else { return }
+    let z = 1.0
+    var lengths: [Double] = []
+    for i in 1..<points.count { lengths.append(hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y)) }
+    if pass == .label {
+      linkLabel(&ctx, iso, points, lengths, text: text, z: z, draw: draw, live: live, side: side, mark: mark, at: place)
+      return
     }
-    // Floor and the back walls (far from us).
+    var path = Path()
+    path.addLines(points.map { iso.p($0.x, $0.y, z) })
+    let alpha = live ? 0.75 : 0.28
+    ctx.stroke(path.trimmedPath(from: 0, to: draw), with: .color(ink.opacity(alpha)), style: StrokeStyle(lineWidth: 1.2, dash: live ? [] : [4, 4]))
+    // Arrowhead, once the line reaches the end.
+    if draw > 0.98 {
+      let a = iso.p(points[points.count - 2].x, points[points.count - 2].y, z)
+      let b = iso.p(points[points.count - 1].x, points[points.count - 1].y, z)
+      let angle = atan2(b.y - a.y, b.x - a.x)
+      var head = Path()
+      for turn in [Double.pi * 0.85, -Double.pi * 0.85] {
+        head.move(to: b)
+        head.addLine(to: CGPoint(x: b.x + cos(angle + turn) * 9, y: b.y + sin(angle + turn) * 9))
+      }
+      ctx.stroke(head, with: .color(ink.opacity(alpha)), lineWidth: 1.4)
+    }
+    // Packets: small squares running along, in the plane.
+    let total = lengths.reduce(0, +)
+    func at(_ f: Double) -> CGPoint {
+      var d = f * total
+      for (i, l) in lengths.enumerated() {
+        if d <= l || i == lengths.count - 1 {
+          let k = l > 0 ? min(1, d / l) : 0
+          return CGPoint(x: points[i].x + (points[i + 1].x - points[i].x) * k, y: points[i].y + (points[i + 1].y - points[i].y) * k)
+        }
+        d -= l
+      }
+      return points.last!
+    }
+    if live, draw > 0.98 {
+      for n in 0..<3 {
+        let f = (t * speed + Double(n) / 3).truncatingRemainder(dividingBy: 1)
+        let p = at(f)
+        let s = 5.0
+        let fade = sin(.pi * f)
+        ctx.fill(Path(CGRect(x: p.x - s / 2, y: p.y - s / 2, width: s, height: s)).applying(iso.plane(z)), with: .color(ink.opacity(0.9 * fade)))
+      }
+    }
+  }
+
+  /// Which part of a link to draw: its line first, under the blocks; its
+  /// label last, over everything, so walls never hide it.
+  enum Pass { case line, label }
+
+  /// A link's label, lying on the floor along its longest run, a little to one side.
+  static func linkLabel(
+    _ ctx: inout GraphicsContext, _ iso: Iso, _ points: [CGPoint], _ lengths: [Double], text: String, z: Double, draw: Double,
+    live: Bool, side: Double, mark: Bool?, at place: Double
+  ) {
+    let i = lengths.indices.max { lengths[$0] < lengths[$1] } ?? 0
+    let a = points[i], b = points[i + 1]
+    let mid = CGPoint(x: a.x + (b.x - a.x) * place, y: a.y + (b.y - a.y) * place)
+    let angle = atan2(b.y - a.y, b.x - a.x)
+    let readable = cos(angle) < -0.1 || sin(angle) > 0.1 ? angle + .pi : angle
+    var floorText = ctx
+    floorText.concatenate(iso.plane(z))
+    floorText.translateBy(x: mid.x + cos(readable - .pi / 2) * 14 * -side, y: mid.y + sin(readable - .pi / 2) * 14 * -side)
+    floorText.rotate(by: .radians(readable))
+    var shown = text
+    if let mark { shown = (mark ? "✓ " : "○ ") + text }
+    floorText.draw(Text(shown).font(Kit.Font.mono(11)).foregroundColor(ink.opacity((live ? 0.7 : 0.45) * draw)), at: .zero)
+  }
+
+  // MARK: Icons, drawn on a block's top face in its plane
+
+  static func windowIcon(_ ctx: inout GraphicsContext, _ r: CGRect, t: Double, cursor: Bool = true) {
+    let line = ink.opacity(0.5)
+    for i in 0..<3 {
+      ctx.stroke(Path(ellipseIn: CGRect(x: r.minX + 10 + Double(i) * 10, y: r.minY + 9, width: 5, height: 5)), with: .color(line), lineWidth: 1)
+    }
+    var p = Path()
+    p.move(to: CGPoint(x: r.minX, y: r.minY + 22))
+    p.addLine(to: CGPoint(x: r.maxX, y: r.minY + 22))
+    p.move(to: CGPoint(x: r.minX + r.width * 0.3, y: r.minY + 22))
+    p.addLine(to: CGPoint(x: r.minX + r.width * 0.3, y: r.maxY))
+    ctx.stroke(p, with: .color(ink.opacity(0.35)), lineWidth: 1)
+    var text = Path()
+    for k in 0..<3 {
+      let y = r.minY + 36 + Double(k) * 14
+      text.move(to: CGPoint(x: r.minX + r.width * 0.38, y: y))
+      text.addLine(to: CGPoint(x: r.minX + r.width * (0.38 + [0.5, 0.34, 0.44][k]), y: y))
+    }
+    ctx.stroke(text, with: .color(ink.opacity(0.3)), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+    // A key that gets clicked now and then.
+    let key = CGRect(x: r.minX + r.width * 0.38, y: r.maxY - 26, width: r.width * 0.3, height: 16)
+    let beat = (t / 1.6).truncatingRemainder(dividingBy: 1)
+    let lit = beat > 0.5 ? sin(clamp((beat - 0.5) / 0.4) * .pi) : 0
+    ctx.stroke(Path(roundedRect: key, cornerRadius: 3), with: .color(ink.opacity(0.5 + 0.4 * lit)), lineWidth: 1)
+    if lit > 0 {
+      let rr = 4 + 20 * clamp((beat - 0.5) / 0.5)
+      ctx.stroke(
+        Path(ellipseIn: CGRect(x: key.midX - rr, y: key.midY - rr, width: rr * 2, height: rr * 2)),
+        with: .color(ink.opacity(0.6 * (1 - clamp((beat - 0.5) / 0.5)))), lineWidth: 1)
+    }
+  }
+
+  static func terminalIcon(_ ctx: inout GraphicsContext, _ r: CGRect, t: Double) {
+    var prompt = Path()
+    prompt.move(to: CGPoint(x: r.minX + 12, y: r.minY + 14))
+    prompt.addLine(to: CGPoint(x: r.minX + 20, y: r.minY + 20))
+    prompt.addLine(to: CGPoint(x: r.minX + 12, y: r.minY + 26))
+    ctx.stroke(prompt, with: .color(ink.opacity(0.8)), lineWidth: 1.4)
+    // A command typing out, then two lines of output, over and over.
+    let cycle = (t / 3.2).truncatingRemainder(dividingBy: 1)
+    var lines = Path()
+    let typed = clamp(cycle / 0.45)
+    lines.move(to: CGPoint(x: r.minX + 26, y: r.minY + 20))
+    lines.addLine(to: CGPoint(x: r.minX + 26 + (r.width - 44) * typed, y: r.minY + 20))
+    for k in 0..<2 where cycle > 0.55 + Double(k) * 0.12 {
+      let y = r.minY + 36 + Double(k) * 13
+      lines.move(to: CGPoint(x: r.minX + 12, y: y))
+      lines.addLine(to: CGPoint(x: r.minX + 12 + (r.width - 30) * [0.8, 0.55][k], y: y))
+    }
+    ctx.stroke(lines, with: .color(ink.opacity(0.4)), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+    if Int(t * 2.5) % 2 == 0 {
+      let x = r.minX + 28 + (r.width - 44) * typed
+      ctx.fill(Path(CGRect(x: x, y: r.minY + 15, width: 5, height: 10)), with: .color(ink.opacity(0.6)))
+    }
+  }
+
+  static func videoIcon(_ ctx: inout GraphicsContext, _ r: CGRect, t: Double) {
+    let inner = r.insetBy(dx: r.width * 0.17, dy: r.height * 0.2)
+    ctx.stroke(Path(roundedRect: inner, cornerRadius: 4), with: .color(ink.opacity(0.55)), lineWidth: 1)
+    var play = Path()
+    let c = CGPoint(x: inner.midX, y: inner.midY)
+    play.move(to: CGPoint(x: c.x - 6, y: c.y - 8))
+    play.addLine(to: CGPoint(x: c.x + 9, y: c.y))
+    play.addLine(to: CGPoint(x: c.x - 6, y: c.y + 8))
+    play.closeSubpath()
+    ctx.stroke(play, with: .color(ink.opacity(0.85)), lineWidth: 1.3)
+    // A playhead moving along the bottom.
+    let f = (t / 4).truncatingRemainder(dividingBy: 1)
+    var bar = Path()
+    bar.move(to: CGPoint(x: r.minX + 12, y: r.maxY - 10))
+    bar.addLine(to: CGPoint(x: r.maxX - 12, y: r.maxY - 10))
+    ctx.stroke(bar, with: .color(ink.opacity(0.25)), lineWidth: 1)
+    let x = r.minX + 12 + (r.width - 24) * f
+    var done = Path()
+    done.move(to: CGPoint(x: r.minX + 12, y: r.maxY - 10))
+    done.addLine(to: CGPoint(x: x, y: r.maxY - 10))
+    ctx.stroke(done, with: .color(ink.opacity(0.8)), lineWidth: 1.4)
+  }
+
+  static func studioIcon(_ ctx: inout GraphicsContext, _ r: CGRect, t: Double) {
+    let split = r.minX + r.width * 0.6
+    var p = Path()
+    p.move(to: CGPoint(x: split, y: r.minY + 6))
+    p.addLine(to: CGPoint(x: split, y: r.maxY - 6))
+    ctx.stroke(p, with: .color(ink.opacity(0.35)), lineWidth: 1)
+    ctx.stroke(Path(roundedRect: CGRect(x: r.minX + 10, y: r.minY + 14, width: split - r.minX - 20, height: r.height - 28), cornerRadius: 3), with: .color(ink.opacity(0.5)), lineWidth: 1)
+    // Sliders whose knobs drift, as if being tuned.
+    for k in 0..<3 {
+      let y = r.minY + 18 + Double(k) * (r.height - 30) / 2
+      let x0 = split + 8, x1 = r.maxX - 8
+      var track = Path()
+      track.move(to: CGPoint(x: x0, y: y))
+      track.addLine(to: CGPoint(x: x1, y: y))
+      ctx.stroke(track, with: .color(ink.opacity(0.3)), lineWidth: 1)
+      let f = 0.5 + 0.38 * sin(t * (0.9 + Double(k) * 0.35) + Double(k) * 2)
+      let kx = x0 + (x1 - x0) * f
+      ctx.fill(Path(CGRect(x: kx - 3, y: y - 3, width: 6, height: 6)), with: .color(stage))
+      ctx.stroke(Path(CGRect(x: kx - 3, y: y - 3, width: 6, height: 6)), with: .color(ink.opacity(0.85)), lineWidth: 1)
+    }
+  }
+
+  /// Rolling itself: the logo's three slabs, small, floating over a base.
+  static func engine(_ ctx: inout GraphicsContext, _ iso: Iso, at c: CGPoint, t: Double, draw: Double) {
+    guard draw > 0 else { return }
+    let side = 70.0
+    let base = outline(CGRect(x: c.x - 52, y: c.y - 52, width: 104, height: 104), radius: 12)
+    footprint(&ctx, iso, base, alpha: 0.25 * draw)
+    for i in 0..<3 {
+      let k = Double(i)
+      let z = 14 + k * 20 + sin(t * 1.3 - k * 0.8) * 4
+      let angle = sin(t * 0.5 - k * 0.4) * 10 * .pi / 180
+      let rect = CGRect(x: c.x - side / 2, y: c.y - side / 2, width: side, height: side)
+      slab(&ctx, iso, outline(rect, radius: side * 0.3, angle: angle), z: z, depth: 6, draw: draw, alpha: 0.6 + 0.15 * k, hatch: i == 2 ? 0.18 : 0.06)
+    }
+    let low = iso.p(c.x + 52, c.y + 52, 0)
+    let mid = iso.p(c.x, c.y, 0)
+    label(&ctx, "ROLLING", at: CGPoint(x: mid.x, y: low.y + 20), alpha: 0.85 * draw, size: 11)
+  }
+
+  // MARK: Diagrams
+
+  /// What Rolling does: your app's window is captured, Rolling renders it,
+  /// out comes a demo video.
+  static func pipeline(_ ctx: inout GraphicsContext, _ iso: Iso, _ t: Double) {
+    let app = CGPoint(x: -230, y: 0), video = CGPoint(x: 230, y: 0)
+    func links(_ pass: Pass) {
+      link(&ctx, iso, [CGPoint(x: -150, y: 0), CGPoint(x: -62, y: 0)], label: "capture", t: t, draw: reveal(t, 0.7, 0.6), pass: pass)
+      link(&ctx, iso, [CGPoint(x: 62, y: 0), CGPoint(x: 150, y: 0)], label: "render", t: t, draw: reveal(t, 1.2, 0.6), pass: pass)
+    }
+    links(.line)
+    block(&ctx, iso, "YOUR APP", at: app, size: CGSize(width: 150, height: 110), draw: reveal(t, 0)) { face, r in
+      windowIcon(&face, r, t: t)
+    }
+    engine(&ctx, iso, at: .zero, t: t, draw: reveal(t, 0.35))
+    block(&ctx, iso, "demo.mp4", at: video, size: CGSize(width: 150, height: 100), lift: 10 + sin(t * 1.1) * 4, draw: reveal(t, 0.95)) { face, r in
+      videoIcon(&face, r, t: t)
+    }
+    links(.label)
+    // What the render adds, as notes along the bottom.
+    let notes = ["background", "zoom on clicks", "smooth cursor", "key chords"]
+    let top = iso.p(video.x - 75, video.y - 50, 26)
+    for (i, note) in notes.enumerated() {
+      let d = reveal(t, 1.6 + Double(i) * 0.15, 0.5)
+      let p = CGPoint(x: iso.p(video.x, video.y).x, y: top.y - 26 - Double(notes.count - 1 - i) * 16)
+      label(&ctx, "+ " + note, at: p, alpha: 0.5 * d, size: 10.5)
+    }
+  }
+
+  /// How it connects: an agent runs the `rolling` command; Rolling presses
+  /// and types in your app (Accessibility) and records its frames (Screen
+  /// Recording). Each link turns solid once its permission is on.
+  static func connections(_ ctx: inout GraphicsContext, _ iso: Iso, _ t: Double, screen: Bool, accessibility: Bool) {
+    let agent = CGPoint(x: -250, y: 0), app = CGPoint(x: 290, y: 0)
+    func links(_ pass: Pass) {
+      link(&ctx, iso, [CGPoint(x: -182, y: 0), CGPoint(x: -62, y: 0)], label: "rolling run", t: t, draw: reveal(t, 0.6, 0.6), pass: pass)
+      link(
+        &ctx, iso, [CGPoint(x: 62, y: -24), CGPoint(x: 214, y: -24)], label: "accessibility", t: t, draw: reveal(t, 1.0, 0.6),
+        live: accessibility, side: -1, mark: accessibility, pass: pass)
+      link(
+        &ctx, iso, [CGPoint(x: 214, y: 24), CGPoint(x: 62, y: 24)], label: "screen recording", t: t, draw: reveal(t, 1.3, 0.6),
+        live: screen, side: 1, mark: screen, pass: pass)
+    }
+    links(.line)
+    block(&ctx, iso, "AGENT", at: agent, size: CGSize(width: 130, height: 90), draw: reveal(t, 0)) { face, r in
+      terminalIcon(&face, r, t: t)
+    }
+    engine(&ctx, iso, at: .zero, t: t, draw: reveal(t, 0.3))
+    block(&ctx, iso, "YOUR APP", at: app, size: CGSize(width: 140, height: 110), draw: reveal(t, 0.8)) { face, r in
+      windowIcon(&face, r, t: t)
+    }
+    links(.label)
+    let under = iso.p(agent.x + 65, agent.y + 45, 0)
+    label(&ctx, "or you, in the studio", at: CGPoint(x: iso.p(agent.x, agent.y).x, y: under.y + 38), alpha: 0.45 * reveal(t, 1.8), size: 10.5)
+  }
+
+  /// Where it goes and what drives it: Rolling records into the save
+  /// folder; the studio and agents both reach in to look, render, list,
+  /// rename and delete.
+  static func library(_ ctx: inout GraphicsContext, _ iso: Iso, _ t: Double, name: String) {
+    let folder = CGPoint(x: 40, y: 0)
+    func links(_ pass: Pass) {
+      link(
+        &ctx, iso, [CGPoint(x: -190, y: 0), CGPoint(x: -48, y: 0)], label: "records into", t: t, draw: reveal(t, 0.6, 0.6), speed: 0.42,
+        pass: pass)
+      link(
+        &ctx, iso, [CGPoint(x: 40, y: -220), CGPoint(x: 40, y: -72)], label: "look · render", t: t, draw: reveal(t, 1.1, 0.5), side: 1,
+        pass: pass, at: 0.4)
+      link(
+        &ctx, iso, [CGPoint(x: 40, y: 222), CGPoint(x: 40, y: 72)], label: "list · rename · delete", t: t, draw: reveal(t, 1.4, 0.5),
+        side: -1, pass: pass)
+    }
+    links(.line)
+    block(&ctx, iso, "STUDIO", at: CGPoint(x: 40, y: -270), size: CGSize(width: 130, height: 86), draw: reveal(t, 0.8)) { face, r in
+      studioIcon(&face, r, t: t)
+    }
+    engine(&ctx, iso, at: CGPoint(x: -250, y: 0), t: t, draw: reveal(t, 0))
+    box(&ctx, iso, t, at: folder, name: name, draw: reveal(t, 0.3))
+    block(&ctx, iso, "AGENT", at: CGPoint(x: 40, y: 270), size: CGSize(width: 130, height: 86), draw: reveal(t, 1.0)) { face, r in
+      terminalIcon(&face, r, t: t)
+    }
+    links(.label)
+  }
+
+  /// An open box, labelled with the save folder's name, that recordings
+  /// drop into one by one, stack up, and settle down into.
+  static func box(_ ctx: inout GraphicsContext, _ iso: Iso, _ t: Double, at c: CGPoint, name: String, draw: Double) {
+    guard draw > 0 else { return }
+    let bw = 150.0, bd = 120.0, wall = 46.0
+    let r = CGRect(x: c.x - bw / 2, y: c.y - bd / 2, width: bw, height: bd)
+    func quad(_ a: (Double, Double, Double), _ b: (Double, Double, Double), _ cc: (Double, Double, Double), _ d: (Double, Double, Double)) -> Path {
+      polygon([iso.p(a.0, a.1, a.2), iso.p(b.0, b.1, b.2), iso.p(cc.0, cc.1, cc.2), iso.p(d.0, d.1, d.2)])
+    }
     let floorPath = quad((r.minX, r.minY, 0), (r.maxX, r.minY, 0), (r.maxX, r.maxY, 0), (r.minX, r.maxY, 0))
     ctx.fill(floorPath, with: .color(stage))
     ctx.stroke(floorPath.trimmedPath(from: 0, to: draw), with: .color(ink.opacity(0.4)), lineWidth: 1)
-    let backWall = quad((r.minX, r.minY, 0), (r.maxX, r.minY, 0), (r.maxX, r.minY, wall), (r.minX, r.minY, wall))
-    let leftWall = quad((r.minX, r.minY, 0), (r.minX, r.maxY, 0), (r.minX, r.maxY, wall), (r.minX, r.minY, wall))
-    for path in [backWall, leftWall] {
+    for path in [
+      quad((r.minX, r.minY, 0), (r.maxX, r.minY, 0), (r.maxX, r.minY, wall), (r.minX, r.minY, wall)),
+      quad((r.minX, r.minY, 0), (r.minX, r.maxY, 0), (r.minX, r.maxY, wall), (r.minX, r.minY, wall)),
+    ] {
       ctx.fill(path, with: .color(stage))
       ctx.stroke(path.trimmedPath(from: 0, to: draw), with: .color(ink.opacity(0.45)), lineWidth: 1)
     }
-
-    // The round of cards.
-    let period = 7.4
-    let round = max(0, t - 0.6).truncatingRemainder(dividingBy: period)
-    let cw = 200.0, ch = 118.0
-    let settle = smooth((round - 6.0) / 1.2)
+    // Cards land in time with the packets on the link into the box.
+    let period = 2.38 * 3
+    let round = max(0, t - 1.2).truncatingRemainder(dividingBy: period)
+    let cw = 110.0, ch = 66.0
+    let settle = smooth((round - period + 1.1) / 1.0)
     var above: [(Int, Double, Double, Double)] = []
     var inside: [(Int, Double, Double, Double)] = []
-    for i in 0..<4 {
+    for i in 0..<3 {
       let k = Double(i)
-      let land = 0.35 + k * 1.25
-      guard round > land - 0.05 else { continue }
-      let fall = spring((round - land) / 0.9)
-      let z = 8 + k * 10 - settle * 50 + (1 - fall) * 300
+      let land = 0.3 + k * 2.0
+      guard round > land - 0.05, t > 1.2 else { continue }
+      let fall = spring((round - land) / 0.8)
+      let z = 6 + k * 8 - settle * 34 + (1 - fall) * 200
       let alpha = clamp((round - land + 0.05) / 0.25) * (1 - settle)
-      let spin = (1 - fall) * (i % 2 == 0 ? 18.0 : -18.0)
+      let spin = (1 - fall) * (i % 2 == 0 ? 16.0 : -16.0)
       if z > wall - 4 { above.append((i, z, alpha, spin)) } else { inside.append((i, z, alpha, spin)) }
     }
     func card(_ ctx: inout GraphicsContext, _ i: Int, _ z: Double, _ alpha: Double, _ spin: Double) {
-      let rect = CGRect(x: -cw / 2 + Double(i % 2) * 6, y: -ch / 2 - Double(i) * 3, width: cw, height: ch)
+      let rect = CGRect(x: c.x - cw / 2 + Double(i % 2) * 4, y: c.y - ch / 2 - Double(i) * 2, width: cw, height: ch)
       ctx.drawLayer { layer in
         layer.opacity = alpha
-        slab(&layer, iso, outline(rect, radius: 8, angle: spin * .pi / 180), z: z, depth: 5, alpha: 0.85, hatch: 0.06)
-        let inner = outline(rect.insetBy(dx: cw * 0.16, dy: ch * 0.18), radius: 4, angle: spin * .pi / 180)
-        layer.stroke(polygon(inner.map { iso.p($0.x, $0.y, z + 5) }), with: .color(ink.opacity(0.5)), lineWidth: 1)
+        slab(&layer, iso, outline(rect, radius: 6, angle: spin * .pi / 180), z: z, depth: 4, alpha: 0.85, hatch: 0.06)
+        let inner = outline(rect.insetBy(dx: cw * 0.17, dy: ch * 0.2), radius: 3, angle: spin * .pi / 180)
+        layer.stroke(polygon(inner.map { iso.p($0.x, $0.y, z + 4) }), with: .color(ink.opacity(0.5)), lineWidth: 1)
       }
     }
     for (i, z, a, s) in inside { card(&ctx, i, z, a, s) }
-
-    // Front walls (near us), over what's inside.
     let rightWall = quad((r.maxX, r.minY, 0), (r.maxX, r.maxY, 0), (r.maxX, r.maxY, wall), (r.maxX, r.minY, wall))
     let frontWall = quad((r.minX, r.maxY, 0), (r.maxX, r.maxY, 0), (r.maxX, r.maxY, wall), (r.minX, r.maxY, wall))
     for path in [rightWall, frontWall] {
       ctx.fill(path, with: .color(stage))
-      ctx.stroke(path.trimmedPath(from: 0, to: draw), with: .color(line), lineWidth: 1.2)
+      ctx.stroke(path.trimmedPath(from: 0, to: draw), with: .color(ink.opacity(0.85)), lineWidth: 1.2)
     }
-    // Hatching on the side wall, for shade.
     var shade = ctx
     shade.clip(to: rightWall)
     var hatch = Path()
@@ -710,13 +878,12 @@ private enum Art {
     while u < r.maxY {
       hatch.move(to: iso.p(r.maxX, u, 0))
       hatch.addLine(to: iso.p(r.maxX, u + wall, wall))
-      u += 9
+      u += 8
     }
     shade.stroke(hatch, with: .color(ink.opacity(0.12 * draw)), lineWidth: 0.8)
     var front = ctx
     front.concatenate(iso.wallX(r.maxY))
-    front.draw(Text(name).font(Kit.Font.mono(15)).foregroundColor(ink.opacity(0.7 * draw)), at: CGPoint(x: 0, y: -wall / 2))
-
+    front.draw(Text(name).font(Kit.Font.mono(12)).foregroundColor(ink.opacity(0.75 * draw)), at: CGPoint(x: c.x, y: -wall / 2))
     for (i, z, a, s) in above { card(&ctx, i, z, a, s) }
   }
 }
