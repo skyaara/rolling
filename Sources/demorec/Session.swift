@@ -1,0 +1,168 @@
+import CoreGraphics
+import CoreMedia
+import Foundation
+
+/// Seconds on the host clock, the clock ScreenCaptureKit stamps frames with,
+/// so input logged here lines up with the video to the frame.
+func hostNow() -> Double { CMClockGetTime(CMClockGetHostTimeClock()).seconds }
+
+func pause(_ seconds: Double) {
+  if seconds > 0 { Thread.sleep(forTimeInterval: seconds) }
+}
+
+/// Everything a render needs besides the master video: what was recorded,
+/// where the cursor was, and what happened when. Times are seconds from the
+/// master's first frame; positions are window points from its top-left.
+struct Session: Codable {
+  var version = 1
+  var video = "master.mov"
+  var app: String
+  var title: String
+  var width: Double
+  var height: Double
+  /// Master pixels per window point.
+  var scale: Double
+  var fps: Int
+  var duration: Double
+  /// Whether the master carries the window's own transparent corners.
+  var alpha: Bool
+  var cursor: [CursorSample]
+  var events: [Event]
+  var render: RenderOptions?
+
+  static func load(_ dir: URL) throws -> Session {
+    let data = try Data(contentsOf: dir.appendingPathComponent("session.json"))
+    return try JSONDecoder().decode(Session.self, from: data)
+  }
+
+  func save(_ dir: URL) throws {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    try encoder.encode(self).write(to: dir.appendingPathComponent("session.json"))
+  }
+}
+
+struct CursorSample: Codable {
+  var t: Double
+  var x: Double
+  var y: Double
+}
+
+struct Event: Codable {
+  enum Kind: String, Codable { case click, rightClick, key, type, scroll, zoom, marker }
+  var t: Double
+  var kind: Kind
+  var x: Double? = nil
+  var y: Double? = nil
+  var text: String? = nil
+  var scale: Double? = nil
+  var duration: Double? = nil
+  var follow: Bool? = nil
+}
+
+/// Input and cursor positions as they happen, stamped on the host clock.
+final class Log: @unchecked Sendable {
+  private let lock = NSLock()
+  private var cursor: [CursorSample] = []
+  private var events: [Event] = []
+
+  func cursor(at t: Double, _ p: CGPoint) {
+    lock.lock()
+    cursor.append(CursorSample(t: t, x: p.x, y: p.y))
+    lock.unlock()
+  }
+
+  func add(_ event: Event) {
+    lock.lock()
+    events.append(event)
+    lock.unlock()
+  }
+
+  /// The log with times made relative to `start` and kept within the video.
+  func relative(to start: Double, duration: Double) -> ([CursorSample], [Event]) {
+    lock.lock()
+    defer { lock.unlock() }
+    let samples = cursor.compactMap { s -> CursorSample? in
+      let t = s.t - start
+      return t >= -0.1 && t <= duration + 0.1 ? CursorSample(t: max(0, t), x: s.x, y: s.y) : nil
+    }
+    let kept = events.compactMap { e -> Event? in
+      var e = e
+      e.t -= start
+      guard e.t >= -0.5 && e.t <= duration + 0.1 else { return nil }
+      e.t = max(0, e.t)
+      return e
+    }.sorted { $0.t < $1.t }
+    return (samples, kept)
+  }
+}
+
+/// Where the recorded window is now, in global points (top-left origin).
+final class WindowTracker: @unchecked Sendable {
+  let id: CGWindowID
+  private let lock = NSLock()
+  private var current: CGRect
+
+  init(id: CGWindowID, frame: CGRect) {
+    self.id = id
+    current = frame
+  }
+
+  var frame: CGRect {
+    lock.lock()
+    defer { lock.unlock() }
+    return current
+  }
+
+  /// Pins the origin input is measured from, for a capture of a fixed
+  /// screen region rather than one that follows the window.
+  func pin(_ frame: CGRect) {
+    lock.lock()
+    current = frame
+    lock.unlock()
+  }
+
+  func refresh() {
+    guard let r = Self.bounds(id) else { return }
+    lock.lock()
+    current = r
+    lock.unlock()
+  }
+
+  static func bounds(_ id: CGWindowID) -> CGRect? {
+    guard
+      let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], id) as? [[String: Any]],
+      let info = list.first,
+      let dict = info[kCGWindowBounds as String] as? NSDictionary,
+      let rect = CGRect(dictionaryRepresentation: dict as CFDictionary)
+    else { return nil }
+    return rect
+  }
+
+  func local(_ global: CGPoint) -> CGPoint {
+    let f = frame
+    return CGPoint(x: global.x - f.minX, y: global.y - f.minY)
+  }
+
+  func global(_ local: CGPoint) -> CGPoint {
+    let f = frame
+    return CGPoint(x: local.x + f.minX, y: local.y + f.minY)
+  }
+}
+
+/// A small seeded generator, so a script moves the same way every run.
+struct Rng {
+  private var state: UInt64
+  init(seed: UInt64) { state = seed &+ 0x9E37_79B9_7F4A_7C15 }
+  mutating func next() -> Double {
+    state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+    return Double(state >> 11) / Double(UInt64(1) << 53)
+  }
+  /// A value in `-1...1`.
+  mutating func signed() -> Double { next() * 2 - 1 }
+}
+
+struct DemorecError: Error, CustomStringConvertible {
+  let description: String
+  init(_ description: String) { self.description = description }
+}

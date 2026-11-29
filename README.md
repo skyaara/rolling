@@ -1,0 +1,147 @@
+# demorec
+
+Record any Mac app's real window as a polished demo video, driven by a script
+an agent writes or by an agent working live.
+
+- **Real frames.** ScreenCaptureKit records just the window at its full Retina
+  resolution and up to 60 fps, straight into a hardware-encoded master (HEVC
+  with the window's transparent corners, or ProRes 4444). Other windows on top
+  don't show; nothing is redrawn or faked.
+- **Low latency.** No B-frames, frames written with ScreenCaptureKit's own
+  timestamps, and the input log on the same host clock, so clicks line up with
+  the picture to the frame.
+- **Looks made by hand.** The render adds a background, a soft shadow, a
+  spring-driven zoom camera, a drawn cursor that glides instead of jumping,
+  click rings, and ⌘K-style key pills, and cuts idle pauses.
+- **Re-renderable.** The master and `session.json` stay; render again with new
+  options at any time.
+
+## Build
+
+```sh
+swift build -c release
+cp .build/release/demorec /usr/local/bin/   # optional
+```
+
+macOS 14 or later. The app running `demorec` (your terminal or agent host)
+needs **Screen Recording**, and **Accessibility** to drive input or hear
+clicks. `demorec check` reports and asks for both.
+
+## Two ways to record
+
+### 1. A script (the agent writes it, demorec performs it)
+
+The agent's thinking happens while writing the script, so the recording has
+no dead pauses, the mouse moves along eased curves at 120 Hz, and text types
+at a human pace. The same script records the same way twice.
+
+```sh
+demorec elements --app Calculator     # what's on screen, by label and position
+demorec run examples/calculator.json  # → recordings/calculator-<time>/demo.mp4
+```
+
+```json
+{
+  "app": "Calculator",
+  "size": [460, 820],
+  "render": { "background": "grape" },
+  "steps": [
+    { "click": "All Clear" },
+    { "click": { "text": "1", "role": "button" } },
+    { "zoom": { "scale": 1.7, "duration": 3 } },
+    { "click": "Multiply" },
+    { "type": "34" },
+    { "key": "return" },
+    { "pause": 1.5 }
+  ]
+}
+```
+
+### 2. Live (a person or another agent drives)
+
+```sh
+demorec record --app Safari --size 1440x900 &   # starts recording the window
+# … drive the app: computer use, a person, anything …
+demorec mark zoom --scale 2 --for 3              # optional: zoom on the cursor now
+demorec stop                                     # stops, renders, prints the file
+```
+
+Live recordings render with auto zoom on clicks and with pauses longer than
+1.5 s cut to a beat, so an agent's thinking time disappears. Cursor jumps
+(computer use teleports the mouse) become glides that land just as the click
+happens. Only chords with ⌘/⌃/⌥ and named keys are logged, never plain typing,
+and only input to the recorded window counts.
+
+## Script reference
+
+Top level: `app` (name or bundle id), `window` (part of its title), `size`
+`[w, h]` points (centred on screen), `position` `[x, y]`, `fps` (60), `codec`
+`hevc|prores`, `capture` `window|app` (`app` also shows menus and popovers,
+from a fixed region), `preroll` (0.8 s), `postroll` (1.2 s), `seed`, `speed`
+(1 = human pace), `render` (options below), `steps`.
+
+Each step does one thing:
+
+| Step | Does |
+| --- | --- |
+| `{"pause": 1.5}` | waits |
+| `{"move": T}` | glides the mouse to T |
+| `{"click": T}` / `doubleClick` / `rightClick` | glides there and clicks |
+| `{"type": "hello\n", "cps": 14}` | types; `\n` is Return |
+| `{"key": "cmd+shift+k"}` | presses a chord (shown as a pill) |
+| `{"scroll": {"dy": 400, "at": T}}` | scrolls smoothly; positive is down |
+| `{"drag": {"from": T, "to": T}}` | drags |
+| `{"zoom": {"scale": 2, "at": T, "duration": 3, "follow": true}}` | pushes the camera in; later steps keep running |
+| `{"zoomOut": true}` | ends a zoom without a duration |
+| `{"wait": T, "timeout": 10}` | waits for an element to appear |
+| `{"marker": "chapter 2"}` | names a moment |
+
+`duration` on a move, click, drag or scroll sets how long it takes.
+
+A target `T` is an element found through Accessibility — `"Save"`,
+`{"text": "Save", "role": "button", "index": 0}`, `{"id": "saveButton"}` —
+or a point in window points from the top-left, `{"x": 120, "y": 48}`, or
+`"cursor"`. `dx`/`dy` nudge from the element's centre. Labels match the
+title, description, value, placeholder or identifier, exact matches first.
+Apps that don't expose Accessibility (games, some custom-drawn UIs) need
+`x`/`y`.
+
+## Render options
+
+Set them in a script's `render`, or on `demorec render <dir>` to redo a video:
+
+| Option | Flag | Default |
+| --- | --- | --- |
+| background | `--background dark\|light\|sunset\|ocean\|mint\|grape\|none\|#hex\|#top,#bottom` | `dark` |
+| width/height | `--size 3840x2160` | 4K for Retina windows, else 1080p |
+| padding | `--padding 0.075` | fraction of the height |
+| autoZoom | `--auto-zoom` / `--no-auto-zoom` | on for live, off for scripts |
+| zoomScale | `--zoom-scale 1.8` | |
+| cutIdle | `--cut-idle 1.5` | 1.5 live, 0 for scripts |
+| cursor, cursorScale | `--no-cursor`, `--cursor-scale 1.25` | |
+| clicks, keys, shadow | `--no-clicks`, `--no-keys`, `--no-shadow` | on |
+| smoothCursor | `--no-smooth-cursor` | on |
+| fps, codec, quality | `--fps 60`, `--codec hevc\|h264`, `--quality 0.08` | |
+| output | `--output demo.mp4` | in the session folder |
+
+`background: none` renders the window alone at its own pixel size.
+
+## What's in a recording folder
+
+- `master.mov`: the window as captured, variable frame rate, every frame it drew.
+- `session.json`: window size and scale, the cursor at 120 Hz, clicks, keys,
+  zooms and markers, all in seconds from the first frame.
+- `demo.mp4`: the render.
+- `marks.jsonl`: zooms and markers added live with `demorec mark`.
+
+## How it works
+
+`Recorder` streams the window from ScreenCaptureKit into an `AVAssetWriter`
+in real time. `Sampler` samples the cursor at 120 Hz and, for live recordings,
+listens to input through a listen-only event tap. `Driver` posts mouse and
+key events (minimum-jerk mouse paths, seeded jitter), and `AX` finds elements
+by label. `Renderer` reads the master back, re-times it, and composes each
+output frame in Core Image on the GPU: background, shadow, window, click rings,
+cursor, then the camera (critically damped springs for zoom and pan, with a
+dead zone so it only chases the cursor near the edges), then key pills, encoded
+at a constant frame rate.

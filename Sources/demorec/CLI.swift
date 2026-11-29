@@ -1,0 +1,306 @@
+import AppKit
+import ScreenCaptureKit
+
+let usage = """
+  demorec: record real app windows as polished demo videos, driven by a script or an agent.
+
+  USAGE
+    demorec run <script.json> [--out DIR] [--no-render]
+        Plays a script against the app while recording, then renders demo.mp4.
+    demorec record --app NAME [--window TITLE] [--size WxH] [--for SECONDS] [--out DIR]
+                   [--fps N] [--codec hevc|prores] [--capture window|app] [--no-render]
+        Records while you or another agent drive the app. Stops after --for,
+        on Ctrl-C, or on `demorec stop`.
+    demorec stop
+        Stops the running recording and waits for its render.
+    demorec mark zoom [--scale 2] [--for SECONDS] [--x X --y Y]
+    demorec mark marker NAME
+        Marks the running recording: a zoom on the cursor (or X,Y) now, or a named marker.
+    demorec render [DIR] [render options]
+        Renders a recorded session again, with new options. The master is untouched.
+    demorec windows
+        Lists the windows that can be recorded.
+    demorec elements --app NAME [--window TITLE]
+        Lists the labelled elements in a window, with their positions, for writing scripts.
+    demorec check
+        Checks, and asks for, the Screen Recording and Accessibility permissions.
+
+  RENDER OPTIONS
+    --background dark|light|sunset|ocean|mint|grape|none|#rrggbb|#top,#bottom
+    --size WxH              output size (3840x2160 for Retina, else 1920x1080)
+    --padding F             space around the window, fraction of the height (0.075)
+    --auto-zoom / --no-auto-zoom   zoom in on bursts of clicks
+    --zoom-scale S          how far auto zoom goes in (1.8)
+    --cut-idle SECONDS      shorten pauses longer than this (0 keeps them)
+    --cursor-scale S        cursor size (1.25)
+    --no-cursor  --no-clicks  --no-keys  --no-shadow  --no-smooth-cursor
+    --fps N  --codec hevc|h264  --quality BITS_PER_PIXEL  --output FILE
+  """
+
+struct Args {
+  var positional: [String] = []
+  var flags: [String: String] = [:]
+  var switches: Set<String> = []
+
+  init(_ raw: [String]) {
+    let valued: Set<String> = [
+      "out", "app", "window", "size", "for", "fps", "codec", "capture", "scale", "x", "y", "background",
+      "padding", "zoom-scale", "cut-idle", "cursor-scale", "quality", "output", "dir",
+    ]
+    var i = 0
+    while i < raw.count {
+      let a = raw[i]
+      if a.hasPrefix("--") {
+        let name = String(a.dropFirst(2))
+        if let eq = name.firstIndex(of: "=") {
+          flags[String(name[..<eq])] = String(name[name.index(after: eq)...])
+        } else if valued.contains(name), i + 1 < raw.count {
+          flags[name] = raw[i + 1]
+          i += 1
+        } else {
+          switches.insert(name)
+        }
+      } else {
+        positional.append(a)
+      }
+      i += 1
+    }
+  }
+
+  func double(_ name: String) throws -> Double? {
+    guard let v = flags[name] else { return nil }
+    guard let d = Double(v) else { throw DemorecError("--\(name) needs a number, not \(v)") }
+    return d
+  }
+
+  func size(_ name: String) throws -> CGSize? {
+    guard let v = flags[name] else { return nil }
+    let parts = v.lowercased().split(separator: "x").compactMap { Double($0) }
+    guard parts.count == 2 else { throw DemorecError("--\(name) needs WIDTHxHEIGHT, not \(v)") }
+    return CGSize(width: parts[0], height: parts[1])
+  }
+
+  func toggle(_ name: String) -> Bool? {
+    if switches.contains(name) { return true }
+    if switches.contains("no-" + name) { return false }
+    return nil
+  }
+
+  func renderOptions() throws -> RenderOptions {
+    let size = try size("size")
+    return RenderOptions(
+      width: size.map { Int($0.width) }, height: size.map { Int($0.height) }, background: flags["background"],
+      padding: try double("padding"), radius: nil, shadow: toggle("shadow"), cursor: toggle("cursor"),
+      cursorScale: try double("cursor-scale"), clicks: toggle("clicks"), keys: toggle("keys"),
+      autoZoom: toggle("auto-zoom"), zoomScale: try double("zoom-scale"), cutIdle: try double("cut-idle"),
+      smoothCursor: toggle("smooth-cursor"), fps: try double("fps").map { Int($0) }, codec: flags["codec"],
+      quality: try double("quality"), output: flags["output"])
+  }
+}
+
+/// Where the running recording is, for `stop` and `mark`.
+struct Current: Codable {
+  var dir: String
+  var pid: Int32
+
+  static let url = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".demorec/current.json")
+
+  static func load() throws -> Current {
+    guard let data = try? Data(contentsOf: url), let current = try? JSONDecoder().decode(Current.self, from: data),
+      kill(current.pid, 0) == 0
+    else { throw DemorecError("nothing is recording") }
+    return current
+  }
+
+  func save() throws {
+    try FileManager.default.createDirectory(at: Self.url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try JSONEncoder().encode(self).write(to: Self.url)
+  }
+
+  static func clear() { try? FileManager.default.removeItem(at: url) }
+}
+
+private var signalSources: [DispatchSourceSignal] = []
+
+/// Waits for Ctrl-C, `demorec stop`, or `seconds`.
+func waitForStop(seconds: Double?) async {
+  let lock = NSLock()
+  var fired = false
+  await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+    let fire = {
+      lock.lock()
+      defer { lock.unlock() }
+      guard !fired else { return }
+      fired = true
+      continuation.resume()
+    }
+    for sig in [SIGINT, SIGTERM] {
+      signal(sig, SIG_IGN)
+      let source = DispatchSource.makeSignalSource(signal: sig, queue: .global())
+      source.setEventHandler(handler: fire)
+      source.resume()
+      signalSources.append(source)
+    }
+    if let seconds { DispatchQueue.global().asyncAfter(deadline: .now() + seconds, execute: fire) }
+  }
+}
+
+func outputDir(_ args: Args, name: String) -> URL {
+  if let out = args.flags["out"] { return URL(fileURLWithPath: out) }
+  let stamp = DateFormatter()
+  stamp.dateFormat = "yyyyMMdd-HHmmss"
+  let safe = name.lowercased().map { $0.isLetter || $0.isNumber ? $0 : "-" }
+  return URL(fileURLWithPath: "recordings").appendingPathComponent("\(String(safe))-\(stamp.string(from: Date()))")
+}
+
+func requirePermissions(input: Bool) throws {
+  if !CGPreflightScreenCaptureAccess() {
+    CGRequestScreenCaptureAccess()
+    throw DemorecError("Screen Recording is off for the app running demorec; turn it on in System Settings › Privacy & Security, then run again")
+  }
+  if input, !AX.isTrusted(prompt: true) {
+    throw DemorecError("Accessibility is off for the app running demorec; turn it on in System Settings › Privacy & Security, then run again")
+  }
+}
+
+func render(_ dir: URL, options: RenderOptions) throws {
+  let session = try Session.load(dir)
+  _ = try Renderer(session: session, dir: dir, options: options.over(session.render)).run()
+}
+
+func runScript(_ args: Args) async throws {
+  guard let path = args.positional.dropFirst().first else { throw DemorecError("run needs a script") }
+  let url = URL(fileURLWithPath: path)
+  let script = try Script.load(url)
+  try requirePermissions(input: true)
+  let dir = outputDir(args, name: url.deletingPathExtension().lastPathComponent)
+  let options = Capture.Options(
+    app: script.app, title: script.window,
+    size: script.size.flatMap { $0.count == 2 ? CGSize(width: $0[0], height: $0[1]) : nil },
+    origin: script.position.flatMap { $0.count == 2 ? CGPoint(x: $0[0], y: $0[1]) : nil },
+    fps: script.fps ?? 60, codec: Recorder.Codec(rawValue: script.codec ?? "hevc") ?? .hevc,
+    mode: Recorder.Mode(rawValue: script.capture ?? "window") ?? .window, listen: false)
+  let capture = try await Capture.begin(options, into: dir)
+  print("recording \(capture.app.localizedName ?? script.app) “\(capture.window.title ?? "")” into \(dir.path)")
+  var failure: Error?
+  do {
+    try Runner(script: script, capture: capture).play()
+  } catch {
+    failure = error
+  }
+  _ = try await capture.finish(render: script.render)
+  if let failure { throw failure }
+  if !args.switches.contains("no-render") { try render(dir, options: try args.renderOptions()) }
+}
+
+func record(_ args: Args) async throws {
+  guard let app = args.flags["app"] else { throw DemorecError("record needs --app") }
+  try requirePermissions(input: false)
+  let dir = outputDir(args, name: app)
+  let options = Capture.Options(
+    app: app, title: args.flags["window"], size: try args.size("size"), origin: nil,
+    fps: Int(try args.double("fps") ?? 60), codec: Recorder.Codec(rawValue: args.flags["codec"] ?? "hevc") ?? .hevc,
+    mode: Recorder.Mode(rawValue: args.flags["capture"] ?? "window") ?? .window, listen: true)
+  let capture = try await Capture.begin(options, into: dir)
+  try Current(dir: dir.path, pid: getpid()).save()
+  print("recording \(capture.app.localizedName ?? app) “\(capture.window.title ?? "")” into \(dir.path); stop with `demorec stop` or Ctrl-C")
+  await waitForStop(seconds: try args.double("for"))
+  Current.clear()
+  // Someone else drove it, so cut their pauses and zoom on what they did.
+  let defaults = RenderOptions(autoZoom: true, cutIdle: 1.5)
+  _ = try await capture.finish(render: defaults)
+  if !args.switches.contains("no-render") { try render(dir, options: try args.renderOptions()) }
+}
+
+func stop() throws {
+  let current = try Current.load()
+  kill(current.pid, SIGINT)
+  let deadline = Date().addingTimeInterval(1800)
+  while kill(current.pid, 0) == 0, Date() < deadline { pause(0.1) }
+  let video = URL(fileURLWithPath: current.dir).appendingPathComponent("demo.mp4")
+  print(FileManager.default.fileExists(atPath: video.path) ? video.path : current.dir)
+}
+
+func mark(_ args: Args) throws {
+  let dir = try args.flags["dir"] ?? Current.load().dir
+  let kind = args.positional.dropFirst().first ?? "zoom"
+  var event: Event
+  switch kind {
+  case "zoom":
+    let x = try args.double("x")
+    let y = try args.double("y")
+    event = Event(t: hostNow(), kind: .zoom, x: x, y: y, scale: try args.double("scale") ?? 1.8, duration: try args.double("for") ?? 2.5, follow: x == nil)
+  case "marker":
+    event = Event(t: hostNow(), kind: .marker, text: args.positional.dropFirst(2).first ?? "mark")
+  default:
+    throw DemorecError("mark takes zoom or marker, not \(kind)")
+  }
+  let url = URL(fileURLWithPath: dir).appendingPathComponent("marks.jsonl")
+  var line = try JSONEncoder().encode(event)
+  line.append(0x0A)
+  if let handle = try? FileHandle(forWritingTo: url) {
+    handle.seekToEndOfFile()
+    handle.write(line)
+    try handle.close()
+  } else {
+    try line.write(to: url)
+  }
+}
+
+func listWindows() async throws {
+  try requirePermissions(input: false)
+  let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+  for w in content.windows where w.windowLayer == 0 && w.frame.width >= 80 && w.frame.height >= 60 {
+    let app = w.owningApplication?.applicationName ?? "?"
+    print("\(app) — “\(w.title ?? "")”  \(Int(w.frame.width))x\(Int(w.frame.height))  [\(w.owningApplication?.bundleIdentifier ?? "")]")
+  }
+}
+
+func listElements(_ args: Args) async throws {
+  guard let name = args.flags["app"] ?? args.positional.dropFirst().first else { throw DemorecError("elements needs --app") }
+  try requirePermissions(input: true)
+  guard let app = Apps.running(name) else { throw DemorecError("\(name) isn't running") }
+  let (window, _) = try await Apps.window(of: app, title: args.flags["window"])
+  let root = AX.window(app.processIdentifier, near: window.frame) ?? AX.app(app.processIdentifier)
+  for line in AX.describe(root, origin: window.frame.origin) { print(line) }
+}
+
+func check() {
+  let screen = CGPreflightScreenCaptureAccess()
+  let ax = AX.isTrusted(prompt: false)
+  print("Screen Recording: \(screen ? "on" : "off")")
+  print("Accessibility:    \(ax ? "on" : "off")")
+  if !screen { CGRequestScreenCaptureAccess() }
+  if !ax { _ = AX.isTrusted(prompt: true) }
+  if !screen || !ax { print("Turn them on for the app running demorec (your terminal or agent host) in System Settings › Privacy & Security.") }
+}
+
+@main
+struct Main {
+  static func main() async {
+    _ = NSApplication.shared
+    let args = Args(Array(CommandLine.arguments.dropFirst()))
+    do {
+      switch args.positional.first {
+      case "run": try await runScript(args)
+      case "record": try await record(args)
+      case "stop": try stop()
+      case "mark": try mark(args)
+      case "render":
+        let given = args.positional.dropFirst().first
+        let dir = URL(fileURLWithPath: try given ?? Current.load().dir)
+        try render(dir, options: try args.renderOptions())
+      case "windows": try await listWindows()
+      case "elements": try await listElements(args)
+      case "check": check()
+      default:
+        print(usage)
+        exit(args.positional.isEmpty || args.switches.contains("help") ? 0 : 64)
+      }
+    } catch {
+      FileHandle.standardError.write(Data("demorec: \(error)\n".utf8))
+      exit(1)
+    }
+    exit(0)
+  }
+}

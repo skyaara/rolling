@@ -1,0 +1,196 @@
+import AVFoundation
+import CoreMedia
+import ScreenCaptureKit
+import VideoToolbox
+
+/// Records one window with ScreenCaptureKit straight into a hardware-encoded
+/// master file. Frames are written with the timestamps ScreenCaptureKit gives
+/// them, so the master has every frame the window drew, and only those: a
+/// window that is still costs nothing and the renderer holds its last frame.
+final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+  enum Codec: String {
+    /// HEVC with the window's transparent corners kept. Small, fast to write.
+    case hevc
+    /// ProRes 4444: the largest files and the least loss.
+    case prores
+  }
+
+  enum Mode: String {
+    /// Only the window, followed wherever it moves, even under other windows.
+    case window
+    /// Every window of the app inside the window's frame, so menus, popovers
+    /// and sheets show; a fixed region of the display.
+    case app
+  }
+
+  let pixelWidth: Int
+  let pixelHeight: Int
+  /// Pixels per point.
+  let scale: Double
+  let fps: Int
+  let alpha: Bool
+
+  private let queue = DispatchQueue(label: "demorec.capture", qos: .userInteractive)
+  private var stream: SCStream!
+  private let writer: AVAssetWriter
+  private let input: AVAssetWriterInput
+  private let adaptor: AVAssetWriterInputPixelBufferAdaptor
+  private var firstTime: CMTime = .invalid
+  private var lastTime: CMTime = .invalid
+  private(set) var framesWritten = 0
+  private(set) var framesDropped = 0
+  private var stopError: Error?
+
+  init(window: SCWindow, display: SCDisplay?, app: SCRunningApplication?, mode: Mode, url: URL, fps: Int, codec: Codec) throws {
+    let filter: SCContentFilter
+    let config = SCStreamConfiguration()
+    switch mode {
+    case .window:
+      filter = SCContentFilter(desktopIndependentWindow: window)
+      if #available(macOS 14.2, *) { config.includeChildWindows = true }
+      config.ignoreShadowsSingleWindow = true
+    case .app:
+      guard let display, let app else { throw DemorecError("app capture needs the window's display and app") }
+      filter = SCContentFilter(display: display, including: [app], exceptingWindows: [])
+      let f = window.frame
+      config.sourceRect = CGRect(x: f.minX - display.frame.minX, y: f.minY - display.frame.minY, width: f.width, height: f.height)
+    }
+    let pointScale = Double(filter.pointPixelScale)
+    scale = pointScale
+    let size = mode == .window ? filter.contentRect.size : window.frame.size
+    pixelWidth = Self.even(Double(size.width) * pointScale)
+    pixelHeight = Self.even(Double(size.height) * pointScale)
+    self.fps = fps
+    let wantAlpha = mode == .window
+
+    config.width = pixelWidth
+    config.height = pixelHeight
+    config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(fps))
+    config.pixelFormat = kCVPixelFormatType_32BGRA
+    config.colorSpaceName = CGColorSpace.sRGB
+    config.showsCursor = false
+    config.queueDepth = 8
+    config.scalesToFit = false
+    config.captureResolution = .best
+    config.capturesAudio = false
+    try? FileManager.default.removeItem(at: url)
+    writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+    let settings = try Self.videoSettings(codec: codec, alpha: wantAlpha, width: pixelWidth, height: pixelHeight, fps: fps, writer: writer)
+    let chosen = settings[AVVideoCodecKey] as? AVVideoCodecType
+    alpha = wantAlpha && (chosen == .hevcWithAlpha || chosen == .proRes4444)
+    config.shouldBeOpaque = !alpha
+    input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
+    input.expectsMediaDataInRealTime = true
+    adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: nil)
+    guard writer.canAdd(input) else { throw DemorecError("the writer refused the video settings") }
+    writer.add(input)
+    super.init()
+    stream = SCStream(filter: filter, configuration: config, delegate: self)
+    try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
+  }
+
+  private static func even(_ value: Double) -> Int {
+    let n = Int(value.rounded())
+    return n + (n & 1)
+  }
+
+  private static func videoSettings(codec: Codec, alpha: Bool, width: Int, height: Int, fps: Int, writer: AVAssetWriter) throws -> [String: Any] {
+    let color: [String: Any] = [
+      AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+      AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+      AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
+    ]
+    var base: [String: Any] = [AVVideoWidthKey: width, AVVideoHeightKey: height, AVVideoColorPropertiesKey: color]
+    switch codec {
+    case .prores:
+      base[AVVideoCodecKey] = alpha ? AVVideoCodecType.proRes4444 : AVVideoCodecType.proRes422HQ
+      return base
+    case .hevc:
+      // A master is re-encoded later, so it gets far more bits than a final.
+      let bitrate = Double(width * height * fps) * 0.25
+      var compression: [String: Any] = [
+        AVVideoAverageBitRateKey: bitrate,
+        AVVideoExpectedSourceFrameRateKey: fps,
+        AVVideoMaxKeyFrameIntervalKey: fps * 2,
+        // No B-frames: each frame goes out as soon as it is encoded.
+        AVVideoAllowFrameReorderingKey: false,
+      ]
+      if alpha {
+        compression[kVTCompressionPropertyKey_TargetQualityForAlpha as String] = 0.95
+        var settings = base
+        settings[AVVideoCodecKey] = AVVideoCodecType.hevcWithAlpha
+        settings[AVVideoCompressionPropertiesKey] = compression
+        if writer.canApply(outputSettings: settings, forMediaType: .video) { return settings }
+        compression.removeValue(forKey: kVTCompressionPropertyKey_TargetQualityForAlpha as String)
+      }
+      var settings = base
+      settings[AVVideoCodecKey] = AVVideoCodecType.hevc
+      settings[AVVideoCompressionPropertiesKey] = compression
+      guard writer.canApply(outputSettings: settings, forMediaType: .video) else {
+        throw DemorecError("this Mac can't encode HEVC at \(width)x\(height); try --codec prores")
+      }
+      return settings
+    }
+  }
+
+  /// Starts capturing and returns the host time of the first frame.
+  func start() async throws -> Double {
+    try await stream.startCapture()
+    let deadline = hostNow() + 5
+    while hostNow() < deadline {
+      if let t = queue.sync(execute: { firstTime.isValid ? firstTime.seconds : nil }) { return t }
+      try await Task.sleep(nanoseconds: 5_000_000)
+    }
+    throw DemorecError("no frame arrived from the window in 5 seconds; is it on screen and not minimized?")
+  }
+
+  /// Stops capturing, holds the last frame until now, and finishes the file.
+  /// Returns the master's duration in seconds.
+  func stop() async throws -> Double {
+    let end = CMClockGetTime(CMClockGetHostTimeClock())
+    try? await stream.stopCapture()
+    let (writer, input, first, last) = queue.sync { (self.writer, self.input, self.firstTime, self.lastTime) }
+    guard first.isValid else { throw DemorecError("nothing was recorded") }
+    queue.sync {
+      input.markAsFinished()
+      writer.endSession(atSourceTime: CMTimeMaximum(end, last))
+    }
+    await writer.finishWriting()
+    if writer.status != .completed {
+      throw DemorecError("writing the master failed: \(writer.error?.localizedDescription ?? "unknown error")")
+    }
+    if let stopError { throw stopError }
+    return CMTimeMaximum(end, last).seconds - first.seconds
+  }
+
+  func stream(_ stream: SCStream, didOutputSampleBuffer buffer: CMSampleBuffer, of type: SCStreamOutputType) {
+    guard type == .screen, buffer.isValid,
+      let attachments = CMSampleBufferGetSampleAttachmentsArray(buffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+      let raw = attachments.first?[.status] as? Int,
+      SCFrameStatus(rawValue: raw) == .complete,
+      let pixels = CMSampleBufferGetImageBuffer(buffer)
+    else { return }
+    let time = CMSampleBufferGetPresentationTimeStamp(buffer)
+    if writer.status == .unknown {
+      guard writer.startWriting() else { return }
+      writer.startSession(atSourceTime: time)
+      firstTime = time
+    }
+    guard writer.status == .writing else { return }
+    if lastTime.isValid && time <= lastTime { return }
+    guard CVPixelBufferGetWidth(pixels) == pixelWidth, CVPixelBufferGetHeight(pixels) == pixelHeight else {
+      framesDropped += 1
+      return
+    }
+    if input.isReadyForMoreMediaData, adaptor.append(pixels, withPresentationTime: time) {
+      lastTime = time
+      framesWritten += 1
+    } else {
+      framesDropped += 1
+    }
+  }
+
+  func stream(_ stream: SCStream, didStopWithError error: Error) {
+    stopError = error
+  }
+}

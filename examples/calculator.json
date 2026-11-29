@@ -1,0 +1,19 @@
+{
+  "app": "Calculator",
+  "render": { "background": "grape", "keys": true },
+  "steps": [
+    { "click": { "text": "All Clear", "role": "button" } },
+    { "click": { "text": "1", "role": "button" } },
+    { "click": { "text": "2", "role": "button" } },
+    { "zoom": { "scale": 1.7, "duration": 3.2 } },
+    { "click": { "text": "Multiply" } },
+    { "click": { "text": "3", "role": "button" } },
+    { "click": { "text": "4", "role": "button" } },
+    { "click": "Equals" },
+    { "pause": 1.2 },
+    { "key": "cmd+c" },
+    { "pause": 0.6 },
+    { "zoom": { "at": { "text": "Edit field" }, "scale": 2.2, "duration": 2.0 } },
+    { "pause": 2.6 }
+  ]
+}
