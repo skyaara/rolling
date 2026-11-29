@@ -65,12 +65,39 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-# Sign with a developer certificate when there is one, so macOS keeps the
-# permissions it granted (Desktop folder, Screen Recording) across rebuilds;
-# otherwise sign for this Mac only, and macOS asks again after each build.
-identity=${ROLLING_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null |
-  grep -E '"(Developer ID Application|Apple Development)' | head -1 | sed -E 's/.*"(.*)"/\1/')}
-codesign --force --sign "${identity:--}" "$app" >/dev/null
+# Sign with the Developer ID, so macOS keeps the permissions it granted
+# (Screen Recording, Accessibility, folders) across rebuilds and the app runs
+# with the hardened runtime. ROLLING_SIGN_IDENTITY names another identity
+# ("-" signs for this Mac only). Without a Developer ID it falls back to an
+# Apple Development certificate, then to ad hoc, and says so loudly: macOS
+# then asks for permissions again after each build.
+identities=$(security find-identity -v -p codesigning 2>/dev/null || true)
+pick() { printf '%s\n' "$identities" | grep -F "\"$1" | head -1 | sed -E 's/.*"(.*)"/\1/'; }
+identity=${ROLLING_SIGN_IDENTITY:-$(pick "Developer ID Application")}
+[ -n "$identity" ] || identity=$(pick "Apple Development")
+if [ -z "$identity" ] || [ "$identity" = "-" ]; then
+  echo "WARNING: no Developer ID certificate; signing ad hoc. macOS will ask for permissions again." >&2
+  codesign --force --sign - "$app" >/dev/null
+else
+  # The hardened runtime blocks Apple Events unless allowed: Rolling drives
+  # the app it records with them.
+  entitlements="$work/rolling.entitlements"
+  cat > "$entitlements" <<ENT
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.automation.apple-events</key><true/>
+</dict>
+</plist>
+ENT
+  # A secure timestamp needs Apple's server; offline, sign without one.
+  if ! codesign --force --sign "$identity" --options runtime --timestamp --entitlements "$entitlements" "$app" >/dev/null 2>&1; then
+    echo "warning: couldn't reach Apple's timestamp server; signed without a timestamp" >&2
+    codesign --force --sign "$identity" --options runtime --timestamp=none --entitlements "$entitlements" "$app" >/dev/null
+  fi
+fi
+codesign --verify --strict "$app"
 echo "signed: ${identity:-ad hoc}" >&2
 
 mkdir -p "$dest"

@@ -41,25 +41,25 @@ enum Kit {
   enum Space {
     static let xxs: CGFloat = 2
     static let xs: CGFloat = 4
-    static let s: CGFloat = 6
-    static let m: CGFloat = 8
-    static let l: CGFloat = 12
-    static let xl: CGFloat = 16
-    static let xxl: CGFloat = 24
+    static let s: CGFloat = 8
+    static let m: CGFloat = 10
+    static let l: CGFloat = 14
+    static let xl: CGFloat = 20
+    static let xxl: CGFloat = 28
   }
 
   enum Size {
-    static let control: CGFloat = 30
-    static let row: CGFloat = 30
-    static let panel: CGFloat = 304
-    static let sidebar: CGFloat = 232
+    static let control: CGFloat = 32
+    static let row: CGFloat = 34
+    static let panel: CGFloat = 328
+    static let sidebar: CGFloat = 248
     /// How far the side columns can be dragged.
-    static let panelRange: ClosedRange<Double> = 260...560
+    static let panelRange: ClosedRange<Double> = 280...580
     static let sidebarRange: ClosedRange<Double> = 180...420
     /// The bars along the window's top edge, in the title bar.
     static let bar: CGFloat = 44
     /// The bars along its bottom edge: one line across all three columns.
-    static let footer: CGFloat = 48
+    static let footer: CGFloat = 52
   }
 
   enum Font {
@@ -120,7 +120,7 @@ struct KitSection<Content: View>: View {
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: Kit.Space.l) {
+    VStack(alignment: .leading, spacing: Kit.Space.xl) {
       Button {
         withAnimation(.easeOut(duration: 0.16)) { folded.toggle() }
       } label: {
@@ -144,7 +144,8 @@ struct KitSection<Content: View>: View {
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(Kit.Space.xl)
+    .padding(.horizontal, Kit.Space.xl)
+    .padding(.vertical, Kit.Space.xl + Kit.Space.xs)
     .overlay(alignment: .bottom) { KitRule() }
     .clipped()
   }
@@ -382,7 +383,7 @@ struct KitValueSlider: View {
   var note: String?
 
   var body: some View {
-    VStack(alignment: .leading, spacing: Kit.Space.xs) {
+    VStack(alignment: .leading, spacing: Kit.Space.s) {
       HStack {
         Text(label).font(Kit.Font.label).foregroundStyle(Kit.Palette.mutedForeground)
         Spacer()
@@ -749,7 +750,7 @@ struct KitListRow: View {
       }
       .frame(maxWidth: .infinity, alignment: .leading)
       .padding(.horizontal, Kit.Space.l)
-      .padding(.vertical, Kit.Space.m)
+      .padding(.vertical, Kit.Space.m + Kit.Space.xxs)
       .background(selected ? Kit.Palette.secondary : (hovering ? Kit.Palette.secondary.opacity(0.6) : .clear), ignoresSafeAreaEdges: [])
       .overlay(alignment: .leading) {
         Rectangle().fill(selected ? Kit.Palette.primary : .clear).frame(width: 2)

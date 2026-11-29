@@ -59,8 +59,11 @@ Script tips:
   One voice at a time: `say --at` refuses an overlapping line and names a
   start that fits. Keep lines short and say what the viewer is about to see.
   After rendering, `rolling sync <name>` checks every line is heard where the
-  timeline puts it (`--preview --stills DIR` for the studio's preview). The
-  first ever narration downloads about 240 MB of models. Another voice
+  timeline puts it (`--preview --stills DIR` for the studio's preview).
+  Narration needs the voice models (about 240 MB, once), which Rolling never
+  downloads unasked: without them `say` steps stop with "run `rolling voice
+  get`", so run that once (ask the user first if bandwidth matters), then
+  retry. Another voice
   afterwards: `rolling say <name> --revoice --voice bm_george`. Caption
   look: `--caption-font rounded --caption-position top --caption-highlight
   '#4ade80'` and the other `--caption-*` options (`rolling` lists them).

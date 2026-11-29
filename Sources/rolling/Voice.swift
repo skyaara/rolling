@@ -110,8 +110,12 @@ enum Voice {
       }
   }
 
-  /// Downloads whatever is missing, checking every file.
-  static func download(progress: ((String) -> Void)? = nil) async throws {
+  /// About how much the download is, to say before asking for it.
+  static let downloadSize = "240 MB"
+
+  /// Downloads whatever is missing, checking every file. `fraction` hears
+  /// how far along it is, 0 to 1.
+  static func download(progress: ((String) -> Void)? = nil, fraction: (@Sendable (Double) -> Void)? = nil) async throws {
     let root = folder
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     if !Disk.ignoring, let free = Disk.free(root), free < 400_000_000 {
@@ -119,9 +123,13 @@ enum Voice {
     }
     progress?("checking the speech models")
     _ = try await KokoroResourceProvider.huggingFace(cacheDirectory: root) { update in
-      if update.phase == .downloading { progress?(String(format: "downloading the speech models, %.0f%%", update.fraction * 100)) }
+      if update.phase == .downloading {
+        progress?(String(format: "downloading the speech models, %.0f%%", update.fraction * 100))
+        fraction?(update.fraction * 0.9)
+      }
     }
-    for (path, bytes, sha) in extras {
+    for (index, (path, bytes, sha)) in extras.enumerated() {
+      fraction?(0.9 + 0.1 * Double(index) / Double(extras.count))
       let target = root.appendingPathComponent(path)
       if (try? FileManager.default.attributesOfItem(atPath: target.path)[.size] as? NSNumber)?.intValue == bytes,
         let data = try? Data(contentsOf: target), hex(SHA256.hash(data: data)) == sha
@@ -139,6 +147,20 @@ enum Voice {
       try data.write(to: target, options: .atomic)
     }
     try Data(KokoroHostedModels.revision.utf8).write(to: root.appendingPathComponent(readyFile), options: .atomic)
+    fraction?(1)
+  }
+
+  /// Gets the models when they're missing, asking first: in a terminal it
+  /// asks there; anywhere else (an agent, a script) it stops and says how
+  /// to get them, so nothing this size downloads unasked.
+  static func ensureDownloaded() async throws {
+    guard !downloaded else { return }
+    let refusal = RollingError("narration needs the voice models (about \(downloadSize), once): run `rolling voice get`")
+    guard isatty(STDIN_FILENO) != 0, isatty(STDERR_FILENO) != 0 else { throw refusal }
+    FileHandle.standardError.write(Data("rolling: narration needs the voice models (about \(downloadSize), once). Download them now? [Y/n] ".utf8))
+    let answer = (readLine() ?? "n").trimmingCharacters(in: .whitespaces).lowercased()
+    guard answer.isEmpty || answer == "y" || answer == "yes" else { throw refusal }
+    try await download { FileHandle.standardError.write(Data("rolling: \($0)\n".utf8)) }
   }
 
   /// The engine, loaded once per process and warmed on first use.
@@ -166,7 +188,7 @@ enum Voice {
     func get() async throws -> KokoroTTS {
       if let loading { return try await loading.value }
       let task = Task<KokoroTTS, Error> {
-        if !Voice.downloaded { try await Voice.download { FileHandle.standardError.write(Data("rolling: \($0)\n".utf8)) } }
+        try await Voice.ensureDownloaded()
         let root = Voice.folder
         // ROLLING_VOICE_LOG=1 prints how long each part of loading takes.
         let log = ProcessInfo.processInfo.environment["ROLLING_VOICE_LOG"] != nil

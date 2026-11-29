@@ -175,6 +175,10 @@ final class StudioModel: ObservableObject {
   @Published var pace = 1.0
   /// What the voice is doing now ("Saying 3 lines…"), while it works.
   @Published private(set) var voicing: String?
+  /// How far the voice models' download is, 0 to 1, while it runs.
+  @Published private(set) var voiceDownload: Double?
+  /// Whether the voice models are here.
+  @Published private(set) var voicesReady = Voice.downloaded
   private var sample: AVAudioPlayer?
 
   private var session: Session?
@@ -723,11 +727,53 @@ final class StudioModel: ObservableObject {
   /// The recording's narration lines.
   var narrationLines: [Event] { session?.events.filter { $0.kind == .say } ?? [] }
 
+  /// Downloads the voice models, showing how far along, then does `then`.
+  func getVoices(then: (() -> Void)? = nil) {
+    guard voiceDownload == nil else { return }
+    if Voice.downloaded {
+      voicesReady = true
+      then?()
+      return
+    }
+    voiceDownload = 0
+    Task { @MainActor in
+      do {
+        try await Voice.download(fraction: { f in
+          Task { @MainActor [weak self] in
+            if let self, self.voiceDownload != nil { self.voiceDownload = max(self.voiceDownload ?? 0, f) }
+          }
+        })
+        voiceDownload = nil
+        voicesReady = Voice.downloaded
+        then?()
+      } catch {
+        voiceDownload = nil
+        message = "\(error)"
+      }
+    }
+  }
+
+  /// Runs `action` once the voice models are here, asking before the
+  /// download when they aren't.
+  private func withVoices(_ action: @escaping () -> Void) {
+    if Voice.downloaded {
+      voicesReady = true
+      action()
+      return
+    }
+    guard voiceDownload == nil else { return }
+    dialog = KitDialog.Request(
+      title: "Download voices?", message: "About \(Voice.downloadSize), once. Speech is made on this Mac.",
+      field: nil, confirm: "Download"
+    ) { [weak self] _ in self?.getVoices(then: action) }
+  }
+
   /// Says a sample in the chosen voice and pace.
   func hear() {
     guard voicing == nil else { return }
+    guard Voice.downloaded else { return withVoices { [weak self] in self?.hear() } }
     let voice = self.voice, pace = self.pace
-    voicing = Voice.downloaded ? "Loading the voice…" : "Downloading voices (240 MB)…"
+    voicing = "Loading the voice…"
     Task { @MainActor in
       defer { voicing = nil }
       do {
@@ -748,6 +794,7 @@ final class StudioModel: ObservableObject {
     guard let dir = selected, voicing == nil, progress == nil else { return }
     let count = narrationLines.count
     guard count > 0 else { return }
+    guard Voice.downloaded else { return withVoices { [weak self] in self?.revoice() } }
     let voice = self.voice, pace = self.pace
     voicing = "Saying \(count) line\(count == 1 ? "" : "s") again…"
     Task { @MainActor in
@@ -1358,15 +1405,20 @@ struct InspectorPanel: View {
       HStack(spacing: Kit.Space.s) {
         Button("Hear it") { model.hear() }
           .buttonStyle(KitButtonStyle(kind: .outline, wide: true))
-          .disabled(model.voicing != nil)
+          .disabled(model.voicing != nil || model.voiceDownload != nil)
           .help("Play a sample")
         Button("Re-voice") { model.revoice() }
           .buttonStyle(KitButtonStyle(kind: .outline, wide: true))
-          .disabled(lines.isEmpty || model.voicing != nil || model.progress != nil)
+          .disabled(lines.isEmpty || model.voicing != nil || model.voiceDownload != nil || model.progress != nil)
           .help("Re-voice every line")
       }
-      if let voicing = model.voicing {
+      if let fraction = model.voiceDownload {
+        KitStatus(text: String(format: "Downloading voices, %.0f%%", fraction * 100), tone: .quiet)
+        KitProgress(value: fraction)
+      } else if let voicing = model.voicing {
         KitStatus(text: voicing, tone: .quiet)
+      } else if !model.voicesReady {
+        KitNote(text: "Voices download on first use (\(Voice.downloadSize)).")
       } else if lines.isEmpty {
         KitNote(text: "No narration yet.")
       } else {

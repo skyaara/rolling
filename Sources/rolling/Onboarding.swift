@@ -3,8 +3,9 @@ import SwiftUI
 
 /// The first-run welcome, filling the window: a moving picture on the left
 /// for each step, the step itself on the right. What Rolling is, the two
-/// permissions it records with, and where recordings are saved. Any step
-/// can be skipped; Rolling › Welcome… shows it again.
+/// permissions it records with, the voice models narration needs (offered,
+/// never required), and where recordings are saved. Any step can be
+/// skipped; Rolling › Welcome… shows it again.
 struct Onboarding: View {
   @ObservedObject var model: StudioModel
   @State private var step = 0
@@ -12,12 +13,14 @@ struct Onboarding: View {
   @State private var screen = CGPreflightScreenCaptureAccess()
   @State private var accessibility = AX.isTrusted(prompt: false)
   private let poll = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
-  private let steps = 3
+  private let steps = 4
 
   var body: some View {
     HStack(spacing: 0) {
       ZStack {
-        OnboardingArt(step: step, folderName: folder.lastPathComponent, screen: screen, accessibility: accessibility)
+        OnboardingArt(
+          step: step, folderName: folder.lastPathComponent, screen: screen, accessibility: accessibility,
+          voices: model.voicesReady, voiceDownload: model.voiceDownload)
           .id(step)
           .transition(.opacity)
       }
@@ -59,6 +62,7 @@ struct Onboarding: View {
           switch step {
           case 0: welcome
           case 1: permissions
+          case 2: voices
           default: saveFolder
           }
         }
@@ -124,6 +128,41 @@ struct Onboarding: View {
       .background(Kit.Palette.background, ignoresSafeAreaEdges: [])
       .overlay(Rectangle().strokeBorder(Kit.Palette.border, lineWidth: 1))
       note("Agents in a terminal need them for that terminal too.")
+    }
+  }
+
+  private var voices: some View {
+    VStack(alignment: .leading, spacing: Kit.Space.l) {
+      title("Give it a voice")
+      paragraph("Narration and captions, made on this Mac.")
+      HStack(spacing: Kit.Space.l) {
+        VStack(alignment: .leading, spacing: 2) {
+          Text("Voices").font(Kit.Font.strong).foregroundStyle(Kit.Palette.foreground)
+          Text("\(Voice.downloadSize), once").font(Kit.Font.caption).foregroundStyle(Kit.Palette.subtle)
+        }
+        Spacer(minLength: Kit.Space.m)
+        if model.voicesReady {
+          HStack(spacing: Kit.Space.xs) {
+            Image(systemName: "checkmark").font(.system(size: 10, weight: .bold))
+            Text("Ready").font(Kit.Font.value)
+          }
+          .foregroundStyle(Kit.Palette.primary)
+          .transition(.scale.combined(with: .opacity))
+        } else if let fraction = model.voiceDownload {
+          VStack(alignment: .trailing, spacing: Kit.Space.xs) {
+            Text(String(format: "%.0f%%", fraction * 100)).font(Kit.Font.value).foregroundStyle(Kit.Palette.mutedForeground)
+            KitProgress(value: fraction).frame(width: 96)
+          }
+        } else {
+          Button("Download") { model.getVoices() }.buttonStyle(KitButtonStyle(kind: .outline))
+        }
+      }
+      .padding(.horizontal, Kit.Space.l)
+      .frame(minHeight: 58)
+      .background(Kit.Palette.background, ignoresSafeAreaEdges: [])
+      .overlay(Rectangle().strokeBorder(Kit.Palette.border, lineWidth: 1))
+      .animation(.smooth, value: model.voicesReady)
+      note("Optional. Rolling also asks the first time you narrate.")
     }
   }
 
@@ -222,16 +261,19 @@ struct Onboarding: View {
 
 /// The welcome's moving pictures: isometric line diagrams of how Rolling
 /// works, redrawn each frame on a floor of faint grid lines. What it does
-/// (your app, captured, rendered into a demo video), how an agent drives it
-/// and the two permissions it needs (their links turn solid once they're
-/// on), and where recordings go and what looks after them. The scene leans
-/// a little toward the mouse. Under each, a `rolling` command types itself
-/// out.
+/// (your app, captured, rendered into a demo video with narration and
+/// captions), how an agent drives it and the two permissions it needs
+/// (their links turn solid once they're on), where the voice comes from
+/// (its models' link turns solid once they're downloaded), and where
+/// recordings go and what looks after them. The scene leans a little toward
+/// the mouse. Under each, a `rolling` command types itself out.
 private struct OnboardingArt: View {
   let step: Int
   let folderName: String
   let screen: Bool
   let accessibility: Bool
+  let voices: Bool
+  let voiceDownload: Double?
   @State private var start = Date()
   @State private var lean = Lean()
 
@@ -282,6 +324,7 @@ private struct OnboardingArt: View {
           switch step {
           case 0: Art.pipeline(&ctx, iso, t)
           case 1: Art.connections(&ctx, iso, t, screen: screen, accessibility: accessibility)
+          case 2: Art.voices(&ctx, iso, t, ready: voices, download: voiceDownload)
           default: Art.library(&ctx, iso, t, name: folderName)
           }
         }
@@ -294,7 +337,8 @@ private struct OnboardingArt: View {
 
   /// The step's command, typed out, with a blinking caret.
   private func command(_ t: Double) -> some View {
-    let line = ["rolling run demo.json", "rolling check", "rolling list"][min(step, 2)]
+    let lines = ["rolling run demo.json", "rolling check", "rolling voice get", "rolling list"]
+    let line = lines[min(step, lines.count - 1)]
     let shown = max(0, min(line.count, Int((t - 0.6) * 20)))
     let caret = Int(t * 2) % 2 == 0 || shown < line.count
     return HStack(spacing: 0) {
@@ -758,7 +802,7 @@ private enum Art {
   // MARK: Diagrams
 
   /// What Rolling does: your app's window is captured, Rolling renders it,
-  /// out comes a demo video.
+  /// out comes a demo video, narrated and captioned.
   static func pipeline(_ ctx: inout GraphicsContext, _ iso: Iso, _ t: Double) {
     let app = CGPoint(x: -230, y: 0), video = CGPoint(x: 230, y: 0)
     func links(_ pass: Pass) {
@@ -774,8 +818,8 @@ private enum Art {
       videoIcon(&face, r, t: t)
     }
     links(.label)
-    // What the render adds, as notes along the bottom.
-    let notes = ["background", "zoom on clicks", "smooth cursor", "key chords"]
+    // What the render adds, as notes above the video.
+    let notes = ["background", "zoom on clicks", "smooth cursor", "key chords", "narration", "captions"]
     let top = iso.p(video.x - 75, video.y - 50, 26)
     for (i, note) in notes.enumerated() {
       let d = reveal(t, 1.6 + Double(i) * 0.15, 0.5)
@@ -809,6 +853,79 @@ private enum Art {
     links(.label)
     let under = iso.p(agent.x + 65, agent.y + 45, 0)
     label(&ctx, "or you, in the studio", at: CGPoint(x: iso.p(agent.x, agent.y).x, y: under.y + 38), alpha: 0.45 * reveal(t, 1.8), size: 10.5)
+  }
+
+  /// Where the voice comes from: a script's or agent's `say` lines go into
+  /// Rolling, which speaks them with models kept on this Mac, and the video
+  /// comes out narrated with its words lit as they're said. The models' link
+  /// is dashed (○) until they're downloaded, filling in while they come, and
+  /// solid (✓) once they're here.
+  static func voices(_ ctx: inout GraphicsContext, _ iso: Iso, _ t: Double, ready: Bool, download: Double?) {
+    let script = CGPoint(x: -250, y: 0), video = CGPoint(x: 310, y: 0), models = CGPoint(x: 0, y: -250)
+    let modelsLabel = download.map { String(format: "voice models · %.0f%%", $0 * 100) } ?? "voice models · \(Voice.downloadSize)"
+    func links(_ pass: Pass) {
+      link(&ctx, iso, [CGPoint(x: -182, y: 0), CGPoint(x: -62, y: 0)], label: "say", t: t, draw: reveal(t, 0.6, 0.6), pass: pass)
+      link(
+        &ctx, iso, [CGPoint(x: 62, y: 0), CGPoint(x: 228, y: 0)], label: "narration · captions", t: t, draw: reveal(t, 1.1, 0.6),
+        live: ready, pass: pass)
+      link(
+        &ctx, iso, [CGPoint(x: 0, y: -192), CGPoint(x: 0, y: -62)], label: modelsLabel, t: t, draw: reveal(t, 1.4, 0.6),
+        live: ready || download != nil, side: 1, speed: download != nil ? 1.2 : 0.55, mark: ready, pass: pass)
+    }
+    links(.line)
+    block(&ctx, iso, "Script", at: script, size: CGSize(width: 130, height: 90), draw: reveal(t, 0)) { face, r in
+      terminalIcon(&face, r, t: t)
+    }
+    engine(&ctx, iso, at: .zero, t: t, draw: reveal(t, 0.3))
+    block(&ctx, iso, "On this Mac", at: models, size: CGSize(width: 116, height: 84), draw: reveal(t, 0.9)) { face, r in
+      modelsIcon(&face, r, t: t, ready: ready)
+    }
+    block(&ctx, iso, "demo.mp4", at: video, size: CGSize(width: 150, height: 100), lift: 10 + sin(t * 1.1) * 4, draw: reveal(t, 0.8)) { face, r in
+      speechIcon(&face, r, t: t, live: ready)
+    }
+    links(.label)
+  }
+
+  /// The voice models: three stacked layers, the top one breathing.
+  static func modelsIcon(_ ctx: inout GraphicsContext, _ r: CGRect, t: Double, ready: Bool) {
+    for k in 0..<3 {
+      let inset = 14.0 + Double(k) * 7
+      let y = r.minY + 14 + Double(k) * 18
+      let rect = CGRect(x: r.minX + inset, y: y, width: r.width - inset * 2, height: 12)
+      let pulse = k == 0 && ready ? 0.25 * (0.5 + 0.5 * sin(t * 2)) : 0
+      ctx.stroke(Path(roundedRect: rect, cornerRadius: 3), with: .color(ink.opacity((ready ? 0.6 : 0.35) + pulse)), lineWidth: 1)
+    }
+  }
+
+  /// A video whose sound shows as a waveform, with a caption under it, its
+  /// words lighting one after another.
+  static func speechIcon(_ ctx: inout GraphicsContext, _ r: CGRect, t: Double, live: Bool) {
+    let inner = r.insetBy(dx: r.width * 0.12, dy: r.height * 0.16)
+    ctx.stroke(Path(roundedRect: inner, cornerRadius: 4), with: .color(ink.opacity(0.5)), lineWidth: 1)
+    // The waveform.
+    let bars = 13
+    var wave = Path()
+    for i in 0..<bars {
+      let x = inner.minX + 10 + (inner.width - 20) * Double(i) / Double(bars - 1)
+      let level = live ? 0.25 + 0.75 * abs(sin(t * 3.1 + Double(i) * 0.9) * sin(t * 1.3 + Double(i) * 0.4)) : 0.15
+      let h = (inner.height * 0.42) * level
+      wave.move(to: CGPoint(x: x, y: inner.minY + inner.height * 0.36 - h / 2))
+      wave.addLine(to: CGPoint(x: x, y: inner.minY + inner.height * 0.36 + h / 2))
+    }
+    ctx.stroke(wave, with: .color(ink.opacity(0.75)), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+    // The caption: four words, the one being said lit.
+    let widths = [0.18, 0.26, 0.14, 0.22]
+    let said = Int(t * 1.6) % widths.count
+    var x = inner.minX + (inner.width - widths.reduce(0, +) * inner.width - 18) / 2
+    let y = inner.maxY - 12
+    for (i, w) in widths.enumerated() {
+      var word = Path()
+      word.move(to: CGPoint(x: x, y: y))
+      word.addLine(to: CGPoint(x: x + w * inner.width, y: y))
+      let lit = live && i == said
+      ctx.stroke(word, with: .color(lit ? Kit.Palette.primary : ink.opacity(0.35)), style: StrokeStyle(lineWidth: 2.4, lineCap: .round))
+      x += w * inner.width + 6
+    }
   }
 
   /// Where it goes and what drives it: Rolling records into the save

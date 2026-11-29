@@ -33,15 +33,17 @@ scripts/make-app.sh            # builds Rolling.app into ~/Applications
 
 Open it from Finder, Spotlight or the Dock (right-click its Dock icon ›
 Options › Keep in Dock). The first time, a welcome fills the window: what
-Rolling does, the two permissions it records with, and where recordings are
-saved. Then the studio opens on that save folder. Rolling › Welcome… shows the
+Rolling does, the two permissions it records with, the voice models
+narration uses (offered, never required), and where recordings are saved. Then the studio opens on that save folder. Rolling › Welcome… shows the
 welcome again. The app's bundle id is `video.rolling.mac` (it was
 `com.skyaara.rolling`, so macOS asks for its permissions once more). The app's binary is also the full command line tool:
 `~/Applications/Rolling.app/Contents/MacOS/rolling run demo.json`.
 
-The script signs with your Developer ID or Apple Development certificate when
-the keychain has one (or `ROLLING_SIGN_IDENTITY`), so the permissions macOS
-grants the app survive rebuilds; without one it signs for this Mac only and
+The script signs with your Developer ID Application certificate (or an Apple
+Development one, or `ROLLING_SIGN_IDENTITY`), with the hardened runtime and a
+secure timestamp (left out when Apple's timestamp server can't be reached),
+allowing only Apple Events, so the permissions macOS grants the app survive
+rebuilds. Without a certificate it warns and signs for this Mac only, and
 macOS asks again after each build.
 
 macOS 14 or later. The app running `rolling` (your terminal or agent host)
@@ -167,7 +169,11 @@ saves its frame in the middle of each caption.
 
 Voices starting `a` are American, `b` British; `f` and `m` female and male.
 
-The models download once into `~/Library/Application Support/Rolling/kokoro`
+Rolling asks before downloading the models, and only when narration first
+needs them: in a terminal, `say`, `run` and `mark say` ask [Y/n]; anywhere
+else (an agent, a script) they stop with "run `rolling voice get`"; the studio
+asks in a dialog on Hear it or Re-voice, and the welcome offers them as an
+optional step. They download once into `~/Library/Application Support/Rolling/kokoro`
 (`ROLLING_KOKORO` moves it), pinned to one Hugging Face revision and checked
 by SHA-256. The first narration after a restart loads them in about a second;
 the very first, or after macOS clears its caches when the disk is nearly full,
