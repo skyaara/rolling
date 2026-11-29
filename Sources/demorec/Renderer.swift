@@ -101,11 +101,71 @@ struct RenderOptions: Codable, Equatable {
 /// Composes the master into the finished video: background, shadow, the
 /// window under a spring-driven camera, a drawn cursor, click rings and key
 /// pills, re-timed so idle stretches are cut, encoded at a constant rate.
+/// What one recording's renderers share, so a settings change only redoes
+/// what it changed: the opened master, the sharing-pill patch, the clean
+/// still, and backgrounds and shadows by what they were drawn from.
+final class RenderCache: @unchecked Sendable {
+  private let lock = NSLock()
+  private var master: (AVURLAsset, AVAssetTrack)?
+  private var patchFound: CIImage??
+  private var cleanStill: CIImage??
+  private var pictures: [String: CIImage] = [:]
+  private var order: [String] = []
+
+  func master(_ open: () throws -> (AVURLAsset, AVAssetTrack)) rethrows -> (AVURLAsset, AVAssetTrack) {
+    lock.lock(); defer { lock.unlock() }
+    if let master { return master }
+    let opened = try open()
+    master = opened
+    return opened
+  }
+
+  func patch(_ find: () -> CIImage?) -> CIImage? {
+    lock.lock(); defer { lock.unlock() }
+    if let patchFound { return patchFound }
+    let found = find()
+    patchFound = .some(found)
+    return found
+  }
+
+  func clean(_ load: () -> CIImage?) -> CIImage? {
+    lock.lock(); defer { lock.unlock() }
+    if let cleanStill { return cleanStill }
+    let loaded = load()
+    cleanStill = .some(loaded)
+    return loaded
+  }
+
+  /// A drawn picture by key, keeping the last few.
+  func picture(_ key: String, _ draw: () -> CIImage?) -> CIImage? {
+    lock.lock()
+    if let hit = pictures[key] { lock.unlock(); return hit }
+    lock.unlock()
+    guard let drawn = draw() else { return nil }
+    lock.lock(); defer { lock.unlock() }
+    pictures[key] = drawn
+    order.append(key)
+    if order.count > 12 { pictures[order.removeFirst()] = nil }
+    return drawn
+  }
+}
+
 final class Renderer {
+  /// One Core Image context for every renderer: making one is slow, and a
+  /// fresh one starts with cold caches.
+  private static let sharedContext: CIContext? = {
+    guard let device = MTLCreateSystemDefaultDevice() else { return nil }
+    return CIContext(mtlDevice: device, options: [
+      .cacheIntermediates: false, .outputColorSpace: CGColorSpace(name: CGColorSpace.sRGB)!,
+      .workingColorSpace: CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!,
+    ])
+  }()
+
   private let session: Session
   private let dir: URL
   private let o: RenderOptions
   private let ctx: CIContext
+  private let cache: RenderCache?
   private let space = CGColorSpace(name: CGColorSpace.sRGB)!
 
   private let fps: Int
@@ -136,12 +196,13 @@ final class Renderer {
   /// The finished video's length, after idle cuts.
   var duration: Double { Span.length(spans) }
 
-  init(session: Session, dir: URL, options: RenderOptions) throws {
+  init(session: Session, dir: URL, options: RenderOptions, cache: RenderCache? = nil) throws {
     self.session = session
     self.dir = dir
     o = options
-    guard let device = MTLCreateSystemDefaultDevice() else { throw DemorecError("no Metal device") }
-    ctx = CIContext(mtlDevice: device, options: [.cacheIntermediates: false, .outputColorSpace: space, .workingColorSpace: CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!])
+    self.cache = cache
+    guard let shared = Self.sharedContext else { throw DemorecError("no Metal device") }
+    ctx = shared
     fps = options.fps ?? session.fps
     none = Backgrounds.kind(options.background) == .none
     let size = options.canvasSize(master: CGSize(width: session.width * session.scale, height: session.height * session.scale))
@@ -156,8 +217,12 @@ final class Renderer {
   }
 
   private func openMaster() throws -> (AVURLAsset, AVAssetTrack) {
-    let asset = AVURLAsset(url: dir.appendingPathComponent(session.video))
-    guard let track = asset.tracks(withMediaType: .video).first else { throw DemorecError("\(session.video) has no video") }
+    let open = { [session, dir] () throws -> (AVURLAsset, AVAssetTrack) in
+      let asset = AVURLAsset(url: dir.appendingPathComponent(session.video))
+      guard let track = asset.tracks(withMediaType: .video).first else { throw DemorecError("\(session.video) has no video") }
+      return (asset, track)
+    }
+    let (asset, track) = try cache?.master(open) ?? open()
     masterSize = track.naturalSize
     // Fit the window inside the padding, centred.
     if none {
@@ -188,11 +253,22 @@ final class Renderer {
     if !none, o.radius != nil || !session.alpha { window = rounded(window) }
     let placed = window.transformed(by: CGAffineTransform(a: k, b: 0, c: 0, d: k, tx: base.x, ty: base.y))
     if background == nil {
-      background = .some(Backgrounds.image(
-        Backgrounds.kind(o.background), size: canvas.size, angle: o.backgroundAngle ?? 135,
-        blur: o.backgroundBlur ?? 0, dim: o.backgroundDim ?? 0, context: ctx))
+      let draw = { [o, canvas, ctx] in
+        Backgrounds.image(
+          Backgrounds.kind(o.background), size: canvas.size, angle: o.backgroundAngle ?? 135,
+          blur: o.backgroundBlur ?? 0, dim: o.backgroundDim ?? 0, context: ctx)
+      }
+      let key = "bg|\(o.background ?? "")|\(canvas.size)|\(o.backgroundAngle ?? 135)|\(o.backgroundBlur ?? 0)|\(o.backgroundDim ?? 0)"
+      background = .some(cache.map { $0.picture(key, draw) } ?? draw())
     }
-    if shadow == nil { shadow = .some(none || !(o.shadow ?? true) ? nil : makeShadow(placed)) }
+    if shadow == nil {
+      if none || !(o.shadow ?? true) {
+        shadow = .some(nil)
+      } else {
+        let key = "shadow|\(canvas.size)|\(placed.extent)|\(o.radius ?? -1)|\(o.shadowOpacity ?? 0.62)|\(o.shadowSize ?? 0.022)"
+        shadow = .some(cache.map { $0.picture(key) { makeShadow(placed) } } ?? makeShadow(placed))
+      }
+    }
 
     var scene = (background ?? nil) ?? CIImage(color: .clear).cropped(to: canvas)
     if let shadow = shadow ?? nil { scene = shadow.composited(over: scene) }
@@ -241,10 +317,9 @@ final class Renderer {
   var frameRate: Int { fps }
 
   /// Gets ready to draw any frame on request: the master's geometry, the
-  /// camera's whole path, the sharing-pill patch (`known` reuses one found
-  /// before), and the background and shadow. Returns the patch so the next
-  /// renderer of this recording can skip looking for it.
-  func prepareLive(patch known: CIImage??) throws -> CIImage?? {
+  /// camera's whole path, the sharing-pill patch, and the background and
+  /// shadow.
+  func prepareLive() throws {
     let (asset, track) = try openMaster()
     var timeline = Span.Cursor(spans)
     let dt = 1 / Double(fps)
@@ -259,10 +334,11 @@ final class Renderer {
     if !(o.hideIndicator ?? true) {
       patch = .some(nil)
     } else {
-      patch = known ?? .some(findPatch(asset, track))
+      let find = { self.findPatch(asset, track) }
+      patch = .some(cache.map { $0.patch(find) } ?? find())
     }
-    if let clean = cleanStill() { _ = compose(clean, at: 0, camera: Camera()) }
-    return (o.hideIndicator ?? true) ? patch : nil
+    let still = cache.map { $0.clean(loadClean) } ?? loadClean()
+    if let still { _ = compose(still, at: 0, camera: Camera()) }
   }
 
   /// The finished frame at `t` seconds, from `captured`, the master's frame
@@ -309,7 +385,7 @@ final class Renderer {
     return nil
   }
 
-  private func cleanStill() -> CIImage? {
+  private func loadClean() -> CIImage? {
     guard let source = CGImageSourceCreateWithURL(dir.appendingPathComponent("clean.png") as CFURL, nil),
       let cg = CGImageSourceCreateImageAtIndex(source, 0, nil)
     else { return nil }

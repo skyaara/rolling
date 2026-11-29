@@ -201,3 +201,12 @@ output frame in Core Image on the GPU: background, shadow, window, click rings,
 cursor, then the camera (critically damped springs for zoom and pan, with a
 dead zone so it only chases the cursor near the edges), then key pills, encoded
 at a constant frame rate.
+
+The studio draws its stage itself: the player decodes the recording, cut to
+the finished timeline, and each decoded frame is composed by the current
+renderer straight into a Metal view. A settings change builds a renderer in
+about 5 ms (renderers of one recording share the opened master, the
+sharing-pill patch, and backgrounds and shadows), and the next frame shows
+it. Its controls come from `Kit.swift`, demorec's small design kit: colour,
+spacing, corner and type tokens, and a slider, switch, segmented control,
+menu, buttons, swatches, list rows and status built on them.

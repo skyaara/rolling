@@ -25,6 +25,10 @@ enum Studio {
       contentRect: NSRect(x: 0, y: 0, width: 1360, height: 840),
       styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
     window.title = "demorec studio"
+    window.appearance = NSAppearance(named: .darkAqua)
+    window.titlebarAppearsTransparent = true
+    window.titleVisibility = .hidden
+    window.backgroundColor = NSColor(Kit.Palette.panel)
     window.contentViewController = NSHostingController(rootView: StudioView(model: model))
     window.setContentSize(NSSize(width: 1360, height: 840))
     window.center()
@@ -54,68 +58,67 @@ enum Studio {
 
 // MARK: Model
 
+/// A recording in the list, read once when the folder is scanned.
+struct RecordingInfo: Identifiable, Equatable {
+  let url: URL
+  let app: String
+  let duration: Double
+  var id: URL { url }
+  var name: String { url.lastPathComponent }
+}
+
+/// Where playback is. Only the transport watches it, so playing doesn't
+/// redraw the rest of the window.
+@MainActor
+final class Playhead: ObservableObject {
+  @Published var time = 0.0
+  @Published var duration = 0.0
+  @Published var playing = false
+}
+
 @MainActor
 final class StudioModel: ObservableObject {
   @Published var root: URL
-  @Published var recordings: [URL] = []
+  @Published private(set) var recordings: [RecordingInfo] = []
   @Published var selected: URL? { didSet { if selected != oldValue { load() } } }
   @Published var options = RenderOptions() { didSet { if options != oldValue { rebuild() } } }
-  /// Where the stage is, in seconds of the finished video. Playing moves
-  /// it; moving it seeks.
-  @Published var time = 0.0 { didSet { if time != oldValue, !following { seek() } } }
-  @Published private(set) var duration = 0.0
   /// The size the video renders at.
   @Published private(set) var canvas = CGSize(width: 1920, height: 1080)
   @Published private(set) var progress: Double?
   @Published private(set) var output: URL?
-  /// The stage: the recording composed live with the current settings.
-  let player = AVPlayer()
   @Published private(set) var ready = false
-  @Published private(set) var playing = false
   /// The options the video on disk was rendered with.
   @Published private(set) var renderedWith: RenderOptions?
-
-  private var following = false
-  private var resumeAfterScrub = false
-  private var frames: LiveFrames?
-  /// What the player's current item was built for.
-  private var liveTimeline: [Span] = []
-  private var liveSize = CGSize.zero
-  private var liveFPS = 0
-  /// The sharing-pill patch found for this recording, kept across renderers.
-  private var patch: CIImage??
   @Published var message: String?
 
+  let playhead = Playhead()
+  let live = LivePlayer()
+
   private var session: Session?
-  private let work = DispatchQueue(label: "demorec.studio", qos: .userInitiated)
-  private var generation = 0
+  private var cache: RenderCache?
+  private let work = DispatchQueue(label: "demorec.studio", qos: .userInteractive)
+  /// One renderer is built at a time; changes made meanwhile are folded into
+  /// one more build when it finishes.
+  private var building = false
+  private var again = false
+  private var liveTimeline: [Span] = []
+  private var resumeAfterScrub = false
 
   init(start: URL?) {
     let fm = FileManager.default
     let isRecording = start.map { fm.fileExists(atPath: $0.appendingPathComponent("session.json").path) } ?? false
     root = isRecording ? start!.deletingLastPathComponent() : (start ?? Self.defaultRoot())
-    player.actionAtItemEnd = .pause
-    player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 60), queue: .main) { [weak self] now in
-      MainActor.assumeIsolated {
-        guard let self, self.playing, now.seconds.isFinite else { return }
-        self.following = true
-        self.time = min(now.seconds, self.duration)
-        self.following = false
-      }
+    live.onTime = { [weak self] t in
+      guard let self else { return }
+      self.playhead.time = min(t, self.playhead.duration)
     }
-    NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: nil, queue: .main) { [weak self] note in
-      MainActor.assumeIsolated {
-        guard let self, (note.object as? AVPlayerItem) === self.player.currentItem else { return }
-        self.playing = false
-      }
-    }
+    live.onEnd = { [weak self] in self?.playhead.playing = false }
     // Look at the folder once the window is up: reading it can wait on a
     // macOS permission prompt, and the window shouldn't.
     DispatchQueue.main.async { [weak self] in
       guard let self else { return }
       self.scan()
-      self.selected = isRecording ? start!.standardizedFileURL : self.recordings.first
-      self.load()
+      self.selected = isRecording ? start!.standardizedFileURL : self.recordings.first?.url
     }
   }
 
@@ -137,13 +140,14 @@ final class StudioModel: ObservableObject {
     UserDefaults.standard.set(root.path, forKey: "root")
     let fm = FileManager.default
     let items = (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+    func date(_ url: URL) -> Date { (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast }
     recordings = items
       .filter { fm.fileExists(atPath: $0.appendingPathComponent("session.json").path) }
       .map(\.standardizedFileURL)
-      .sorted { a, b in
-        let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-        let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-        return da > db
+      .sorted { date($0) > date($1) }
+      .compactMap { url in
+        guard let session = try? Session.load(url) else { return nil }
+        return RecordingInfo(url: url, app: session.app, duration: session.duration)
       }
   }
 
@@ -161,103 +165,84 @@ final class StudioModel: ObservableObject {
     } else {
       root = url
       scan()
-      selected = recordings.first
+      selected = recordings.first?.url
     }
   }
+
+  var current: RecordingInfo? { recordings.first { $0.url == selected } }
 
   private func load() {
     output = nil
     renderedWith = nil
-    player.pause()
-    playing = false
-    player.replaceCurrentItem(with: nil)
+    playhead.playing = false
+    live.close()
     ready = false
-    frames = nil
     liveTimeline = []
-    patch = nil
     guard let dir = selected, let session = try? Session.load(dir) else {
       session = nil
+      cache = nil
       return
     }
     self.session = session
+    cache = RenderCache()
     let existing = dir.appendingPathComponent("demo.mp4")
     output = FileManager.default.fileExists(atPath: existing.path) ? existing : nil
     var start = (session.render ?? RenderOptions()).over(Defaults.load())
     start.output = nil
-    time = min(time, session.duration)
+    playhead.time = min(playhead.time, session.duration)
     if start == options { rebuild() } else { options = start }
     // A video already there is taken to match the settings it opens with.
     if output != nil { renderedWith = options }
   }
 
-  /// Points the stage at the current settings, a beat after the last change.
-  /// The renderer is built and warmed off the main thread, then swapped in:
-  /// the picture changes from the next frame, playing or not.
+  /// Builds a renderer for the current settings off the main thread and
+  /// hands it to the stage, which draws with it from its next frame.
   private func rebuild() {
-    guard let dir = selected, let session else { return }
-    generation += 1
-    let mine = generation
+    guard let dir = selected, let session, let cache else { return }
+    if building {
+      again = true
+      return
+    }
+    building = true
     let options = self.options
     let export = options.canvasSize(master: CGSize(width: session.width * session.scale, height: session.height * session.scale))
     canvas = export
     let live = Self.playback(options, canvas: export)
     let knownTimeline = liveTimeline
-    let knownPatch = patch
-    work.asyncAfter(deadline: .now() + 0.05) { [weak self] in
-      guard let self else { return }
-      let current = DispatchQueue.main.sync { self.generation }
-      guard current == mine else { return }
-      do {
-        let renderer = try Renderer(session: session, dir: dir, options: live)
-        let found = try renderer.prepareLive(patch: knownPatch)
-        let asset = renderer.timeline == knownTimeline ? nil : try renderer.liveAsset()
-        let size = renderer.canvas.size
-        let fps = renderer.frameRate
-        let duration = renderer.duration
-        let timeline = renderer.timeline
-        DispatchQueue.main.async {
-          guard self.generation == mine else { return }
-          if let found { self.patch = found }
-          self.duration = duration
-          self.message = nil
-          self.show(renderer, asset: asset, timeline: timeline, size: size, fps: fps)
+    work.async { [weak self] in
+      let built = Result { () -> (Renderer, AVAsset?) in
+        let renderer = try Renderer(session: session, dir: dir, options: live, cache: cache)
+        try renderer.prepareLive()
+        return (renderer, renderer.timeline == knownTimeline ? nil : try renderer.liveAsset())
+      }
+      DispatchQueue.main.async {
+        guard let self else { return }
+        self.building = false
+        if self.selected == dir {
+          switch built {
+          case .success(let (renderer, asset)): self.show(renderer, asset: asset)
+          case .failure(let error): self.message = error.localizedDescription
+          }
         }
-      } catch {
-        FileHandle.standardError.write(Data("demorec studio: \(error)\n".utf8))
-        DispatchQueue.main.async { self.message = error.localizedDescription }
+        if self.again {
+          self.again = false
+          self.rebuild()
+        }
       }
     }
   }
 
-  private func show(_ renderer: Renderer, asset: AVAsset?, timeline: [Span], size: CGSize, fps: Int) {
+  private func show(_ renderer: Renderer, asset: AVAsset?) {
+    playhead.duration = renderer.duration
     if let asset {
       // A new timeline (pauses cut differently): a new item, same moment.
-      let frames = LiveFrames(renderer)
-      self.frames = frames
-      let item = AVPlayerItem(asset: asset)
-      item.videoComposition = frames.composition(for: asset, size: size, fps: fps)
-      liveTimeline = timeline
-      liveSize = size
-      liveFPS = fps
-      player.replaceCurrentItem(with: item)
-      following = true
-      time = min(time, duration)
-      following = false
-      seek()
-      if playing { player.play() }
-      ready = true
-      return
+      liveTimeline = renderer.timeline
+      playhead.time = min(playhead.time, renderer.duration)
+      live.open(asset, renderer: renderer, at: playhead.time, playing: playhead.playing)
+    } else {
+      live.use(renderer)
     }
-    guard let frames, let item = player.currentItem else { return }
-    frames.use(renderer)
-    if size != liveSize || fps != liveFPS || !playing {
-      // A new shape or rate needs a new composition; a paused frame needs
-      // drawing again.
-      item.videoComposition = frames.composition(for: item.asset, size: size, fps: fps)
-      liveSize = size
-      liveFPS = fps
-      if !playing { seek() }
-    }
+    ready = true
   }
 
   /// Playback draws at most 1920 pixels on the long side; the export keeps
@@ -278,7 +263,7 @@ final class StudioModel: ObservableObject {
     var options = self.options
     options.output = nil
     progress = 0
-    work.async { [weak self] in
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
       do {
         let renderer = try Renderer(session: session, dir: dir, options: options)
         let url = try renderer.run { value in
@@ -288,7 +273,7 @@ final class StudioModel: ObservableObject {
           self?.progress = nil
           self?.renderedWith = options
           self?.output = url
-          self?.message = "Rendered \(url.lastPathComponent)"
+          self?.message = nil
         }
       } catch {
         DispatchQueue.main.async {
@@ -299,34 +284,42 @@ final class StudioModel: ObservableObject {
     }
   }
 
+  // MARK: Playback
+
   /// Space, or a click on the stage.
   func togglePlay() {
     guard ready else { return }
-    if playing {
-      player.pause()
-      playing = false
+    if playhead.playing {
+      live.player.pause()
+      playhead.playing = false
       return
     }
-    if time >= duration - 0.05 { following = true; time = 0; following = false }
-    seek()
-    playing = true
-    player.play()
+    if playhead.time >= playhead.duration - 0.05 { playhead.time = 0 }
+    live.seek(to: playhead.time)
+    playhead.playing = true
+    live.player.play()
+  }
+
+  func seek(to time: Double) {
+    playhead.time = time
+    live.seek(to: time)
   }
 
   /// The timeline is being dragged: hold the video still until it's let go.
   func scrubbing(_ active: Bool) {
     if active {
-      resumeAfterScrub = playing
-      if playing { player.pause(); playing = false }
+      resumeAfterScrub = playhead.playing
+      if playhead.playing {
+        live.player.pause()
+        playhead.playing = false
+      }
     } else if resumeAfterScrub {
       resumeAfterScrub = false
       togglePlay()
     }
   }
 
-  private func seek() {
-    player.seek(to: CMTime(seconds: time, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
-  }
+  // MARK: Saving
 
   func saveDefaults() {
     do {
@@ -366,7 +359,7 @@ final class StudioModel: ObservableObject {
   }
 
   enum Style: String, CaseIterable, Identifiable {
-    case preset = "Preset", colors = "Colours", picture = "Picture", wallpaper = "Wallpaper", none = "None"
+    case preset = "Preset", colors = "Colours", picture = "Picture", wallpaper = "Desktop", none = "None"
     var id: String { rawValue }
   }
 
@@ -377,9 +370,7 @@ final class StudioModel: ObservableObject {
         case .none: return .none
         case .wallpaper: return .wallpaper
         case .image: return .picture
-        case .colors:
-          let v = self.options.background ?? "dark"
-          return v.hasPrefix("#") ? .colors : .preset
+        case .colors: return (self.options.background ?? "dark").hasPrefix("#") ? .colors : .preset
         }
       },
       set: { style in
@@ -449,6 +440,12 @@ final class StudioModel: ObservableObject {
   var customCorners: Binding<Bool> {
     Binding(get: { self.options.radius != nil }, set: { self.options.radius = $0 ? 14 : nil })
   }
+
+  var status: (String, KitStatus.Tone) {
+    if let message { return (message, .quiet) }
+    if output == nil { return ("Not rendered yet", .quiet) }
+    return renderedWith == options ? ("Rendered", .good) : ("Changed since the last render", .warning)
+  }
 }
 
 // MARK: Views
@@ -458,99 +455,128 @@ struct StudioView: View {
 
   var body: some View {
     HStack(spacing: 0) {
-      sidebar
-      Divider()
-      stage
-      Divider()
-      ScrollView { Inspector(model: model).padding(16) }
-        .frame(width: 320)
-    }
-    .frame(minWidth: 1100, minHeight: 680)
-  }
-
-  private var sidebar: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      HStack {
-        Text("Recordings").font(.headline)
-        Spacer()
-        Button { model.scan() } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.borderless).help("Look again")
-        Button { model.chooseFolder() } label: { Image(systemName: "folder") }.buttonStyle(.borderless).help("Open a folder")
-      }
-      .padding(12)
-      List(model.recordings, id: \.self, selection: $model.selected) { url in
-        VStack(alignment: .leading, spacing: 2) {
-          Text(url.lastPathComponent).lineLimit(1)
-          if let session = try? Session.load(url) {
-            Text(String(format: "%@ · %.0fs", session.app, session.duration)).font(.caption).foregroundStyle(.secondary)
+      Sidebar(model: model)
+      Rectangle().fill(Kit.Palette.stroke).frame(width: 1)
+      VStack(spacing: 0) {
+        StageHeader(model: model)
+        ZStack {
+          StageView(live: model.live)
+          // Clicks land on SwiftUI, above the Metal view.
+          Color.clear.contentShape(Rectangle()).onTapGesture { model.togglePlay() }
+          if !model.ready {
+            Text(model.selected == nil ? "Open a recording to start" : "Drawing…")
+              .font(Kit.Font.body).foregroundStyle(Kit.Palette.tertiary)
           }
         }
-        .tag(url)
+        Transport(model: model, playhead: model.playhead)
       }
-      .listStyle(.sidebar)
-      Text(model.root.path).font(.caption2).foregroundStyle(.tertiary).lineLimit(2).truncationMode(.head).padding(12)
+      .background(Kit.Palette.canvas)
+      Rectangle().fill(Kit.Palette.stroke).frame(width: 1)
+      InspectorPanel(model: model)
     }
-    .frame(width: 230)
+    .background(Kit.Palette.panel)
+    .preferredColorScheme(.dark)
+    .tint(Kit.Palette.accent)
+    .frame(minWidth: 1100, minHeight: 680)
   }
+}
 
-  private var stage: some View {
-    VStack(spacing: 0) {
-      ZStack {
-        Color(nsColor: .underPageBackgroundColor)
-        if model.ready {
-          PlayerLayerView(player: model.player).aspectRatio(aspect, contentMode: .fit).padding(16)
-        } else {
-          Text(model.selected == nil ? "Open a recording to start" : "Drawing…").foregroundStyle(.secondary)
-        }
-      }
-      .contentShape(Rectangle())
-      .onTapGesture { model.togglePlay() }
-      transport
-      Divider()
-      HStack(spacing: 10) {
-        Text("\(Int(model.canvas.width))×\(Int(model.canvas.height))").font(.caption).foregroundStyle(.secondary)
-        Text(status).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+struct Sidebar: View {
+  @ObservedObject var model: StudioModel
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      HStack(spacing: Kit.Space.xs) {
+        Text("Recordings").font(Kit.Font.title).foregroundStyle(Kit.Palette.text)
         Spacer()
-        if let output = model.output {
-          Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([output]) }
-        }
-        if let progress = model.progress {
-          ProgressView(value: progress).frame(width: 160)
-          Text("\(Int(progress * 100))%").monospacedDigit().font(.caption)
-        } else {
-          Button(model.output == nil ? "Render video" : "Render again") { model.render() }
-            .keyboardShortcut("r").buttonStyle(.borderedProminent).disabled(model.selected == nil)
-        }
+        KitIconButton(systemName: "arrow.clockwise", help: "Look again") { model.scan() }
+        KitIconButton(systemName: "folder", help: "Open a folder") { model.chooseFolder() }
       }
-      .padding(.horizontal, 16)
-      .padding(.vertical, 10)
-    }
-  }
-
-  private var aspect: CGFloat { model.canvas.width / max(1, model.canvas.height) }
-
-  /// Play, the timeline and the time, part of the window.
-  private var transport: some View {
-    HStack(spacing: 12) {
-      Button { model.togglePlay() } label: {
-        Image(systemName: model.playing ? "pause.fill" : "play.fill").font(.system(size: 15)).frame(width: 22, height: 22)
+      .padding(.horizontal, Kit.Space.l)
+      .padding(.vertical, Kit.Space.m)
+      ScrollView {
+        LazyVStack(spacing: Kit.Space.xxs) {
+          ForEach(model.recordings) { info in
+            KitListRow(
+              title: info.name, detail: String(format: "%@ · %.0fs", info.app, info.duration),
+              selected: info.url == model.selected
+            ) { model.selected = info.url }
+          }
+        }
+        .padding(.horizontal, Kit.Space.m)
       }
-      .buttonStyle(.borderless)
-      .keyboardShortcut(.space, modifiers: [])
-      .disabled(!model.ready)
-      .help("Play or pause (space)")
-      Slider(value: $model.time, in: 0...max(0.1, model.duration), onEditingChanged: model.scrubbing)
-        .controlSize(.small)
-      Text("\(clock(model.time)) / \(clock(model.duration))").monospacedDigit().font(.caption).foregroundStyle(.secondary)
+      Text(model.root.path)
+        .font(Kit.Font.caption).foregroundStyle(Kit.Palette.tertiary)
+        .lineLimit(2).truncationMode(.head)
+        .padding(Kit.Space.l)
     }
-    .padding(.horizontal, 16)
-    .padding(.vertical, 10)
-    .background(Color(nsColor: .underPageBackgroundColor))
+    .frame(width: Kit.Size.sidebar)
+    .background(Kit.Palette.panel)
   }
+}
 
-  private var status: String {
-    if let message = model.message { return message }
-    if model.output == nil { return "Not rendered yet" }
-    return model.renderedWith == model.options ? "Rendered" : "Changed since the last render"
+struct StageHeader: View {
+  @ObservedObject var model: StudioModel
+
+  var body: some View {
+    HStack(spacing: Kit.Space.l) {
+      VStack(alignment: .leading, spacing: 1) {
+        Text(model.current?.name ?? "No recording").font(Kit.Font.title).foregroundStyle(Kit.Palette.text)
+        Text("\(model.current?.app ?? "—") · \(Int(model.canvas.width))×\(Int(model.canvas.height))")
+          .font(Kit.Font.caption).foregroundStyle(Kit.Palette.tertiary)
+      }
+      Spacer()
+      let status = model.status
+      KitStatus(text: status.0, tone: status.1)
+      if let output = model.output {
+        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([output]) }
+          .buttonStyle(KitButtonStyle(kind: .ghost))
+      }
+      if let progress = model.progress {
+        HStack(spacing: Kit.Space.m) {
+          KitProgress(value: progress).frame(width: 120)
+          Text("\(Int(progress * 100))%").font(Kit.Font.value).foregroundStyle(Kit.Palette.secondary).frame(width: 34, alignment: .trailing)
+        }
+      } else {
+        Button { model.render() } label: {
+          HStack(spacing: Kit.Space.s) {
+            Image(systemName: "record.circle").font(.system(size: 11, weight: .bold))
+            Text(model.output == nil ? "Render video" : "Render again")
+          }
+        }
+        .buttonStyle(KitButtonStyle(kind: .primary))
+        .keyboardShortcut("r")
+        .disabled(model.selected == nil)
+      }
+    }
+    .padding(.horizontal, Kit.Space.xl)
+    .frame(height: 52)
+    .background(Kit.Palette.panel)
+    .overlay(alignment: .bottom) { Rectangle().fill(Kit.Palette.stroke).frame(height: 1) }
+  }
+}
+
+/// Play, the timeline and the time. It watches only the playhead.
+struct Transport: View {
+  let model: StudioModel
+  @ObservedObject var playhead: Playhead
+
+  var body: some View {
+    HStack(spacing: Kit.Space.l) {
+      KitIconButton(
+        systemName: playhead.playing ? "pause.fill" : "play.fill", help: "Play or pause (space)", size: 30, symbol: 13,
+        shortcut: KeyboardShortcut(.space, modifiers: [])
+      ) { model.togglePlay() }
+      Text(clock(playhead.time)).font(Kit.Font.value).foregroundStyle(Kit.Palette.text).frame(width: 46, alignment: .leading)
+      KitSlider(
+        value: Binding(get: { playhead.time }, set: { model.seek(to: $0) }),
+        range: 0...max(0.1, playhead.duration), track: 3, knob: 11, onEditing: model.scrubbing)
+      Text(clock(playhead.duration)).font(Kit.Font.value).foregroundStyle(Kit.Palette.tertiary).frame(width: 46, alignment: .trailing)
+    }
+    .padding(.horizontal, Kit.Space.xl)
+    .frame(height: 48)
+    .background(Kit.Palette.panel)
+    .overlay(alignment: .top) { Rectangle().fill(Kit.Palette.stroke).frame(height: 1) }
   }
 
   private func clock(_ seconds: Double) -> String {
@@ -559,167 +585,131 @@ struct StudioView: View {
   }
 }
 
-/// The video, drawn straight into the window by a player layer: no
-/// controls of its own.
-struct PlayerLayerView: NSViewRepresentable {
-  let player: AVPlayer
-
-  final class View: NSView {
-    let playerLayer = AVPlayerLayer()
-    override init(frame: NSRect) {
-      super.init(frame: frame)
-      playerLayer.videoGravity = .resizeAspect
-      wantsLayer = true
-    }
-    required init?(coder: NSCoder) { nil }
-    override func makeBackingLayer() -> CALayer { playerLayer }
-  }
-
-  func makeNSView(context: Context) -> View {
-    let view = View()
-    view.playerLayer.player = player
-    return view
-  }
-
-  func updateNSView(_ view: View, context: Context) {
-    if view.playerLayer.player !== player { view.playerLayer.player = player }
-  }
-}
-
-struct Inspector: View {
+struct InspectorPanel: View {
   @ObservedObject var model: StudioModel
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 18) {
-      section("Background") {
-        Picker("Style", selection: model.style) {
-          ForEach(StudioModel.Style.allCases) { Text($0.rawValue).tag($0) }
+    VStack(spacing: 0) {
+      ScrollView {
+        VStack(alignment: .leading, spacing: Kit.Space.xxl) {
+          background
+          layout
+          input
+          camera
+          outputSection
         }
-        switch model.style.wrappedValue {
-        case .preset:
-          LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
-            ForEach(Backgrounds.presets, id: \.name) { preset in
-              Swatch(name: preset.name, colors: preset.colors, selected: (model.options.background ?? "dark") == preset.name) {
-                model.options.background = preset.name
-              }
-            }
-          }
-          angle
-        case .colors:
-          HStack {
-            ColorPicker("Start", selection: model.color(0))
-            if model.colors.count >= 3 { ColorPicker("Middle", selection: model.color(1)) }
-            ColorPicker("End", selection: model.color(max(1, model.colors.count - 1)))
-          }
-          Toggle("Three colours", isOn: model.threeColors)
-          angle
-        case .picture:
-          HStack {
-            Text(URL(fileURLWithPath: model.options.background ?? "").lastPathComponent).lineLimit(1).truncationMode(.middle)
-            Spacer()
-            Button("Choose…") { model.choosePicture() }
-          }
-          slider("Blur", model.value(\.backgroundBlur, 0), 0...0.06, format: "%.3f")
-        case .wallpaper:
-          slider("Blur", model.value(\.backgroundBlur, 0), 0...0.06, format: "%.3f")
-        case .none:
-          Text("Just the window, at its own size.").font(.caption).foregroundStyle(.secondary)
-        }
-        if model.style.wrappedValue != .none {
-          slider("Dim", model.value(\.backgroundDim, 0), 0...0.8, format: "%.2f")
-        }
+        .padding(Kit.Space.xl)
       }
-
-      section("Layout") {
-        Picker("Shape", selection: model.value(\.aspect, "16:9")) {
-          Text("16:9").tag("16:9"); Text("4:3").tag("4:3"); Text("1:1").tag("1:1")
-          Text("9:16").tag("9:16"); Text("21:9").tag("21:9"); Text("Window").tag("window")
-        }
-        Picker("Size", selection: model.resolution) {
-          Text("Auto").tag(0); Text("1080p").tag(1080); Text("1440p").tag(1440); Text("4K").tag(2160)
-        }
-        slider("Padding", model.value(\.padding, 0.075), 0...0.25, format: "%.3f")
-        Toggle("Custom corners", isOn: model.customCorners)
-        if model.options.radius != nil {
-          slider("Corner radius", model.value(\.radius, 14), 0...40, format: "%.0f pt")
-        }
-        Toggle("Shadow", isOn: model.value(\.shadow, true))
-        if model.options.shadow ?? true {
-          slider("Shadow strength", model.value(\.shadowOpacity, 0.62), 0...1, format: "%.2f")
-          slider("Shadow softness", model.value(\.shadowSize, 0.022), 0.002...0.08, format: "%.3f")
-        }
-      }
-
-      section("Cursor and input") {
-        Toggle("Cursor", isOn: model.value(\.cursor, true))
-        if model.options.cursor ?? true {
-          slider("Cursor size", model.value(\.cursorScale, 1.25), 0.6...2.5, format: "%.2f×")
-          Toggle("Glide instead of jumping", isOn: model.value(\.smoothCursor, true))
-        }
-        Toggle("Click rings", isOn: model.value(\.clicks, true))
-        Toggle("Key chords", isOn: model.value(\.keys, true))
-        Toggle("Hide the recording pill", isOn: model.value(\.hideIndicator, true))
-      }
-
-      section("Camera") {
-        Toggle("Zoom in on clicks", isOn: model.value(\.autoZoom, false))
-        slider("Zoom", model.value(\.zoomScale, 1.8), 1.2...3, format: "%.1f×")
-        slider("Cut pauses longer than", model.value(\.cutIdle, 0), 0...5, format: "%.1fs", note: "0 keeps every pause")
-      }
-
-      section("Output") {
-        Picker("Frame rate", selection: model.value(\.fps, 60)) { Text("30").tag(30); Text("60").tag(60) }
-        Picker("Codec", selection: model.value(\.codec, "hevc")) { Text("HEVC").tag("hevc"); Text("H.264").tag("h264") }
-      }
-
-      VStack(alignment: .leading, spacing: 8) {
+      VStack(spacing: Kit.Space.s) {
         Button("Save as default for every render") { model.saveDefaults() }
-        Button("Save to this recording") { model.saveToRecording() }.disabled(model.selected == nil)
+          .buttonStyle(KitButtonStyle(kind: .secondary, wide: true))
+        Button("Save to this recording") { model.saveToRecording() }
+          .buttonStyle(KitButtonStyle(kind: .ghost, wide: true))
+          .disabled(model.selected == nil)
+      }
+      .padding(Kit.Space.l)
+      .overlay(alignment: .top) { Rectangle().fill(Kit.Palette.stroke).frame(height: 1) }
+    }
+    .frame(width: Kit.Size.panel)
+    .background(Kit.Palette.panel)
+  }
+
+  private var background: some View {
+    KitSection(title: "Background") {
+      KitMenu(selection: model.style, options: StudioModel.Style.allCases.map { ($0, $0.rawValue) })
+      switch model.style.wrappedValue {
+      case .preset:
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Kit.Space.m), count: 4), spacing: Kit.Space.m) {
+          ForEach(Backgrounds.presets, id: \.name) { preset in
+            KitSwatch(
+              name: preset.name, colors: preset.colors.map { Color(cgColor: Backgrounds.cgColor($0)) },
+              selected: (model.options.background ?? "dark") == preset.name
+            ) { model.options.background = preset.name }
+          }
+        }
+        angle
+      case .colors:
+        KitField(label: "Colours") {
+          HStack(spacing: Kit.Space.s) {
+            ColorPicker("", selection: model.color(0)).labelsHidden()
+            if model.colors.count >= 3 { ColorPicker("", selection: model.color(1)).labelsHidden() }
+            ColorPicker("", selection: model.color(max(1, model.colors.count - 1))).labelsHidden()
+          }
+        }
+        KitToggle(label: "Three colours", isOn: model.threeColors)
+        angle
+      case .picture:
+        KitField(label: URL(fileURLWithPath: model.options.background ?? "").lastPathComponent) {
+          Button("Choose…") { model.choosePicture() }.buttonStyle(KitButtonStyle())
+        }
+        KitValueSlider(label: "Blur", value: model.value(\.backgroundBlur, 0), range: 0...0.06, format: "%.3f", reset: 0)
+      case .wallpaper:
+        KitValueSlider(label: "Blur", value: model.value(\.backgroundBlur, 0), range: 0...0.06, format: "%.3f", reset: 0)
+      case .none:
+        KitNote(text: "Just the window, at its own size.")
+      }
+      if model.style.wrappedValue != .none {
+        KitValueSlider(label: "Dim", value: model.value(\.backgroundDim, 0), range: 0...0.8, format: "%.2f", reset: 0)
       }
     }
   }
 
   private var angle: some View {
-    slider("Angle", model.value(\.backgroundAngle, 135), 0...360, format: "%.0f°")
+    KitValueSlider(label: "Angle", value: model.value(\.backgroundAngle, 135), range: 0...360, format: "%.0f°", reset: 135)
   }
 
-  private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-    VStack(alignment: .leading, spacing: 10) {
-      Text(title).font(.headline)
-      content()
-    }
-  }
-
-  private func slider(_ label: String, _ value: Binding<Double>, _ range: ClosedRange<Double>, format: String, note: String? = nil) -> some View {
-    VStack(alignment: .leading, spacing: 2) {
-      HStack {
-        Text(label)
-        Spacer()
-        Text(String(format: format, value.wrappedValue)).monospacedDigit().foregroundStyle(.secondary)
+  private var layout: some View {
+    KitSection(title: "Layout") {
+      KitSegmented(selection: model.value(\.aspect, "16:9"), options: [
+        ("16:9", "16:9"), ("4:3", "4:3"), ("1:1", "1:1"), ("9:16", "9:16"), ("21:9", "21:9"), ("window", "Fit"),
+      ])
+      KitField(label: "Size") {
+        KitMenu(selection: model.resolution, options: [(0, "Auto"), (1080, "1080p"), (1440, "1440p"), (2160, "4K")])
       }
-      .font(.callout)
-      Slider(value: value, in: range)
-      if let note { Text(note).font(.caption2).foregroundStyle(.tertiary) }
-    }
-  }
-}
-
-struct Swatch: View {
-  let name: String
-  let colors: [String]
-  let selected: Bool
-  let action: () -> Void
-
-  var body: some View {
-    Button(action: action) {
-      VStack(spacing: 3) {
-        RoundedRectangle(cornerRadius: 6)
-          .fill(LinearGradient(colors: colors.map { Color(cgColor: Backgrounds.cgColor($0)) }, startPoint: .topLeading, endPoint: .bottomTrailing))
-          .frame(height: 34)
-          .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(selected ? Color.accentColor : Color.primary.opacity(0.12), lineWidth: selected ? 2.5 : 1))
-        Text(name).font(.caption2).foregroundStyle(selected ? .primary : .secondary)
+      KitValueSlider(label: "Padding", value: model.value(\.padding, 0.075), range: 0...0.25, format: "%.3f", reset: 0.075)
+      KitToggle(label: "Custom corners", isOn: model.customCorners)
+      if model.options.radius != nil {
+        KitValueSlider(label: "Corner radius", value: model.value(\.radius, 14), range: 0...40, format: "%.0f pt", reset: 14)
+      }
+      KitToggle(label: "Shadow", isOn: model.value(\.shadow, true))
+      if model.options.shadow ?? true {
+        KitValueSlider(label: "Shadow strength", value: model.value(\.shadowOpacity, 0.62), range: 0...1, format: "%.2f", reset: 0.62)
+        KitValueSlider(label: "Shadow softness", value: model.value(\.shadowSize, 0.022), range: 0.002...0.08, format: "%.3f", reset: 0.022)
       }
     }
-    .buttonStyle(.plain)
+  }
+
+  private var input: some View {
+    KitSection(title: "Cursor and input") {
+      KitToggle(label: "Cursor", isOn: model.value(\.cursor, true))
+      if model.options.cursor ?? true {
+        KitValueSlider(label: "Cursor size", value: model.value(\.cursorScale, 1.25), range: 0.6...2.5, format: "%.2f×", reset: 1.25)
+        KitToggle(label: "Glide instead of jumping", isOn: model.value(\.smoothCursor, true))
+      }
+      KitToggle(label: "Click rings", isOn: model.value(\.clicks, true))
+      KitToggle(label: "Key chords", isOn: model.value(\.keys, true))
+      KitToggle(label: "Hide the recording pill", isOn: model.value(\.hideIndicator, true))
+    }
+  }
+
+  private var camera: some View {
+    KitSection(title: "Camera") {
+      KitToggle(label: "Zoom in on clicks", isOn: model.value(\.autoZoom, false))
+      KitValueSlider(label: "Zoom", value: model.value(\.zoomScale, 1.8), range: 1.2...3, format: "%.1f×", reset: 1.8)
+      KitValueSlider(
+        label: "Cut pauses longer than", value: model.value(\.cutIdle, 0), range: 0...5, format: "%.1fs", reset: 0,
+        note: "0 keeps every pause")
+    }
+  }
+
+  private var outputSection: some View {
+    KitSection(title: "Output") {
+      KitField(label: "Frame rate") {
+        KitSegmented(selection: model.value(\.fps, 60), options: [(30, "30"), (60, "60")]).frame(width: 120)
+      }
+      KitField(label: "Codec") {
+        KitSegmented(selection: model.value(\.codec, "hevc"), options: [("hevc", "HEVC"), ("h264", "H.264")]).frame(width: 140)
+      }
+    }
   }
 }
