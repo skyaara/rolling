@@ -28,7 +28,7 @@ enum Studio {
     window.appearance = NSAppearance(named: .darkAqua)
     window.titlebarAppearsTransparent = true
     window.titleVisibility = .hidden
-    window.backgroundColor = NSColor(Kit.Palette.panel)
+    window.backgroundColor = NSColor(Kit.Palette.sidebar)
     window.contentViewController = NSHostingController(rootView: StudioView(model: model))
     window.setContentSize(NSSize(width: 1360, height: 840))
     window.center()
@@ -456,7 +456,7 @@ struct StudioView: View {
   var body: some View {
     HStack(spacing: 0) {
       Sidebar(model: model)
-      Rectangle().fill(Kit.Palette.stroke).frame(width: 1)
+      Rectangle().fill(Kit.Palette.border).frame(width: 1)
       VStack(spacing: 0) {
         StageHeader(model: model)
         ZStack {
@@ -465,18 +465,18 @@ struct StudioView: View {
           Color.clear.contentShape(Rectangle()).onTapGesture { model.togglePlay() }
           if !model.ready {
             Text(model.selected == nil ? "Open a recording to start" : "Drawing…")
-              .font(Kit.Font.body).foregroundStyle(Kit.Palette.tertiary)
+              .font(Kit.Font.body).foregroundStyle(Kit.Palette.mutedForeground)
           }
         }
         Transport(model: model, playhead: model.playhead)
       }
-      .background(Kit.Palette.canvas)
-      Rectangle().fill(Kit.Palette.stroke).frame(width: 1)
+      .background(Kit.Palette.background)
+      Rectangle().fill(Kit.Palette.border).frame(width: 1)
       InspectorPanel(model: model)
     }
-    .background(Kit.Palette.panel)
+    .background(Kit.Palette.sidebar)
     .preferredColorScheme(.dark)
-    .tint(Kit.Palette.accent)
+    .tint(Kit.Palette.primary)
     .frame(minWidth: 1100, minHeight: 680)
   }
 }
@@ -487,7 +487,7 @@ struct Sidebar: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: Kit.Space.xs) {
-        Text("Recordings").font(Kit.Font.title).foregroundStyle(Kit.Palette.text)
+        Text("Recordings").font(Kit.Font.title).foregroundStyle(Kit.Palette.foreground)
         Spacer()
         KitIconButton(systemName: "arrow.clockwise", help: "Look again") { model.scan() }
         KitIconButton(systemName: "folder", help: "Open a folder") { model.chooseFolder() }
@@ -506,12 +506,12 @@ struct Sidebar: View {
         .padding(.horizontal, Kit.Space.m)
       }
       Text(model.root.path)
-        .font(Kit.Font.caption).foregroundStyle(Kit.Palette.tertiary)
+        .font(Kit.Font.caption).foregroundStyle(Kit.Palette.mutedForeground)
         .lineLimit(2).truncationMode(.head)
         .padding(Kit.Space.l)
     }
     .frame(width: Kit.Size.sidebar)
-    .background(Kit.Palette.panel)
+    .background(Kit.Palette.sidebar)
   }
 }
 
@@ -521,26 +521,26 @@ struct StageHeader: View {
   var body: some View {
     HStack(spacing: Kit.Space.l) {
       VStack(alignment: .leading, spacing: 1) {
-        Text(model.current?.name ?? "No recording").font(Kit.Font.title).foregroundStyle(Kit.Palette.text)
+        Text(model.current?.name ?? "No recording").font(Kit.Font.title).foregroundStyle(Kit.Palette.foreground)
         Text("\(model.current?.app ?? "—") · \(Int(model.canvas.width))×\(Int(model.canvas.height))")
-          .font(Kit.Font.caption).foregroundStyle(Kit.Palette.tertiary)
+          .font(Kit.Font.caption).foregroundStyle(Kit.Palette.mutedForeground)
       }
       Spacer()
       let status = model.status
       KitStatus(text: status.0, tone: status.1)
       if let output = model.output {
         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([output]) }
-          .buttonStyle(KitButtonStyle(kind: .ghost))
+          .buttonStyle(KitButtonStyle(kind: .outline))
       }
       if let progress = model.progress {
         HStack(spacing: Kit.Space.m) {
           KitProgress(value: progress).frame(width: 120)
-          Text("\(Int(progress * 100))%").font(Kit.Font.value).foregroundStyle(Kit.Palette.secondary).frame(width: 34, alignment: .trailing)
+          Text("\(Int(progress * 100))%").font(Kit.Font.value).foregroundStyle(Kit.Palette.mutedForeground).frame(width: 34, alignment: .trailing)
         }
       } else {
         Button { model.render() } label: {
           HStack(spacing: Kit.Space.s) {
-            Image(systemName: "record.circle").font(.system(size: 11, weight: .bold))
+            Image(systemName: "film").font(.system(size: 11, weight: .semibold))
             Text(model.output == nil ? "Render video" : "Render again")
           }
         }
@@ -551,8 +551,8 @@ struct StageHeader: View {
     }
     .padding(.horizontal, Kit.Space.xl)
     .frame(height: 52)
-    .background(Kit.Palette.panel)
-    .overlay(alignment: .bottom) { Rectangle().fill(Kit.Palette.stroke).frame(height: 1) }
+    .background(Kit.Palette.background)
+    .overlay(alignment: .bottom) { Rectangle().fill(Kit.Palette.border).frame(height: 1) }
   }
 }
 
@@ -567,16 +567,16 @@ struct Transport: View {
         systemName: playhead.playing ? "pause.fill" : "play.fill", help: "Play or pause (space)", size: 30, symbol: 13,
         shortcut: KeyboardShortcut(.space, modifiers: [])
       ) { model.togglePlay() }
-      Text(clock(playhead.time)).font(Kit.Font.value).foregroundStyle(Kit.Palette.text).frame(width: 46, alignment: .leading)
+      Text(clock(playhead.time)).font(Kit.Font.value).foregroundStyle(Kit.Palette.foreground).frame(width: 46, alignment: .leading)
       KitSlider(
         value: Binding(get: { playhead.time }, set: { model.seek(to: $0) }),
         range: 0...max(0.1, playhead.duration), track: 3, knob: 11, onEditing: model.scrubbing)
-      Text(clock(playhead.duration)).font(Kit.Font.value).foregroundStyle(Kit.Palette.tertiary).frame(width: 46, alignment: .trailing)
+      Text(clock(playhead.duration)).font(Kit.Font.value).foregroundStyle(Kit.Palette.mutedForeground).frame(width: 46, alignment: .trailing)
     }
     .padding(.horizontal, Kit.Space.xl)
     .frame(height: 48)
-    .background(Kit.Palette.panel)
-    .overlay(alignment: .top) { Rectangle().fill(Kit.Palette.stroke).frame(height: 1) }
+    .background(Kit.Palette.background)
+    .overlay(alignment: .top) { Rectangle().fill(Kit.Palette.border).frame(height: 1) }
   }
 
   private func clock(_ seconds: Double) -> String {
@@ -602,21 +602,21 @@ struct InspectorPanel: View {
       }
       VStack(spacing: Kit.Space.s) {
         Button("Save as default for every render") { model.saveDefaults() }
-          .buttonStyle(KitButtonStyle(kind: .secondary, wide: true))
+          .buttonStyle(KitButtonStyle(kind: .outline, wide: true))
         Button("Save to this recording") { model.saveToRecording() }
           .buttonStyle(KitButtonStyle(kind: .ghost, wide: true))
           .disabled(model.selected == nil)
       }
       .padding(Kit.Space.l)
-      .overlay(alignment: .top) { Rectangle().fill(Kit.Palette.stroke).frame(height: 1) }
+      .overlay(alignment: .top) { Rectangle().fill(Kit.Palette.border).frame(height: 1) }
     }
     .frame(width: Kit.Size.panel)
-    .background(Kit.Palette.panel)
+    .background(Kit.Palette.sidebar)
   }
 
   private var background: some View {
     KitSection(title: "Background") {
-      KitMenu(selection: model.style, options: StudioModel.Style.allCases.map { ($0, $0.rawValue) })
+      KitMenu(selection: model.style, options: StudioModel.Style.allCases.map { ($0, $0.rawValue) }, wide: true)
       switch model.style.wrappedValue {
       case .preset:
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Kit.Space.m), count: 4), spacing: Kit.Space.m) {
@@ -640,7 +640,7 @@ struct InspectorPanel: View {
         angle
       case .picture:
         KitField(label: URL(fileURLWithPath: model.options.background ?? "").lastPathComponent) {
-          Button("Choose…") { model.choosePicture() }.buttonStyle(KitButtonStyle())
+          Button("Choose…") { model.choosePicture() }.buttonStyle(KitButtonStyle(kind: .outline))
         }
         KitValueSlider(label: "Blur", value: model.value(\.backgroundBlur, 0), range: 0...0.06, format: "%.3f", reset: 0)
       case .wallpaper:

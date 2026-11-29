@@ -207,6 +207,9 @@ the finished timeline, and each decoded frame is composed by the current
 renderer straight into a Metal view. A settings change builds a renderer in
 about 5 ms (renderers of one recording share the opened master, the
 sharing-pill patch, and backgrounds and shadows), and the next frame shows
-it. Its controls come from `Kit.swift`, demorec's small design kit: colour,
-spacing, corner and type tokens, and a slider, switch, segmented control,
-menu, buttons, swatches, list rows and status built on them.
+it. Its controls come from `Kit.swift`, demorec's design kit: shadcn/ui's
+default dark theme (zinc) in SwiftUI, with shadcn's token names and values
+and its Button, Slider, Switch, Tabs, Select, Badge, Progress and sidebar
+menu.
+
+![The studio](docs/studio.jpg)
