@@ -172,6 +172,8 @@ final class StudioModel: ObservableObject {
   private var building = false
   private var again = false
   private var liveTimeline: [Span] = []
+  /// Whether the player item carries the narration's audio.
+  private var liveNarration = true
   private var resumeAfterScrub = false
 
   /// The first-run welcome is showing.
@@ -459,11 +461,15 @@ final class StudioModel: ObservableObject {
     canvas = export
     let live = Self.playback(options, canvas: export)
     let knownTimeline = liveTimeline
+    let knownNarration = liveNarration
+    let narration = options.narration ?? true
     work.async { [weak self] in
       let built = Result { () -> (Renderer, AVAsset?) in
         let renderer = try Renderer(session: session, dir: dir, options: live, cache: cache)
         try renderer.prepareLive()
-        return (renderer, renderer.timeline == knownTimeline ? nil : try renderer.liveAsset())
+        // A new item when the cuts change, or the narration goes in or out.
+        let same = renderer.timeline == knownTimeline && narration == knownNarration
+        return (renderer, same ? nil : try renderer.liveAsset())
       }
       DispatchQueue.main.async {
         guard let self else { return }
@@ -487,6 +493,7 @@ final class StudioModel: ObservableObject {
     if let asset {
       // A new timeline (pauses cut differently): a new item, same moment.
       liveTimeline = renderer.timeline
+      liveNarration = renderer.narrated
       playhead.time = min(playhead.time, renderer.duration)
       live.open(asset, renderer: renderer, at: playhead.time, playing: playhead.playing)
     } else {

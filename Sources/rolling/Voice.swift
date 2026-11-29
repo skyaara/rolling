@@ -82,9 +82,10 @@ enum Voice {
     let tts = try await engine()
     let timed = try await tts.synthesizeTimed(
       text, voice: KokoroVoiceID(voice), options: KokoroSynthesisOptions(speed: Float(speed)))
-    return Speech(
+    let speech = Speech(
       samples: timed.audio.samples, rate: timed.audio.sampleRate,
       words: timed.words.map { Speech.Word(text: $0.text, start: $0.start, end: $0.end) })
+    return speech.checked()
   }
 
   private actor Engine {
@@ -99,7 +100,7 @@ enum Voice {
         // ROLLING_VOICE_LOG=1 prints how long each part of loading takes.
         let log = ProcessInfo.processInfo.environment["ROLLING_VOICE_LOG"] != nil
         let began = Date()
-        func note(_ what: String) {
+        @Sendable func note(_ what: String) {
           if log { FileHandle.standardError.write(Data(String(format: "voice: %6.2f s  %@\n", Date().timeIntervalSince(began), what).utf8)) }
         }
         let tts = try await KokoroTTS.load(
@@ -183,6 +184,57 @@ struct Speech {
   var words: [Word]
 
   var duration: Double { Double(samples.count) / Double(rate) }
+
+  /// The words in order, inside the audio, none overlapping the next and
+  /// each lasting a moment, their edges on the sound itself: what captions
+  /// rely on.
+  ///
+  /// The duration model hands a pause's silent frames to a word beside it
+  /// ("1,200" ran on through the pause after it, and "U.K." started 0.1 s
+  /// after its sound did). So each word sheds silence at its ends, and a
+  /// word whose sound starts just before its frames do starts there.
+  func checked() -> Speech {
+    var out = self
+    var floor = 0.0
+    out.words = words.filter { !$0.text.isEmpty }.map { w in
+      let start = min(max(w.start, floor), duration)
+      let end = min(max(w.end, start + 0.01), duration)
+      floor = end
+      return Word(text: w.text, start: start, end: max(start, end))
+    }
+    // Loudness in 10 ms frames; sound is within 40 dB of the loudest frame.
+    let step = max(1, rate / 100)
+    let frames = samples.count / step
+    guard frames > 0, !out.words.isEmpty else { return out }
+    var energy = [Float](repeating: 0, count: frames)
+    for k in 0..<frames {
+      var sum: Float = 0
+      for i in (k * step)..<((k + 1) * step) { sum += samples[i] * samples[i] }
+      energy[k] = sum / Float(step)
+    }
+    let peak = energy.max() ?? 0
+    guard peak > 0 else { return out }
+    let threshold = max(peak * 1e-4, 1e-7)
+    func loud(_ k: Int) -> Bool { k >= 0 && k < frames && energy[k] > threshold }
+    let frame = Double(step) / Double(rate)
+    var previousEnd = 0
+    for i in out.words.indices {
+      var a = Int(out.words[i].start / frame), b = max(a + 1, Int((out.words[i].end / frame).rounded(.up)))
+      b = min(b, frames)
+      while a < b - 1, !loud(a) { a += 1 }
+      while b - 1 > a, !loud(b - 1) { b -= 1 }
+      // Its sound began a little earlier, after a silence: start there.
+      var k = a
+      while k - 1 >= previousEnd, a - (k - 1) <= 15, loud(k - 1) { k -= 1 }
+      if k < a, !loud(k - 1), k - 1 >= previousEnd { a = k }
+      if loud(a) {
+        out.words[i].start = Double(a) * frame
+        out.words[i].end = max(out.words[i].start + 0.01, Double(b) * frame)
+      }
+      previousEnd = Int((out.words[i].end / frame).rounded(.up))
+    }
+    return out
+  }
 
   /// Writes the audio as AAC in an `.m4a`.
   func write(to url: URL, bitRate: Int = 64_000) throws {
@@ -271,10 +323,25 @@ func sayCommand(_ args: Args) async throws {
     throw RollingError(String(format: "--at has to be within the recording, 0 to %.1f s", session.duration))
   }
   let event = try await narration(text, at: at, args: args, into: dir)
+  // One voice at a time: a line that would talk over another is refused.
+  let end = at + (event.duration ?? 0)
+  let said = session.events.filter { $0.kind == .say }.map { (start: $0.t, end: $0.t + ($0.duration ?? 0), text: $0.text ?? "") }
+  func clear(_ from: Double) -> Bool { !said.contains { $0.start < from + (end - at) && from < $0.end } }
+  if let other = said.first(where: { $0.start < end && at < $0.end }) {
+    if let clip = event.clip { try? FileManager.default.removeItem(at: dir.appendingPathComponent(clip)) }
+    // The free start nearest the one asked for: right after a line, or
+    // ending just as one begins.
+    let length = end - at
+    let free = ([0] + said.map(\.end) + said.map { $0.start - length })
+      .filter { $0 >= 0 && $0 < session.duration && clear($0) }
+      .min { abs($0 - at) < abs($1 - at) }
+    throw RollingError(String(
+      format: "that would talk over “%@” (%.1f to %.1f s); it lasts %.1f s%@", other.text, other.start, other.end, length,
+      free.map { String(format: ", and the nearest free start is %.1f s", ($0 * 10).rounded(.up) / 10) } ?? ""))
+  }
   session.events.append(event)
   session.events.sort { $0.t < $1.t }
   try session.save(dir)
-  let end = at + (event.duration ?? 0)
   print(String(format: "%@ says “%@” from %.1f to %.1f s%@", dir.lastPathComponent, text, at, end,
     end > session.duration ? " (past the end of the recording: the render cuts it off there)" : ""))
 }
@@ -316,11 +383,19 @@ struct Caption {
       }
       close()
     }
-    return lines.enumerated().map { i, words in
-      let start = words.first!.start - 0.1
+    // Each line from just before its first word to just after its last,
+    // handing over to the next line at once: lines never overlap, and one
+    // shows at least until its last word is said.
+    var out: [Caption] = []
+    var previousEnd = -Double.infinity
+    for (i, words) in lines.enumerated() {
+      let start = max(words.first!.start - 0.1, previousEnd)
       var end = words.last!.end + 0.4
-      if i + 1 < lines.count { end = min(end, lines[i + 1].first!.start - 0.1) }
-      return Caption(words: words, shown: start...max(start + 0.2, end))
+      if i + 1 < lines.count { end = min(end, max(words.last!.end, lines[i + 1].first!.start - 0.1)) }
+      end = max(end, start + 0.05)
+      out.append(Caption(words: words, shown: start...end))
+      previousEnd = end
     }
+    return out
   }
 }

@@ -24,8 +24,9 @@ extension KokoroTTS {
     /// The duration model gives each chunk's tokens (BOS, each phoneme, EOS)
     /// a number of frames. Space tokens split the phonemes into spoken
     /// words; those map onto the chunk's written words one to one when the
-    /// counts agree, else by how many spoken words each written word turns
-    /// into on its own ("42" is "forty two"), else spread by length.
+    /// counts agree; else each written word takes spoken words in proportion
+    /// to how many it becomes on its own ("42" is "forty two"); else, where
+    /// the phonemizer ran words together, they share a spoken word by length.
     public func synthesizeTimed(
         _ text: String,
         voice: KokoroVoiceID = .afHeart,
@@ -97,35 +98,63 @@ extension KokoroTTS {
             at += length
         }
         if let c = current { spoken.append(c) }
-        guard let firstSpoken = spoken.first, let lastSpoken = spoken.last else { return [] }
+        guard !spoken.isEmpty else { return [] }
 
-        // How many spoken words each written word becomes.
-        var counts = [Int](repeating: 1, count: written.count)
-        if spoken.count != written.count {
-            counts = written.map { word in
-                let alone = (try? processor.phonemize(word).phonemes) ?? ""
-                return max(1, alone.split(separator: " ").count)
+        if spoken.count == written.count {
+            return zip(written, spoken).map {
+                KokoroWordTiming(text: $0, start: Double($1.start) * perFrame, end: Double($1.end) * perFrame)
             }
         }
-        if counts.reduce(0, +) == spoken.count {
-            var out: [KokoroWordTiming] = []
-            var k = 0
-            for (word, n) in zip(written, counts) {
-                out.append(KokoroWordTiming(
-                    text: word, start: Double(spoken[k].start) * perFrame, end: Double(spoken[k + n - 1].end) * perFrame))
-                k += n
+        // How many spoken words each written word becomes on its own ("42"
+        // is "forty two").
+        let weights = written.map { word -> Int in
+            let alone = (try? processor.phonemize(word).phonemes) ?? ""
+            return max(1, alone.split(separator: " ").count)
+        }
+        var spans: [(start: Double, end: Double)]
+        if spoken.count > written.count {
+            // More spoken words: each written word takes a run of them, in
+            // proportion to its weight, at least one each.
+            spans = Self.allocate(weights: weights, among: spoken.count).map { range in
+                (Double(spoken[range.lowerBound].start), Double(spoken[range.upperBound - 1].end))
             }
-            return out
+        } else {
+            // Fewer: the phonemizer ran words together ("in the" as one).
+            // Written words share spoken ones, at least one word each, the
+            // spoken word's time split by the words' lengths.
+            let lengths = spoken.map { $0.end - $0.start }
+            let groups = Self.allocate(weights: lengths.map { max(1, $0) }, among: written.count)
+            spans = []
+            for (s, group) in zip(spoken, groups) {
+                let share = group.map { Double(max(1, written[$0].count)) }
+                let total = share.reduce(0, +)
+                var t = Double(s.start)
+                for part in share {
+                    let next = t + Double(s.end - s.start) * part / total
+                    spans.append((t, next))
+                    t = next
+                }
+            }
         }
-        // Spread over the spoken span by length.
-        let from = Double(firstSpoken.start), to = Double(lastSpoken.end)
-        let lengths = written.map { Double(max(1, $0.count)) }
-        let sum = lengths.reduce(0, +)
-        var t = from
-        return zip(written, lengths).map { word, length in
-            let next = t + (to - from) * length / sum
-            defer { t = next }
-            return KokoroWordTiming(text: word, start: t * perFrame, end: next * perFrame)
+        return zip(written, spans).map { KokoroWordTiming(text: $0, start: $1.start * perFrame, end: $1.end * perFrame) }
+    }
+
+    /// Splits `count` slots into one contiguous run per weight, sized in
+    /// proportion to the weights, each at least one slot (`count` must be at
+    /// least `weights.count`).
+    static func allocate(weights: [Int], among count: Int) -> [Range<Int>] {
+        let total = Double(weights.reduce(0, +))
+        var out: [Range<Int>] = []
+        var used = 0
+        var sum = 0
+        for (i, w) in weights.enumerated() {
+            sum += w
+            let left = weights.count - i - 1
+            var end = Int((Double(sum) / total * Double(count)).rounded())
+            end = min(max(end, used + 1), count - left)
+            out.append(used..<end)
+            used = end
         }
+        return out
     }
 }

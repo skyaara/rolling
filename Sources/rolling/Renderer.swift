@@ -367,6 +367,47 @@ final class Renderer {
 
   /// The pieces of the master the finished video keeps.
   var timeline: [Span] { spans }
+  /// Whether `liveAsset` carries the narration's audio.
+  var narrated: Bool { o.narration ?? true }
+
+  /// Where each narration line starts in the finished video, in seconds:
+  /// negative for one begun before the first frame.
+  var narrationStarts: [(event: Event, start: Double)] {
+    session.events.filter { $0.kind == .say }.map { ($0, $0.t < 0 ? $0.t : Span.output(spans, at: $0.t)) }
+  }
+
+  /// The caption cues in finished-video time, as the `.srt` and `.vtt` say them.
+  var captionCues: [(start: Double, end: Double, text: String)] {
+    lines.compactMap { line in
+      let a = Span.output(spans, at: max(0, line.shown.lowerBound))
+      let b = min(duration, Span.output(spans, at: line.shown.upperBound))
+      return b > a ? (a, b, line.words.map(\.text).joined(separator: " ")) : nil
+    }
+  }
+
+  /// The caption on screen at finished-video time `t` and the word lit in
+  /// it, found as a frame finds it: through master time.
+  func shownCaption(at t: Double) -> (text: String, lit: Int)? {
+    guard captioned else { return nil }
+    let s = Span.source(spans, at: t)
+    guard let i = lines.lastIndex(where: { $0.shown.lowerBound <= s }), lines[i].shown.contains(s) else { return nil }
+    let line = lines[i]
+    return (line.words.map(\.text).joined(separator: " "), line.words.lastIndex(where: { $0.start <= s }) ?? -1)
+  }
+
+  /// Whether frames burn captions in.
+  var captioned: Bool { o.captions ?? true }
+
+  /// Each caption word's start in finished-video time, line by line.
+  var captionWords: [(line: String, index: Int, start: Double)] {
+    lines.flatMap { line in
+      let text = line.words.map(\.text).joined(separator: " ")
+      return line.words.enumerated().map { (text, $0.offset, Span.output(spans, at: $0.element.start)) }
+    }
+  }
+
+  /// The finished video's path.
+  var output: URL { outputURL() }
   var frameRate: Int { fps }
 
   /// Gets ready to draw any frame on request: the master's geometry, the
@@ -429,10 +470,14 @@ final class Renderer {
         guard let audio = clip.tracks(withMediaType: .audio).first,
           let track = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
         else { continue }
-        let start = CMTime(seconds: Span.output(spans, at: said.t), preferredTimescale: 48000)
+        // Begun before the first frame: its start is left out.
+        let begin = said.t < 0 ? 0 : Span.output(spans, at: said.t)
+        let skip = CMTime(seconds: max(0, -said.t), preferredTimescale: 48000)
+        let start = CMTime(seconds: begin, preferredTimescale: 48000)
         let room = CMTimeSubtract(at, start)
-        guard room > .zero else { continue }
-        let range = CMTimeRange(start: audio.timeRange.start, duration: CMTimeMinimum(audio.timeRange.duration, room))
+        let left = CMTimeSubtract(audio.timeRange.duration, skip)
+        guard room > .zero, left > .zero else { continue }
+        let range = CMTimeRange(start: CMTimeAdd(audio.timeRange.start, skip), duration: CMTimeMinimum(left, room))
         try? track.insertTimeRange(range, of: audio, at: start)
       }
     }
@@ -585,6 +630,10 @@ final class Renderer {
     if !lines.isEmpty {
       if o.narration ?? true { try addNarration(to: url) }
       try writeCaptionFiles(beside: url)
+    } else if url.deletingLastPathComponent().standardizedFileURL == dir.standardizedFileURL {
+      // No narration now: captions left from an earlier render would no
+      // longer match. Only in the recording's own folder, where they're Rolling's.
+      for ext in ["srt", "vtt"] { try? FileManager.default.removeItem(at: url.deletingPathExtension().appendingPathExtension(ext)) }
     }
     progress?(1)
     let took = Date().timeIntervalSince(began)
@@ -623,45 +672,142 @@ final class Renderer {
         return source
       }
       if let problem { throw RollingError("can't read narration \(clipURL.lastPathComponent): \(problem.localizedDescription)") }
-      let start = Int(Span.output(spans, at: said.t) * rate)
+      // Begun before the first frame: its start is left out.
+      let start = said.t < 0 ? Int((said.t * rate).rounded()) : Int((Span.output(spans, at: said.t) * rate).rounded())
       let samples = resampled.floatChannelData![0]
-      for i in 0..<Int(resampled.frameLength) where start + i < mix.count { mix[start + i] += samples[i] }
+      let count = Int(resampled.frameLength)
+      for i in max(0, -start)..<count where start + i < mix.count { mix[start + i] += samples[i] }
+      // Cut off by the end of the video: a short fade, not a click.
+      if start + count > mix.count {
+        let fade = min(mix.count, Int(rate * 0.03))
+        for k in 0..<fade { mix[mix.count - 1 - k] *= Float(k) / Float(fade) }
+      }
     }
     for i in mix.indices { mix[i] = max(-1, min(1, mix[i])) }
 
+    try Self.mux(video: url, audio: mix, rate: rate)
+  }
+
+  /// Rewrites `video` with `audio` (mono at `rate`) as its AAC track: the
+  /// video's samples are copied as they are, the audio encoded here.
+  ///
+  /// An AAC encoder starts with 2112 samples of priming. AVAssetWriter
+  /// records them in the track's edit list, so every player (QuickTime,
+  /// browsers, ffmpeg) skips them; copying an encoded track through an
+  /// export session lost that, and players that go by the file heard the
+  /// narration 44 ms late.
+  static func mux(video url: URL, audio mix: [Float], rate: Double) throws {
     let stem = url.deletingPathExtension().lastPathComponent
-    let folder = url.deletingLastPathComponent()
-    let audioURL = folder.appendingPathComponent(".\(stem).narration.m4a")
-    let muxed = folder.appendingPathComponent(".\(stem).narrated.\(url.pathExtension)")
-    defer {
-      try? FileManager.default.removeItem(at: audioURL)
-      try? FileManager.default.removeItem(at: muxed)
-    }
-    try Speech(samples: mix, rate: Int(rate), words: []).write(to: audioURL, bitRate: 128_000)
+    let muxed = url.deletingLastPathComponent().appendingPathComponent(".\(stem).narrated.\(url.pathExtension)")
+    try? FileManager.default.removeItem(at: muxed)
+    defer { try? FileManager.default.removeItem(at: muxed) }
 
     let video = AVURLAsset(url: url)
-    let audio = AVURLAsset(url: audioURL)
-    let composition = AVMutableComposition()
-    guard let videoTrack = video.tracks(withMediaType: .video).first, let audioTrack = audio.tracks(withMediaType: .audio).first,
-      let outVideo = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid),
-      let outAudio = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
+    guard let videoTrack = video.tracks(withMediaType: .video).first,
+      let hint = videoTrack.formatDescriptions.first.map({ $0 as! CMFormatDescription })
     else { throw RollingError("can't add the narration to \(url.lastPathComponent)") }
-    try outVideo.insertTimeRange(videoTrack.timeRange, of: videoTrack, at: .zero)
-    outVideo.preferredTransform = videoTrack.preferredTransform
-    try outAudio.insertTimeRange(
-      CMTimeRange(start: .zero, duration: CMTimeMinimum(audioTrack.timeRange.duration, videoTrack.timeRange.duration)), of: audioTrack, at: .zero)
-    guard let export = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough) else {
-      throw RollingError("can't add the narration to \(url.lastPathComponent)")
+    let reader = try AVAssetReader(asset: video)
+    let videoOut = AVAssetReaderTrackOutput(track: videoTrack, outputSettings: nil)
+    videoOut.alwaysCopiesSampleData = false
+    reader.add(videoOut)
+    let writer = try AVAssetWriter(outputURL: muxed, fileType: url.pathExtension == "mov" ? .mov : .mp4)
+    let videoIn = AVAssetWriterInput(mediaType: .video, outputSettings: nil, sourceFormatHint: hint)
+    videoIn.transform = videoTrack.preferredTransform
+    videoIn.expectsMediaDataInRealTime = false
+    let audioIn = AVAssetWriterInput(mediaType: .audio, outputSettings: [
+      AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: rate, AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 128_000,
+    ])
+    audioIn.expectsMediaDataInRealTime = false
+    writer.add(videoIn)
+    writer.add(audioIn)
+    guard reader.startReading(), writer.startWriting() else {
+      throw RollingError("can't add the narration to \(url.lastPathComponent): \((reader.error ?? writer.error)?.localizedDescription ?? "")")
     }
-    export.outputURL = muxed
-    export.outputFileType = url.pathExtension == "mov" ? .mov : .mp4
+    writer.startSession(atSourceTime: .zero)
+
+    var asbd = AudioStreamBasicDescription(
+      mSampleRate: rate, mFormatID: kAudioFormatLinearPCM, mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
+      mBytesPerPacket: 4, mFramesPerPacket: 1, mBytesPerFrame: 4, mChannelsPerFrame: 1, mBitsPerChannel: 32, mReserved: 0)
+    var format: CMAudioFormatDescription?
+    CMAudioFormatDescriptionCreate(
+      allocator: nil, asbd: &asbd, layoutSize: 0, layout: nil, magicCookieSize: 0, magicCookie: nil, extensions: nil,
+      formatDescriptionOut: &format)
+    guard let format else { throw RollingError("can't describe the narration's audio") }
+    /// `count` samples from `at`, as a sample buffer stamped with their time.
+    func chunk(_ at: Int, _ count: Int) -> CMSampleBuffer? {
+      var block: CMBlockBuffer?
+      let bytes = count * 4
+      guard CMBlockBufferCreateWithMemoryBlock(
+        allocator: nil, memoryBlock: nil, blockLength: bytes, blockAllocator: nil, customBlockSource: nil, offsetToData: 0,
+        dataLength: bytes, flags: kCMBlockBufferAssureMemoryNowFlag, blockBufferOut: &block) == noErr, let block
+      else { return nil }
+      mix.withUnsafeBytes { raw in
+        _ = CMBlockBufferReplaceDataBytes(with: raw.baseAddress! + at * 4, blockBuffer: block, offsetIntoDestination: 0, dataLength: bytes)
+      }
+      var buffer: CMSampleBuffer?
+      CMAudioSampleBufferCreateReadyWithPacketDescriptions(
+        allocator: nil, dataBuffer: block, formatDescription: format, sampleCount: count,
+        presentationTimeStamp: CMTime(value: CMTimeValue(at), timescale: CMTimeScale(rate)), packetDescriptions: nil, sampleBufferOut: &buffer)
+      return buffer
+    }
+
+    // Each input is fed on its own queue as the writer wants it, so neither
+    // waits on the other.
+    let group = DispatchGroup()
+    let lock = NSLock()
+    var failure: String?
+    func fail(_ why: String) {
+      lock.lock()
+      if failure == nil { failure = why }
+      lock.unlock()
+    }
+    group.enter()
+    videoIn.requestMediaDataWhenReady(on: DispatchQueue(label: "rolling.mux.video")) {
+      while videoIn.isReadyForMoreMediaData {
+        guard let sample = videoOut.copyNextSampleBuffer() else {
+          videoIn.markAsFinished()
+          group.leave()
+          return
+        }
+        if !videoIn.append(sample) {
+          fail("copying the video failed: \(writer.error?.localizedDescription ?? "")")
+          videoIn.markAsFinished()
+          group.leave()
+          return
+        }
+      }
+    }
+    group.enter()
+    var next = 0
+    audioIn.requestMediaDataWhenReady(on: DispatchQueue(label: "rolling.mux.audio")) {
+      while audioIn.isReadyForMoreMediaData {
+        guard next < mix.count else {
+          audioIn.markAsFinished()
+          group.leave()
+          return
+        }
+        let count = min(4096, mix.count - next)
+        guard let sample = chunk(next, count), audioIn.append(sample) else {
+          fail("encoding the narration failed: \(writer.error?.localizedDescription ?? "")")
+          audioIn.markAsFinished()
+          group.leave()
+          return
+        }
+        next += count
+      }
+    }
+    group.wait()
+    if let failure {
+      writer.cancelWriting()
+      throw RollingError(failure)
+    }
     let done = DispatchSemaphore(value: 0)
-    export.exportAsynchronously { done.signal() }
+    writer.finishWriting { done.signal() }
     done.wait()
-    guard export.status == .completed else {
-      throw RollingError("adding the narration to \(url.lastPathComponent) failed: \(export.error?.localizedDescription ?? "")")
+    reader.cancelReading()
+    guard writer.status == .completed else {
+      throw RollingError("adding the narration to \(url.lastPathComponent) failed: \(writer.error?.localizedDescription ?? "")")
     }
-    withExtendedLifetime((video, audio)) {}
     _ = try FileManager.default.replaceItemAt(url, withItemAt: muxed)
   }
 
@@ -672,12 +818,9 @@ final class Renderer {
       return String(format: "%02d:%02d:%02d%@%03d", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, comma ? "," : ".", ms % 1000)
     }
     var srt = "", vtt = "WEBVTT\n\n"
-    for (n, line) in lines.enumerated() {
-      let a = Span.output(spans, at: line.shown.lowerBound), b = Span.output(spans, at: line.shown.upperBound)
-      guard b > a else { continue }
-      let text = line.words.map(\.text).joined(separator: " ")
-      srt += "\(n + 1)\n\(stamp(a, true)) --> \(stamp(b, true))\n\(text)\n\n"
-      vtt += "\(stamp(a, false)) --> \(stamp(b, false))\n\(text)\n\n"
+    for (n, cue) in captionCues.enumerated() {
+      srt += "\(n + 1)\n\(stamp(cue.start, true)) --> \(stamp(cue.end, true))\n\(cue.text)\n\n"
+      vtt += "\(stamp(cue.start, false)) --> \(stamp(cue.end, false))\n\(cue.text)\n\n"
     }
     let stem = url.deletingPathExtension()
     try srt.write(to: stem.appendingPathExtension("srt"), atomically: true, encoding: .utf8)
@@ -1114,23 +1257,30 @@ struct Span: Equatable {
   var start: Double
   var end: Double
 
+  /// What's kept after a narration line ends, so it isn't cut off mid-breath.
+  static let tail = 0.5
+
   static func length(_ spans: [Span]) -> Double { spans.reduce(0) { $0 + $1.end - $1.start } }
 
   /// Everything, or with idle stretches longer than `cutIdle` cut to a beat.
   static func build(session: Session, cursor: CursorPath, zooms: [Segment], cutIdle: Double) -> [Span] {
     let duration = session.duration
     guard cutIdle > 0 else { return [Span(start: 0, end: duration)] }
+    // Points closer together than any cut, so nothing between them goes.
+    func whole(_ a: Double, _ b: Double) -> [Double] {
+      stride(from: a, to: b, by: max(0.05, cutIdle * 0.5)).map { $0 } + [b]
+    }
     var active: [Double] = [0]
     for e in session.events where e.kind != .marker {
       // What an action does takes a moment to show.
       active += [e.t, e.t + 0.9]
       // Narration is kept whole, and a beat after it.
-      if e.kind == .say, let d = e.duration { active += stride(from: e.t, to: e.t + d + 0.5, by: 0.5).map { $0 } + [e.t + d + 0.5] }
+      if e.kind == .say, let d = e.duration { active += whole(e.t, e.t + d + Self.tail) }
     }
     for z in zooms {
       active += [z.start, z.start + 0.8, z.end, z.end + 0.8]
       // A tracking zoom is about motion, often with no input at all: keep it whole.
-      if z.track { active += stride(from: z.start, to: z.end, by: 0.5).map { $0 } }
+      if z.track { active += whole(z.start, z.end) }
     }
     active += cursor.movingTimes()
     active = active.filter { $0 <= duration }.sorted()

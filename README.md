@@ -134,14 +134,33 @@ rolling say demo --clear                           # take it out
 
 In a script, `{"say": "This is Rolling."}` narrates at that point; the speech
 for every line is made before recording starts, and the next step waits until
-it has been said unless `"overlap": true` lets the next steps run while it
-speaks. `voice` and `pace` (1 is normal, 0.5 to 2) can be set per step, and
-`voice` for the whole script.
+it has been said, plus `narrationTail` (0.35 s), unless `"overlap": true` lets
+the next steps run while it speaks. `voice` and `pace` (1 is normal, 0.5 to 2)
+can be set per step, and `voice` for the whole script.
+
+One voice at a time. A script line waits for the one before it, even after an
+`overlap`; `rolling mark say` lines queue behind any still being said, however
+many agents mark at once; and `rolling say --at` refuses a line that would talk
+over another, naming the nearest start that fits. A line may start before the
+first frame (its start is left out) or run past the last (it fades out over
+30 ms, and its caption ends with the video).
 
 Renders mix the narration into the video and burn in captions (`--no-captions`,
 `--no-narration` leave them out), and write `demo.srt` and `demo.vtt` beside it
-for players and sites. Idle cuts never cut into narration. Voices starting `a`
-are American, `b` British; `f` and `m` female and male.
+for players and sites. Idle cuts never cut into narration, at any `--cut-idle`.
+Each word is timed from the speech model, then fitted to where its sound
+actually starts and stops, so a caption word never lights during a pause. The
+audio is written with its AAC priming edit list, so browsers, ffmpeg and
+QuickTime all hear it on time. The studio's preview plays the same timeline,
+captions and narration as the render.
+
+To check it, `rolling sync demo` finds each line in the video's audio, as
+AVFoundation and (when installed) ffmpeg decode it, and compares it with the
+timeline and the `.srt` and `.vtt`, failing past 12 ms. `--preview` checks the
+studio's player instead, each caption word lit as it is heard; `--stills DIR`
+saves its frame in the middle of each caption.
+
+Voices starting `a` are American, `b` British; `f` and `m` female and male.
 
 The models download once into `~/Library/Application Support/Rolling/kokoro`
 (`ROLLING_KOKORO` moves it), pinned to one Hugging Face revision and checked
@@ -255,7 +274,8 @@ Top level: `app` (name or bundle id), `window` (part of its title), `size`
 `[w, h]` points (centred on screen), `position` `[x, y]`, `fps` (60), `codec`
 `hevc|prores`, `capture` `window|app` (`app` also shows menus and popovers,
 from a fixed region), `preroll` (0.8 s), `postroll` (1.2 s), `seed`, `speed`
-(1 = human pace), `voice` (narration voice for `say` steps), `render`
+(1 = human pace), `voice` (narration voice for `say` steps), `narrationTail`
+(seconds after each line before the next step, 0.35), `render`
 (options below), `steps`.
 
 Each step does one thing:

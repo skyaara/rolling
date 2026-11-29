@@ -55,8 +55,12 @@ Script tips:
   lets actions run while it speaks), and the render mixes it in with captions
   plus `.srt`/`.vtt`. `"voice"` per step or script (`rolling voice list`),
   `"pace"` 0.5 to 2. Afterwards: `rolling say <name> --at T "text"`;
-  live: `rolling mark say "text"`. Keep lines short and say what the viewer
-  is about to see. The first ever narration downloads about 240 MB of models.
+  live: `rolling mark say "text"` (queues behind a line still being said).
+  One voice at a time: `say --at` refuses an overlapping line and names a
+  start that fits. Keep lines short and say what the viewer is about to see.
+  After rendering, `rolling sync <name>` checks every line is heard where the
+  timeline puts it (`--preview --stills DIR` for the studio's preview). The
+  first ever narration downloads about 240 MB of models.
 
 When you must drive the app live (computer use), record around it:
 `rolling record --app <App> &`, do the work, `rolling mark zoom` at key

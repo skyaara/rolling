@@ -24,6 +24,8 @@ struct Script: Codable {
   var render: RenderOptions?
   /// The narration voice for `say` steps that don't name one (af_heart).
   var voice: String?
+  /// Seconds after a narration line before the next step or line (0.35).
+  var narrationTail: Double?
   var steps: [Step]
 
   static func load(_ url: URL) throws -> Script {

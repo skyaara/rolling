@@ -279,6 +279,8 @@ final class Runner {
   private var openZoom: Event?
   /// Each `say` step's speech, made before recording, by step index.
   private let speech: [Int: Speech]
+  /// When the narration now being said ends, on the host clock.
+  private var speakingUntil = 0.0
 
   init(script: Script, capture: Capture, speech: [Int: Speech] = [:]) {
     self.script = script
@@ -323,6 +325,8 @@ final class Runner {
         throw RollingError("step \(i + 1): \(error)")
       }
     }
+    // Narration still being said (an overlapping last line) is let finish.
+    pause(speakingUntil - hostNow())
     if var zoom = openZoom {
       zoom.duration = hostNow() - zoom.t
       capture.log.add(zoom)
@@ -379,10 +383,16 @@ final class Runner {
     if let target = step.wait { _ = try point(target, timeout: step.timeout ?? 10) }
     if let name = step.marker { log.add(Event(t: hostNow(), kind: .marker, text: name)) }
     if let text = step.say, let said = speech[index] {
+      // One voice at a time: a line waits for the one before it to end.
+      pause(speakingUntil - hostNow())
+      let t = hostNow()
       log.add(Event(
-        t: hostNow(), kind: .say, text: text, duration: said.duration, clip: Self.clip(index),
+        t: t, kind: .say, text: text, duration: said.duration, clip: Self.clip(index),
         voice: step.voice ?? script.voice ?? Voice.standard, words: said.words))
-      if step.overlap != true { pause(said.duration) }
+      // A breath after it, before the next line or step.
+      let tail = max(0, script.narrationTail ?? 0.35)
+      speakingUntil = t + said.duration + tail
+      if step.overlap != true { pause(said.duration + tail) }
     }
   }
 

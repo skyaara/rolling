@@ -68,11 +68,18 @@ let usage = """
     rolling say NAME --at SECONDS TEXT [--voice NAME] [--pace X]
         Narrates a recording after the fact; --clear takes its narration out.
     rolling mark say TEXT [--voice NAME]
-        Narrates the live recording from now.
+        Narrates the live recording from now, after any line still being said.
+    rolling sync NAME [render options] [--preview [--stills DIR]]
+        Finds each line in the render's audio (and ffmpeg's decode) and checks
+        it against the timeline, with the .srt and .vtt; --preview checks the
+        studio's player instead, each caption word lit as it is heard, and
+        --stills saves its frame in the middle of each caption.
     A script step {"say": "...", "voice": "bm_george", "pace": 1.1} narrates
     there (made before recording starts); the next step waits until it has
-    been said unless "overlap": true. Renders mix the speech in and burn in
-    captions, the word being said lit, and write .srt and .vtt beside them.
+    been said, plus "narrationTail" (0.35 s), unless "overlap": true. One
+    voice at a time: a line that would talk over another is refused or
+    queued. Renders mix the speech in and burn in captions, the word being
+    said lit, and write .srt and .vtt beside them.
 
   RECORDINGS (only folders Rolling recorded; NAME is one in the save folder, or a path)
     rolling list [--json] [--folder DIR]
@@ -154,7 +161,7 @@ struct Args {
       "out", "app", "window", "size", "for", "fps", "codec", "capture", "scale", "x", "y", "background",
       "padding", "zoom-scale", "cut-idle", "cursor-scale", "quality", "output", "dir", "aspect",
       "background-angle", "background-blur", "background-dim", "radius", "shadow-opacity", "shadow-size", "frame",
-      "preset", "from", "base", "name", "folder", "time", "png", "max", "idle-stop", "at", "box", "voice", "speed", "pace",
+      "preset", "from", "base", "name", "folder", "time", "png", "max", "idle-stop", "at", "box", "voice", "speed", "pace", "stills",
     ]
     var i = 0
     while i < raw.count {
@@ -768,6 +775,14 @@ func mark(_ args: Args) async throws {
     guard current.phase == .recording else { throw RollingError("the recording is \(current.phase.rawValue); marks only count while it records") }
     dir = current.dir
   }
+  // One mark at a time, the marks file held while one is made: a narration
+  // line reads the lines before it to queue after them, and two sent at
+  // once would both find none.
+  let url = URL(fileURLWithPath: dir).appendingPathComponent("marks.jsonl")
+  let fd = open(url.path, O_RDWR | O_CREAT | O_APPEND, 0o644)
+  guard fd >= 0 else { throw RollingError("can't open \(url.path): \(String(cString: strerror(errno)))") }
+  defer { close(fd) }
+  flock(fd, LOCK_EX)
   let kind = args.positional.dropFirst().first ?? "zoom"
   var event: Event
   switch kind {
@@ -782,24 +797,22 @@ func mark(_ args: Args) async throws {
   case "marker":
     event = Event(t: hostNow(), kind: .marker, text: args.positional.dropFirst(2).first ?? "mark")
   case "say":
-    // Said from when this ran: making the speech takes a moment.
-    let t = hostNow()
+    // Said from when this ran (making the speech takes a moment), or a
+    // breath after the line marked before it ends: one voice at a time.
+    let asked = hostNow()
     let text = args.positional.dropFirst(2).joined(separator: " ")
     guard !text.isEmpty else { throw RollingError("mark say needs the text to say") }
-    event = try await narration(text, at: t, args: args, into: URL(fileURLWithPath: dir))
+    let marks = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+    let speaking = marks.split(separator: "\n").compactMap { try? JSONDecoder().decode(Event.self, from: Data($0.utf8)) }
+      .filter { $0.kind == .say }.map { $0.t + ($0.duration ?? 0) + 0.35 }.max() ?? 0
+    event = try await narration(text, at: max(asked, speaking), args: args, into: URL(fileURLWithPath: dir))
   default:
     throw RollingError("mark takes zoom, marker or say, not \(kind)")
   }
-  let url = URL(fileURLWithPath: dir).appendingPathComponent("marks.jsonl")
   var line = try JSONEncoder().encode(event)
   line.append(0x0A)
-  if let handle = try? FileHandle(forWritingTo: url) {
-    handle.seekToEndOfFile()
-    handle.write(line)
-    try handle.close()
-  } else {
-    try line.write(to: url)
-  }
+  let wrote = line.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+  guard wrote == line.count else { throw RollingError("can't write \(url.path): \(String(cString: strerror(errno)))") }
 }
 
 /// `rolling track NAME --at T --x X --y Y`: adds a zoom to a recording that
@@ -887,6 +900,7 @@ struct Main {
       case "recover": try await recover(args)
       case "mark": try await mark(args)
       case "say": try await sayCommand(args)
+      case "sync": try syncCommand(args)
       case "render" where args.switches.contains("save-defaults"):
         try Defaults.save(try args.renderOptions().over(Defaults.load()))
         print("saved defaults to \(Defaults.url.path)")

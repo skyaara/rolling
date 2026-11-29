@@ -135,6 +135,12 @@ final class Log: @unchecked Sendable {
     let kept = events.compactMap { e -> Event? in
       var e = e
       e.t -= start
+      // Narration keeps its own time, even begun just before the first
+      // frame: moving it would put its words out of step with the video.
+      if e.kind == .say {
+        guard e.t + (e.duration ?? 0) > 0, e.t <= duration + 0.1 else { return nil }
+        return e
+      }
       guard e.t >= -0.5 && e.t <= duration + 0.1 else { return nil }
       e.t = max(0, e.t)
       return e
