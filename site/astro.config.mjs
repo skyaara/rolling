@@ -14,6 +14,7 @@ export default defineConfig({
   },
   server: { port: 4371 },
   build: {
-    format: 'directory',
+    // /recordings.html, which Pages serves at /recordings with no redirect to a slash.
+    format: 'file',
   },
 })

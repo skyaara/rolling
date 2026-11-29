@@ -1,0 +1,105 @@
+---
+import CodeBlock from '../../components/CodeBlock.astro'
+import BaseLayout from '../../layouts/BaseLayout.astro'
+import { download, megabytes, softwareApplication } from '../../lib/sources.js'
+import { sitePath } from '../../lib/paths.js'
+
+const size = megabytes(download.bytes)
+
+const verify = `shasum -a 256 ~/Downloads/Rolling.zip
+# ${download.sha256}`
+
+const cli = `sudo ln -s /Applications/Rolling.app/Contents/MacOS/rolling /usr/local/bin/rolling
+rolling check      # Screen Recording and Accessibility
+rolling voice get  # the voice models, about 240 MB, once`
+
+const app = softwareApplication(Astro.site, sitePath(download.file))
+---
+
+<BaseLayout
+  title="Download · Rolling"
+  description={`Download Rolling for Mac: the studio app and the rolling command-line tool in one ${size} zip, for macOS ${download.macos} or later.`}
+  current="download"
+  structured={app}
+>
+  <article class="page prose">
+    <h1>Download</h1>
+    <p class="intro">
+      Rolling for Mac: the studio app and the <code>rolling</code> command-line tool, which are the same
+      binary. It needs macOS {download.macos} or later and a Mac with Apple silicon.
+    </p>
+    <p class="get">
+      <a class="tag" href={sitePath(download.file)} download>Download Rolling.zip</a>
+      <span class="dp-detail">{size} · build {download.version} · {download.date}</span>
+    </p>
+
+    <h2 id="install">Install</h2>
+    <ol>
+      <li>Open <code>Rolling.zip</code> and drag <strong>Rolling.app</strong> into Applications.</li>
+      <li>
+        Open it. It is signed with a Developer ID{download.notarized ? ' and notarized' : ''}{
+          download.notarized ? '.' : ', but not notarized yet, so the first time macOS says it can’t check it.'
+        }
+        {
+          !download.notarized && (
+            <span>
+              Open <strong>System Settings → Privacy &amp; Security</strong>, scroll to the note that
+              Rolling was blocked, and choose <strong>Open Anyway</strong>. macOS asks once.
+            </span>
+          )
+        }
+      </li>
+      <li>
+        Give it <strong>Screen Recording</strong> and <strong>Accessibility</strong> when it asks: one to
+        see the window, one to drive it.
+      </li>
+      <li>
+        The first time you add narration, Rolling asks before downloading its voice models (about 240
+        MB). Nothing else is downloaded, and nothing is sent anywhere.
+      </li>
+    </ol>
+
+    <h2 id="cli">The command line</h2>
+    <p>
+      The app’s binary is the full command-line tool. Link it onto your path to script recordings from
+      a terminal or hand it to an agent.
+    </p>
+    <CodeBlock code={cli} label="Terminal" lang="bash" />
+
+    <h2 id="agents">For agents</h2>
+    <p>
+      An agent can install <a href={sitePath('/skill.md')}>the Rolling skill</a>, read <a
+        href={sitePath('/cli.txt')}>every command</a
+      >, or take <a href={sitePath('/llms-full.txt')}>all of it in one file</a>. <a
+        href={sitePath('/docs/agents')}>Agents and safety</a
+      > covers the guards that stop a recording on their own.
+    </p>
+
+    <h2 id="verify">Check the download</h2>
+    <CodeBlock code={verify} label="Terminal" lang="bash" />
+    <p>
+      Prefer to build it yourself? <a href={sitePath('/docs')}>Getting started</a> has the steps. The
+      films on <a href={sitePath('/recordings')}>Recordings</a> can be downloaded too.
+    </p>
+  </article>
+</BaseLayout>
+
+<style>
+  .intro {
+    margin-top: var(--space-18);
+  }
+
+  .get {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3) var(--space-6);
+    margin: var(--space-8) 0 0;
+  }
+
+  @media (max-width: 52rem) {
+    .intro {
+      margin-top: 4rem;
+    }
+  }
+</style>

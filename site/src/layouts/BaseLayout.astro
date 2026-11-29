@@ -13,10 +13,22 @@ interface Props {
   description: string
   current?: Section
   socialImage?: string
+  /** Extra schema.org data for this page, beside the site's own. */
+  structured?: Record<string, unknown>
 }
 
-const { title, description, current, socialImage = '/films/hero.jpg' } = Astro.props
-const canonicalUrl = new URL(Astro.url.pathname, Astro.site)
+const { title, description, current, socialImage = '/films/hero.jpg', structured } = Astro.props
+// Pages are built as /page.html and served at /page, so that is their address.
+const canonicalUrl = new URL(Astro.url.pathname.replace(/(\/index)?(\.html|\/)?$/u, '') || '/', Astro.site)
+const site = {
+  '@context': 'https://schema.org',
+  '@type': 'WebSite',
+  name: 'Rolling',
+  url: new URL(sitePath('/'), Astro.site).href,
+  description:
+    'Record any Mac app’s real window and get a polished, narrated demo video, driven by you, a script, or an agent.',
+  author: { '@type': 'Person', name: 'Aakash Reddy', url: 'https://www.aakashreddy.com' },
+}
 const socialImageUrl = new URL(sitePath(socialImage), Astro.site)
 ---
 
@@ -29,6 +41,7 @@ const socialImageUrl = new URL(sitePath(socialImage), Astro.site)
     <meta name="theme-color" content="#e7e6e2" />
     <meta property="og:video" content={new URL(sitePath('/films/hero.mp4'), Astro.site)} />
     <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Rolling" />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     <meta property="og:url" content={canonicalUrl} />
@@ -37,8 +50,12 @@ const socialImageUrl = new URL(sitePath(socialImage), Astro.site)
     <meta name="twitter:title" content={title} />
     <meta name="twitter:description" content={description} />
     <meta name="twitter:image" content={socialImageUrl} />
+    <meta name="twitter:image:alt" content="A frame from a demo video Rolling recorded and rendered" />
     <link rel="canonical" href={canonicalUrl} />
     <link rel="icon" href={sitePath('/favicon.svg')} type="image/svg+xml" />
+    <link rel="sitemap" href={sitePath('/sitemap.xml')} type="application/xml" />
+    <link rel="alternate" href={sitePath('/llms.txt')} type="text/plain" title="Rolling for agents (llms.txt)" />
+    <script type="application/ld+json" set:html={JSON.stringify(structured ? [site, structured] : site)} />
     <title>{title}</title>
     <ClientRouter />
     <script is:inline>
@@ -66,6 +83,8 @@ const socialImageUrl = new URL(sitePath(socialImage), Astro.site)
           <a href={sitePath('/controls')}>Controls</a>
           <a href={sitePath('/docs')}>Docs</a>
           <a href={sitePath('/docs/agents')}>Agents</a>
+          <a href={sitePath('/download')}>Download</a>
+          <a href={sitePath('/llms.txt')}>llms.txt</a>
           {repositoryPublic && (
             <a href={`https://github.com/${repository}`} target="_blank" rel="noopener noreferrer"
               >GitHub</a

@@ -1,0 +1,159 @@
+---
+import CodeBlock from '../../components/CodeBlock.astro'
+import Film from '../../components/Film.astro'
+import BaseLayout from '../../layouts/BaseLayout.astro'
+import { sitePath } from '../../lib/paths.js'
+
+const films = [
+  {
+    id: 'grapher',
+    name: 'hero',
+    heading: 'Grapher, typed and spun',
+    width: 1600,
+    height: 900,
+    text: 'A script drives Apple’s Grapher: it types an equation, drags the surface around, changes the equation and spins it again. Kokoro’s Heart voice narrates from the script’s say steps. Rendered over the waves shader, with the camera zooming to each click and hot-pink words lighting up as they are said.',
+    code: `rolling run grapher.json --out grapher   # records and narrates
+rolling render grapher --background shader:waves --auto-zoom --zoom-scale 1.6 \\
+  --caption-weight heavy --caption-size 1.25 --caption-highlight "#ff4fa3" \\
+  --caption-plate-opacity 0`,
+  },
+  {
+    id: 'studio',
+    name: 'studio',
+    heading: 'The studio, in one take',
+    width: 1600,
+    height: 900,
+    text: 'Rolling recording its own studio. The script picks the Grapher recording, plays it, tries three backgrounds and three shapes, moves the captions to the top, picks their colour in the colour picker and renders. Emma’s British voice narrates over the drift shader.',
+    code: `rolling run studio-tour.json --out studio-tour
+rolling render studio-tour --background shader:drift --auto-zoom --zoom-scale 1.9 \\
+  --padding 0.05 --caption-weight bold --caption-size 1.2`,
+  },
+  {
+    id: 'vertical',
+    name: 'vertical',
+    heading: 'Grapher, tall',
+    width: 720,
+    height: 1280,
+    tall: true,
+    text: 'The Grapher recording again, rendered 9:16 for a phone. A halftone shader moves behind it, the camera stays close, and heavy rounded captions sit on top.',
+    code: `rolling render grapher --aspect 9:16 --background shader:halftone --auto-zoom \\
+  --zoom-scale 1.5 --caption-position top --caption-font rounded \\
+  --caption-weight heavy --caption-size 1.4`,
+  },
+  {
+    id: 'square',
+    name: 'square',
+    heading: 'Grapher, square',
+    width: 900,
+    height: 900,
+    text: 'The same recording and the same voice, rendered once more: square, over moving contour lines, with bold Futura captions and lime highlights. It took six seconds and no new recording.',
+    code: `rolling render grapher --aspect 1:1 --background shader:contours --auto-zoom \\
+  --caption-font Futura --caption-weight bold --caption-size 1.3 \\
+  --caption-highlight "#a3e635"`,
+  },
+] as const
+---
+
+<BaseLayout
+  title="Recordings · Rolling"
+  description="Demo videos made with Rolling: live and scripted recordings of real Mac apps, narrated on the Mac, in wide, tall and square cuts."
+  current="recordings"
+>
+  <article class="page prose">
+    <h1>Recordings</h1>
+    <p class="intro">
+      Every film here is a real window recorded by Rolling, then narrated and rendered with the
+      commands under it. Three of them are one Grapher recording rendered three ways. Press play to hear
+      them, or download any of them.
+    </p>
+    <ul class="dp-rows">
+      {
+        films.map((film) => (
+          <li>
+            <a class="dp-link" href={`#${film.id}`}>
+              {film.heading}
+            </a>
+            <span class="dp-detail">
+              {film.width > film.height ? '16:9' : film.width === film.height ? '1:1' : '9:16'}
+            </span>
+          </li>
+        ))
+      }
+    </ul>
+
+    {
+      films.map((film) => (
+        <section class:list={['recording', { tall: 'tall' in film }]}>
+          <h2 id={film.id}>{film.heading}</h2>
+          <div class="recording-body">
+            <Film name={film.name} title={film.heading} width={film.width} height={film.height} />
+            <div>
+              <p>{film.text}</p>
+              <p class="recording-get">
+                <a class="dp-link" href={sitePath(`/films/${film.name}.mp4`)} download={`rolling-${film.id}.mp4`}>
+                  Download the video
+                </a>
+              </p>
+            </div>
+          </div>
+          <CodeBlock code={film.code} label="Terminal" lang="bash" />
+        </section>
+      ))
+    }
+
+    <h2 id="yours">Make your own</h2>
+    <p>
+      <a href={sitePath('/docs/scripts')}>Scripts and live</a> covers recording,
+      <a href={sitePath('/docs/narration')}>narration and captions</a> covers the voice, and
+      <a href={sitePath('/docs/looks')}>Looks</a> lists every background, shader and render option.
+    </p>
+  </article>
+</BaseLayout>
+
+<style>
+  .intro {
+    margin-top: var(--space-18);
+  }
+
+  .recording-body {
+    display: grid;
+  }
+
+  /* A tall film sits beside its words instead of filling the page. */
+  .tall .recording-body {
+    grid-template-columns: minmax(0, 20rem) minmax(0, 1fr);
+    gap: var(--space-8);
+    align-items: start;
+  }
+
+  .tall .recording-body :global(.film) {
+    margin: 0;
+  }
+
+  .tall .recording-body p:first-child {
+    margin-top: 0;
+  }
+
+  .recording-get {
+    margin-top: var(--space-3);
+  }
+
+  /* A square film keeps to a column's width rather than the whole page. */
+  #square + .recording-body :global(.film) {
+    max-width: 40rem;
+  }
+
+  @media (max-width: 52rem) {
+    .intro {
+      margin-top: 4rem;
+    }
+
+    .tall .recording-body {
+      grid-template-columns: 1fr;
+    }
+
+    .tall .recording-body p:first-child {
+      margin-top: var(--space-6);
+    }
+  }
+</style>

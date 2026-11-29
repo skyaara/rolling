@@ -17,6 +17,32 @@ export interface DoodleNode {
   readonly fill?: Fill
   /** `window` adds a tab strip, `round` is a pill, `circle` an ellipse, `note` has no outline. */
   readonly shape?: 'box' | 'round' | 'circle' | 'window' | 'note'
+  /** A small drawing beside the label: above it on a tall node, to its left on a wide one. */
+  readonly icon?: Icon
+}
+
+export type Icon =
+  | 'script'
+  | 'cursor'
+  | 'wave'
+  | 'folder'
+  | 'film'
+  | 'captions'
+  | 'chip'
+  | 'download'
+  | 'gear'
+  | 'sliders'
+  | 'list'
+  | 'play'
+  | 'shapes'
+
+/** A dashed-feeling region drawn behind nodes that belong together, named in its corner. */
+export interface DoodleZone {
+  readonly x: number
+  readonly y: number
+  readonly w: number
+  readonly h: number
+  readonly label: string
 }
 
 export interface DoodleEdge {
@@ -51,6 +77,7 @@ export interface Doodle {
   readonly nodes: readonly DoodleNode[]
   readonly edges?: readonly DoodleEdge[]
   readonly texts?: readonly DoodleText[]
+  readonly zones?: readonly DoodleZone[]
   /** Crossed-out strokes over a node, for "not this". */
   readonly crossed?: readonly string[]
   /** Once drawn, send a token along each edge in turn, from the sources onwards. */
@@ -271,6 +298,95 @@ function flow(doodle: Doodle, routes: readonly { edge: DoodleEdge; d: string }[]
     .join('')}</g>`
 }
 
+
+/** Straight pen strokes through points, each segment its own wobbly line. */
+function polyline(rand: Random, points: readonly (readonly [number, number])[], closed = false) {
+  const all = closed && points[0] ? [...points, points[0]] : points
+  const out: string[] = []
+  for (let i = 1; i < all.length; i++) {
+    const a = all[i - 1]
+    const b = all[i]
+    if (a && b) out.push(pass(rand, a[0], a[1], b[0], b[1], 0.45))
+  }
+  return out.join(' ')
+}
+
+/** An icon's strokes in a 32-unit box whose top-left is (ox, oy). */
+function icon(rand: Random, kind: Icon, ox: number, oy: number): string[] {
+  const p = (x: number, y: number) => [ox + x, oy + y] as const
+  const seg = (x1: number, y1: number, x2: number, y2: number) =>
+    pass(rand, ox + x1, oy + y1, ox + x2, oy + y2, 0.45)
+  const box = (x: number, y: number, w: number, h: number) =>
+    polyline(rand, [p(x, y), p(x + w, y), p(x + w, y + h), p(x, y + h)], true)
+  const dot = (x: number, y: number, r: number) => ellipse(rand, ox + x, oy + y, r, r).split(' M')[0] ?? ''
+  switch (kind) {
+    case 'script':
+      return [box(6, 2, 20, 28), seg(10, 10, 22, 10), seg(10, 16, 22, 16), seg(10, 22, 17, 22)]
+    case 'cursor':
+      return [
+        polyline(
+          rand,
+          [p(8, 3), p(8, 26), p(13.5, 20.5), p(17.5, 29), p(21.5, 27), p(17.5, 19), p(25, 18.5)],
+          true,
+        ),
+      ]
+    case 'wave':
+      return [
+        [3, 8],
+        [8.5, 18],
+        [14, 26],
+        [19.5, 14],
+        [25, 22],
+        [30, 9],
+      ].map(([x = 0, h = 0]) => seg(x, 16 - h / 2, x, 16 + h / 2))
+    case 'folder':
+      return [polyline(rand, [p(2, 7), p(12, 7), p(15, 11), p(30, 11), p(30, 28), p(2, 28)], true)]
+    case 'film':
+      return [
+        box(2, 6, 28, 20),
+        polyline(rand, [p(13, 11), p(21, 16), p(13, 21)], true),
+      ]
+    case 'captions':
+      return [
+        polyline(rand, [p(2, 5), p(30, 5), p(30, 23), p(14, 23), p(8, 29), p(9, 23), p(2, 23)], true),
+        seg(7, 11, 25, 11),
+        seg(7, 17, 19, 17),
+      ]
+    case 'chip':
+      return [
+        box(8, 8, 16, 16),
+        ...[12, 16, 20].flatMap((v) => [seg(v, 3, v, 8), seg(v, 24, v, 29), seg(3, v, 8, v), seg(24, v, 29, v)]),
+      ]
+    case 'download':
+      return [
+        seg(16, 3, 16, 20),
+        polyline(rand, [p(10, 14), p(16, 20), p(22, 14)]),
+        polyline(rand, [p(4, 21), p(4, 28), p(28, 28), p(28, 21)]),
+      ]
+    case 'gear':
+      return [
+        dot(16, 16, 5),
+        ...Array.from({ length: 8 }, (_, i) => {
+          const a = (i / 8) * Math.PI * 2
+          return seg(16 + Math.cos(a) * 9, 16 + Math.sin(a) * 9, 16 + Math.cos(a) * 14, 16 + Math.sin(a) * 14)
+        }),
+        ellipse(rand, ox + 16, oy + 16, 10, 10).split(' M')[0] ?? '',
+      ]
+    case 'sliders':
+      return [
+        [8, 10],
+        [16, 22],
+        [24, 14],
+      ].flatMap(([y = 0, x = 0]) => [seg(3, y, 29, y), dot(x, y, 3)])
+    case 'list':
+      return [8, 16, 24].flatMap((y) => [dot(5, y, 1.6), seg(11, y, 29, y)])
+    case 'play':
+      return [polyline(rand, [p(9, 5), p(27, 16), p(9, 27)], true)]
+    case 'shapes':
+      return [box(2, 9, 28, 15), box(11, 2, 10, 28)]
+  }
+}
+
 /** Renders a diagram to an SVG string whose strokes can draw themselves in, in order. */
 export function renderDoodle(doodle: Doodle): string {
   const rand = random(doodle.seed)
@@ -280,6 +396,26 @@ export function renderDoodle(doodle: Doodle): string {
   let order = 0
   const stroke = (d: string, extra = '') =>
     parts.push(`<path class="dd-ink" d="${d}" pathLength="1" style="--i:${order++}"${extra}/>`)
+
+  for (const zone of doodle.zones ?? []) {
+    const { x, y, w, h } = zone
+    const j = () => (rand() - 0.5) * 2
+    parts.push(
+      `<path class="dd-zone" d="M${point(x + j(), y + j())} L${point(x + w + j(), y + j())} L${point(x + w + j(), y + h + j())} L${point(x + j(), y + h + j())} Z" style="--i:${order}"/>`,
+    )
+    stroke(
+      [
+        pass(rand, x, y, x + w, y, 0.5),
+        pass(rand, x + w, y, x + w, y + h, 0.5),
+        pass(rand, x + w, y + h, x, y + h, 0.5),
+        pass(rand, x, y + h, x, y, 0.5),
+      ].join(' '),
+      ' data-zone=""',
+    )
+    parts.push(
+      `<g class="dd-text" style="--i:${order}">${textBlock(x + 16, y + 22, [zone.label], 17, 'dd-zone-label', 'start')}</g>`,
+    )
+  }
 
   for (const node of doodle.nodes) {
     const { x, y, w, h } = node
@@ -296,20 +432,32 @@ export function renderDoodle(doodle: Doodle): string {
       stroke(line(rand, x, y + 30, x + w, y + 30, 0.6))
       for (let i = 0; i < 3; i++) stroke(ellipse(rand, x + 18 + i * 16, y + 15, 4, 4))
     }
-    const labelY = node.shape === 'window' ? y + 30 + (h - 30) / 2 : y + h / 2
+    const bodyTop = node.shape === 'window' ? y + 30 : y
+    const labelY = bodyTop + (y + h - bodyTop) / 2
     const labels = node.label.split('\n')
     const details = node.detail?.split('\n') ?? []
     const labelSize = 24
     const detailSize = 19
-    const total =
+    const words =
       labels.length * labelSize * 1.25 +
       (details.length ? 6 + details.length * detailSize * 1.25 : 0)
-    const top = labelY - total / 2
+    // A tall node stacks its icon over the words; a wide one puts it to their left.
+    const side = node.icon !== undefined && w / (y + h - bodyTop) >= 1.6
+    const above = node.icon !== undefined && !side
+    const iconSize = 32
+    const total = words + (above ? iconSize + 10 : 0)
+    const top = labelY - total / 2 + (above ? iconSize + 10 : 0)
+    const textX = side ? x + 22 + iconSize + (w - 22 - iconSize) / 2 : x + w / 2
+    if (node.icon) {
+      const ix = side ? x + 22 : x + w / 2 - iconSize / 2
+      const iy = side ? labelY - iconSize / 2 : labelY - total / 2
+      for (const d of icon(rand, node.icon, ix, iy)) stroke(d, ' data-icon=""')
+    }
     parts.push(
-      `<g class="dd-text" style="--i:${order}">${textBlock(x + w / 2, top + (labels.length * labelSize * 1.25) / 2, labels, labelSize, 'dd-label')}${
+      `<g class="dd-text" style="--i:${order}">${textBlock(textX, top + (labels.length * labelSize * 1.25) / 2, labels, labelSize, 'dd-label')}${
         details.length
           ? textBlock(
-              x + w / 2,
+              textX,
               top + labels.length * labelSize * 1.25 + 6 + (details.length * detailSize * 1.25) / 2,
               details,
               detailSize,

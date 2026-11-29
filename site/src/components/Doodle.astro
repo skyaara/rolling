@@ -72,6 +72,28 @@ const { doodle, draw = 'view', class: className } = Astro.props
     stroke-linejoin: round;
   }
 
+  .dd-ink[data-icon] {
+    stroke-width: 2.1;
+  }
+
+  /* Regions behind the nodes: a light wash and a thinner, quieter outline. */
+  .dd-zone {
+    fill: var(--doodle-zone, rgba(120, 118, 105, 0.06));
+  }
+
+  .dd-ink[data-zone] {
+    stroke: var(--muted);
+    stroke-width: 1.5;
+    opacity: 0.7;
+  }
+
+  .dd-zone-label {
+    font-family: var(--font-sans);
+    fill: var(--muted);
+    font-weight: 600;
+    letter-spacing: 0.02em;
+  }
+
   .dd-ink[data-cross] {
     stroke: var(--accent);
     stroke-width: 3.2;
@@ -145,7 +167,7 @@ const { doodle, draw = 'view', class: className } = Astro.props
       calc(var(--i) * var(--draw-gap, 32ms));
   }
 
-  .js [data-doodle] :is(.dd-fill, .dd-text) {
+  .js [data-doodle] :is(.dd-fill, .dd-zone, .dd-text) {
     opacity: 0;
     transition: opacity var(--duration-enter) var(--ease-out)
       calc(var(--i) * var(--draw-gap, 32ms) + 120ms);
@@ -155,7 +177,7 @@ const { doodle, draw = 'view', class: className } = Astro.props
     stroke-dashoffset: 0;
   }
 
-  .js [data-doodle].is-drawn :is(.dd-fill, .dd-text) {
+  .js [data-doodle].is-drawn :is(.dd-fill, .dd-zone, .dd-text) {
     opacity: 1;
   }
 
@@ -169,7 +191,7 @@ const { doodle, draw = 'view', class: className } = Astro.props
       transition: none;
     }
 
-    .js [data-doodle] :is(.dd-fill, .dd-text) {
+    .js [data-doodle] :is(.dd-fill, .dd-zone, .dd-text) {
       transition: opacity var(--duration-enter) var(--ease-out);
     }
   }

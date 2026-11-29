@@ -3,7 +3,7 @@ import { repository, repositoryPublic } from '../data/site.js'
 import { sitePath } from '../lib/paths.js'
 import Logo from './Logo.astro'
 
-export type Section = 'home' | 'recordings' | 'controls' | 'docs'
+export type Section = 'home' | 'recordings' | 'controls' | 'docs' | 'download'
 
 interface Props {
   current?: Section
@@ -14,6 +14,7 @@ const links: { label: string; href: string; key?: Section }[] = [
   { label: 'Recordings', href: sitePath('/recordings'), key: 'recordings' },
   { label: 'Controls', href: sitePath('/controls'), key: 'controls' },
   { label: 'Docs', href: sitePath('/docs'), key: 'docs' },
+  { label: 'Download', href: sitePath('/download'), key: 'download' },
 ]
 
 // Star count at build time; the page refreshes it in the browser.

@@ -5,6 +5,7 @@ import Film from '../components/Film.astro'
 import { diagrams } from '../data/diagrams.js'
 import BaseLayout from '../layouts/BaseLayout.astro'
 import { sitePath } from '../lib/paths.js'
+import { download, megabytes, softwareApplication } from '../lib/sources.js'
 
 type Spec = [string, string]
 
@@ -54,6 +55,7 @@ rolling stop                           # stops, renders, prints the file`
   title="Rolling · demos that roll themselves"
   description="Record any Mac app's real window and get a polished demo video with zooms, a smooth cursor, narration and captions, driven by you, a script, or an agent."
   current="home"
+  structured={softwareApplication(Astro.site, sitePath(download.file))}
 >
   <div class="home prose">
     <section class="home-hero">
@@ -67,17 +69,17 @@ rolling stop                           # stops, renders, prints the file`
       </p>
       <p class="home-actions">
         <a class="tag" href={sitePath('/recordings')}>Watch the recordings</a>
-        <a class="dp-link" href={sitePath('/docs')}>Get started</a>
+        <a class="dp-link" href={sitePath('/download')}>Download for Mac</a>
       </p>
     </section>
 
     <Film
       name="hero"
-      title="Napdock, recorded and narrated by Rolling"
+      title="Grapher, recorded and narrated by Rolling"
       width={1600}
       height={900}
       loop
-      caption="Napdock, recorded by Rolling: a waves shader, zooms on every click, a ⌘K pill, and narration with hot-pink captions. The sound is on in the player."
+      caption="Grapher, driven by a script and recorded by Rolling: a waves shader, zooms on every click, a ⌘A pill, and Kokoro narration with hot-pink captions. The sound is on in the player."
     />
 
     <h2 id="how">How it fits together</h2>
@@ -122,14 +124,14 @@ rolling stop                           # stops, renders, prints the file`
     <div class="pair">
       <Film
         name="vertical"
-        title="A vertical cut of the calculator, with a halftone shader and top captions"
+        title="A vertical cut of the Grapher recording, with a halftone shader and top captions"
         width={720}
         height={1280}
-        caption="9:16, halftone shader, captions on top."
+        caption="9:16, halftone shader, rounded captions on top."
       />
       <Film
         name="square"
-        title="A square cut of the calculator, with a contours shader and lime captions"
+        title="A square cut of the Grapher recording, with a contours shader and lime captions"
         width={900}
         height={900}
         caption="1:1, contours shader, Futura captions."
@@ -145,10 +147,10 @@ rolling stop                           # stops, renders, prints the file`
     </p>
     <Film
       name="studio"
-      title="The Rolling studio changing backgrounds and corners"
+      title="The Rolling studio, recorded by Rolling"
       width={1600}
       height={900}
-      caption="Picking backgrounds and rounding corners in the studio, narrated by Emma."
+      caption="Rolling recording its own studio: backgrounds, shapes and caption colours, then a render. Narrated by Emma."
     />
     <dl class="specs">
       {
@@ -163,13 +165,22 @@ rolling stop                           # stops, renders, prints the file`
 
     <h2 id="get">Get it</h2>
     <p>
-      Rolling is a Swift command-line tool and a Mac app built from the same binary, for macOS 14 or
-      later. It is in private preview while it settles; <a
+      Rolling is a Swift command-line tool and a Mac app built from the same binary, for macOS {
+        download.macos
+      } or later. It is free, and still early: <a
         href="https://www.aakashreddy.com"
         target="_blank"
-        rel="noopener noreferrer">ask me</a
-      > if you would like to try it. <a href={sitePath('/docs')}>Getting started</a> covers building it,
-      the two permissions it needs, and your first recording.
+        rel="noopener noreferrer">tell me</a
+      > what breaks.
+    </p>
+    <p class="home-actions">
+      <a class="tag" href={sitePath(download.file)} download>Download Rolling.zip</a>
+      <span class="dp-detail">{megabytes(download.bytes)} · signed with a Developer ID</span>
+    </p>
+    <p>
+      <a href={sitePath('/download')}>Installing it</a> covers the first launch and the two permissions
+      it needs; <a href={sitePath('/docs')}>Getting started</a> covers your first recording. Agents can
+      start from <a href={sitePath('/llms.txt')}>llms.txt</a>.
     </p>
   </div>
 </BaseLayout>
