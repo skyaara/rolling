@@ -120,6 +120,7 @@ final class Capture {
       var warned = false
       var lockedSince: Double?
       var missing = 0
+      var lastFrames = -1
       // The continuous clock runs on while the Mac sleeps; the host clock
       // (the capture's) stands still. Neither jumps when the time is set.
       var continuous = clock_gettime_nsec_np(CLOCK_MONOTONIC)
@@ -148,12 +149,28 @@ final class Capture {
           warned = true
           FileHandle.standardError.write(Data("rolling: the recording stops in 1 min, at its \(Limits.minutes(limits.maxSeconds)) limit\n".utf8))
         }
-        if WindowTracker.bounds(tracker.id) == nil {
+        // A closed window is either kept hidden by its app (off screen and
+        // fully transparent; it can still send the odd frame) or gone. The
+        // window list alone has dropped a window that was still open, so a
+        // gone window also has to have stopped sending frames and be gone
+        // from ScreenCaptureKit's list. Either way it takes three seconds
+        // running before the recording stops for it.
+        let frames = recorder.frames
+        let closed: Bool
+        switch WindowTracker.state(tracker.id) {
+        case .open: closed = false
+        case .hidden: closed = true
+        case .missing: closed = frames == lastFrames && Self.listed(tracker.id) == false
+        }
+        if app.isTerminated || (kill(app.processIdentifier, 0) != 0 && errno == ESRCH) {
+          fire("the app quit")
+        } else if closed {
           missing += 1
           if missing >= 3 { fire("the window closed") }
         } else {
           missing = 0
         }
+        lastFrames = frames
         if Screen.isLocked {
           lockedSince = lockedSince ?? now
           if let since = lockedSince, now - since >= limits.lockedSeconds { fire("the screen was locked") }
@@ -171,6 +188,18 @@ final class Capture {
     }
     thread.qualityOfService = .utility
     thread.start()
+  }
+
+  /// Whether ScreenCaptureKit, which does the capturing, still lists the
+  /// window, on screen or not; nil when it doesn't answer within 2 s.
+  private static func listed(_ id: CGWindowID) -> Bool? {
+    let done = DispatchSemaphore(value: 0)
+    let found = Box<Bool?>(nil)
+    SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: false) { content, _ in
+      found.value = content.map { $0.windows.contains { $0.windowID == id } }
+      done.signal()
+    }
+    return done.wait(timeout: .now() + 2) == .timedOut ? nil : found.value
   }
 
   /// Asks the recording to stop, for `why`. Only the first reason counts;
@@ -358,4 +387,10 @@ func savePNG(_ image: CGImage, to url: URL) {
   guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else { return }
   CGImageDestinationAddImage(dest, image, nil)
   CGImageDestinationFinalize(dest)
+}
+
+/// A value a callback on another thread fills in.
+final class Box<T>: @unchecked Sendable {
+  var value: T
+  init(_ value: T) { self.value = value }
 }

@@ -154,14 +154,36 @@ final class WindowTracker: @unchecked Sendable {
     lock.unlock()
   }
 
+  /// The window server's description of the window, on screen or not.
+  /// (Listing with `.optionIncludingWindow` leaves out a window that is off
+  /// screen: minimized, on another Space, or hidden by its app.)
+  static func info(_ id: CGWindowID) -> [String: Any]? {
+    // The window server wants the ids themselves as the array's values.
+    var value = UnsafeRawPointer(bitPattern: UInt(id))
+    guard let ids = CFArrayCreate(nil, &value, 1, nil) else { return nil }
+    return (CGWindowListCreateDescriptionFromArray(ids) as? [[String: Any]])?.first
+  }
+
   static func bounds(_ id: CGWindowID) -> CGRect? {
     guard
-      let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], id) as? [[String: Any]],
-      let info = list.first,
+      let info = info(id),
       let dict = info[kCGWindowBounds as String] as? NSDictionary,
       let rect = CGRect(dictionaryRepresentation: dict as CFDictionary)
     else { return nil }
     return rect
+  }
+
+  enum State { case open, hidden, missing }
+
+  /// Whether the window is open, closed but kept by its app (off screen and
+  /// fully transparent, as AppKit leaves a window it closes and holds on
+  /// to), or gone from the window list. A minimized window, or one on
+  /// another Space, is off screen but opaque, so it counts as open.
+  static func state(_ id: CGWindowID) -> State {
+    guard let info = info(id) else { return .missing }
+    let onScreen = (info[kCGWindowIsOnscreen as String] as? Bool) ?? false
+    let alpha = (info[kCGWindowAlpha as String] as? Double) ?? 1
+    return !onScreen && alpha == 0 ? .hidden : .open
   }
 
   func local(_ global: CGPoint) -> CGPoint {

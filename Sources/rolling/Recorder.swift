@@ -168,6 +168,9 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
     }
   }
 
+  /// Frames written so far.
+  var frames: Int { queue.sync { framesWritten } }
+
   /// Bytes written to the master so far.
   var bytes: Int64 {
     // Read fresh each time: a URL caches the size it first saw.
