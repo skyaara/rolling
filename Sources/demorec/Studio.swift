@@ -359,7 +359,7 @@ final class StudioModel: ObservableObject {
   }
 
   enum Style: String, CaseIterable, Identifiable {
-    case preset = "Preset", colors = "Colours", picture = "Picture", wallpaper = "Desktop", none = "None"
+    case preset = "Preset", colors = "Custom gradient", picture = "Picture", wallpaper = "Desktop wallpaper", none = "None"
     var id: String { rawValue }
   }
 
@@ -370,13 +370,14 @@ final class StudioModel: ObservableObject {
         case .none: return .none
         case .wallpaper: return .wallpaper
         case .image: return .picture
-        case .colors: return (self.options.background ?? "dark").hasPrefix("#") ? .colors : .preset
+        case .preset: return .preset
+        case .colors: return .colors
         }
       },
       set: { style in
         switch style {
         case .preset: self.options.background = "dark"
-        case .colors: self.options.background = self.colors.joined(separator: ",")
+        case .colors: self.options.background = Array(self.colors.prefix(3)).joined(separator: ",")
         case .picture: self.choosePicture()
         case .wallpaper: self.options.background = "wallpaper"
         case .none: self.options.background = "none"
@@ -386,8 +387,11 @@ final class StudioModel: ObservableObject {
 
   /// The gradient's colours, whichever way the background names them.
   var colors: [String] {
-    if case .colors(let hexes) = Backgrounds.kind(options.background) { return hexes }
-    return Backgrounds.presets[0].colors
+    switch Backgrounds.kind(options.background) {
+    case .colors(let hexes): return hexes
+    case .preset(let preset): return preset.look == .glow ? [preset.colors[1], preset.colors[0]] : preset.colors
+    default: return ["#3f3f46", "#09090b"]
+    }
   }
 
   func color(_ index: Int) -> Binding<Color> {
@@ -456,22 +460,24 @@ struct StudioView: View {
   var body: some View {
     HStack(spacing: 0) {
       Sidebar(model: model)
-      Rectangle().fill(Kit.Palette.border).frame(width: 1)
+      KitRule(vertical: true)
       VStack(spacing: 0) {
         StageHeader(model: model)
+        KitRule()
         ZStack {
           StageView(live: model.live)
           // Clicks land on SwiftUI, above the Metal view.
           Color.clear.contentShape(Rectangle()).onTapGesture { model.togglePlay() }
           if !model.ready {
             Text(model.selected == nil ? "Open a recording to start" : "Drawing…")
-              .font(Kit.Font.body).foregroundStyle(Kit.Palette.mutedForeground)
+              .font(Kit.Font.value).foregroundStyle(Kit.Palette.subtle)
           }
         }
+        KitRule()
         Transport(model: model, playhead: model.playhead)
       }
       .background(Kit.Palette.background)
-      Rectangle().fill(Kit.Palette.border).frame(width: 1)
+      KitRule(vertical: true)
       InspectorPanel(model: model)
     }
     .background(Kit.Palette.sidebar)
@@ -486,27 +492,30 @@ struct Sidebar: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      HStack(spacing: Kit.Space.xs) {
-        Text("Recordings").font(Kit.Font.title).foregroundStyle(Kit.Palette.foreground)
+      HStack(spacing: 0) {
+        Text("RECORDINGS").font(Kit.Font.section).tracking(0.8).foregroundStyle(Kit.Palette.subtle)
         Spacer()
-        KitIconButton(systemName: "arrow.clockwise", help: "Look again") { model.scan() }
-        KitIconButton(systemName: "folder", help: "Open a folder") { model.chooseFolder() }
+        KitIconButton(systemName: "arrow.clockwise", help: "Look again", size: 26, symbol: 11) { model.scan() }
+        KitIconButton(systemName: "folder", help: "Open a folder", size: 26, symbol: 11) { model.chooseFolder() }
       }
-      .padding(.horizontal, Kit.Space.l)
-      .padding(.vertical, Kit.Space.m)
+      .padding(.leading, Kit.Space.l)
+      .padding(.trailing, Kit.Space.s)
+      .frame(height: 44)
+      KitRule()
       ScrollView {
-        LazyVStack(spacing: Kit.Space.xxs) {
+        LazyVStack(spacing: 0) {
           ForEach(model.recordings) { info in
             KitListRow(
               title: info.name, detail: String(format: "%@ · %.0fs", info.app, info.duration),
               selected: info.url == model.selected
             ) { model.selected = info.url }
+            KitRule()
           }
         }
-        .padding(.horizontal, Kit.Space.m)
       }
+      KitRule()
       Text(model.root.path)
-        .font(Kit.Font.caption).foregroundStyle(Kit.Palette.mutedForeground)
+        .font(Kit.Font.mono(10.5)).foregroundStyle(Kit.Palette.subtle)
         .lineLimit(2).truncationMode(.head)
         .padding(Kit.Space.l)
     }
@@ -520,10 +529,9 @@ struct StageHeader: View {
 
   var body: some View {
     HStack(spacing: Kit.Space.l) {
-      VStack(alignment: .leading, spacing: 1) {
+      HStack(alignment: .firstTextBaseline, spacing: Kit.Space.m) {
         Text(model.current?.name ?? "No recording").font(Kit.Font.title).foregroundStyle(Kit.Palette.foreground)
-        Text("\(model.current?.app ?? "—") · \(Int(model.canvas.width))×\(Int(model.canvas.height))")
-          .font(Kit.Font.caption).foregroundStyle(Kit.Palette.mutedForeground)
+        Text("\(Int(model.canvas.width))×\(Int(model.canvas.height))").font(Kit.Font.value).foregroundStyle(Kit.Palette.subtle)
       }
       Spacer()
       let status = model.status
@@ -537,22 +545,18 @@ struct StageHeader: View {
           KitProgress(value: progress).frame(width: 120)
           Text("\(Int(progress * 100))%").font(Kit.Font.value).foregroundStyle(Kit.Palette.mutedForeground).frame(width: 34, alignment: .trailing)
         }
+        .frame(minHeight: Kit.Size.control)
       } else {
-        Button { model.render() } label: {
-          HStack(spacing: Kit.Space.s) {
-            Image(systemName: "film").font(.system(size: 11, weight: .semibold))
-            Text(model.output == nil ? "Render video" : "Render again")
-          }
-        }
-        .buttonStyle(KitButtonStyle(kind: .primary))
-        .keyboardShortcut("r")
-        .disabled(model.selected == nil)
+        Button(model.output == nil ? "Render video" : "Render again") { model.render() }
+          .buttonStyle(KitButtonStyle(kind: .primary))
+          .keyboardShortcut("r")
+          .disabled(model.selected == nil)
       }
     }
-    .padding(.horizontal, Kit.Space.xl)
-    .frame(height: 52)
+    .padding(.leading, Kit.Space.xl)
+    .padding(.trailing, Kit.Space.l)
+    .frame(height: 44)
     .background(Kit.Palette.background)
-    .overlay(alignment: .bottom) { Rectangle().fill(Kit.Palette.border).frame(height: 1) }
   }
 }
 
@@ -564,19 +568,18 @@ struct Transport: View {
   var body: some View {
     HStack(spacing: Kit.Space.l) {
       KitIconButton(
-        systemName: playhead.playing ? "pause.fill" : "play.fill", help: "Play or pause (space)", size: 30, symbol: 13,
-        shortcut: KeyboardShortcut(.space, modifiers: [])
+        systemName: playhead.playing ? "pause.fill" : "play.fill", help: "Play or pause (space)", size: 28, symbol: 11,
+        bordered: true, shortcut: KeyboardShortcut(.space, modifiers: [])
       ) { model.togglePlay() }
-      Text(clock(playhead.time)).font(Kit.Font.value).foregroundStyle(Kit.Palette.foreground).frame(width: 46, alignment: .leading)
+      Text(clock(playhead.time)).font(Kit.Font.value).foregroundStyle(Kit.Palette.foreground).frame(width: 52, alignment: .leading)
       KitSlider(
         value: Binding(get: { playhead.time }, set: { model.seek(to: $0) }),
-        range: 0...max(0.1, playhead.duration), track: 3, knob: 11, onEditing: model.scrubbing)
-      Text(clock(playhead.duration)).font(Kit.Font.value).foregroundStyle(Kit.Palette.mutedForeground).frame(width: 46, alignment: .trailing)
+        range: 0...max(0.1, playhead.duration), onEditing: model.scrubbing)
+      Text(clock(playhead.duration)).font(Kit.Font.value).foregroundStyle(Kit.Palette.subtle).frame(width: 52, alignment: .trailing)
     }
-    .padding(.horizontal, Kit.Space.xl)
+    .padding(.horizontal, Kit.Space.l)
     .frame(height: 48)
     .background(Kit.Palette.background)
-    .overlay(alignment: .top) { Rectangle().fill(Kit.Palette.border).frame(height: 1) }
   }
 
   private func clock(_ seconds: Double) -> String {
@@ -590,25 +593,34 @@ struct InspectorPanel: View {
 
   var body: some View {
     VStack(spacing: 0) {
+      HStack {
+        Text("LOOK").font(Kit.Font.section).tracking(0.8).foregroundStyle(Kit.Palette.subtle)
+        Spacer()
+      }
+      .padding(.horizontal, Kit.Space.xl)
+      .frame(height: 44)
+      KitRule()
       ScrollView {
-        VStack(alignment: .leading, spacing: Kit.Space.xxl) {
+        VStack(alignment: .leading, spacing: 0) {
           background
           layout
           input
           camera
           outputSection
         }
-        .padding(Kit.Space.xl)
       }
-      VStack(spacing: Kit.Space.s) {
-        Button("Save as default for every render") { model.saveDefaults() }
-          .buttonStyle(KitButtonStyle(kind: .outline, wide: true))
-        Button("Save to this recording") { model.saveToRecording() }
+      KitRule()
+      HStack(spacing: 0) {
+        Button("Save as default") { model.saveDefaults() }
+          .buttonStyle(KitButtonStyle(kind: .ghost, wide: true))
+          .help("Every render starts from these settings")
+        KitRule(vertical: true).frame(height: Kit.Size.control)
+        Button("Save to recording") { model.saveToRecording() }
           .buttonStyle(KitButtonStyle(kind: .ghost, wide: true))
           .disabled(model.selected == nil)
+          .help("Keep these settings with this recording only")
       }
-      .padding(Kit.Space.l)
-      .overlay(alignment: .top) { Rectangle().fill(Kit.Palette.border).frame(height: 1) }
+      .padding(Kit.Space.s)
     }
     .frame(width: Kit.Size.panel)
     .background(Kit.Palette.sidebar)
@@ -616,13 +628,14 @@ struct InspectorPanel: View {
 
   private var background: some View {
     KitSection(title: "Background") {
-      KitMenu(selection: model.style, options: StudioModel.Style.allCases.map { ($0, $0.rawValue) }, wide: true)
+      KitDropdown(selection: model.style, options: StudioModel.Style.allCases.map { ($0, $0.rawValue) }, wide: true)
       switch model.style.wrappedValue {
       case .preset:
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Kit.Space.m), count: 4), spacing: Kit.Space.m) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Kit.Space.s), count: 4), spacing: Kit.Space.m) {
           ForEach(Backgrounds.presets, id: \.name) { preset in
             KitSwatch(
-              name: preset.name, colors: preset.colors.map { Color(cgColor: Backgrounds.cgColor($0)) },
+              name: preset.name,
+              image: Backgrounds.thumbnail(preset).map { NSImage(cgImage: $0, size: NSSize(width: 96, height: 54)) },
               selected: (model.options.background ?? "dark") == preset.name
             ) { model.options.background = preset.name }
           }
@@ -659,12 +672,12 @@ struct InspectorPanel: View {
   }
 
   private var layout: some View {
-    KitSection(title: "Layout") {
+    KitSection(title: "Frame") {
       KitSegmented(selection: model.value(\.aspect, "16:9"), options: [
         ("16:9", "16:9"), ("4:3", "4:3"), ("1:1", "1:1"), ("9:16", "9:16"), ("21:9", "21:9"), ("window", "Fit"),
       ])
       KitField(label: "Size") {
-        KitMenu(selection: model.resolution, options: [(0, "Auto"), (1080, "1080p"), (1440, "1440p"), (2160, "4K")])
+        KitDropdown(selection: model.resolution, options: [(0, "Auto"), (1080, "1080p"), (1440, "1440p"), (2160, "4K")])
       }
       KitValueSlider(label: "Padding", value: model.value(\.padding, 0.075), range: 0...0.25, format: "%.3f", reset: 0.075)
       KitToggle(label: "Custom corners", isOn: model.customCorners)
@@ -703,7 +716,7 @@ struct InspectorPanel: View {
   }
 
   private var outputSection: some View {
-    KitSection(title: "Output") {
+    KitSection(title: "Export") {
       KitField(label: "Frame rate") {
         KitSegmented(selection: model.value(\.fps, 60), options: [(30, "30"), (60, "60")]).frame(width: 120)
       }

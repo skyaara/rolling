@@ -176,8 +176,10 @@ Set them in a script's `render`, or on `demorec render <dir>` to redo a video:
 | fps, codec, quality | `--fps 60`, `--codec hevc\|h264`, `--quality 0.08` | |
 | output | `--output demo.mp4` | in the session folder |
 
-Presets: dark, light, ink, brass, sunset, ocean, mint, grape, rose, forest,
-slate, aurora.
+Presets: dark, light, slate, sand, ink, midnight, ember, brass, sunset, rose,
+grape, aurora, ocean, cobalt, mint, forest. Most are soft lights over a base
+colour (mesh or glow) that the angle turns; every gradient gets fine grain so
+the encoder doesn't band it.
 
 `background: none` renders the window alone at its own pixel size.
 
@@ -207,9 +209,10 @@ the finished timeline, and each decoded frame is composed by the current
 renderer straight into a Metal view. A settings change builds a renderer in
 about 5 ms (renderers of one recording share the opened master, the
 sharing-pill patch, and backgrounds and shadows), and the next frame shows
-it. Its controls come from `Kit.swift`, demorec's design kit: shadcn/ui's
-default dark theme (zinc) in SwiftUI, with shadcn's token names and values
-and its Button, Slider, Switch, Tabs, Select, Badge, Progress and sidebar
-menu.
+it. Its controls come from `Kit.swift`, demorec's design kit: shadcn/ui's dark
+zinc colours drawn square (no corner radius), Geist and Geist Mono (SIL OFL,
+in `Resources/Fonts`), and a slider, switch, segmented strip, dropdown (a
+floating panel, not the system menu), buttons, preset tiles, list rows and
+status built on them.
 
 ![The studio](docs/studio.jpg)

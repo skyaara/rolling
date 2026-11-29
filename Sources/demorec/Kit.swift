@@ -1,94 +1,121 @@
 import AppKit
+import CoreText
 import SwiftUI
 
-/// demorec's design kit: shadcn/ui's default dark theme (zinc, new-york)
-/// in SwiftUI. The tokens carry shadcn's names and values, and each control
-/// copies its shadcn namesake: Button, Slider, Switch, Tabs, Select, Badge,
-/// Progress and the sidebar menu. Sizes are shadcn's small variants, which
-/// suit a desktop panel.
+/// demorec's design kit: shadcn/ui's dark zinc colours, drawn square. No
+/// corner radius anywhere: edges are 1 pt borders, choices are filled or
+/// outlined. Text is Geist, numbers and labels Geist Mono (both OFL, in
+/// `Resources/Fonts`).
 enum Kit {
   // MARK: Tokens
 
-  /// shadcn's dark `:root` variables, zinc base.
+  /// shadcn's dark variables, zinc base.
   enum Palette {
     static let background = hex(0x09090b)  // zinc-950
     static let foreground = hex(0xfafafa)  // zinc-50
-    static let card = hex(0x09090b)
+    static let popover = hex(0x0c0c0e)
     static let primary = hex(0xfafafa)
-    static let primaryForeground = hex(0x18181b)  // zinc-900
-    static let secondary = hex(0x27272a)  // zinc-800
-    static let muted = hex(0x27272a)
+    static let primaryForeground = hex(0x09090b)
+    static let secondary = hex(0x18181b)  // zinc-900
+    static let muted = hex(0x18181b)
     static let mutedForeground = hex(0xa1a1aa)  // zinc-400
-    static let accent = hex(0x27272a)
+    static let accent = hex(0x27272a)  // zinc-800
     static let border = hex(0x27272a)
+    static let borderStrong = hex(0x3f3f46)  // zinc-700
     static let input = hex(0x27272a)
     static let ring = hex(0xd4d4d8)  // zinc-300
-    /// The sidebar's own variables.
-    static let sidebar = hex(0x18181b)
-    static let sidebarAccent = hex(0x27272a)
-    static let sidebarBorder = hex(0x27272a)
-    /// Quieter than muted-foreground: hints and secondary numbers.
+    static let sidebar = hex(0x0c0c0e)
     static let subtle = hex(0x71717a)  // zinc-500
-    static let success = hex(0x22c55e)  // green-500
-    static let warning = hex(0xf59e0b)  // amber-500
+    static let success = hex(0x22c55e)
+    static let warning = hex(0xf59e0b)
 
     static func hex(_ v: UInt32) -> Color {
       Color(.sRGB, red: Double((v >> 16) & 0xff) / 255, green: Double((v >> 8) & 0xff) / 255, blue: Double(v & 0xff) / 255)
     }
   }
 
-  /// Tailwind's spacing scale, in points (1 = 4 pt).
+  /// Tailwind's spacing scale, in points.
   enum Space {
-    static let xxs: CGFloat = 2  // 0.5
-    static let xs: CGFloat = 4  // 1
-    static let s: CGFloat = 6  // 1.5
-    static let m: CGFloat = 8  // 2
-    static let l: CGFloat = 12  // 3
-    static let xl: CGFloat = 16  // 4
-    static let xxl: CGFloat = 24  // 6
-  }
-
-  /// `--radius: 0.5rem` and the sizes shadcn derives from it.
-  enum Radius {
-    static let sm: CGFloat = 4
-    static let md: CGFloat = 6
-    static let lg: CGFloat = 8
-    static let xl: CGFloat = 12
+    static let xxs: CGFloat = 2
+    static let xs: CGFloat = 4
+    static let s: CGFloat = 6
+    static let m: CGFloat = 8
+    static let l: CGFloat = 12
+    static let xl: CGFloat = 16
+    static let xxl: CGFloat = 24
   }
 
   enum Size {
-    /// `h-8`, shadcn's small control.
-    static let control: CGFloat = 32
-    static let row: CGFloat = 32
-    static let panel: CGFloat = 300
+    static let control: CGFloat = 30
+    static let row: CGFloat = 30
+    static let panel: CGFloat = 304
     static let sidebar: CGFloat = 232
   }
 
-  /// `text-sm` / `text-xs`, set a point smaller as macOS text reads larger.
   enum Font {
-    static let title = SwiftUI.Font.system(size: 14, weight: .semibold)
-    static let body = SwiftUI.Font.system(size: 13)
-    static let label = SwiftUI.Font.system(size: 13, weight: .medium)
-    static let value = SwiftUI.Font.system(size: 12).monospacedDigit()
-    static let caption = SwiftUI.Font.system(size: 12)
-    static let section = SwiftUI.Font.system(size: 12, weight: .medium)
+    static let title = sans(14, .semibold)
+    static let body = sans(13)
+    static let label = sans(13)
+    static let strong = sans(13, .medium)
+    static let caption = sans(12)
+    static let value = mono(12)
+    /// Section labels: small mono capitals.
+    static let section = mono(11, .medium)
+
+    static func sans(_ size: CGFloat, _ weight: SwiftUI.Font.Weight = .regular) -> SwiftUI.Font {
+      Fonts.ready ? .custom("Geist", size: size).weight(weight) : .system(size: size, weight: weight)
+    }
+
+    static func mono(_ size: CGFloat, _ weight: SwiftUI.Font.Weight = .regular) -> SwiftUI.Font {
+      Fonts.ready ? .custom("Geist Mono", size: size).weight(weight) : .system(size: size, weight: weight).monospaced()
+    }
   }
+}
+
+/// Registers the bundled fonts once, from the app's Resources or, run from
+/// the source tree, from `Resources/Fonts` beside `Sources`.
+enum Fonts {
+  static let ready: Bool = {
+    let candidates = [
+      Bundle.main.resourceURL?.appendingPathComponent("Fonts"),
+      URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("Resources/Fonts"),
+    ].compactMap { $0 }
+    guard let dir = candidates.first(where: { FileManager.default.fileExists(atPath: $0.path) }),
+      let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+    else { return false }
+    var any = false
+    for url in files where url.pathExtension == "ttf" {
+      if CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil) { any = true }
+    }
+    return any
+  }()
 }
 
 // MARK: Layout
 
-/// A group of settings under a small muted label, like shadcn's sidebar
-/// group label. No rule under it.
+/// A block of settings: a mono label, its controls, and a rule below that
+/// runs the panel's full width.
 struct KitSection<Content: View>: View {
   let title: String
   @ViewBuilder let content: Content
 
   var body: some View {
     VStack(alignment: .leading, spacing: Kit.Space.l) {
-      Text(title).font(Kit.Font.section).foregroundStyle(Kit.Palette.mutedForeground)
+      Text(title.uppercased()).font(Kit.Font.section).tracking(0.8).foregroundStyle(Kit.Palette.subtle)
       content
     }
     .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(Kit.Space.xl)
+    .overlay(alignment: .bottom) { KitRule() }
+  }
+}
+
+/// A 1 pt line in the border colour.
+struct KitRule: View {
+  var vertical = false
+  var body: some View {
+    Rectangle().fill(Kit.Palette.border).frame(width: vertical ? 1 : nil, height: vertical ? nil : 1)
   }
 }
 
@@ -99,7 +126,7 @@ struct KitField<Control: View>: View {
 
   var body: some View {
     HStack(spacing: Kit.Space.m) {
-      Text(label).font(Kit.Font.label).foregroundStyle(Kit.Palette.foreground).lineLimit(1)
+      Text(label).font(Kit.Font.label).foregroundStyle(Kit.Palette.mutedForeground).lineLimit(1)
       Spacer(minLength: Kit.Space.m)
       control
     }
@@ -107,7 +134,6 @@ struct KitField<Control: View>: View {
   }
 }
 
-/// `text-muted-foreground text-xs` under a control.
 struct KitNote: View {
   let text: String
   var body: some View {
@@ -117,15 +143,14 @@ struct KitNote: View {
 
 // MARK: Slider
 
-/// shadcn's Slider: a `h-1.5` track in primary at 20%, the range in
-/// primary, and a 16 pt thumb with a ring on hover. A double-click puts it
+/// A 2 pt track, a white range, and a square thumb. A double-click puts it
 /// back to `reset`.
 struct KitSlider: View {
   @Binding var value: Double
   let range: ClosedRange<Double>
   var reset: Double?
-  var track: CGFloat = 6
-  var knob: CGFloat = 16
+  var track: CGFloat = 2
+  var knob: CGFloat = 12
   var onEditing: ((Bool) -> Void)?
 
   @State private var dragging = false
@@ -138,14 +163,13 @@ struct KitSlider: View {
       let fraction = span > 0 ? min(1, max(0, (value - range.lowerBound) / span)) : 0
       let x = CGFloat(fraction) * width
       ZStack(alignment: .leading) {
-        Capsule().fill(Kit.Palette.primary.opacity(0.2)).frame(height: track)
-        Capsule().fill(Kit.Palette.primary).frame(width: x + knob / 2, height: track)
-        Circle()
-          .fill(Kit.Palette.background)
-          .overlay(Circle().strokeBorder(Kit.Palette.primary.opacity(0.5), lineWidth: 1))
+        Rectangle().fill(Kit.Palette.borderStrong).frame(height: track)
+        Rectangle().fill(Kit.Palette.primary).frame(width: x + knob / 2, height: track)
+        Rectangle()
+          .fill(Kit.Palette.primary)
           .frame(width: knob, height: knob)
-          .background(Circle().fill(Kit.Palette.ring.opacity(hovering || dragging ? 0.3 : 0)).frame(width: knob + 8, height: knob + 8))
-          .shadow(color: .black.opacity(0.3), radius: 1, y: 1)
+          .overlay(Rectangle().strokeBorder(Kit.Palette.background, lineWidth: 2))
+          .background(Rectangle().strokeBorder(Kit.Palette.ring.opacity(hovering || dragging ? 0.45 : 0), lineWidth: 1).padding(-3))
           .offset(x: x)
       }
       .frame(height: geo.size.height)
@@ -168,13 +192,12 @@ struct KitSlider: View {
       )
       .simultaneousGesture(TapGesture(count: 2).onEnded { if let reset { value = reset } })
       .onHover { hovering = $0 }
-      .animation(.easeOut(duration: 0.15), value: hovering || dragging)
     }
-    .frame(height: knob + 4)
+    .frame(height: knob + 8)
   }
 }
 
-/// A Label and the value above a Slider, as in shadcn's settings forms.
+/// A label and its value above a slider.
 struct KitValueSlider: View {
   let label: String
   @Binding var value: Double
@@ -184,11 +207,11 @@ struct KitValueSlider: View {
   var note: String?
 
   var body: some View {
-    VStack(alignment: .leading, spacing: Kit.Space.s) {
+    VStack(alignment: .leading, spacing: Kit.Space.xs) {
       HStack {
-        Text(label).font(Kit.Font.label).foregroundStyle(Kit.Palette.foreground)
+        Text(label).font(Kit.Font.label).foregroundStyle(Kit.Palette.mutedForeground)
         Spacer()
-        Text(String(format: format, value)).font(Kit.Font.value).foregroundStyle(Kit.Palette.mutedForeground)
+        Text(String(format: format, value)).font(Kit.Font.value).foregroundStyle(Kit.Palette.foreground)
       }
       KitSlider(value: $value, range: range, reset: reset)
       if let note { KitNote(text: note) }
@@ -198,7 +221,7 @@ struct KitValueSlider: View {
 
 // MARK: Switch
 
-/// A Label and a Switch in one row; the whole row toggles.
+/// A row that switches a setting; the whole row toggles.
 struct KitToggle: View {
   let label: String
   @Binding var isOn: Bool
@@ -206,7 +229,7 @@ struct KitToggle: View {
   var body: some View {
     Button { isOn.toggle() } label: {
       HStack {
-        Text(label).font(Kit.Font.label).foregroundStyle(Kit.Palette.foreground)
+        Text(label).font(Kit.Font.label).foregroundStyle(isOn ? Kit.Palette.foreground : Kit.Palette.mutedForeground)
         Spacer()
         KitSwitch(isOn: isOn)
       }
@@ -217,110 +240,231 @@ struct KitToggle: View {
   }
 }
 
-/// shadcn's Switch, dark: primary track and a primary-foreground thumb when
-/// on; an input track and a foreground thumb when off.
+/// A square switch: white with a dark block when on, an outline when off.
 struct KitSwitch: View {
   let isOn: Bool
   var body: some View {
-    Capsule()
-      .fill(isOn ? Kit.Palette.primary : Kit.Palette.input)
-      .frame(width: 32, height: 18)
+    Rectangle()
+      .fill(isOn ? Kit.Palette.primary : Kit.Palette.background)
+      .overlay(Rectangle().strokeBorder(isOn ? Kit.Palette.primary : Kit.Palette.borderStrong, lineWidth: 1))
+      .frame(width: 30, height: 16)
       .overlay(alignment: isOn ? .trailing : .leading) {
-        Circle()
-          .fill(isOn ? Kit.Palette.primaryForeground : Kit.Palette.foreground)
-          .frame(width: 14, height: 14)
-          .padding(2)
+        Rectangle()
+          .fill(isOn ? Kit.Palette.primaryForeground : Kit.Palette.subtle)
+          .frame(width: 10, height: 10)
+          .padding(3)
       }
-      .animation(.easeOut(duration: 0.15), value: isOn)
+      .animation(.easeOut(duration: 0.12), value: isOn)
   }
 }
 
 // MARK: Choices
 
-/// shadcn's Tabs list: a muted rail, the active tab raised on background.
+/// Choices side by side in one bordered strip; the chosen one is filled.
 struct KitSegmented<Value: Hashable>: View {
   @Binding var selection: Value
   let options: [(Value, String)]
 
   var body: some View {
     HStack(spacing: 0) {
-      ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+      ForEach(Array(options.enumerated()), id: \.offset) { index, option in
         let chosen = option.0 == selection
         Button { selection = option.0 } label: {
           Text(option.1)
-            .font(Kit.Font.label)
-            .foregroundStyle(chosen ? Kit.Palette.foreground : Kit.Palette.mutedForeground)
-            .frame(maxWidth: .infinity, minHeight: Kit.Size.control - 6)
-            .background(
-              RoundedRectangle(cornerRadius: Kit.Radius.md)
-                .fill(chosen ? Kit.Palette.background : .clear)
-                .shadow(color: .black.opacity(chosen ? 0.25 : 0), radius: 1, y: 1)
-            )
+            .font(Kit.Font.value)
+            .foregroundStyle(chosen ? Kit.Palette.primaryForeground : Kit.Palette.mutedForeground)
+            .frame(maxWidth: .infinity, minHeight: Kit.Size.control - 2)
+            .background(chosen ? Kit.Palette.primary : Color.clear)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        if index < options.count - 1 { KitRule(vertical: true) }
       }
     }
-    .padding(3)
-    .background(RoundedRectangle(cornerRadius: Kit.Radius.lg).fill(Kit.Palette.muted))
+    .overlay(Rectangle().strokeBorder(Kit.Palette.border, lineWidth: 1))
   }
 }
 
-/// shadcn's Select trigger: an outlined `h-8` box with a chevron, opening
-/// the system menu.
-struct KitMenu<Value: Hashable>: View {
+/// A dropdown: a bordered trigger that opens a square list under it, in a
+/// panel of its own so it floats over everything.
+struct KitDropdown<Value: Hashable>: View {
   @Binding var selection: Value
   let options: [(Value, String)]
   var wide = false
 
+  @State private var anchor = Anchor()
+  @State private var hovering = false
+
+  final class Anchor {
+    weak var view: NSView?
+  }
+
   var body: some View {
-    Menu {
-      ForEach(Array(options.enumerated()), id: \.offset) { _, option in
-        Button {
-          selection = option.0
-        } label: {
-          if option.0 == selection { Label(option.1, systemImage: "checkmark") } else { Text(option.1) }
-        }
-      }
-    } label: {
+    Button(action: open) {
       HStack(spacing: Kit.Space.m) {
         Text(options.first { $0.0 == selection }?.1 ?? "—").font(Kit.Font.body).foregroundStyle(Kit.Palette.foreground)
-        if wide { Spacer(minLength: 0) }
-        Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(Kit.Palette.foreground.opacity(0.5))
+        Spacer(minLength: Kit.Space.l)
+        Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(Kit.Palette.subtle)
       }
-      .padding(.horizontal, Kit.Space.l)
+      .padding(.horizontal, Kit.Space.m + 2)
       .frame(maxWidth: wide ? .infinity : nil, minHeight: Kit.Size.control)
-      .background(RoundedRectangle(cornerRadius: Kit.Radius.md).fill(Kit.Palette.input.opacity(0.3)))
-      .overlay(RoundedRectangle(cornerRadius: Kit.Radius.md).strokeBorder(Kit.Palette.input, lineWidth: 1))
+      .background(hovering ? Kit.Palette.secondary : Kit.Palette.background)
+      .overlay(Rectangle().strokeBorder(hovering ? Kit.Palette.borderStrong : Kit.Palette.border, lineWidth: 1))
       .contentShape(Rectangle())
+      .background(AnchorView(anchor: anchor))
     }
-    .menuStyle(.borderlessButton)
-    .menuIndicator(.hidden)
+    .buttonStyle(.plain)
+    .onHover { hovering = $0 }
     .fixedSize(horizontal: !wide, vertical: true)
+  }
+
+  private func open() {
+    guard let view = anchor.view else { return }
+    let list = DropdownList(options: options.map { ($0.1, $0.0 == selection) }) { index in
+      selection = options[index].0
+      KitPopup.close()
+    }
+    KitPopup.show(below: view, content: list)
+  }
+
+  private struct AnchorView: NSViewRepresentable {
+    let anchor: Anchor
+    func makeNSView(context: Context) -> NSView {
+      let view = NSView()
+      anchor.view = view
+      return view
+    }
+    func updateNSView(_ view: NSView, context: Context) { anchor.view = view }
   }
 }
 
-/// A gradient tile; chosen shows shadcn's focus ring, offset from the tile.
+/// The list a dropdown opens.
+private struct DropdownList: View {
+  let options: [(String, Bool)]
+  let pick: (Int) -> Void
+
+  var body: some View {
+    VStack(spacing: 0) {
+      ForEach(Array(options.enumerated()), id: \.offset) { index, option in
+        DropdownRow(title: option.0, chosen: option.1) { pick(index) }
+      }
+    }
+    .padding(Kit.Space.xs)
+    .background(Kit.Palette.popover)
+    .overlay(Rectangle().strokeBorder(Kit.Palette.borderStrong, lineWidth: 1))
+  }
+}
+
+private struct DropdownRow: View {
+  let title: String
+  let chosen: Bool
+  let action: () -> Void
+  @State private var hovering = false
+
+  var body: some View {
+    Button(action: action) {
+      HStack(spacing: Kit.Space.m) {
+        Rectangle().fill(chosen ? Kit.Palette.primary : .clear).frame(width: 5, height: 5)
+        Text(title).font(Kit.Font.body).foregroundStyle(chosen || hovering ? Kit.Palette.foreground : Kit.Palette.mutedForeground)
+        Spacer(minLength: Kit.Space.xl)
+      }
+      .padding(.horizontal, Kit.Space.m)
+      .frame(minHeight: 28)
+      .background(hovering ? Kit.Palette.accent : .clear)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .onHover { hovering = $0 }
+  }
+}
+
+/// One floating panel at a time, under the control that opened it. A click
+/// elsewhere, Escape, a scroll or the window losing focus closes it.
+@MainActor
+enum KitPopup {
+  private final class Panel: NSPanel {
+    override var canBecomeKey: Bool { true }
+  }
+
+  private static var panel: NSPanel?
+  private static var monitor: Any?
+  private static var resign: NSObjectProtocol?
+
+  static func show<Content: View>(below view: NSView, content: Content) {
+    close()
+    guard let window = view.window else { return }
+    let anchor = window.convertToScreen(view.convert(view.bounds, to: nil))
+    let host = NSHostingView(rootView: content.frame(minWidth: anchor.width, alignment: .leading).fixedSize())
+    let size = host.fittingSize
+    let panel = Panel(
+      contentRect: NSRect(x: anchor.minX, y: anchor.minY - size.height - 2, width: size.width, height: size.height),
+      styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    panel.isOpaque = false
+    panel.backgroundColor = .clear
+    panel.hasShadow = true
+    panel.acceptsMouseMovedEvents = true
+    panel.level = .popUpMenu
+    panel.appearance = NSAppearance(named: .darkAqua)
+    panel.contentView = host
+    window.addChildWindow(panel, ordered: .above)
+    panel.makeKeyAndOrderFront(nil)
+    self.panel = panel
+    monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .scrollWheel, .keyDown]) { event in
+      if event.type == .keyDown {
+        if event.keyCode == 53 {
+          close()
+          return nil
+        }
+        return event
+      }
+      if event.window !== panel { close() }
+      return event
+    }
+    resign = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: panel, queue: .main) { _ in
+      MainActor.assumeIsolated { close() }
+    }
+  }
+
+  static func close() {
+    if let monitor { NSEvent.removeMonitor(monitor) }
+    monitor = nil
+    if let resign { NotificationCenter.default.removeObserver(resign) }
+    resign = nil
+    guard let panel else { return }
+    self.panel = nil
+    panel.parent?.removeChildWindow(panel)
+    panel.orderOut(nil)
+  }
+}
+
+/// A background preset's tile: its real look, rendered small, with its name.
 struct KitSwatch: View {
   let name: String
-  let colors: [Color]
+  let image: NSImage?
   let selected: Bool
   let action: () -> Void
   @State private var hovering = false
 
   var body: some View {
     Button(action: action) {
-      VStack(spacing: Kit.Space.s) {
-        RoundedRectangle(cornerRadius: Kit.Radius.md)
-          .fill(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
-          .frame(height: 30)
-          .overlay(RoundedRectangle(cornerRadius: Kit.Radius.md).strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
-          .padding(2)
-          .overlay(
-            RoundedRectangle(cornerRadius: Kit.Radius.md + 2)
-              .strokeBorder(selected ? Kit.Palette.ring : (hovering ? Kit.Palette.border : .clear), lineWidth: 2)
-          )
-        Text(name).font(Kit.Font.caption).foregroundStyle(selected ? Kit.Palette.foreground : Kit.Palette.mutedForeground)
+      VStack(alignment: .leading, spacing: Kit.Space.xs) {
+        ZStack {
+          if let image {
+            Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
+          } else {
+            Kit.Palette.secondary
+          }
+        }
+        .frame(height: 38)
+        .frame(maxWidth: .infinity)
+        .clipped()
+        .overlay(Rectangle().strokeBorder(Color.white.opacity(0.06), lineWidth: 1))
+        .padding(2)
+        .overlay(
+          Rectangle().strokeBorder(selected ? Kit.Palette.primary : (hovering ? Kit.Palette.borderStrong : .clear), lineWidth: 1)
+        )
+        Text(name).font(Kit.Font.mono(10.5)).foregroundStyle(selected ? Kit.Palette.foreground : Kit.Palette.subtle)
+          .padding(.leading, 2)
       }
       .contentShape(Rectangle())
     }
@@ -331,11 +475,10 @@ struct KitSwatch: View {
 
 // MARK: Buttons
 
-/// shadcn's Button at `size="sm"`: default (primary), secondary, outline
-/// and ghost.
+/// Square buttons: primary (white), secondary (filled), outline and ghost.
 struct KitButtonStyle: ButtonStyle {
   enum Kind { case primary, secondary, outline, ghost }
-  var kind: Kind = .secondary
+  var kind: Kind = .outline
   var wide = false
 
   func makeBody(configuration: Configuration) -> some View {
@@ -351,39 +494,44 @@ struct KitButtonStyle: ButtonStyle {
 
     var body: some View {
       configuration.label
-        .font(.system(size: 13, weight: .medium))
+        .font(Kit.Font.strong)
         .foregroundStyle(kind == .primary ? Kit.Palette.primaryForeground : Kit.Palette.foreground)
         .padding(.horizontal, Kit.Space.l)
         .frame(maxWidth: wide ? .infinity : nil, minHeight: Kit.Size.control)
-        .background(RoundedRectangle(cornerRadius: Kit.Radius.md).fill(fill))
-        .overlay(
-          RoundedRectangle(cornerRadius: Kit.Radius.md)
-            .strokeBorder(kind == .outline ? Kit.Palette.input : .clear, lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(kind == .primary || kind == .outline ? 0.2 : 0), radius: 1, y: 1)
-        .opacity(enabled ? 1 : 0.5)
+        .background(fill)
+        .overlay(Rectangle().strokeBorder(stroke, lineWidth: 1))
+        .opacity(enabled ? 1 : 0.4)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
     }
 
+    private var active: Bool { hovering || configuration.isPressed }
+
     private var fill: Color {
-      let active = hovering || configuration.isPressed
       switch kind {
-      case .primary: return Kit.Palette.primary.opacity(active ? 0.9 : 1)
-      case .secondary: return Kit.Palette.secondary.opacity(active ? 0.8 : 1)
-      case .outline: return active ? Kit.Palette.accent : Kit.Palette.input.opacity(0.3)
-      case .ghost: return active ? Kit.Palette.accent.opacity(0.5) : .clear
+      case .primary: return Kit.Palette.primary.opacity(configuration.isPressed ? 0.8 : (hovering ? 0.9 : 1))
+      case .secondary: return active ? Kit.Palette.accent : Kit.Palette.secondary
+      case .outline: return active ? Kit.Palette.secondary : .clear
+      case .ghost: return active ? Kit.Palette.secondary : .clear
+      }
+    }
+
+    private var stroke: Color {
+      switch kind {
+      case .outline: return active ? Kit.Palette.borderStrong : Kit.Palette.border
+      default: return .clear
       }
     }
   }
 }
 
-/// A ghost icon Button, `size="icon"`.
+/// A square icon button.
 struct KitIconButton: View {
   let systemName: String
   let help: String
   var size: CGFloat = Kit.Size.control
-  var symbol: CGFloat = 13
+  var symbol: CGFloat = 12
+  var bordered = false
   var shortcut: KeyboardShortcut?
   let action: () -> Void
   @State private var hovering = false
@@ -393,14 +541,15 @@ struct KitIconButton: View {
     Button(action: action) {
       Image(systemName: systemName)
         .font(.system(size: symbol, weight: .medium))
-        .foregroundStyle(Kit.Palette.foreground)
+        .foregroundStyle(hovering ? Kit.Palette.foreground : Kit.Palette.mutedForeground)
         .frame(width: size, height: size)
-        .background(RoundedRectangle(cornerRadius: Kit.Radius.md).fill(hovering ? Kit.Palette.accent.opacity(0.5) : .clear))
+        .background(hovering ? Kit.Palette.secondary : .clear)
+        .overlay(Rectangle().strokeBorder(bordered ? Kit.Palette.border : .clear, lineWidth: 1))
         .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
     .keyboardShortcut(shortcut)
-    .opacity(enabled ? 1 : 0.5)
+    .opacity(enabled ? 1 : 0.4)
     .help(help)
     .onHover { hovering = $0 }
   }
@@ -408,8 +557,7 @@ struct KitIconButton: View {
 
 // MARK: Lists and status
 
-/// shadcn's SidebarMenuButton with a second line: sidebar-accent behind the
-/// active item and under the pointer.
+/// A row in a side list: filled when chosen, with a white bar on its edge.
 struct KitListRow: View {
   let title: String
   let detail: String
@@ -419,20 +567,17 @@ struct KitListRow: View {
 
   var body: some View {
     Button(action: action) {
-      VStack(alignment: .leading, spacing: 1) {
-        Text(title)
-          .font(.system(size: 13, weight: selected ? .medium : .regular))
-          .foregroundStyle(Kit.Palette.foreground)
-          .lineLimit(1)
-        Text(detail).font(Kit.Font.caption).foregroundStyle(Kit.Palette.mutedForeground).lineLimit(1)
+      VStack(alignment: .leading, spacing: 2) {
+        Text(title).font(Kit.Font.strong).foregroundStyle(selected ? Kit.Palette.foreground : Kit.Palette.mutedForeground).lineLimit(1)
+        Text(detail).font(Kit.Font.mono(11)).foregroundStyle(Kit.Palette.subtle).lineLimit(1)
       }
       .frame(maxWidth: .infinity, alignment: .leading)
-      .padding(.horizontal, Kit.Space.m)
-      .padding(.vertical, Kit.Space.s)
-      .background(
-        RoundedRectangle(cornerRadius: Kit.Radius.md)
-          .fill(selected || hovering ? Kit.Palette.sidebarAccent : .clear)
-      )
+      .padding(.horizontal, Kit.Space.l)
+      .padding(.vertical, Kit.Space.m)
+      .background(selected ? Kit.Palette.secondary : (hovering ? Kit.Palette.secondary.opacity(0.6) : .clear))
+      .overlay(alignment: .leading) {
+        Rectangle().fill(selected ? Kit.Palette.primary : .clear).frame(width: 2)
+      }
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
@@ -440,7 +585,7 @@ struct KitListRow: View {
   }
 }
 
-/// shadcn's outline Badge with a status dot.
+/// A square dot and a short line of state.
 struct KitStatus: View {
   enum Tone { case quiet, good, warning }
   let text: String
@@ -448,12 +593,9 @@ struct KitStatus: View {
 
   var body: some View {
     HStack(spacing: Kit.Space.s) {
-      Circle().fill(color).frame(width: 6, height: 6)
-      Text(text).font(.system(size: 12, weight: .medium)).foregroundStyle(Kit.Palette.foreground).lineLimit(1)
+      Rectangle().fill(color).frame(width: 6, height: 6)
+      Text(text).font(Kit.Font.mono(11.5)).foregroundStyle(Kit.Palette.mutedForeground).lineLimit(1)
     }
-    .padding(.horizontal, Kit.Space.m)
-    .padding(.vertical, 3)
-    .overlay(RoundedRectangle(cornerRadius: Kit.Radius.md).strokeBorder(Kit.Palette.border, lineWidth: 1))
   }
 
   private var color: Color {
@@ -465,16 +607,16 @@ struct KitStatus: View {
   }
 }
 
-/// shadcn's Progress: primary at 20% with a primary bar.
+/// A flat bar.
 struct KitProgress: View {
   let value: Double
   var body: some View {
     GeometryReader { geo in
       ZStack(alignment: .leading) {
-        Capsule().fill(Kit.Palette.primary.opacity(0.2))
-        Capsule().fill(Kit.Palette.primary).frame(width: max(6, geo.size.width * CGFloat(min(1, max(0, value)))))
+        Rectangle().fill(Kit.Palette.borderStrong)
+        Rectangle().fill(Kit.Palette.primary).frame(width: max(2, geo.size.width * CGFloat(min(1, max(0, value)))))
       }
     }
-    .frame(height: 6)
+    .frame(height: 2)
   }
 }

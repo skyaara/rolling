@@ -20,6 +20,9 @@ app="$work/demorec.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin" "$app/Contents/MacOS/demorec"
 
+# Geist and Geist Mono (SIL OFL), which the studio registers at launch.
+cp -R "$root/Resources/Fonts" "$app/Contents/Resources/Fonts"
+
 # The icon, at every size macOS asks for.
 swift scripts/icon.swift "$work/icon.png"
 set_dir="$work/demorec.iconset"
