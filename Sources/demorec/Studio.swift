@@ -59,31 +59,31 @@ final class StudioModel: ObservableObject {
   @Published var root: URL
   @Published var recordings: [URL] = []
   @Published var selected: URL? { didSet { if selected != oldValue { load() } } }
-  @Published var options = RenderOptions() { didSet { if options != oldValue { refresh() } } }
+  @Published var options = RenderOptions() { didSet { if options != oldValue { rebuild() } } }
   /// Where the stage is, in seconds of the finished video. Playing moves
-  /// it; moving it seeks the video, or redraws the frame when the video is
-  /// behind the settings.
-  @Published var time = 0.0 { didSet { if time != oldValue, !following { moved() } } }
+  /// it; moving it seeks.
+  @Published var time = 0.0 { didSet { if time != oldValue, !following { seek() } } }
   @Published private(set) var duration = 0.0
+  /// The size the video renders at.
   @Published private(set) var canvas = CGSize(width: 1920, height: 1080)
-  @Published private(set) var preview: NSImage?
   @Published private(set) var progress: Double?
-  @Published private(set) var output: URL? { didSet { if output != oldValue { loadPlayer() } } }
-  @Published private(set) var player: AVPlayer?
+  @Published private(set) var output: URL?
+  /// The stage: the recording composed live with the current settings.
+  let player = AVPlayer()
+  @Published private(set) var ready = false
   @Published private(set) var playing = false
   /// The options the video on disk was rendered with.
   @Published private(set) var renderedWith: RenderOptions?
 
-  /// Whether the settings changed since the video was rendered.
-  var videoIsBehind: Bool { renderedWith.map { $0 != options } ?? true }
-  /// The stage shows the video itself while it plays or while it matches the
-  /// settings, and the drawn frame otherwise.
-  var showsVideo: Bool { player != nil && (playing || !videoIsBehind) }
-
   private var following = false
   private var resumeAfterScrub = false
-  private var timeObserver: Any?
-  private var endObserver: NSObjectProtocol?
+  private var frames: LiveFrames?
+  /// What the player's current item was built for.
+  private var liveTimeline: [Span] = []
+  private var liveSize = CGSize.zero
+  private var liveFPS = 0
+  /// The sharing-pill patch found for this recording, kept across renderers.
+  private var patch: CIImage??
   @Published var message: String?
 
   private var session: Session?
@@ -94,6 +94,21 @@ final class StudioModel: ObservableObject {
     let fm = FileManager.default
     let isRecording = start.map { fm.fileExists(atPath: $0.appendingPathComponent("session.json").path) } ?? false
     root = isRecording ? start!.deletingLastPathComponent() : (start ?? Self.defaultRoot())
+    player.actionAtItemEnd = .pause
+    player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 60), queue: .main) { [weak self] now in
+      MainActor.assumeIsolated {
+        guard let self, self.playing, now.seconds.isFinite else { return }
+        self.following = true
+        self.time = min(now.seconds, self.duration)
+        self.following = false
+      }
+    }
+    NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: nil, queue: .main) { [weak self] note in
+      MainActor.assumeIsolated {
+        guard let self, (note.object as? AVPlayerItem) === self.player.currentItem else { return }
+        self.playing = false
+      }
+    }
     // Look at the folder once the window is up: reading it can wait on a
     // macOS permission prompt, and the window shouldn't.
     DispatchQueue.main.async { [weak self] in
@@ -153,9 +168,15 @@ final class StudioModel: ObservableObject {
   private func load() {
     output = nil
     renderedWith = nil
+    player.pause()
+    playing = false
+    player.replaceCurrentItem(with: nil)
+    ready = false
+    frames = nil
+    liveTimeline = []
+    patch = nil
     guard let dir = selected, let session = try? Session.load(dir) else {
       session = nil
-      preview = nil
       return
     }
     self.session = session
@@ -164,38 +185,92 @@ final class StudioModel: ObservableObject {
     var start = (session.render ?? RenderOptions()).over(Defaults.load())
     start.output = nil
     time = min(time, session.duration)
-    if start == options { refresh() } else { options = start }
+    if start == options { rebuild() } else { options = start }
     // A video already there is taken to match the settings it opens with.
     if output != nil { renderedWith = options }
   }
 
-  /// Redraws the preview a beat after the last change.
-  private func refresh() {
+  /// Points the stage at the current settings, a beat after the last change.
+  /// The renderer is built and warmed off the main thread, then swapped in:
+  /// the picture changes from the next frame, playing or not.
+  private func rebuild() {
     guard let dir = selected, let session else { return }
     generation += 1
     let mine = generation
     let options = self.options
-    let time = self.time
-    work.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+    let export = options.canvasSize(master: CGSize(width: session.width * session.scale, height: session.height * session.scale))
+    canvas = export
+    let live = Self.playback(options, canvas: export)
+    let knownTimeline = liveTimeline
+    let knownPatch = patch
+    work.asyncAfter(deadline: .now() + 0.05) { [weak self] in
       guard let self else { return }
       let current = DispatchQueue.main.sync { self.generation }
       guard current == mine else { return }
       do {
-        let renderer = try Renderer(session: session, dir: dir, options: options)
-        let image = try renderer.preview(at: min(time, renderer.duration), width: 1600)
+        let renderer = try Renderer(session: session, dir: dir, options: live)
+        let found = try renderer.prepareLive(patch: knownPatch)
+        let asset = renderer.timeline == knownTimeline ? nil : try renderer.liveAsset()
+        let size = renderer.canvas.size
+        let fps = renderer.frameRate
         let duration = renderer.duration
-        let canvas = renderer.canvas.size
+        let timeline = renderer.timeline
         DispatchQueue.main.async {
           guard self.generation == mine else { return }
-          self.preview = NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+          if let found { self.patch = found }
           self.duration = duration
-          self.canvas = canvas
           self.message = nil
+          self.show(renderer, asset: asset, timeline: timeline, size: size, fps: fps)
         }
       } catch {
-        DispatchQueue.main.async { self.message = "\(error)" }
+        FileHandle.standardError.write(Data("demorec studio: \(error)\n".utf8))
+        DispatchQueue.main.async { self.message = error.localizedDescription }
       }
     }
+  }
+
+  private func show(_ renderer: Renderer, asset: AVAsset?, timeline: [Span], size: CGSize, fps: Int) {
+    if let asset {
+      // A new timeline (pauses cut differently): a new item, same moment.
+      let frames = LiveFrames(renderer)
+      self.frames = frames
+      let item = AVPlayerItem(asset: asset)
+      item.videoComposition = frames.composition(for: asset, size: size, fps: fps)
+      liveTimeline = timeline
+      liveSize = size
+      liveFPS = fps
+      player.replaceCurrentItem(with: item)
+      following = true
+      time = min(time, duration)
+      following = false
+      seek()
+      if playing { player.play() }
+      ready = true
+      return
+    }
+    guard let frames, let item = player.currentItem else { return }
+    frames.use(renderer)
+    if size != liveSize || fps != liveFPS || !playing {
+      // A new shape or rate needs a new composition; a paused frame needs
+      // drawing again.
+      item.videoComposition = frames.composition(for: item.asset, size: size, fps: fps)
+      liveSize = size
+      liveFPS = fps
+      if !playing { seek() }
+    }
+  }
+
+  /// Playback draws at most 1920 pixels on the long side; the export keeps
+  /// its own size.
+  private static func playback(_ options: RenderOptions, canvas: CGSize) -> RenderOptions {
+    var live = options
+    let scale = min(1, 1920 / max(canvas.width, canvas.height))
+    if scale < 1, Backgrounds.kind(options.background) != .none {
+      live.width = Int((canvas.width * scale).rounded())
+      live.height = Int((canvas.height * scale).rounded())
+    }
+    live.fps = min(options.fps ?? 60, 60)
+    return live
   }
 
   func render() {
@@ -203,8 +278,6 @@ final class StudioModel: ObservableObject {
     var options = self.options
     options.output = nil
     progress = 0
-    // Let go of the old file before the render writes over it.
-    output = nil
     work.async { [weak self] in
       do {
         let renderer = try Renderer(session: session, dir: dir, options: options)
@@ -216,8 +289,6 @@ final class StudioModel: ObservableObject {
           self?.renderedWith = options
           self?.output = url
           self?.message = "Rendered \(url.lastPathComponent)"
-          self?.time = 0
-          self?.togglePlay()
         }
       } catch {
         DispatchQueue.main.async {
@@ -228,38 +299,12 @@ final class StudioModel: ObservableObject {
     }
   }
 
-  private func loadPlayer() {
-    player?.pause()
-    playing = false
-    if let timeObserver { player?.removeTimeObserver(timeObserver) }
-    if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
-    timeObserver = nil
-    endObserver = nil
-    guard let output else { player = nil; return }
-    let item = AVPlayerItem(asset: AVURLAsset(url: output))
-    let player = AVPlayer(playerItem: item)
-    player.actionAtItemEnd = .pause
-    timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 60), queue: .main) { [weak self] now in
-      MainActor.assumeIsolated {
-        guard let self, self.playing, now.seconds.isFinite else { return }
-        self.following = true
-        self.time = min(now.seconds, self.duration)
-        self.following = false
-      }
-    }
-    endObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main) { [weak self] _ in
-      MainActor.assumeIsolated { self?.stopped() }
-    }
-    self.player = player
-    seek()
-  }
-
   /// Space, or a click on the stage.
   func togglePlay() {
-    guard let player else { return }
+    guard ready else { return }
     if playing {
       player.pause()
-      stopped()
+      playing = false
       return
     }
     if time >= duration - 0.05 { following = true; time = 0; following = false }
@@ -272,24 +317,15 @@ final class StudioModel: ObservableObject {
   func scrubbing(_ active: Bool) {
     if active {
       resumeAfterScrub = playing
-      if playing { player?.pause(); playing = false }
+      if playing { player.pause(); playing = false }
     } else if resumeAfterScrub {
       resumeAfterScrub = false
       togglePlay()
     }
   }
 
-  private func stopped() {
-    playing = false
-    if videoIsBehind { refresh() }
-  }
-
-  private func moved() {
-    if showsVideo { seek() } else { refresh() }
-  }
-
   private func seek() {
-    player?.seek(to: CMTime(seconds: time, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+    player.seek(to: CMTime(seconds: time, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
   }
 
   func saveDefaults() {
@@ -460,10 +496,8 @@ struct StudioView: View {
     VStack(spacing: 0) {
       ZStack {
         Color(nsColor: .underPageBackgroundColor)
-        if model.showsVideo, let player = model.player {
-          PlayerLayerView(player: player).aspectRatio(aspect, contentMode: .fit).padding(16)
-        } else if let preview = model.preview {
-          Image(nsImage: preview).resizable().interpolation(.high).aspectRatio(aspect, contentMode: .fit).padding(16)
+        if model.ready {
+          PlayerLayerView(player: model.player).aspectRatio(aspect, contentMode: .fit).padding(16)
         } else {
           Text(model.selected == nil ? "Open a recording to start" : "Drawing…").foregroundStyle(.secondary)
         }
@@ -502,8 +536,8 @@ struct StudioView: View {
       }
       .buttonStyle(.borderless)
       .keyboardShortcut(.space, modifiers: [])
-      .disabled(model.player == nil)
-      .help(model.player == nil ? "Render the video to play it" : "Play or pause (space)")
+      .disabled(!model.ready)
+      .help("Play or pause (space)")
       Slider(value: $model.time, in: 0...max(0.1, model.duration), onEditingChanged: model.scrubbing)
         .controlSize(.small)
       Text("\(clock(model.time)) / \(clock(model.duration))").monospacedDigit().font(.caption).foregroundStyle(.secondary)
@@ -516,8 +550,7 @@ struct StudioView: View {
   private var status: String {
     if let message = model.message { return message }
     if model.output == nil { return "Not rendered yet" }
-    if model.videoIsBehind { return model.playing ? "Playing the last render; settings have changed since" : "Showing your changes; render again to update the video" }
-    return "Rendered"
+    return model.renderedWith == model.options ? "Rendered" : "Changed since the last render"
   }
 
   private func clock(_ seconds: Double) -> String {

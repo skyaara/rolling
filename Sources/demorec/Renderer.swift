@@ -130,6 +130,8 @@ final class Renderer {
   private var background: CIImage??
   private var shadow: CIImage??
   private var patch: CIImage??
+  /// The camera at each output frame, for frames played in any order.
+  private var cameras: [Camera] = []
 
   /// The finished video's length, after idle cuts.
   var duration: Double { Span.length(spans) }
@@ -230,6 +232,88 @@ final class Renderer {
       throw DemorecError("couldn't draw the preview")
     }
     return image
+  }
+
+  // MARK: Live playback
+
+  /// The pieces of the master the finished video keeps.
+  var timeline: [Span] { spans }
+  var frameRate: Int { fps }
+
+  /// Gets ready to draw any frame on request: the master's geometry, the
+  /// camera's whole path, the sharing-pill patch (`known` reuses one found
+  /// before), and the background and shadow. Returns the patch so the next
+  /// renderer of this recording can skip looking for it.
+  func prepareLive(patch known: CIImage??) throws -> CIImage?? {
+    let (asset, track) = try openMaster()
+    var timeline = Span.Cursor(spans)
+    let dt = 1 / Double(fps)
+    var camera = Camera()
+    let count = max(1, Int((duration * Double(fps)).rounded()))
+    cameras.reserveCapacity(count + 1)
+    for n in 0...count {
+      let s = timeline.source(at: Double(n) * dt)
+      camera.step(target: zoomTarget(at: s, camera: camera), dt: dt)
+      cameras.append(camera)
+    }
+    if !(o.hideIndicator ?? true) {
+      patch = .some(nil)
+    } else {
+      patch = known ?? .some(findPatch(asset, track))
+    }
+    if let clean = cleanStill() { _ = compose(clean, at: 0, camera: Camera()) }
+    return (o.hideIndicator ?? true) ? patch : nil
+  }
+
+  /// The finished frame at `t` seconds, from `captured`, the master's frame
+  /// for that moment.
+  func liveFrame(_ captured: CIImage, at t: Double) -> CIImage {
+    let camera = cameras.isEmpty ? Camera() : cameras[min(cameras.count - 1, max(0, Int((t * Double(fps)).rounded())))]
+    let window = captured.transformed(by: CGAffineTransform(translationX: -captured.extent.minX, y: -captured.extent.minY))
+    return compose(window, at: Span.source(spans, at: t), camera: camera)
+  }
+
+  /// The master cut down to the finished timeline, for a player.
+  func liveAsset() throws -> AVAsset {
+    let (asset, track) = try openMaster()
+    // A track holds its asset weakly: keep the asset alive while cutting.
+    defer { withExtendedLifetime(asset) {} }
+    let composition = AVMutableComposition()
+    guard let out = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else {
+      throw DemorecError("can't make a player for \(session.video)")
+    }
+    var at = CMTime.zero
+    for span in spans {
+      let range = CMTimeRange(
+        start: CMTimeAdd(track.timeRange.start, CMTime(seconds: span.start, preferredTimescale: 6000)),
+        duration: CMTime(seconds: span.end - span.start, preferredTimescale: 6000)
+      ).intersection(track.timeRange)
+      guard range.duration > .zero else { continue }
+      try out.insertTimeRange(range, of: track, at: at)
+      at = CMTimeAdd(at, range.duration)
+    }
+    return composition
+  }
+
+  private func findPatch(_ asset: AVAsset, _ track: AVAssetTrack) -> CIImage? {
+    let generator = AVAssetImageGenerator(asset: asset)
+    generator.requestedTimeToleranceBefore = .zero
+    generator.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 600)
+    // The pill can fade in after the first frame.
+    for s in stride(from: 0.0, through: 2.0, by: 0.25) {
+      let time = CMTimeAdd(track.timeRange.start, CMTime(seconds: s, preferredTimescale: 600))
+      if let cg = try? generator.copyCGImage(at: time, actualTime: nil), let found = indicatorPatch(firstFrame: CIImage(cgImage: cg)) {
+        return found
+      }
+    }
+    return nil
+  }
+
+  private func cleanStill() -> CIImage? {
+    guard let source = CGImageSourceCreateWithURL(dir.appendingPathComponent("clean.png") as CFURL, nil),
+      let cg = CGImageSourceCreateImageAtIndex(source, 0, nil)
+    else { return nil }
+    return CIImage(cgImage: cg)
   }
 
   /// Renders and returns the finished file, reporting progress from 0 to 1.
@@ -564,7 +648,7 @@ struct Segment {
 }
 
 /// A piece of the master kept in the finished video.
-struct Span {
+struct Span: Equatable {
   var start: Double
   var end: Double
 
@@ -595,6 +679,17 @@ struct Span {
     }
     spans.append(Span(start: start, end: duration))
     return spans.filter { $0.end - $0.start > 0.001 }
+  }
+
+  /// Finished-video time to master time, for a time asked for in any order.
+  static func source(_ spans: [Span], at t: Double) -> Double {
+    var before = 0.0
+    for span in spans {
+      let length = span.end - span.start
+      if t < before + length { return span.start + max(0, t - before) }
+      before += length
+    }
+    return spans.last?.end ?? t
   }
 
   /// Maps finished-video time to master time, for times that only grow.
