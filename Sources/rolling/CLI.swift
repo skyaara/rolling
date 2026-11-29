@@ -122,7 +122,7 @@ let usage = """
     --zoom-scale S          how far auto zoom goes in (1.8)
     --cut-idle SECONDS      shorten pauses longer than this (0 keeps them)
     --cursor-scale S        cursor size (1.25)
-    --no-cursor  --no-clicks  --no-keys  --no-shadow  --no-smooth-cursor  --no-hide-indicator
+    --no-cursor  --no-clicks  --no-keys  --no-shadow  --no-smooth-cursor  --no-hide-indicator  --no-title-bar
     --fps N  --codec hevc|h264  --quality BITS_PER_PIXEL  --output FILE
     --preset NAME           a named look; the options above override it
   """
@@ -203,6 +203,7 @@ struct Args {
     o.cutIdle = try double("cut-idle")
     o.smoothCursor = toggle("smooth-cursor")
     o.hideIndicator = toggle("hide-indicator")
+    o.titleBar = toggle("title-bar")
     o.fps = try double("fps").map { Int($0) }
     o.codec = flags["codec"]
     o.quality = try double("quality")

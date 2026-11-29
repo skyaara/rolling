@@ -455,7 +455,7 @@ final class StudioModel: ObservableObject {
     }
     building = true
     let options = self.options
-    let export = options.canvasSize(master: CGSize(width: session.width * session.scale, height: session.height * session.scale))
+    let export = options.canvasSize(master: session.shown(options))
     canvas = export
     let live = Self.playback(options, canvas: export)
     let knownTimeline = liveTimeline
@@ -1184,6 +1184,7 @@ struct InspectorPanel: View {
         KitDropdown(selection: model.resolution, options: [(0, "Auto"), (1080, "1080p"), (1440, "1440p"), (2160, "4K")])
       }
       KitValueSlider(label: "Padding", value: model.value(\.padding, 0.075), range: 0...0.25, format: "%.3f", reset: 0.075)
+      KitToggle(label: "Title bar", isOn: model.value(\.titleBar, true))
       KitToggle(label: "Custom corners", isOn: model.customCorners)
       if model.options.radius != nil {
         KitValueSlider(label: "Corner radius", value: model.value(\.radius, 14), range: 0...40, format: "%.0f pt", reset: 14)

@@ -8,6 +8,8 @@ final class Capture {
   let window: SCWindow
   let dir: URL
   let tracker: WindowTracker
+  /// The window's title bar, in points; see `Session.titleBar`.
+  var titleBar: Double?
   let log: Log
   private let recorder: Recorder
   private let sampler: Sampler
@@ -88,7 +90,8 @@ final class Capture {
       pause(0.4)
       (window, content) = try await Apps.window(of: app, title: o.title ?? window.title)
     }
-    if let ax = AX.window(app.processIdentifier, near: window.frame) { AX.raise(ax, pid: app.processIdentifier) }
+    let ax = AX.window(app.processIdentifier, near: window.frame)
+    if let ax { AX.raise(ax, pid: app.processIdentifier) }
     app.activate(options: [.activateAllWindows])
     pause(0.25)
 
@@ -101,13 +104,16 @@ final class Capture {
     let log = Log()
     let sampler = Sampler(log: log, window: tracker, pid: app.processIdentifier, listen: o.listen, followWindow: o.mode == .window)
     let started = Capture(app: app, window: window, dir: dir, tracker: tracker, log: log, recorder: recorder, sampler: sampler, fps: o.fps, limits: o.limits)
+    // Measured before recording: while it records, macOS draws its pill
+    // over the buttons this goes by.
+    started.titleBar = ax.flatMap(AX.titleBar)
     if let still = await recorder.still() { savePNG(still, to: dir.appendingPathComponent("clean.png")) }
     started.start = try await recorder.start()
     sampler.start()
     let pending = Pending(
       pid: getpid(), start: started.start, startedAt: Date(), app: app.localizedName ?? "", title: window.title ?? "",
       width: Double(recorder.pixelWidth) / recorder.scale, height: Double(recorder.pixelHeight) / recorder.scale,
-      scale: recorder.scale, fps: o.fps, alpha: recorder.alpha, limits: o.limits, render: o.render)
+      scale: recorder.scale, fps: o.fps, alpha: recorder.alpha, limits: o.limits, render: o.render, titleBar: started.titleBar)
     try pending.save(dir)
     let journal = dir.appendingPathComponent(Pending.journal)
     FileManager.default.createFile(atPath: journal.path, contents: nil)
@@ -243,7 +249,7 @@ final class Capture {
     let session = Session(
       app: app.localizedName ?? "", title: window.title ?? "",
       width: Double(recorder.pixelWidth) / recorder.scale, height: Double(recorder.pixelHeight) / recorder.scale,
-      scale: recorder.scale, fps: fps, duration: duration, alpha: recorder.alpha,
+      scale: recorder.scale, fps: fps, duration: duration, alpha: recorder.alpha, titleBar: titleBar,
       cursor: cursor, events: events, render: render)
     try session.save(dir)
     try? journal?.close()

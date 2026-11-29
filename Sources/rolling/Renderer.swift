@@ -49,6 +49,8 @@ struct RenderOptions: Codable, Equatable {
   /// Covers the pill macOS draws over a shared window's buttons with how
   /// they looked just before recording.
   var hideIndicator: Bool?
+  /// false trims the window's title bar off, pill and all.
+  var titleBar: Bool?
   var fps: Int?
   /// `hevc` or `h264`.
   var codec: String?
@@ -71,7 +73,7 @@ struct RenderOptions: Codable, Equatable {
     fill(\.backgroundBlur); fill(\.backgroundDim); fill(\.padding); fill(\.radius); fill(\.shadow)
     fill(\.shadowOpacity); fill(\.shadowSize); fill(\.cursor); fill(\.cursorScale); fill(\.clicks)
     fill(\.keys); fill(\.autoZoom); fill(\.zoomScale); fill(\.cutIdle); fill(\.smoothCursor)
-    fill(\.hideIndicator); fill(\.fps); fill(\.codec); fill(\.quality); fill(\.output); fill(\.preset)
+    fill(\.hideIndicator); fill(\.titleBar); fill(\.fps); fill(\.codec); fill(\.quality); fill(\.output); fill(\.preset)
     return r
   }
 
@@ -111,7 +113,7 @@ struct RenderOptions: Codable, Equatable {
 final class RenderCache: @unchecked Sendable {
   private let lock = NSLock()
   private var master: (AVURLAsset, AVAssetTrack)?
-  private var patchFound: CIImage??
+  private var patchFound: Pill??
   private var cleanStill: CIImage??
   private var pictures: [String: CIImage] = [:]
   private var order: [String] = []
@@ -124,7 +126,7 @@ final class RenderCache: @unchecked Sendable {
     return opened
   }
 
-  func patch(_ find: () -> CIImage?) -> CIImage? {
+  func patch(_ find: () -> Pill?) -> Pill? {
     lock.lock(); defer { lock.unlock() }
     if let patchFound { return patchFound }
     let found = find()
@@ -183,6 +185,13 @@ final class Renderer {
   private var k = 1.0
   private var base = CGPoint.zero
   private var masterSize = CGSize.zero
+  /// Master pixels trimmed off the top: the title bar, when it's left out.
+  private var trim = 0.0
+  /// The part of the master that's shown, in master pixels.
+  private var shown: CGSize { CGSize(width: masterSize.width, height: masterSize.height - trim) }
+  /// The window's own corner radius, in master pixels, when its title bar is
+  /// trimmed: the cut edge is rounded to match its other corners.
+  private var corner: Double?
 
   private let cursorPath: CursorPath
   private let zooms: [Segment]
@@ -214,7 +223,7 @@ final class Renderer {
     fps = options.fps ?? session.fps
     none = Backgrounds.kind(options.background) == .none
     moving = Backgrounds.kind(options.background).moves
-    let size = options.canvasSize(master: CGSize(width: session.width * session.scale, height: session.height * session.scale))
+    let size = options.canvasSize(master: session.shown(options))
     canvas = CGRect(origin: .zero, size: size)
     short = min(size.width, size.height)
 
@@ -233,13 +242,23 @@ final class Renderer {
     }
     let (asset, track) = try cache?.master(open) ?? open()
     masterSize = track.naturalSize
+    trim = 0
+    if o.titleBar == false {
+      // Measured while recording; for older recordings, from where the pill
+      // sits, as macOS centres it in the title bar.
+      let find = { self.findPill(asset, track) }
+      let bar = session.titleBar ?? (cache.map { $0.patch(find) } ?? find()).map { ($0.top + $0.bottom) / session.scale }
+      // A point more takes the hairline along the title bar's bottom.
+      trim = bar.map { $0 > 0 ? min(($0 + 1) * session.scale, masterSize.height / 2).rounded() : 0 } ?? 0
+      if trim > 0, session.alpha { corner = ownCorner() }
+    }
     // Fit the window inside the padding, centred.
     if none {
-      k = canvas.width / masterSize.width
+      k = canvas.width / shown.width
     } else {
       let pad = (o.padding ?? 0.075) * short
-      k = min((canvas.width - pad * 2) / masterSize.width, (canvas.height - pad * 2) / masterSize.height)
-      base = CGPoint(x: ((canvas.width - masterSize.width * k) / 2).rounded(), y: ((canvas.height - masterSize.height * k) / 2).rounded())
+      k = min((canvas.width - pad * 2) / shown.width, (canvas.height - pad * 2) / shown.height)
+      base = CGPoint(x: ((canvas.width - shown.width * k) / 2).rounded(), y: ((canvas.height - shown.height * k) / 2).rounded())
     }
     shots = planShots()
     return (asset, track)
@@ -254,13 +273,16 @@ final class Renderer {
       if !(o.hideIndicator ?? true) {
         patch = .some(nil)
       } else if let found = indicatorPatch(firstFrame: window) {
-        patch = .some(found)
+        patch = .some(found.patch)
       } else if s > 2 {
         patch = .some(nil)
       }
     }
     if let p = patch ?? nil { window = p.composited(over: window) }
-    if !none, o.radius != nil || !session.alpha { window = rounded(window) }
+    if trim > 0 { window = window.cropped(to: CGRect(origin: .zero, size: shown)) }
+    // A window's own rounded corners went with its title bar: round the cut
+    // edge to match.
+    if !none, o.radius != nil || !session.alpha || trim > 0 { window = rounded(window) }
     let placed = window.transformed(by: CGAffineTransform(a: k, b: 0, c: 0, d: k, tx: base.x, ty: base.y))
     if moving {
       // A shader: drawn again at this moment of the finished video.
@@ -350,8 +372,8 @@ final class Renderer {
     if !(o.hideIndicator ?? true) {
       patch = .some(nil)
     } else {
-      let find = { self.findPatch(asset, track) }
-      patch = .some(cache.map { $0.patch(find) } ?? find())
+      let find = { self.findPill(asset, track) }
+      patch = .some((cache.map { $0.patch(find) } ?? find())?.patch)
     }
     let still = cache.map { $0.clean(loadClean) } ?? loadClean()
     if let still { _ = compose(still, at: 0, time: 0, camera: Camera(canvas: canvas)) }
@@ -387,7 +409,7 @@ final class Renderer {
     return composition
   }
 
-  private func findPatch(_ asset: AVAsset, _ track: AVAssetTrack) -> CIImage? {
+  private func findPill(_ asset: AVAsset, _ track: AVAssetTrack) -> Pill? {
     let generator = AVAssetImageGenerator(asset: asset)
     generator.requestedTimeToleranceBefore = .zero
     generator.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 600)
@@ -566,7 +588,7 @@ final class Renderer {
   // MARK: Pictures
 
   private func rounded(_ image: CIImage) -> CIImage {
-    let r = (o.radius ?? 12) * session.scale
+    let r = o.radius.map { $0 * session.scale } ?? corner ?? 12 * session.scale
     guard r > 0 else { return image }
     let mask = CIFilter(name: "CIRoundedRectangleGenerator", parameters: [
       "inputExtent": CIVector(cgRect: image.extent), "inputRadius": r, "inputColor": CIColor.white,
@@ -574,6 +596,24 @@ final class Renderer {
     return image.applyingFilter("CIBlendWithMask", parameters: [
       kCIInputBackgroundImageKey: CIImage(color: .clear).cropped(to: image.extent), kCIInputMaskImageKey: mask,
     ])
+  }
+
+  /// The window's corner radius in master pixels, from its bottom-left
+  /// corner in the clean still: the run of see-through pixels along the
+  /// diagonal is the radius times (√2 − 1).
+  private func ownCorner() -> Double? {
+    guard let source = CGImageSourceCreateWithURL(dir.appendingPathComponent("clean.png") as CFURL, nil),
+      let cg = CGImageSourceCreateImageAtIndex(source, 0, nil)
+    else { return nil }
+    let image = CIImage(cgImage: cg)
+    let n = Int(min(80 * session.scale, image.extent.width, image.extent.height))
+    var data = [UInt8](repeating: 0, count: n * n * 4)
+    ctx.render(image, toBitmap: &data, rowBytes: n * 4, bounds: CGRect(x: 0, y: 0, width: n, height: n), format: .RGBA8, colorSpace: space)
+    // Bitmap rows run top-down: the corner is the last row's first pixel.
+    var run = 0
+    while run < n, data[((n - 1 - run) * n + run) * 4 + 3] < 128 { run += 1 }
+    guard run > 0, run < n else { return nil }
+    return Double(run) * 2.squareRoot() / (2.squareRoot() - 1)
   }
 
   private func makeShadow(_ placed: CIImage) -> CIImage? {
@@ -595,10 +635,12 @@ final class Renderer {
     return CIImage(cgImage: cg).transformed(by: CGAffineTransform(translationX: area.minX, y: area.minY))
   }
 
-  /// The part of the clean still where the first frame differs from it, in
-  /// the window's top-left corner: the sharing pill, wherever this window
-  /// keeps its buttons.
-  private func indicatorPatch(firstFrame: CIImage) -> CIImage? {
+  /// The pill macOS draws over a shared window's buttons, found by where a
+  /// frame differs from the clean still in the window's top-left corner:
+  /// the first band of rows that differ, from the top. The window's content
+  /// below the title bar may change too (an animation, a video); a row that
+  /// matches between them ends the band, so that never counts as the pill.
+  private func indicatorPatch(firstFrame: CIImage) -> Pill? {
     guard let source = CGImageSourceCreateWithURL(dir.appendingPathComponent("clean.png") as CFURL, nil),
       let cg = CGImageSourceCreateImageAtIndex(source, 0, nil)
     else { return nil }
@@ -614,27 +656,36 @@ final class Renderer {
     }
     let a = pixels(firstFrame)
     let b = pixels(clean)
-    var minX = w, minY = h, maxX = -1, maxY = -1
+    // Bitmap rows run top-down.
+    var minX = w, maxX = -1, top = -1, bottom = -1
     for y in 0..<h {
+      var changed = false
       for x in 0..<w {
         let i = (y * w + x) * 4
         let d = max(abs(Int(a[i]) - Int(b[i])), abs(Int(a[i + 1]) - Int(b[i + 1])), abs(Int(a[i + 2]) - Int(b[i + 2])))
         if d > 14 {
-          minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y)
+          changed = true
+          minX = min(minX, x)
+          maxX = max(maxX, x)
         }
       }
+      if changed {
+        if top < 0 { top = y }
+        bottom = y
+      } else if top >= 0 {
+        break
+      }
     }
-    guard maxX >= 0 else { return nil }
-    // Bitmap rows run top-down; the image's y runs bottom-up.
+    guard top >= 0 else { return nil }
     // The pill's soft edge fades below any threshold; take a little extra.
     let margin = 7 * session.scale
     let box = CGRect(
-      x: Double(minX) - margin, y: firstFrame.extent.height - Double(maxY + 1) - margin,
-      width: Double(maxX - minX + 1) + margin * 2, height: Double(maxY - minY + 1) + margin * 2
+      x: Double(minX) - margin, y: firstFrame.extent.height - Double(bottom + 1) - margin,
+      width: Double(maxX - minX + 1) + margin * 2, height: Double(bottom - top + 1) + margin * 2
     ).intersection(firstFrame.extent)
     // Too large to be the pill: something else changed; leave the frame be.
     guard box.width < 160 * session.scale, box.height < 48 * session.scale else { return nil }
-    return clean.cropped(to: box)
+    return Pill(patch: clean.cropped(to: box), top: Double(top), bottom: Double(bottom + 1))
   }
 
   /// Window points (top-left origin) to canvas pixels (bottom-left origin).
@@ -795,7 +846,7 @@ final class Renderer {
 
   /// The window, on the canvas.
   private var windowRect: CGRect {
-    CGRect(x: base.x, y: base.y, width: masterSize.width * k, height: masterSize.height * k)
+    CGRect(x: base.x, y: base.y, width: shown.width * k, height: shown.height * k)
   }
 }
 
@@ -847,6 +898,15 @@ struct Camera {
     let c = v + omega * y
     return (target + (y + c * dt) * e, (v - omega * c * dt) * e)
   }
+}
+
+/// The pill macOS draws over a shared window's buttons: the clean still's
+/// patch that covers it, and the rows it spans, in master pixels from the
+/// window's top.
+struct Pill {
+  var patch: CIImage
+  var top: Double
+  var bottom: Double
 }
 
 /// A planned view, held from `start` to `end` in master time; or, for a

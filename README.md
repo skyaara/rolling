@@ -396,6 +396,7 @@ Set them in a script's `render`, or on `rolling render <dir>` to redo a video:
 | clicks, keys | `--no-clicks`, `--no-keys` | on |
 | smoothCursor | `--no-smooth-cursor` | on |
 | hideIndicator | `--no-hide-indicator` | on: covers the purple pill macOS puts over a recorded window's buttons with a still taken just before recording |
+| titleBar | `--no-title-bar` | on: off trims the window's title bar, pill and all. Its height is measured as it records; older recordings go by where the pill sits. A full-screen window has none to trim |
 | fps, codec, quality | `--fps 60`, `--codec hevc\|h264`, `--quality 0.08` | |
 | preset | `--preset launch` | a named look, under this layer (see Presets) |
 | output | `--output demo.mp4` | in the session folder |

@@ -116,6 +116,19 @@ enum AX {
   }
 
   /// The app's window whose frame is closest to `frame`.
+  /// How tall `window`'s title bar is, in points: twice the close button's
+  /// middle, as macOS centres the buttons in it. 0 when the window is full
+  /// screen, where the title bar is hidden; nil when it has no close button.
+  static func titleBar(_ window: AXUIElement) -> Double? {
+    if (value(window, "AXFullScreen") as? Bool) == true { return 0 }
+    guard let button = value(window, kAXCloseButtonAttribute), CFGetTypeID(button) == AXUIElementGetTypeID(),
+      let b = frame(button as! AXUIElement),  // swiftlint:disable:this force_cast
+      let w = frame(window)
+    else { return nil }
+    let bar = ((b.midY - w.minY) * 2).rounded()
+    return (12...120).contains(bar) ? bar : nil
+  }
+
   static func window(_ pid: pid_t, near frame: CGRect) -> AXUIElement? {
     windows(pid).min { a, b in
       distance(Self.frame(a), frame) < distance(Self.frame(b), frame)

@@ -26,9 +26,19 @@ struct Session: Codable {
   var duration: Double
   /// Whether the master carries the window's own transparent corners.
   var alpha: Bool
+  /// The window's title bar, in points from its top; 0 when it had none
+  /// showing (full screen). Missing in older recordings.
+  var titleBar: Double?
   var cursor: [CursorSample]
   var events: [Event]
   var render: RenderOptions?
+
+  /// The master pixels a render shows: all of it, less the title bar when
+  /// `options` leave it out and its height is known.
+  func shown(_ options: RenderOptions) -> CGSize {
+    let bar = options.titleBar == false ? titleBar ?? 0 : 0
+    return CGSize(width: width * scale, height: (height - bar) * scale)
+  }
 
   static func load(_ dir: URL) throws -> Session {
     let data = try Data(contentsOf: dir.appendingPathComponent("session.json"))
