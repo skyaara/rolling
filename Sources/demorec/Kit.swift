@@ -51,6 +51,10 @@ enum Kit {
     static let row: CGFloat = 30
     static let panel: CGFloat = 304
     static let sidebar: CGFloat = 232
+    /// The bars along the window's top edge, in the title bar.
+    static let bar: CGFloat = 44
+    /// The bars along its bottom edge: one line across all three columns.
+    static let footer: CGFloat = 48
   }
 
   enum Font {
@@ -275,7 +279,7 @@ struct KitSegmented<Value: Hashable>: View {
             .font(Kit.Font.value)
             .foregroundStyle(chosen ? Kit.Palette.primaryForeground : Kit.Palette.mutedForeground)
             .frame(maxWidth: .infinity, minHeight: Kit.Size.control - 2)
-            .background(chosen ? Kit.Palette.primary : Color.clear)
+            .background(chosen ? Kit.Palette.primary : Color.clear, ignoresSafeAreaEdges: [])
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -309,7 +313,7 @@ struct KitDropdown<Value: Hashable>: View {
       }
       .padding(.horizontal, Kit.Space.m + 2)
       .frame(maxWidth: wide ? .infinity : nil, minHeight: Kit.Size.control)
-      .background(hovering ? Kit.Palette.secondary : Kit.Palette.background)
+      .background(hovering ? Kit.Palette.secondary : Kit.Palette.background, ignoresSafeAreaEdges: [])
       .overlay(Rectangle().strokeBorder(hovering ? Kit.Palette.borderStrong : Kit.Palette.border, lineWidth: 1))
       .contentShape(Rectangle())
       .background(AnchorView(anchor: anchor))
@@ -371,7 +375,7 @@ private struct DropdownRow: View {
       }
       .padding(.horizontal, Kit.Space.m)
       .frame(minHeight: 28)
-      .background(hovering ? Kit.Palette.accent : .clear)
+      .background(hovering ? Kit.Palette.accent : .clear, ignoresSafeAreaEdges: [])
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
@@ -499,7 +503,7 @@ struct KitButtonStyle: ButtonStyle {
         .foregroundStyle(kind == .primary ? Kit.Palette.primaryForeground : Kit.Palette.foreground)
         .padding(.horizontal, Kit.Space.l)
         .frame(maxWidth: wide ? .infinity : nil, minHeight: Kit.Size.control)
-        .background(fill)
+        .background(fill, ignoresSafeAreaEdges: [])
         .overlay(Rectangle().strokeBorder(stroke, lineWidth: 1))
         .opacity(enabled ? 1 : 0.4)
         .contentShape(Rectangle())
@@ -544,7 +548,7 @@ struct KitIconButton: View {
         .font(.system(size: symbol, weight: .medium))
         .foregroundStyle(hovering ? Kit.Palette.foreground : Kit.Palette.mutedForeground)
         .frame(width: size, height: size)
-        .background(hovering ? Kit.Palette.secondary : .clear)
+        .background(hovering ? Kit.Palette.secondary : .clear, ignoresSafeAreaEdges: [])
         .overlay(Rectangle().strokeBorder(bordered ? Kit.Palette.border : .clear, lineWidth: 1))
         .contentShape(Rectangle())
     }
@@ -575,7 +579,7 @@ struct KitListRow: View {
       .frame(maxWidth: .infinity, alignment: .leading)
       .padding(.horizontal, Kit.Space.l)
       .padding(.vertical, Kit.Space.m)
-      .background(selected ? Kit.Palette.secondary : (hovering ? Kit.Palette.secondary.opacity(0.6) : .clear))
+      .background(selected ? Kit.Palette.secondary : (hovering ? Kit.Palette.secondary.opacity(0.6) : .clear), ignoresSafeAreaEdges: [])
       .overlay(alignment: .leading) {
         Rectangle().fill(selected ? Kit.Palette.primary : .clear).frame(width: 2)
       }
@@ -630,7 +634,7 @@ struct KitProgress: View {
 /// changes, so this does it after each.
 @MainActor
 final class KitWindowChrome {
-  static let barHeight: CGFloat = 44
+  static let barHeight: CGFloat = Kit.Size.bar
   private static var installed: [KitWindowChrome] = []
 
   private weak var window: NSWindow?
@@ -703,5 +707,19 @@ struct KitBar<Content: View>: View {
     HStack(spacing: Kit.Space.l) { content }
       .frame(maxWidth: .infinity, minHeight: KitWindowChrome.barHeight, maxHeight: KitWindowChrome.barHeight)
       .background(ZStack { fill; KitDragArea() })
+  }
+}
+
+/// A bar along the bottom of a column. Every column's footer has the same
+/// height, so their top rules make one line across the window.
+struct KitFooter<Content: View>: View {
+  var fill: Color = Kit.Palette.sidebar
+  var spacing: CGFloat = Kit.Space.l
+  @ViewBuilder let content: Content
+
+  var body: some View {
+    HStack(spacing: spacing) { content }
+      .frame(maxWidth: .infinity, minHeight: Kit.Size.footer, maxHeight: Kit.Size.footer)
+      .background(fill)
   }
 }

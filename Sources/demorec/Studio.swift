@@ -29,6 +29,7 @@ enum Studio {
     window.backgroundColor = NSColor(Kit.Palette.sidebar)
     window.contentViewController = NSHostingController(rootView: StudioView(model: model))
     window.setContentSize(NSSize(width: 1360, height: 840))
+    window.contentMinSize = NSSize(width: 1000, height: 620)
     KitWindowChrome.install(on: window)
     window.center()
     window.makeKeyAndOrderFront(nil)
@@ -51,6 +52,15 @@ enum Studio {
     edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
     edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
     editItem.submenu = edit
+    let windowItem = NSMenuItem()
+    main.addItem(windowItem)
+    let window = NSMenu(title: "Window")
+    window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+    window.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+    let fullScreen = window.addItem(withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
+    fullScreen.keyEquivalentModifierMask = [.command, .control]
+    windowItem.submenu = window
+    NSApplication.shared.windowsMenu = window
     return main
   }
 }
@@ -483,7 +493,7 @@ struct StudioView: View {
     .ignoresSafeArea()
     .preferredColorScheme(.dark)
     .tint(Kit.Palette.primary)
-    .frame(minWidth: 1100, minHeight: 680)
+    .frame(minWidth: 1000, minHeight: 620)
   }
 }
 
@@ -522,10 +532,16 @@ struct Sidebar: View {
         }
       }
       KitRule()
-      Text(model.root.path)
-        .font(Kit.Font.mono(10.5)).foregroundStyle(Kit.Palette.subtle)
-        .lineLimit(2).truncationMode(.head)
-        .padding(Kit.Space.l)
+      KitFooter(spacing: Kit.Space.s) {
+        Image(systemName: "folder").font(.system(size: 11)).foregroundStyle(Kit.Palette.subtle)
+        Text(model.root.path)
+          .font(Kit.Font.mono(10.5)).foregroundStyle(Kit.Palette.subtle)
+          .lineLimit(1).truncationMode(.head)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .help(model.root.path)
+      }
+      .padding(.horizontal, Kit.Space.l)
+      .background(Kit.Palette.sidebar)
     }
     .frame(width: Kit.Size.sidebar)
     .background(Kit.Palette.sidebar)
@@ -539,11 +555,27 @@ struct StageHeader: View {
     KitBar(fill: Kit.Palette.background) {
       HStack(alignment: .firstTextBaseline, spacing: Kit.Space.m) {
         Text(model.current?.name ?? "No recording").font(Kit.Font.title).foregroundStyle(Kit.Palette.foreground)
+          .lineLimit(1).truncationMode(.middle)
         Text("\(Int(model.canvas.width))×\(Int(model.canvas.height))").font(Kit.Font.value).foregroundStyle(Kit.Palette.subtle)
+          .fixedSize()
       }
-      Spacer()
+      .layoutPriority(1)
+      Spacer(minLength: Kit.Space.s)
       let status = model.status
-      KitStatus(text: status.0, tone: status.1)
+      // Dropped before anything else when the stage is narrow.
+      ViewThatFits(in: .horizontal) {
+        KitStatus(text: status.0, tone: status.1).fixedSize()
+        Color.clear.frame(width: 0, height: 0)
+      }
+      actions.fixedSize()
+    }
+    .padding(.leading, Kit.Space.xl)
+    .padding(.trailing, Kit.Space.l)
+    .background(Kit.Palette.background)
+  }
+
+  @ViewBuilder private var actions: some View {
+    HStack(spacing: Kit.Space.l) {
       if let output = model.output {
         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([output]) }
           .buttonStyle(KitButtonStyle(kind: .outline))
@@ -561,9 +593,6 @@ struct StageHeader: View {
           .disabled(model.selected == nil)
       }
     }
-    .padding(.leading, Kit.Space.xl)
-    .padding(.trailing, Kit.Space.l)
-    .background(Kit.Palette.background)
   }
 }
 
@@ -573,7 +602,7 @@ struct Transport: View {
   @ObservedObject var playhead: Playhead
 
   var body: some View {
-    HStack(spacing: Kit.Space.l) {
+    KitFooter(fill: Kit.Palette.background) {
       KitIconButton(
         systemName: playhead.playing ? "pause.fill" : "play.fill", help: "Play or pause (space)", size: 28, symbol: 11,
         bordered: true, shortcut: KeyboardShortcut(.space, modifiers: [])
@@ -585,7 +614,6 @@ struct Transport: View {
       Text(clock(playhead.duration)).font(Kit.Font.value).foregroundStyle(Kit.Palette.subtle).frame(width: 52, alignment: .trailing)
     }
     .padding(.horizontal, Kit.Space.l)
-    .frame(height: 48)
     .background(Kit.Palette.background)
   }
 
@@ -617,7 +645,7 @@ struct InspectorPanel: View {
         }
       }
       KitRule()
-      HStack(spacing: 0) {
+      KitFooter(spacing: 0) {
         Button("Save as default") { model.saveDefaults() }
           .buttonStyle(KitButtonStyle(kind: .ghost, wide: true))
           .help("Every render starts from these settings")
@@ -627,7 +655,8 @@ struct InspectorPanel: View {
           .disabled(model.selected == nil)
           .help("Keep these settings with this recording only")
       }
-      .padding(Kit.Space.s)
+      .padding(.horizontal, Kit.Space.s)
+      .background(Kit.Palette.sidebar)
     }
     .frame(width: Kit.Size.panel)
     .background(Kit.Palette.sidebar)
