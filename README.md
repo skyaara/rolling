@@ -87,6 +87,29 @@ rolling mark zoom --scale 2 --for 3              # optional: zoom on the cursor 
 rolling stop                                     # stops, renders, prints the file
 ```
 
+### Following something that moves
+
+A tracking zoom follows a thing as it moves: a ball, a card being dragged, a
+dialog sliding in. Point at it where it is at a moment, and the camera keeps it
+in the middle of the view for the zoom's length:
+
+```sh
+rolling track demo --at 3 --x 742 --y 398 --for 6.6 --scale 2.2   # after recording
+rolling mark zoom --x 742 --y 398 --track --for 6                   # while recording
+rolling track demo --clear                                          # take them out
+```
+
+In a script it's `{"zoom": {"at": {"x": 742, "y": 398}, "track": true, "duration": 6}}`;
+`at` can also be an element's label, to start from it.
+`--box POINTS` is about the thing's size (80 by default). Positions are window
+points from the top-left. Rolling follows it through the recording when it
+renders: it matches the thing's colours near where its speed and heading say it
+should be, so where two look alike and cross it keeps the one it had. A thing
+that slips behind others is carried along its heading until it shows again (up
+to 1.5 s). Where the thing nears the window's edge, the view stops at the edge
+rather than show what's around the window. If it can't find anything at the
+point, it zooms there instead and says so.
+
 Live recordings render with auto zoom on clicks and with pauses longer than
 1.5 s cut to a beat, so an agent's thinking time disappears. Cursor jumps
 (computer use teleports the mouse) become glides that land just as the click
@@ -125,6 +148,10 @@ until `rolling stop`. Ctrl-C, `rolling stop`, the Settings window's Stop button
 and closing the terminal all stop it the same way, keeping the recording. A
 recording needs 1 GB more than it keeps free (2 GB at least) to start, and
 won't start while the screen is locked, since nothing can be captured then.
+
+`--ignore-space` (on `record`, `run` and `render`) records or renders even
+when there's less space than that. It warns and carries on, and still stops at
+250 MB free so the Mac stays usable.
 
 A recording moves through these phases, and `rolling status` and the Settings
 window show which one it's in:
@@ -209,6 +236,7 @@ Each step does one thing:
 | `{"scroll": {"dy": 400, "at": T}}` | scrolls smoothly; positive is down |
 | `{"drag": {"from": T, "to": T}}` | drags |
 | `{"zoom": {"scale": 2, "at": T, "duration": 3, "follow": true}}` | pushes the camera in; later steps keep running |
+| `{"zoom": {"at": T, "track": true, "duration": 6, "box": 80}}` | follows what's at T as it moves |
 | `{"zoomOut": true}` | ends a zoom without a duration |
 | `{"wait": T, "timeout": 10}` | waits for an element to appear |
 | `{"marker": "chapter 2"}` | names a moment |
@@ -410,7 +438,9 @@ clicks it covers, and the clicks become steady shots: one view stays put while
 the clicks fit inside it, and the camera only moves when the next click falls
 outside. It moves between views (centre and width together) through two
 chained critically damped springs, so a move starts from rest, eases in and
-settles without a bump. It always stays inside the canvas, so it never stops
+settles without a bump. A tracking zoom aims where the thing will be half a
+second on, which is how far the two springs trail a steady move, so the thing
+stays in the middle rather than the camera chasing it. It always stays inside the canvas, so it never stops
 hard at an edge.
 
 The studio draws its stage itself: the player decodes the recording, cut to

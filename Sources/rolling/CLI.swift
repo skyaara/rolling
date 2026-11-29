@@ -16,6 +16,8 @@ let usage = """
         limit, with nothing happening, when the screen stays locked, the Mac
         sleeps, the window closes, or the disk nears full. What it recorded
         is kept and rendered.
+        --ignore-space (also on run and render) skips the free-space checks;
+        it still stops at 256 MB free so the Mac stays usable.
         A recording goes in the save folder as NAME (or the app's name and the
         time), or exactly at --out DIR, anywhere.
     rolling stop
@@ -33,9 +35,15 @@ let usage = """
     rolling recover [NAME]
         Puts back recordings cut off by a crash, a kill or a power cut, up to
         their last few seconds (all of them in the save folder, or NAME).
-    rolling mark zoom [--scale 2] [--for SECONDS] [--x X --y Y]
+    rolling mark zoom [--scale 2] [--for SECONDS] [--x X --y Y [--track [--box POINTS]]]
     rolling mark marker NAME
         Marks the running recording: a zoom on the cursor (or X,Y) now, or a named marker.
+        --track follows whatever is at X,Y as it moves.
+    rolling track NAME --at SECONDS --x X --y Y [--for 6] [--scale 2.2] [--box 80]
+    rolling track NAME --clear
+        Adds a zoom to a recording that follows what is at X,Y (window points)
+        at that moment as it moves (found in the video frame by frame), or
+        removes them. Render again to see it.
     rolling render [DIR] [render options]
         Renders a recorded session again, with new options. The master is untouched.
     rolling windows
@@ -129,7 +137,7 @@ struct Args {
       "out", "app", "window", "size", "for", "fps", "codec", "capture", "scale", "x", "y", "background",
       "padding", "zoom-scale", "cut-idle", "cursor-scale", "quality", "output", "dir", "aspect",
       "background-angle", "background-blur", "background-dim", "radius", "shadow-opacity", "shadow-size", "frame",
-      "preset", "from", "base", "name", "folder", "time", "png", "max", "idle-stop",
+      "preset", "from", "base", "name", "folder", "time", "png", "max", "idle-stop", "at", "box",
     ]
     var i = 0
     while i < raw.count {
@@ -744,7 +752,11 @@ func mark(_ args: Args) throws {
   case "zoom":
     let x = try args.double("x")
     let y = try args.double("y")
-    event = Event(t: hostNow(), kind: .zoom, x: x, y: y, scale: try args.double("scale") ?? 1.8, duration: try args.double("for") ?? 2.5, follow: x == nil)
+    let track = args.switches.contains("track")
+    if track, x == nil || y == nil { throw RollingError("mark zoom --track needs --x and --y: the point on what to follow") }
+    event = Event(
+      t: hostNow(), kind: .zoom, x: x, y: y, scale: try args.double("scale") ?? 1.8, duration: try args.double("for") ?? 2.5,
+      follow: !track && x == nil, track: track ? true : nil, box: try args.double("box"))
   case "marker":
     event = Event(t: hostNow(), kind: .marker, text: args.positional.dropFirst(2).first ?? "mark")
   default:
@@ -760,6 +772,34 @@ func mark(_ args: Args) throws {
   } else {
     try line.write(to: url)
   }
+}
+
+/// `rolling track NAME --at T --x X --y Y`: adds a zoom to a recording that
+/// follows whatever is at X,Y (window points) at T seconds as it moves.
+func trackZoom(_ args: Args) throws {
+  guard let name = args.positional.dropFirst().first else { throw RollingError("track needs a recording") }
+  let dir = try Library.find(name)
+  var session = try Session.load(dir)
+  if args.switches.contains("clear") {
+    let before = session.events.count
+    session.events.removeAll { $0.kind == .zoom && $0.track == true }
+    try session.save(dir)
+    print("removed \(before - session.events.count) tracking zoom\(before - session.events.count == 1 ? "" : "s") from \(dir.lastPathComponent)")
+    return
+  }
+  guard let at = try args.double("at"), let x = try args.double("x"), let y = try args.double("y") else {
+    throw RollingError("track needs --at SECONDS --x X --y Y (window points), or --clear")
+  }
+  guard at >= 0, at < session.duration else { throw RollingError(String(format: "--at has to be within the recording, 0 to %.1f s", session.duration)) }
+  guard x >= 0, y >= 0, x <= session.width, y <= session.height else {
+    throw RollingError("--x and --y have to be inside the window, 0,0 to \(Int(session.width)),\(Int(session.height))")
+  }
+  let length = min(try args.double("for") ?? 6, session.duration - at)
+  let zoom = Event(t: at, kind: .zoom, x: x, y: y, scale: try args.double("scale") ?? 2.2, duration: length, follow: false, track: true, box: try args.double("box"))
+  session.events.append(zoom)
+  session.events.sort { $0.t < $1.t }
+  try session.save(dir)
+  print(String(format: "%@ follows what's at %.0f,%.0f from %.1f s for %.1f s; render it to see", dir.lastPathComponent, x, y, at, length))
 }
 
 func listWindows() async throws {
@@ -807,6 +847,7 @@ struct Main {
       exit(0)
     }
     let args = Args(Array(raw))
+    Disk.ignoring = args.switches.contains("ignore-space")
     do {
       switch args.positional.first {
       case "run": try await runScript(args)
@@ -814,6 +855,7 @@ struct Main {
       case "stop": try stop()
       case "status": try status(args)
       case "settings": try settings(args)
+      case "track": try trackZoom(args)
       case "recover": try await recover(args)
       case "mark": try mark(args)
       case "render" where args.switches.contains("save-defaults"):

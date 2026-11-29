@@ -56,7 +56,9 @@ final class Capture {
 
   static func begin(_ o: Options, into dir: URL) async throws -> Capture {
     if Screen.isLocked { throw RollingError("the screen is locked, so nothing can be recorded; unlock it and run again") }
-    if let free = Disk.free(dir), free < o.limits.toStart {
+    if Disk.ignoring, let free = Disk.free(dir), free < o.limits.toStart {
+      FileHandle.standardError.write(Data("rolling: only \(Disk.size(free)) free; recording anyway (--ignore-space), stopping if it falls to \(Disk.size(Disk.emergency))\n".utf8))
+    } else if let free = Disk.free(dir), free < o.limits.toStart {
       throw RollingError("only \(Disk.size(free)) is free on the disk for \(dir.path); a recording needs \(Disk.size(o.limits.toStart)) to start. Free some space, record elsewhere with --out, or keep less free in Settings")
     }
     let existed = FileManager.default.fileExists(atPath: dir.path)
@@ -181,8 +183,11 @@ final class Capture {
           fire("nothing happened in the window for \(Limits.minutes(idle)) (--idle-stop sets another)")
         }
         if let free = Disk.free(dir) {
-          let keep = limits.keepFree + Int64(Double(recorder.bytes) * Disk.renderShare)
-          if free < keep { fire("the disk is nearly full (\(Disk.size(free)) free), keeping room to render") }
+          if Disk.ignoring {
+            if free < Disk.emergency { fire("the disk is full (\(Disk.size(free)) free)") }
+          } else if free < limits.keepFree + Int64(Double(recorder.bytes) * Disk.renderShare) {
+            fire("the disk is nearly full (\(Disk.size(free)) free), keeping room to render")
+          }
         }
       }
     }
@@ -327,7 +332,8 @@ final class Runner {
       let at = capture.tracker.local(try point(zoom.at ?? Target.cursorTarget))
       let event = Event(
         t: hostNow(), kind: .zoom, x: zoom.at == nil ? nil : at.x, y: zoom.at == nil ? nil : at.y,
-        scale: zoom.scale ?? 1.8, duration: zoom.duration, follow: zoom.follow ?? (zoom.at == nil))
+        scale: zoom.scale ?? 1.8, duration: zoom.duration, follow: zoom.follow ?? (zoom.at == nil),
+        track: zoom.track == true && zoom.at != nil ? true : nil, box: zoom.box)
       if zoom.duration == nil { openZoom = event } else { log.add(event) }
     }
     if step.zoomOut == true, var open = openZoom {

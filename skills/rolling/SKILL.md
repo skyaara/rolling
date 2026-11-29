@@ -45,6 +45,10 @@ Script tips:
 - Target elements by label (`"click": "Save"`) rather than coordinates.
 - Put `pause` after anything that animates or loads, so viewers can read it.
 - Use `zoom` with a `duration` on the part that matters; steps keep running.
+- To follow something that moves (a dragged card, an animation), use a
+  tracking zoom: `{"zoom": {"at": {"x": X, "y": Y}, "track": true, "duration": 6}}`
+  with X, Y where it is at that moment (or `"at": "Label"`), or afterwards
+  `rolling track <name> --at T --x X --y Y --for 6`.
 - Use `size` to give every recording the same window size.
 
 When you must drive the app live (computer use), record around it:
@@ -53,7 +57,9 @@ moments, then `rolling stop`. Pauses over 1.5 s are cut and clicks zoom in
 automatically. Always `rolling stop` when you're done. A recording also stops
 itself after 30 min (`--max SECONDS` for longer), after 10 min with nothing
 happening (`--idle-stop`), or when the disk nears full (the user's
-`rolling settings` set these defaults; don't change them unasked). Check
+`rolling settings` set these defaults; don't change them unasked).
+`--ignore-space` records or renders below the space floors; use it only
+when the user asks. Check
 `rolling status --json` if you're unsure whether one is still running: its
 `phase` is starting, recording, stopping, saved, rendering, done or failed.
 Only one records at a time.

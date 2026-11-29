@@ -134,4 +134,8 @@ struct Zoom: Codable {
   var duration: Double?
   /// Keeps the cursor in view as it moves.
   var follow: Bool?
+  /// Follows what is under `at` as it moves, found in the video.
+  var track: Bool?
+  /// About the size of what `track` follows, in points (80).
+  var box: Double?
 }

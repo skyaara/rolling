@@ -433,7 +433,7 @@ final class Renderer {
     let url = outputURL()
     let expected = Int64(bitrate / 8 * duration)
     let keepFree = Limits.saved.keepFree
-    if let free = Disk.free(url), free < expected + keepFree {
+    if !Disk.ignoring, let free = Disk.free(url), free < expected + keepFree {
       throw RollingError("not enough space to render \(url.lastPathComponent): it needs about \(Disk.size(expected)) with \(Disk.size(keepFree)) kept free, and \(Disk.size(free)) is free")
     }
     // Rendered beside the output and moved over it once finished, so a
@@ -478,7 +478,7 @@ final class Renderer {
       }
 
       for n in 0..<count {
-        if n % 120 == 0, let free = Disk.free(partial), free < keepFree / 2 {
+        if n % 120 == 0, let free = Disk.free(partial), free < (Disk.ignoring ? Disk.emergency : keepFree / 2) {
           throw RollingError("stopped rendering: the disk is nearly full (\(Disk.size(free)) free)")
         }
         let s = timeline.source(at: Double(n) * dt)
@@ -703,8 +703,20 @@ final class Renderer {
   /// Where the camera should be at master time `s`: inside a shot, its
   /// view; otherwise the whole canvas.
   private func view(at s: Double) -> CGRect {
-    shots.last(where: { $0.start <= s && s < $0.end })?.view ?? canvas
+    guard let shot = shots.last(where: { $0.start <= s && s < $0.end }) else { return canvas }
+    // The whole path is known, so aim where the thing will be by the time
+    // the camera's springs catch up, rather than trailing behind it.
+    // It stays inside the window where it can: following a thing to the
+    // window's edge shouldn't fill the view with what's around the window.
+    if let path = shot.path, let p = Tracker.position(path, at: s + Self.lead) {
+      return frame([p], scale: shot.scale, within: windowRect)
+    }
+    return shot.view
   }
+
+  /// How far the camera trails a thing moving steadily: each critically
+  /// damped spring lags a steady move by 2/ω, and there are two in a row.
+  private static let lead = 4 / Camera.omega
 
   /// Plans the zooms as shots. The whole recording is known before the
   /// first frame, so instead of chasing the cursor the camera frames what
@@ -717,6 +729,16 @@ final class Renderer {
   private func planShots() -> [Shot] {
     var shots: [Shot] = []
     for segment in zooms {
+      if segment.track, let x = segment.x, let y = segment.y {
+        let path = Tracker.path(
+          master: dir.appendingPathComponent(session.video), scale: session.scale, start: segment.start, end: segment.end,
+          at: CGPoint(x: x, y: y), box: segment.box
+        ).map { Tracker.Sample(t: $0.t, p: canvasPoint($0.p.x, $0.p.y)) }
+        if path.count < 2 { FileHandle.standardError.write(Data("rolling: couldn't follow anything at \(Int(x)),\(Int(y)) at \(String(format: "%.1f", segment.start)) s; zooming there instead\n".utf8)) }
+        let first = path.first?.p ?? canvasPoint(x, y)
+        shots.append(Shot(start: segment.start, end: segment.end, view: frame([first], scale: segment.scale), path: path.count > 1 ? path : nil, scale: segment.scale))
+        continue
+      }
       var points: [(t: Double, p: CGPoint)] = []
       if !segment.follow, let x = segment.x, let y = segment.y {
         points = [(segment.start, canvasPoint(x, y))]
@@ -755,14 +777,25 @@ final class Renderer {
     return min(w > 0 ? canvas.width / w : .infinity, h > 0 ? canvas.height / h : .infinity)
   }
 
-  /// The view framing `points`, at most `scale` in, inside the canvas.
-  private func frame(_ points: [CGPoint], scale: Double) -> CGRect {
+  /// The view framing `points`, at most `scale` in, inside the canvas, and
+  /// inside `within` too where it fits.
+  private func frame(_ points: [CGPoint], scale: Double, within: CGRect? = nil) -> CGRect {
     let z = max(1, min(scale, fitZoom(points)))
     let w = canvas.width / z, h = canvas.height / z
     let xs = points.map(\.x), ys = points.map(\.y)
-    let cx = min(max((xs.min()! + xs.max()!) / 2, w / 2), canvas.width - w / 2)
-    let cy = min(max((ys.min()! + ys.max()!) / 2, h / 2), canvas.height - h / 2)
+    var cx = (xs.min()! + xs.max()!) / 2, cy = (ys.min()! + ys.max()!) / 2
+    if let r = within {
+      if w <= r.width { cx = min(max(cx, r.minX + w / 2), r.maxX - w / 2) }
+      if h <= r.height { cy = min(max(cy, r.minY + h / 2), r.maxY - h / 2) }
+    }
+    cx = min(max(cx, w / 2), canvas.width - w / 2)
+    cy = min(max(cy, h / 2), canvas.height - h / 2)
     return CGRect(x: cx - w / 2, y: cy - h / 2, width: w, height: h)
+  }
+
+  /// The window, on the canvas.
+  private var windowRect: CGRect {
+    CGRect(x: base.x, y: base.y, width: masterSize.width * k, height: masterSize.height * k)
   }
 }
 
@@ -780,7 +813,7 @@ struct Camera {
   private var viewVelocity = SIMD3<Double>(0, 0, 0)
   /// How quickly each spring answers; with two in a row a move takes about
   /// three quarters of a second.
-  private static let omega = 8.0
+  static let omega = 8.0
 
   init(canvas: CGRect) {
     size = canvas.size
@@ -816,11 +849,14 @@ struct Camera {
   }
 }
 
-/// A planned view, held from `start` to `end` in master time.
+/// A planned view, held from `start` to `end` in master time; or, for a
+/// tracking zoom, a view that moves along `path` (canvas points).
 struct Shot {
   var start: Double
   var end: Double
   var view: CGRect
+  var path: [Tracker.Sample]? = nil
+  var scale = 1.0
 }
 
 /// A stretch of the camera pushed in.
@@ -831,10 +867,16 @@ struct Segment {
   var x: Double?
   var y: Double?
   var follow: Bool
+  /// Follows what is under `x`, `y` at the start as it moves.
+  var track = false
+  var box = 80.0
 
   static func build(session: Session, autoZoom: Bool, scale: Double) -> [Segment] {
     var segments = session.events.filter { $0.kind == .zoom }.map { e in
-      Segment(start: e.t, end: e.t + (e.duration ?? 2.5), scale: max(1, e.scale ?? scale), x: e.x, y: e.y, follow: e.follow ?? (e.x == nil))
+      let track = e.track == true && e.x != nil && e.y != nil
+      return Segment(
+        start: e.t, end: e.t + (e.duration ?? 2.5), scale: max(1, e.scale ?? scale), x: e.x, y: e.y,
+        follow: !track && (e.follow ?? (e.x == nil)), track: track, box: e.box ?? 80)
     }
     if autoZoom {
       var bursts: [Segment] = []
@@ -872,7 +914,11 @@ struct Span: Equatable {
       // What an action does takes a moment to show.
       active += [e.t, e.t + 0.9]
     }
-    for z in zooms { active += [z.start, z.start + 0.8, z.end, z.end + 0.8] }
+    for z in zooms {
+      active += [z.start, z.start + 0.8, z.end, z.end + 0.8]
+      // A tracking zoom is about motion, often with no input at all: keep it whole.
+      if z.track { active += stride(from: z.start, to: z.end, by: 0.5).map { $0 } }
+    }
     active += cursor.movingTimes()
     active = active.filter { $0 <= duration }.sorted()
     let beat = min(0.35, cutIdle / 2)

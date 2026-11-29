@@ -58,6 +58,11 @@ struct Event: Codable {
   var scale: Double? = nil
   var duration: Double? = nil
   var follow: Bool? = nil
+  /// A zoom that follows whatever is under `x`, `y` at its start as it
+  /// moves, found in the video frame by frame.
+  var track: Bool? = nil
+  /// About the size of what a tracking zoom follows, in points (80).
+  var box: Double? = nil
 }
 
 /// Input and cursor positions as they happen, stamped on the host clock.

@@ -6,7 +6,9 @@ import Foundation
 /// Free space, and the floors Rolling keeps so a recording or a render never
 /// fills the disk.
 enum Disk {
-  static let gb: Int64 = 1 << 30
+  /// A gigabyte as Finder and Rolling's messages count it, so "keep 5 GB
+  /// free" in Settings reads back as 5 GB.
+  static let gb: Int64 = 1_000_000_000
   /// Space a recording needs free before it starts.
   static let toStart: Int64 = 2 * gb
   /// Space always left free. A recording stops, and a render gives up,
@@ -16,6 +18,10 @@ enum Disk {
   /// render is about 0.6 of its master. A recording stops while there is
   /// still room to render it.
   static let renderShare = 0.7
+  /// `--ignore-space`: record and render without the space checks, down to
+  /// `emergency`, where they stop anyway so the Mac stays usable.
+  nonisolated(unsafe) static var ignoring = false
+  static let emergency: Int64 = 250_000_000
 
   /// Bytes free on the volume holding `url` (or its nearest existing
   /// folder), counting space macOS frees on demand.
