@@ -59,7 +59,7 @@ struct CursorSample: Codable {
 }
 
 struct Event: Codable {
-  enum Kind: String, Codable { case click, rightClick, key, type, scroll, zoom, marker }
+  enum Kind: String, Codable { case click, rightClick, key, type, scroll, zoom, marker, say }
   var t: Double
   var kind: Kind
   var x: Double? = nil
@@ -73,6 +73,12 @@ struct Event: Codable {
   var track: Bool? = nil
   /// About the size of what a tracking zoom follows, in points (80).
   var box: Double? = nil
+  /// Narration (`say`): its audio, a file in the recording folder, which
+  /// lasts `duration`; the voice; and when each word of `text` is said,
+  /// in seconds from `t`.
+  var clip: String? = nil
+  var voice: String? = nil
+  var words: [Speech.Word]? = nil
 }
 
 /// Input and cursor positions as they happen, stamped on the host clock.

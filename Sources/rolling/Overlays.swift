@@ -99,4 +99,41 @@ enum Overlays {
     CTLineDraw(line, ctx)
     return CIImage(cgImage: ctx.makeImage()!)
   }
+
+  /// A caption line on a dark rounded plate: the words said so far white,
+  /// the one being said lit, the rest dimmed.
+  static func caption(_ words: [String], current: Int, fontSize: Double, maxWidth: Double) -> CIImage {
+    let font = NSFont.systemFont(ofSize: fontSize, weight: .semibold)
+    let text = NSMutableAttributedString()
+    for (i, word) in words.enumerated() {
+      let colour: CGColor =
+        i == current ? CGColor(srgbRed: 1, green: 0.84, blue: 0.29, alpha: 1)
+        : i < current ? CGColor(gray: 1, alpha: 1) : CGColor(gray: 1, alpha: 0.62)
+      text.append(NSAttributedString(string: (i > 0 ? " " : "") + word, attributes: [
+        .font: font, NSAttributedString.Key(kCTForegroundColorAttributeName as String): colour,
+      ]))
+    }
+    let padX = fontSize * 0.75, padY = fontSize * 0.42
+    let setter = CTFramesetterCreateWithAttributedString(text)
+    let fit = CTFramesetterSuggestFrameSizeWithConstraints(
+      setter, CFRange(location: 0, length: 0), nil, CGSize(width: maxWidth - padX * 2, height: .greatestFiniteMagnitude), nil)
+    let width = fit.width.rounded(.up) + padX * 2
+    let height = fit.height.rounded(.up) + padY * 2
+    let margin = fontSize * 0.6
+    let ctx = context(Int((width + margin * 2).rounded(.up)), Int((height + margin * 2).rounded(.up)))
+    let rect = CGRect(x: margin, y: margin, width: width, height: height)
+    let shape = CGPath(roundedRect: rect, cornerWidth: fontSize * 0.45, cornerHeight: fontSize * 0.45, transform: nil)
+    ctx.saveGState()
+    ctx.setShadow(offset: CGSize(width: 0, height: -fontSize * 0.1), blur: fontSize * 0.5, color: CGColor(gray: 0, alpha: 0.35))
+    ctx.addPath(shape)
+    ctx.setFillColor(CGColor(srgbRed: 0.07, green: 0.07, blue: 0.09, alpha: 0.82))
+    ctx.fillPath()
+    ctx.restoreGState()
+    let frame = CTFramesetterCreateFrame(
+      setter, CFRange(location: 0, length: 0),
+      CGPath(rect: CGRect(x: rect.minX + padX, y: rect.minY + padY, width: fit.width.rounded(.up) + 1, height: fit.height.rounded(.up)), transform: nil),
+      [kCTFrameProgressionAttributeName: CTFrameProgression.topToBottom.rawValue] as CFDictionary)
+    CTFrameDraw(frame, ctx)
+    return CIImage(cgImage: ctx.makeImage()!)
+  }
 }

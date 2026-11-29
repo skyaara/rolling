@@ -50,6 +50,13 @@ Script tips:
   with X, Y where it is at that moment (or `"at": "Label"`), or afterwards
   `rolling track <name> --at T --x X --y Y --for 6`.
 - Use `size` to give every recording the same window size.
+- To narrate, add `{"say": "One short sentence."}` steps: the speech is made
+  on the Mac before recording, the next step waits for it (`"overlap": true`
+  lets actions run while it speaks), and the render mixes it in with captions
+  plus `.srt`/`.vtt`. `"voice"` per step or script (`rolling voice list`),
+  `"pace"` 0.5 to 2. Afterwards: `rolling say <name> --at T "text"`;
+  live: `rolling mark say "text"`. Keep lines short and say what the viewer
+  is about to see. The first ever narration downloads about 240 MB of models.
 
 When you must drive the app live (computer use), record around it:
 `rolling record --app <App> &`, do the work, `rolling mark zoom` at key

@@ -51,6 +51,10 @@ struct RenderOptions: Codable, Equatable {
   var hideIndicator: Bool?
   /// false trims the window's title bar off, pill and all.
   var titleBar: Bool?
+  /// Burns in captions of the narration, the word being said lit up.
+  var captions: Bool?
+  /// Puts the narration's audio in the video.
+  var narration: Bool?
   var fps: Int?
   /// `hevc` or `h264`.
   var codec: String?
@@ -73,7 +77,7 @@ struct RenderOptions: Codable, Equatable {
     fill(\.backgroundBlur); fill(\.backgroundDim); fill(\.padding); fill(\.radius); fill(\.shadow)
     fill(\.shadowOpacity); fill(\.shadowSize); fill(\.cursor); fill(\.cursorScale); fill(\.clicks)
     fill(\.keys); fill(\.autoZoom); fill(\.zoomScale); fill(\.cutIdle); fill(\.smoothCursor)
-    fill(\.hideIndicator); fill(\.titleBar); fill(\.fps); fill(\.codec); fill(\.quality); fill(\.output); fill(\.preset)
+    fill(\.hideIndicator); fill(\.titleBar); fill(\.captions); fill(\.narration); fill(\.fps); fill(\.codec); fill(\.quality); fill(\.output); fill(\.preset)
     return r
   }
 
@@ -198,6 +202,9 @@ final class Renderer {
   private let spans: [Span]
   private let clicks: [Event]
   private let keyEvents: [Event]
+  /// The narration, as caption lines in master time.
+  private let lines: [Caption]
+  private var captionArt: [String: CIImage] = [:]
 
   private let cursorArt = Overlays.cursor()
   private let ring = Overlays.ring()
@@ -230,6 +237,7 @@ final class Renderer {
     cursorPath = CursorPath(session.cursor, events: session.events, smooth: options.smoothCursor ?? true)
     clicks = session.events.filter { $0.kind == .click || $0.kind == .rightClick }
     keyEvents = session.events.filter { $0.kind == .key && $0.text != nil }
+    lines = Caption.lines(session.events)
     zooms = Segment.build(session: session, autoZoom: options.autoZoom ?? false, scale: options.zoomScale ?? 1.8)
     spans = Span.build(session: session, cursor: cursorPath, zooms: zooms, cutIdle: options.cutIdle ?? 0)
   }
@@ -314,7 +322,14 @@ final class Renderer {
     scene = overlays(at: s).composited(over: scene)
     let offset = camera.offset(canvas: canvas)
     var frame = scene.transformed(by: CGAffineTransform(a: camera.zoom, b: 0, c: 0, d: camera.zoom, tx: offset.x, ty: offset.y)).cropped(to: canvas)
-    if o.keys ?? true, let pill = keyPill(at: s) { frame = pill.composited(over: frame) }
+    var lift = 0.0
+    if o.captions ?? true, let caption = caption(at: s) {
+      frame = caption.composited(over: frame)
+      lift = caption.extent.maxY - short * 0.04
+    }
+    if o.keys ?? true, let pill = keyPill(at: s) {
+      frame = pill.transformed(by: CGAffineTransform(translationX: 0, y: lift.rounded())).composited(over: frame)
+    }
     if none { frame = frame.composited(over: CIImage(color: .black).cropped(to: canvas)) }
     return frame
   }
@@ -406,7 +421,29 @@ final class Renderer {
       try out.insertTimeRange(range, of: track, at: at)
       at = CMTimeAdd(at, range.duration)
     }
+    // The narration, one track per clip: the player mixes them.
+    if o.narration ?? true {
+      for said in session.events where said.kind == .say {
+        guard let url = clipURL(said) else { continue }
+        let clip = AVURLAsset(url: url)
+        guard let audio = clip.tracks(withMediaType: .audio).first,
+          let track = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
+        else { continue }
+        let start = CMTime(seconds: Span.output(spans, at: said.t), preferredTimescale: 48000)
+        let room = CMTimeSubtract(at, start)
+        guard room > .zero else { continue }
+        let range = CMTimeRange(start: audio.timeRange.start, duration: CMTimeMinimum(audio.timeRange.duration, room))
+        try? track.insertTimeRange(range, of: audio, at: start)
+      }
+    }
     return composition
+  }
+
+  /// A narration event's audio file, when it is inside the recording folder.
+  private func clipURL(_ said: Event) -> URL? {
+    guard let clip = said.clip, !clip.hasPrefix("/"), !clip.split(separator: "/").contains("..") else { return nil }
+    let url = dir.appendingPathComponent(clip)
+    return FileManager.default.fileExists(atPath: url.path) ? url : nil
   }
 
   private func findPill(_ asset: AVAsset, _ track: AVAssetTrack) -> Pill? {
@@ -545,11 +582,106 @@ final class Renderer {
       if progress == nil { FileHandle.standardError.write(Data("\n".utf8)) }
       throw error
     }
+    if !lines.isEmpty {
+      if o.narration ?? true { try addNarration(to: url) }
+      try writeCaptionFiles(beside: url)
+    }
     progress?(1)
     let took = Date().timeIntervalSince(began)
     if progress == nil { FileHandle.standardError.write(Data("\r".utf8)) }
     print(String(format: "rendered %@: %.1fs at %dx%d %dfps (cut %.1fs of idle) in %.1fs", url.path, total, Int(canvas.width), Int(canvas.height), fps, session.duration - total, took))
     return url
+  }
+
+  // MARK: Narration
+
+  /// Mixes every narration clip onto the finished timeline and puts it in
+  /// `url` as one AAC track, the video copied as it is.
+  private func addNarration(to url: URL) throws {
+    let rate = 48000.0
+    let total = duration
+    var mix = [Float](repeating: 0, count: Int(total * rate) + 1)
+    for said in session.events where said.kind == .say {
+      guard let clipURL = clipURL(said) else {
+        FileHandle.standardError.write(Data("rolling: narration “\(said.text ?? "")” has no audio file; left out\n".utf8))
+        continue
+      }
+      let file = try AVAudioFile(forReading: clipURL, commonFormat: .pcmFormatFloat32, interleaved: false)
+      guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 1, interleaved: false),
+        let converter = AVAudioConverter(from: file.processingFormat, to: format),
+        let source = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length))
+      else { continue }
+      try file.read(into: source)
+      let capacity = AVAudioFrameCount(Double(source.frameLength) * rate / file.processingFormat.sampleRate) + 1024
+      guard let resampled = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { continue }
+      var fed = false
+      var problem: NSError?
+      converter.convert(to: resampled, error: &problem) { _, status in
+        if fed { status.pointee = .endOfStream; return nil }
+        fed = true
+        status.pointee = .haveData
+        return source
+      }
+      if let problem { throw RollingError("can't read narration \(clipURL.lastPathComponent): \(problem.localizedDescription)") }
+      let start = Int(Span.output(spans, at: said.t) * rate)
+      let samples = resampled.floatChannelData![0]
+      for i in 0..<Int(resampled.frameLength) where start + i < mix.count { mix[start + i] += samples[i] }
+    }
+    for i in mix.indices { mix[i] = max(-1, min(1, mix[i])) }
+
+    let stem = url.deletingPathExtension().lastPathComponent
+    let folder = url.deletingLastPathComponent()
+    let audioURL = folder.appendingPathComponent(".\(stem).narration.m4a")
+    let muxed = folder.appendingPathComponent(".\(stem).narrated.\(url.pathExtension)")
+    defer {
+      try? FileManager.default.removeItem(at: audioURL)
+      try? FileManager.default.removeItem(at: muxed)
+    }
+    try Speech(samples: mix, rate: Int(rate), words: []).write(to: audioURL, bitRate: 128_000)
+
+    let video = AVURLAsset(url: url)
+    let audio = AVURLAsset(url: audioURL)
+    let composition = AVMutableComposition()
+    guard let videoTrack = video.tracks(withMediaType: .video).first, let audioTrack = audio.tracks(withMediaType: .audio).first,
+      let outVideo = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid),
+      let outAudio = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
+    else { throw RollingError("can't add the narration to \(url.lastPathComponent)") }
+    try outVideo.insertTimeRange(videoTrack.timeRange, of: videoTrack, at: .zero)
+    outVideo.preferredTransform = videoTrack.preferredTransform
+    try outAudio.insertTimeRange(
+      CMTimeRange(start: .zero, duration: CMTimeMinimum(audioTrack.timeRange.duration, videoTrack.timeRange.duration)), of: audioTrack, at: .zero)
+    guard let export = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough) else {
+      throw RollingError("can't add the narration to \(url.lastPathComponent)")
+    }
+    export.outputURL = muxed
+    export.outputFileType = url.pathExtension == "mov" ? .mov : .mp4
+    let done = DispatchSemaphore(value: 0)
+    export.exportAsynchronously { done.signal() }
+    done.wait()
+    guard export.status == .completed else {
+      throw RollingError("adding the narration to \(url.lastPathComponent) failed: \(export.error?.localizedDescription ?? "")")
+    }
+    withExtendedLifetime((video, audio)) {}
+    _ = try FileManager.default.replaceItemAt(url, withItemAt: muxed)
+  }
+
+  /// Writes the captions as `.srt` and `.vtt` beside `url`, in finished-video time.
+  private func writeCaptionFiles(beside url: URL) throws {
+    func stamp(_ t: Double, _ comma: Bool) -> String {
+      let ms = Int((max(0, t) * 1000).rounded())
+      return String(format: "%02d:%02d:%02d%@%03d", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, comma ? "," : ".", ms % 1000)
+    }
+    var srt = "", vtt = "WEBVTT\n\n"
+    for (n, line) in lines.enumerated() {
+      let a = Span.output(spans, at: line.shown.lowerBound), b = Span.output(spans, at: line.shown.upperBound)
+      guard b > a else { continue }
+      let text = line.words.map(\.text).joined(separator: " ")
+      srt += "\(n + 1)\n\(stamp(a, true)) --> \(stamp(b, true))\n\(text)\n\n"
+      vtt += "\(stamp(a, false)) --> \(stamp(b, false))\n\(text)\n\n"
+    }
+    let stem = url.deletingPathExtension()
+    try srt.write(to: stem.appendingPathExtension("srt"), atomically: true, encoding: .utf8)
+    try vtt.write(to: stem.appendingPathExtension("vtt"), atomically: true, encoding: .utf8)
   }
 
   private func outputURL() -> URL {
@@ -747,6 +879,25 @@ final class Renderer {
         "inputBVector": CIVector(x: 0, y: 0, z: alpha, w: 0), "inputAVector": CIVector(x: 0, y: 0, z: 0, w: alpha),
       ])
       .transformed(by: CGAffineTransform(translationX: x.rounded(), y: y.rounded()))
+  }
+
+  /// The caption line being said at master time `s`, the word being said
+  /// lit, at the bottom of the frame.
+  private func caption(at s: Double) -> CIImage? {
+    guard let i = lines.lastIndex(where: { $0.shown.lowerBound <= s }), lines[i].shown.contains(s) else { return nil }
+    let line = lines[i]
+    let current = line.words.lastIndex(where: { $0.start <= s }) ?? -1
+    let key = "\(i)|\(current)"
+    let art = captionArt[key] ?? Overlays.caption(line.words.map(\.text), current: current, fontSize: short * 0.036, maxWidth: canvas.width * 0.84)
+    captionArt[key] = art
+    let alpha = min(1, (s - line.shown.lowerBound) / 0.12, (line.shown.upperBound - s) / 0.15)
+    let x = (canvas.width - art.extent.width) / 2
+    return art
+      .applyingFilter("CIColorMatrix", parameters: [
+        "inputRVector": CIVector(x: alpha, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: alpha, z: 0, w: 0),
+        "inputBVector": CIVector(x: 0, y: 0, z: alpha, w: 0), "inputAVector": CIVector(x: 0, y: 0, z: 0, w: alpha),
+      ])
+      .transformed(by: CGAffineTransform(translationX: x.rounded(), y: (short * 0.04).rounded()))
   }
 
   // MARK: Camera
@@ -973,6 +1124,8 @@ struct Span: Equatable {
     for e in session.events where e.kind != .marker {
       // What an action does takes a moment to show.
       active += [e.t, e.t + 0.9]
+      // Narration is kept whole, and a beat after it.
+      if e.kind == .say, let d = e.duration { active += stride(from: e.t, to: e.t + d + 0.5, by: 0.5).map { $0 } + [e.t + d + 0.5] }
     }
     for z in zooms {
       active += [z.start, z.start + 0.8, z.end, z.end + 0.8]
@@ -1005,6 +1158,18 @@ struct Span: Equatable {
       before += length
     }
     return spans.last?.end ?? t
+  }
+
+  /// Master time to finished-video time: a time inside a cut lands where
+  /// the cut is.
+  static func output(_ spans: [Span], at s: Double) -> Double {
+    var before = 0.0
+    for span in spans {
+      if s < span.start { return before }
+      if s <= span.end { return before + s - span.start }
+      before += span.end - span.start
+    }
+    return before
   }
 
   /// Maps finished-video time to master time, for times that only grow.

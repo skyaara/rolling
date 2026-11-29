@@ -59,6 +59,21 @@ let usage = """
         Saves render options as the defaults every render starts from
         (`--save-defaults --preset NAME` makes a preset everyone's start).
 
+  NARRATION (Kokoro text to speech on the Neural Engine; captions with word timing)
+    rolling voice list | get
+        The voices (af_heart is the default; a/b American/British, f/m), and
+        downloads the speech models once (about 240 MB).
+    rolling voice say TEXT [--voice NAME] [--pace X] [--out FILE.m4a]
+        Says it, printing how fast and when each word is said.
+    rolling say NAME --at SECONDS TEXT [--voice NAME] [--pace X]
+        Narrates a recording after the fact; --clear takes its narration out.
+    rolling mark say TEXT [--voice NAME]
+        Narrates the live recording from now.
+    A script step {"say": "...", "voice": "bm_george", "pace": 1.1} narrates
+    there (made before recording starts); the next step waits until it has
+    been said unless "overlap": true. Renders mix the speech in and burn in
+    captions, the word being said lit, and write .srt and .vtt beside them.
+
   RECORDINGS (only folders Rolling recorded; NAME is one in the save folder, or a path)
     rolling list [--json] [--folder DIR]
         The recordings in the save folder, newest first.
@@ -123,6 +138,8 @@ let usage = """
     --cut-idle SECONDS      shorten pauses longer than this (0 keeps them)
     --cursor-scale S        cursor size (1.25)
     --no-cursor  --no-clicks  --no-keys  --no-shadow  --no-smooth-cursor  --no-hide-indicator  --no-title-bar
+    --no-captions           leave the narration's captions out (.srt and .vtt are still written)
+    --no-narration          leave the narration's audio out
     --fps N  --codec hevc|h264  --quality BITS_PER_PIXEL  --output FILE
     --preset NAME           a named look; the options above override it
   """
@@ -137,7 +154,7 @@ struct Args {
       "out", "app", "window", "size", "for", "fps", "codec", "capture", "scale", "x", "y", "background",
       "padding", "zoom-scale", "cut-idle", "cursor-scale", "quality", "output", "dir", "aspect",
       "background-angle", "background-blur", "background-dim", "radius", "shadow-opacity", "shadow-size", "frame",
-      "preset", "from", "base", "name", "folder", "time", "png", "max", "idle-stop", "at", "box",
+      "preset", "from", "base", "name", "folder", "time", "png", "max", "idle-stop", "at", "box", "voice", "speed", "pace",
     ]
     var i = 0
     while i < raw.count {
@@ -204,6 +221,8 @@ struct Args {
     o.smoothCursor = toggle("smooth-cursor")
     o.hideIndicator = toggle("hide-indicator")
     o.titleBar = toggle("title-bar")
+    o.captions = toggle("captions")
+    o.narration = toggle("narration")
     o.fps = try double("fps").map { Int($0) }
     o.codec = flags["codec"]
     o.quality = try double("quality")
@@ -517,6 +536,8 @@ func runScript(_ args: Args) async throws {
     origin: script.position.flatMap { $0.count == 2 ? CGPoint(x: $0[0], y: $0[1]) : nil },
     fps: script.fps ?? 60, codec: Recorder.Codec(rawValue: script.codec ?? "hevc") ?? .hevc,
     mode: Recorder.Mode(rawValue: script.capture ?? "window") ?? .window, listen: false, limits: limits, render: saved)
+  // Speech is made first, so the recording never waits on it.
+  let speech = try await Runner.narrate(script)
   let life = try Lifecycle(dir: dir)
   defer { life.end() }
   let signal = StopSignal()
@@ -528,7 +549,7 @@ func runScript(_ args: Args) async throws {
   print("recording \(capture.app.localizedName ?? script.app) “\(capture.window.title ?? "")” into \(dir.path)")
   var failure: Error?
   do {
-    try Runner(script: script, capture: capture).play()
+    try Runner(script: script, capture: capture, speech: speech).play()
   } catch {
     failure = error
   }
@@ -738,7 +759,7 @@ func recover(_ args: Args) async throws {
   await Recovery.recoverAll(in: Library.folder)
 }
 
-func mark(_ args: Args) throws {
+func mark(_ args: Args) async throws {
   let dir: String
   if let given = args.flags["dir"] {
     dir = given
@@ -760,8 +781,14 @@ func mark(_ args: Args) throws {
       follow: !track && x == nil, track: track ? true : nil, box: try args.double("box"))
   case "marker":
     event = Event(t: hostNow(), kind: .marker, text: args.positional.dropFirst(2).first ?? "mark")
+  case "say":
+    // Said from when this ran: making the speech takes a moment.
+    let t = hostNow()
+    let text = args.positional.dropFirst(2).joined(separator: " ")
+    guard !text.isEmpty else { throw RollingError("mark say needs the text to say") }
+    event = try await narration(text, at: t, args: args, into: URL(fileURLWithPath: dir))
   default:
-    throw RollingError("mark takes zoom or marker, not \(kind)")
+    throw RollingError("mark takes zoom, marker or say, not \(kind)")
   }
   let url = URL(fileURLWithPath: dir).appendingPathComponent("marks.jsonl")
   var line = try JSONEncoder().encode(event)
@@ -858,7 +885,8 @@ struct Main {
       case "settings": try settings(args)
       case "track": try trackZoom(args)
       case "recover": try await recover(args)
-      case "mark": try mark(args)
+      case "mark": try await mark(args)
+      case "say": try await sayCommand(args)
       case "render" where args.switches.contains("save-defaults"):
         try Defaults.save(try args.renderOptions().over(Defaults.load()))
         print("saved defaults to \(Defaults.url.path)")
@@ -883,6 +911,7 @@ struct Main {
       case "windows": try await listWindows()
       case "elements": try await listElements(args)
       case "check": check()
+      case "voice", "voices": try await voiceCommand(args)
       default:
         print(usage)
         exit(args.positional.isEmpty || args.switches.contains("help") ? 0 : 64)

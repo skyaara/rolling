@@ -277,19 +277,48 @@ final class Runner {
   private let capture: Capture
   private let driver: Driver
   private var openZoom: Event?
+  /// Each `say` step's speech, made before recording, by step index.
+  private let speech: [Int: Speech]
 
-  init(script: Script, capture: Capture) {
+  init(script: Script, capture: Capture, speech: [Int: Speech] = [:]) {
     self.script = script
     self.capture = capture
+    self.speech = speech
     driver = Driver(seed: script.seed ?? 1, speed: script.speed ?? 1)
   }
 
+  /// Makes every `say` step's speech, before recording starts, so speaking
+  /// never holds a step up.
+  static func narrate(_ script: Script) async throws -> [Int: Speech] {
+    var out: [Int: Speech] = [:]
+    let lines = script.steps.enumerated().filter { $0.element.say != nil }
+    guard !lines.isEmpty else { return out }
+    let began = Date()
+    for (i, step) in lines {
+      do {
+        out[i] = try await Voice.say(step.say!, voice: step.voice ?? script.voice ?? Voice.standard, speed: step.pace ?? 1)
+      } catch {
+        throw RollingError("step \(i + 1): \(error)")
+      }
+    }
+    let said = out.values.reduce(0) { $0 + $1.duration }
+    print(String(format: "narrated %d line%@, %.1f s of speech, in %.1f s", lines.count, lines.count == 1 ? "" : "s", said, Date().timeIntervalSince(began)))
+    return out
+  }
+
+  /// Where step `i`'s narration is saved, in the recording folder.
+  static func clip(_ i: Int) -> String { String(format: "narration/%03d.m4a", i + 1) }
+
   func play() throws {
+    if !speech.isEmpty {
+      try FileManager.default.createDirectory(at: capture.dir.appendingPathComponent("narration"), withIntermediateDirectories: true)
+      for (i, s) in speech { try s.write(to: capture.dir.appendingPathComponent(Self.clip(i))) }
+    }
     pause(script.preroll ?? 0.8)
     for (i, step) in script.steps.enumerated() {
       if let why = capture.stopReason { throw RollingError("stopped at step \(i + 1): \(why)") }
       do {
-        try perform(step)
+        try perform(step, index: i)
       } catch {
         throw RollingError("step \(i + 1): \(error)")
       }
@@ -301,7 +330,7 @@ final class Runner {
     pause(script.postroll ?? 1.2)
   }
 
-  private func perform(_ step: Step) throws {
+  private func perform(_ step: Step, index: Int) throws {
     let log = capture.log
     if let seconds = step.pause { pause(seconds) }
     if let target = step.move { driver.move(to: try point(target), duration: step.duration) }
@@ -349,6 +378,12 @@ final class Runner {
     }
     if let target = step.wait { _ = try point(target, timeout: step.timeout ?? 10) }
     if let name = step.marker { log.add(Event(t: hostNow(), kind: .marker, text: name)) }
+    if let text = step.say, let said = speech[index] {
+      log.add(Event(
+        t: hostNow(), kind: .say, text: text, duration: said.duration, clip: Self.clip(index),
+        voice: step.voice ?? script.voice ?? Voice.standard, words: said.words))
+      if step.overlap != true { pause(said.duration) }
+    }
   }
 
   private func click(_ target: Target, button: CGMouseButton, count: Int, duration: Double?) throws {

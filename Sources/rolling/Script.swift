@@ -22,6 +22,8 @@ struct Script: Codable {
   /// Above 1 moves and types faster.
   var speed: Double?
   var render: RenderOptions?
+  /// The narration voice for `say` steps that don't name one (af_heart).
+  var voice: String?
   var steps: [Step]
 
   static func load(_ url: URL) throws -> Script {
@@ -70,6 +72,15 @@ struct Step: Codable {
   var timeout: Double?
   /// Puts a named mark in the session, for chapters.
   var marker: String?
+  /// Narrates this text, with captions in the render. The next step waits
+  /// until it has been said, unless `overlap` is true.
+  var say: String?
+  /// The narration voice (`rolling voice list`).
+  var voice: String?
+  /// How fast it speaks: 1 is normal, 0.5 to 2.
+  var pace: Double?
+  /// Lets the next steps run while it speaks.
+  var overlap: Bool?
   /// How long a move, drag or scroll takes, in seconds.
   var duration: Double?
 }

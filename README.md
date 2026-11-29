@@ -116,6 +116,39 @@ Live recordings render with auto zoom on clicks and with pauses longer than
 happens. Only chords with ⌘/⌃/⌥ and named keys are logged, never plain typing,
 and only input to the recorded window counts.
 
+### Narration and captions
+
+Rolling can narrate a demo in a natural voice and caption it, the word being
+said lit up. The speech is Kokoro, made on the Mac itself through Core ML on
+the Neural Engine and GPU: about 30 times faster than it's spoken (5 s of
+speech in 0.15 s on an M4), no service, nothing sent anywhere.
+
+```sh
+rolling voice get                                  # the models, once (about 240 MB)
+rolling voice list                                 # 28 voices; af_heart is the default
+rolling voice say "Hello there" --voice bm_george --out hi.m4a
+rolling say demo --at 2.5 "Open the palette with Command K"   # after recording
+rolling mark say "Now the export"                  # while recording
+rolling say demo --clear                           # take it out
+```
+
+In a script, `{"say": "This is Rolling."}` narrates at that point; the speech
+for every line is made before recording starts, and the next step waits until
+it has been said unless `"overlap": true` lets the next steps run while it
+speaks. `voice` and `pace` (1 is normal, 0.5 to 2) can be set per step, and
+`voice` for the whole script.
+
+Renders mix the narration into the video and burn in captions (`--no-captions`,
+`--no-narration` leave them out), and write `demo.srt` and `demo.vtt` beside it
+for players and sites. Idle cuts never cut into narration. Voices starting `a`
+are American, `b` British; `f` and `m` female and male.
+
+The models download once into `~/Library/Application Support/Rolling/kokoro`
+(`ROLLING_KOKORO` moves it), pinned to one Hugging Face revision and checked
+by SHA-256. The first narration after a restart loads them in about a second;
+the very first, or after macOS clears its caches when the disk is nearly full,
+takes 20 s to a minute while Core ML compiles them for this Mac.
+
 ### Recordings stop by themselves
 
 A recording someone starts and forgets can't run on and fill the disk. A busy
@@ -222,7 +255,8 @@ Top level: `app` (name or bundle id), `window` (part of its title), `size`
 `[w, h]` points (centred on screen), `position` `[x, y]`, `fps` (60), `codec`
 `hevc|prores`, `capture` `window|app` (`app` also shows menus and popovers,
 from a fixed region), `preroll` (0.8 s), `postroll` (1.2 s), `seed`, `speed`
-(1 = human pace), `render` (options below), `steps`.
+(1 = human pace), `voice` (narration voice for `say` steps), `render`
+(options below), `steps`.
 
 Each step does one thing:
 
@@ -240,6 +274,7 @@ Each step does one thing:
 | `{"zoomOut": true}` | ends a zoom without a duration |
 | `{"wait": T, "timeout": 10}` | waits for an element to appear |
 | `{"marker": "chapter 2"}` | names a moment |
+| `{"say": "Text", "voice": "af_heart", "pace": 1, "overlap": false}` | narrates, with captions; waits until said unless `overlap` |
 
 `duration` on a move, click, drag or scroll sets how long it takes.
 
@@ -397,6 +432,8 @@ Set them in a script's `render`, or on `rolling render <dir>` to redo a video:
 | smoothCursor | `--no-smooth-cursor` | on |
 | hideIndicator | `--no-hide-indicator` | on: covers the purple pill macOS puts over a recorded window's buttons with a still taken just before recording |
 | titleBar | `--no-title-bar` | on: off trims the window's title bar, pill and all. Its height is measured as it records; older recordings go by where the pill sits. A full-screen window has none to trim |
+| captions | `--no-captions` | on: burns in the narration's captions |
+| narration | `--no-narration` | on: mixes the narration's audio in |
 | fps, codec, quality | `--fps 60`, `--codec hevc\|h264`, `--quality 0.08` | |
 | preset | `--preset launch` | a named look, under this layer (see Presets) |
 | output | `--output demo.mp4` | in the session folder |
@@ -415,6 +452,9 @@ the encoder doesn't band it.
   zooms and markers, all in seconds from the first frame.
 - `demo.mp4`: the render.
 - `clean.png`: the window just before recording, without macOS's sharing pill.
+- `narration/`: each narration line's speech, AAC; `session.json` keeps its
+  text, voice and when each word is said. Renders write `demo.srt` and
+  `demo.vtt` beside the video.
 - `marks.jsonl`: zooms and markers added live with `rolling mark`.
 - While recording only: `recording.json` (what's being recorded, for
   `rolling status` and `rolling recover`) and `input.jsonl` (the input so far).

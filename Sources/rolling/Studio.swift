@@ -1207,6 +1207,8 @@ struct InspectorPanel: View {
       KitToggle(label: "Click rings", isOn: model.value(\.clicks, true))
       KitToggle(label: "Key chords", isOn: model.value(\.keys, true))
       KitToggle(label: "Hide the recording pill", isOn: model.value(\.hideIndicator, true))
+      KitToggle(label: "Narration", isOn: model.value(\.narration, true))
+      KitToggle(label: "Captions", isOn: model.value(\.captions, true))
     }
   }
 
