@@ -20,7 +20,7 @@ app="$work/Rolling.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin" "$app/Contents/MacOS/rolling"
 
-# Geist and Geist Mono (SIL OFL), which the studio registers at launch.
+# Manrope and Geist Mono (SIL OFL), which the studio registers at launch.
 cp -R "$root/Resources/Fonts" "$app/Contents/Resources/Fonts"
 
 # The icon, at every size macOS asks for.

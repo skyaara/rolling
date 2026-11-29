@@ -4,7 +4,7 @@ import SwiftUI
 
 /// rolling's design kit: shadcn/ui's dark zinc colours, drawn square. No
 /// corner radius anywhere: edges are 1 pt borders, choices are filled or
-/// outlined. Text is Geist, numbers and labels Geist Mono (both OFL, in
+/// outlined. Text is Manrope, numbers and labels Geist Mono (both OFL, in
 /// `Resources/Fonts`).
 enum Kit {
   // MARK: Tokens
@@ -69,7 +69,7 @@ enum Kit {
     static let section = mono(11, .medium)
 
     static func sans(_ size: CGFloat, _ weight: SwiftUI.Font.Weight = .regular) -> SwiftUI.Font {
-      Fonts.ready ? .custom("Geist", size: size).weight(weight) : .system(size: size, weight: weight)
+      Fonts.ready ? .custom("Manrope", size: size).weight(weight) : .system(size: size, weight: weight)
     }
 
     static func mono(_ size: CGFloat, _ weight: SwiftUI.Font.Weight = .regular) -> SwiftUI.Font {
