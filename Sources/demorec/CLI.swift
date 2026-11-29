@@ -333,7 +333,13 @@ func check() {
 struct Main {
   static func main() async {
     _ = NSApplication.shared
-    let args = Args(Array(CommandLine.arguments.dropFirst()))
+    // Finder may pass a process serial number; nothing else comes from a Dock launch.
+    let raw = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-psn_") }
+    if raw.isEmpty, Bundle.main.bundleURL.pathExtension == "app" {
+      await Studio.open(nil)
+      exit(0)
+    }
+    let args = Args(Array(raw))
     do {
       switch args.positional.first {
       case "run": try await runScript(args)

@@ -73,24 +73,34 @@ final class StudioModel: ObservableObject {
 
   init(start: URL?) {
     let fm = FileManager.default
-    if let start, fm.fileExists(atPath: start.appendingPathComponent("session.json").path) {
-      root = start.deletingLastPathComponent()
-      selected = nil
-      scan()
-      selected = start.standardizedFileURL
-      load()
-    } else {
-      let cwd = URL(fileURLWithPath: fm.currentDirectoryPath)
-      let recordings = cwd.appendingPathComponent("recordings")
-      root = start ?? (fm.fileExists(atPath: recordings.path) ? recordings : cwd)
-      scan()
-      selected = self.recordings.first
-      load()
+    let isRecording = start.map { fm.fileExists(atPath: $0.appendingPathComponent("session.json").path) } ?? false
+    root = isRecording ? start!.deletingLastPathComponent() : (start ?? Self.defaultRoot())
+    // Look at the folder once the window is up: reading it can wait on a
+    // macOS permission prompt, and the window shouldn't.
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.scan()
+      self.selected = isRecording ? start!.standardizedFileURL : self.recordings.first
+      self.load()
     }
+  }
+
+  /// Where to look for recordings: the folder opened last, else
+  /// `recordings` beside the working directory, else ~/Movies.
+  private static func defaultRoot() -> URL {
+    let fm = FileManager.default
+    if let saved = UserDefaults.standard.string(forKey: "root"), fm.fileExists(atPath: saved) {
+      return URL(fileURLWithPath: saved)
+    }
+    let cwd = URL(fileURLWithPath: fm.currentDirectoryPath)
+    let recordings = cwd.appendingPathComponent("recordings")
+    if cwd.path != "/", fm.fileExists(atPath: recordings.path) { return recordings }
+    return fm.urls(for: .moviesDirectory, in: .userDomainMask).first ?? URL(fileURLWithPath: NSHomeDirectory())
   }
 
   /// Folders under the root that hold a recording, newest first.
   func scan() {
+    UserDefaults.standard.set(root.path, forKey: "root")
     let fm = FileManager.default
     let items = (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
     recordings = items

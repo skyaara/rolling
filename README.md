@@ -23,6 +23,22 @@ swift build -c release
 cp .build/release/demorec /usr/local/bin/   # optional
 ```
 
+### As an app
+
+```sh
+scripts/make-app.sh            # builds demorec.app into ~/Applications
+```
+
+Open it from Finder, Spotlight or the Dock (right-click its Dock icon ›
+Options › Keep in Dock) and it starts the studio window on the recordings
+folder you used last. The app's binary is also the full command line tool:
+`~/Applications/demorec.app/Contents/MacOS/demorec run demo.json`.
+
+The script signs with your Developer ID or Apple Development certificate when
+the keychain has one (or `DEMOREC_SIGN_IDENTITY`), so the permissions macOS
+grants the app survive rebuilds; without one it signs for this Mac only and
+macOS asks again after each build.
+
 macOS 14 or later. The app running `demorec` (your terminal or agent host)
 needs **Screen Recording**, and **Accessibility** to drive input or hear
 clicks. `demorec check` reports and asks for both.
