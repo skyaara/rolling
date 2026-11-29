@@ -170,17 +170,17 @@ rolling studio ~/Desktop/notes       # or one recording, or another folder
 ```
 
 A small SwiftUI window over the same renderer: pick a recording, then
-change the background (presets, your own colours and angle, a picture, the
-desktop wallpaper, blur and dim), the shape (16:9, 4:3, 1:1, 9:16, 21:9 or the
+change the background (presets, your own colours and angle, a moving shader,
+a picture, the desktop wallpaper, blur and dim), the shape (16:9, 4:3, 1:1, 9:16, 21:9 or the
 window's own), size, padding, corners, shadow, cursor, click rings, key pills,
 zoom and pause cutting. The stage is a live player: space or a click plays
 the recording as it will render, each frame composed from the master with
 the settings as they are now, so a change shows from the next frame, playing
 or paused (drawn at up to 1920 px; the export keeps its full size). **Render
-video** (⌘R) writes `demo.mp4`. **Save as default** makes the choices every render's
-starting point (`~/.rolling/settings.json`); **Save to this recording** keeps
-them with that recording only. The Preset menu above them picks, saves and
-deletes named looks (see Presets).
+video** (⌘R) writes `demo.mp4`. **Save to recording** keeps the choices with
+that recording. The Preset menu at the top of the panel picks, saves and
+deletes named looks (see Presets); to make one every render's starting point,
+`rolling render --save-defaults --preset NAME`.
 
 From the command line, the same looks:
 
@@ -235,11 +235,55 @@ changes over it, so editing the preset later changes everything that follows it.
 **In the studio**, the Preset menu at the top of the Look panel picks one
 (the settings take its look), says when the settings have moved off it, and
 has **Save** (into the chosen preset), **Save as…** (a new one) and **Delete**
-(a saved preset; **Reset** for a replaced built-in). **Save to recording** and
-**Save as default** then store the preset's name plus only what differs from it.
+(a saved preset; **Reset** for a replaced built-in). **Save to recording** then
+stores the preset's name plus only what differs from it.
 
 `ROLLING_HOME` moves `~/.rolling` (defaults, presets, the running recording's
 note) somewhere else: for tests, or an agent keeping its own looks apart.
+
+## Shader backgrounds
+
+A background can move: a shader is a small Metal function Rolling runs for
+every pixel of every frame, at that frame's time in the video, so the
+background drifts while the window sits on it, and rendering again gives the
+same video. Four are built in: `drift` (soft lights drifting over deep blue),
+`waves` (ribbons of light), `halftone` (a cloud drawn in dots, as on the
+welcome screen) and `contours` (moving map lines).
+
+```sh
+rolling render recordings/calc --background shader:waves
+rolling shader list                     # built in and yours; --json for agents
+rolling shader new glow --from drift    # ~/.rolling/shaders/glow.metal, to edit
+rolling shader check glow --png glow.png --time 4   # compile, draw a frame, look at it
+rolling render recordings/calc --background shader:glow
+rolling render recordings/calc --background shader:~/art/mine.metal   # any file
+```
+
+A shader file holds one function:
+
+```metal
+// What it is, in one line (the studio and `shader list` show it).
+float4 background(float2 uv, float2 size, float time) {
+  // uv: (0, 0) top left to (1, 1) bottom right; size: the video in pixels;
+  // time: seconds into the video. Return (r, g, b, 1), each 0 to 1.
+  float v = 0.5 + 0.5 * sin(uv.x * 6.0 + time) * cos(uv.y * 4.0 - time * 0.7);
+  return float4(mix(float3(0.10, 0.10, 0.30), float3(0.50, 0.20, 0.60), v), 1.0);
+}
+```
+
+`rolling::hash(p)`, `rolling::noise(p)` and `rolling::fbm(p)` take a `float2`
+and are there to use; helper functions of your own go above `background`.
+Rolling compiles it while it runs with the Metal compiler macOS ships (no
+Xcode needed), adds a touch of dither so gradients don't band, and keeps the
+window, shadow, cursor and dim on top as with any background. A shader that
+doesn't compile shows its errors, with their line, in the studio and from
+`shader check`, and renders as `dark` meanwhile. A saved shader with a
+starter's name replaces it.
+
+In the studio, **Shader** in the Background menu shows them as tiles; **New
+shader…** copies the chosen one into the shaders folder and opens it, and the
+stage picks up every save. Each frame costs one extra GPU pass at the output
+size: the starters draw a 1080p frame in a few milliseconds.
 
 ## Render options
 
@@ -247,7 +291,7 @@ Set them in a script's `render`, or on `rolling render <dir>` to redo a video:
 
 | Option | Flag | Default |
 | --- | --- | --- |
-| background | `--background PRESET\|#hex\|#a,#b,#c\|wallpaper\|/path/to/picture\|none` | `dark` |
+| background | `--background PRESET\|#hex\|#a,#b,#c\|shader:NAME\|wallpaper\|/path/to/picture\|none` | `dark` |
 | backgroundAngle | `--background-angle 135` | gradient direction, like CSS |
 | backgroundBlur | `--background-blur 0.02` | for pictures and wallpaper, fraction of the short side |
 | backgroundDim | `--background-dim 0.2` | darkens the background |

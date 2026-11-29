@@ -1,8 +1,8 @@
 import AppKit
 import CoreImage
 
-/// What sits behind the window: a preset, colours, a picture, or the desktop
-/// wallpaper, drawn once at the output size.
+/// What sits behind the window: a preset, colours, a picture, the desktop
+/// wallpaper, drawn once at the output size, or a shader, drawn every frame.
 enum Backgrounds {
   /// How a preset spreads its colours.
   enum Look: Equatable {
@@ -48,13 +48,20 @@ enum Backgrounds {
     case colors([String])
     case image(URL)
     case wallpaper
+    /// A shader's name or a `.metal` file's path (see `Shaders`).
+    case shader(String)
+
+    /// Drawn again for every frame.
+    var moves: Bool { if case .shader = self { return true } else { return false } }
   }
 
   /// Reads the `background` option: a preset name, `#rrggbb`, a list of
-  /// colours `#a,#b,#c`, `wallpaper`, a picture's path, or `none`.
+  /// colours `#a,#b,#c`, `wallpaper`, `shader:NAME`, a picture's path, or
+  /// `none`.
   static func kind(_ value: String?) -> Kind {
     let v = (value ?? "dark").trimmingCharacters(in: .whitespaces)
     if v == "none" { return .none }
+    if v.hasPrefix("shader:") { return .shader(String(v.dropFirst(7)).trimmingCharacters(in: .whitespaces)) }
     if v == "wallpaper" { return .wallpaper }
     if let preset = presets.first(where: { $0.name == v.lowercased() }) { return .preset(preset) }
     if v.hasPrefix("#") { return .colors(v.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }) }
@@ -72,8 +79,12 @@ enum Backgrounds {
 
   /// The background at `size` pixels. `angle` is in degrees like CSS: 0
   /// runs up, 90 right, 135 (the default) towards the bottom-right. `blur`
-  /// and `dim` soften a picture so the window stands out.
-  static func image(_ kind: Kind, size: CGSize, angle: Double, blur: Double, dim: Double, context: CIContext, grain withGrain: Bool = true) -> CIImage? {
+  /// and `dim` soften a picture so the window stands out. `time` is where a
+  /// shader is, in seconds into the video.
+  static func image(
+    _ kind: Kind, size: CGSize, angle: Double, blur: Double, dim: Double, context: CIContext, grain withGrain: Bool = true,
+    time: Double = 0
+  ) -> CIImage? {
     let rect = CGRect(origin: .zero, size: size)
     var image: CIImage
     switch kind {
@@ -95,16 +106,25 @@ enum Backgrounds {
         return Self.image(.preset(presets[0]), size: size, angle: angle, blur: 0, dim: 0, context: context)
       }
       image = fill(picture, size: size)
+    case .shader(let name):
+      do {
+        image = try Shaders.image(try Shaders.find(name), size: size, time: time)
+      } catch {
+        Shaders.warnOnce(name, "\(error)")
+        return Self.image(.preset(presets[0]), size: size, angle: angle, blur: 0, dim: dim, context: context)
+      }
     }
     if blur > 0 {
       image = image.clampedToExtent().applyingGaussianBlur(sigma: blur * min(size.width, size.height)).cropped(to: rect)
     }
-    if withGrain, kind != .wallpaper {
+    if withGrain, kind != .wallpaper, !kind.moves {
       if case .image = kind {} else { image = grain(image, size: size) }
     }
     if dim > 0 {
       image = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: min(0.95, dim))).cropped(to: rect).composited(over: image)
     }
+    // A shader is drawn as part of each frame.
+    if kind.moves { return image }
     // Render it once; at 4K even a gradient isn't free every frame.
     guard let cg = context.createCGImage(image, from: rect) else { return image }
     return CIImage(cgImage: cg)

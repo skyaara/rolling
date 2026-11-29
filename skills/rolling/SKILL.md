@@ -32,6 +32,15 @@ presets when they have them. Save a look you settled on with
 recordings at it with `rolling preset apply NAME <dirs>`. Don't overwrite or
 delete the user's presets unless asked.
 
+Backgrounds can move: `--background shader:NAME` runs a Metal shader for every
+frame (`rolling shader list --json`; built in: drift, waves, halftone,
+contours). To make one, `rolling shader new NAME [--from STARTER]` writes
+`~/.rolling/shaders/NAME.metal` holding
+`float4 background(float2 uv, float2 size, float time)` (uv (0,0) top left,
+time in seconds); edit it, then `rolling shader check NAME --png frame.png`
+until it compiles and the frame looks right, and look at that PNG before
+rendering. Keep shaders cheap (no unbounded loops): they run per pixel per frame.
+
 Script tips:
 - Target elements by label (`"click": "Save"`) rather than coordinates.
 - Put `pause` after anything that animates or loads, so viewers can read it.

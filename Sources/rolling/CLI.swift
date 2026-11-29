@@ -58,11 +58,31 @@ let usage = """
     rolling preset apply NAME DIR...
         Makes recordings use a preset from now on: the preset replaces what
         each recording set itself for the same options.
+
+  SHADERS (moving backgrounds: --background shader:NAME)
+    rolling shader list [--json]
+        Every shader, the built-in starters and those in ~/.rolling/shaders.
+    rolling shader show NAME
+        Prints a shader's source, to read or start from.
+    rolling shader new NAME [--from SHADER]
+        Writes ~/.rolling/shaders/NAME.metal to edit: a short template, or a
+        copy of another shader. It holds one Metal function,
+          float4 background(float2 uv, float2 size, float time)
+        uv runs (0,0) top left to (1,1) bottom right, size is the video's
+        size in pixels, time is seconds into the video; it returns the
+        pixel's (r, g, b, 1). rolling::hash, rolling::noise and rolling::fbm
+        take a float2.
+    rolling shader check NAME|FILE.metal [--png FILE] [--time SECONDS] [--size WxH]
+        Compiles it and draws a frame, printing any errors with their line,
+        and with --png saves that frame to look at.
+    rolling shader folder [open]
+        Prints (or shows in Finder) where shaders are saved.
+
     rolling studio [DIR]
         Opens the settings window: pick a background and layout, preview, render.
 
   RENDER OPTIONS
-    --background PRESET|#rrggbb|#a,#b,#c|wallpaper|/path/to/picture|none
+    --background PRESET|#rrggbb|#a,#b,#c|shader:NAME|wallpaper|/path/to/picture|none
                             presets: dark light ink brass sunset ocean mint grape rose forest slate aurora
     --background-angle DEG  gradient direction, like CSS (135)
     --background-blur F     blur a picture, fraction of the short side (0)
@@ -91,7 +111,7 @@ struct Args {
       "out", "app", "window", "size", "for", "fps", "codec", "capture", "scale", "x", "y", "background",
       "padding", "zoom-scale", "cut-idle", "cursor-scale", "quality", "output", "dir", "aspect",
       "background-angle", "background-blur", "background-dim", "radius", "shadow-opacity", "shadow-size", "frame",
-      "preset", "from", "base", "name", "folder",
+      "preset", "from", "base", "name", "folder", "time", "png",
     ]
     var i = 0
     while i < raw.count {
@@ -393,6 +413,53 @@ func preset(_ args: Args) throws {
   }
 }
 
+func shader(_ args: Args) throws {
+  let words = Array(args.positional.dropFirst())
+  let action = words.first ?? "list"
+  let name = words.dropFirst().first
+  func needName() throws -> String {
+    guard let name else { throw RollingError("shader \(action) needs a name") }
+    return name
+  }
+  switch action {
+  case "list":
+    let all = Shaders.all()
+    if args.switches.contains("json") {
+      let list: [[String: Any]] = all.map {
+        ["name": $0.name, "builtIn": $0.builtIn, "path": $0.url?.path ?? NSNull(), "summary": $0.summary, "background": "shader:\($0.name)"]
+      }
+      print(String(decoding: try JSONSerialization.data(withJSONObject: list, options: [.prettyPrinted, .sortedKeys]), as: UTF8.self))
+    } else {
+      for entry in all {
+        print("\(entry.name.padding(toLength: 12, withPad: " ", startingAt: 0)) \(entry.builtIn ? "built in" : "saved   ")  \(entry.summary)")
+      }
+      print("\nsaved in \((Shaders.folder.path as NSString).abbreviatingWithTildeInPath); use one with --background shader:NAME")
+    }
+  case "show":
+    print(try Shaders.find(try needName()).source, terminator: "")
+  case "new":
+    let url = try Shaders.create(try needName(), from: args.flags["from"])
+    print("wrote \(url.path)\ncheck it with `rolling shader check \(url.deletingPathExtension().lastPathComponent)`")
+  case "check":
+    let entry = try Shaders.find(try needName())
+    let size = try args.size("size") ?? CGSize(width: 1920, height: 1080)
+    let took = try Shaders.check(entry, size: size)
+    print(String(format: "%@ compiles and draws a %d×%d frame in %.1f ms", entry.name, Int(size.width), Int(size.height), took * 1000))
+    if let png = args.flags["png"] {
+      let image = try Shaders.still(entry, size: size, time: try args.double("time") ?? 2)
+      let url = URL(fileURLWithPath: (png as NSString).expandingTildeInPath)
+      savePNG(image, to: url)
+      print("saved a frame to \(url.path)")
+    }
+  case "folder":
+    try FileManager.default.createDirectory(at: Shaders.folder, withIntermediateDirectories: true)
+    if name == "open" { NSWorkspace.shared.activateFileViewerSelecting([Shaders.folder]) }
+    print(Shaders.folder.path)
+  default:
+    throw RollingError("shader takes list, show, new, check or folder, not \(action)")
+  }
+}
+
 func render(_ dir: URL, options: RenderOptions) throws {
   let session = try Session.load(dir)
   _ = try Renderer(session: session, dir: dir, options: layered(options, session: session)).run()
@@ -555,6 +622,7 @@ struct Main {
           try render(dir, options: try args.renderOptions())
         }
       case "preset", "presets": try preset(args)
+      case "shader", "shaders": try shader(args)
       case "list", "ls": try listRecordings(args)
       case "rename", "mv": try renameRecording(args)
       case "delete", "rm": try deleteRecordings(args)

@@ -139,6 +139,9 @@ final class StudioModel: ObservableObject {
       rebuild()
     }
   }
+  /// Every shader background, starters first.
+  @Published private(set) var shaders: [Shaders.Entry] = Shaders.all()
+  private var shaderWatcher: DispatchSourceFileSystemObject?
   /// Every preset to pick from, built-ins first.
   @Published private(set) var presets: [Presets.Entry] = Presets.all()
   /// The look the chosen preset gives on its own (over the saved defaults),
@@ -188,6 +191,7 @@ final class StudioModel: ObservableObject {
       self.playhead.time = min(t, self.playhead.duration)
     }
     live.onEnd = { [weak self] in self?.playhead.playing = false }
+    watchShaders()
     // Look at the folder once the window is up: reading it can wait on a
     // macOS permission prompt, and the window shouldn't. On a first run the
     // welcome picks the folder first.
@@ -239,6 +243,68 @@ final class StudioModel: ObservableObject {
 
   private var watchedRoot: URL?
   private var rescanToken = 0
+
+  /// Watches the shaders folder, so a shader saved in an editor (or by an
+  /// agent) shows on the stage straight away.
+  func watchShaders() {
+    guard shaderWatcher == nil else { return }
+    try? FileManager.default.createDirectory(at: Shaders.folder, withIntermediateDirectories: true)
+    let fd = open(Shaders.folder.path, O_EVTONLY)
+    guard fd >= 0 else { return }
+    let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete, .extend, .attrib], queue: .main)
+    source.setEventHandler { [weak self] in self?.reloadShadersSoon() }
+    source.setCancelHandler { close(fd) }
+    source.resume()
+    shaderWatcher = source
+    // Editors save by replacing the file, which the folder sees; one that
+    // writes in place only changes the file, so look now and then too.
+    Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+      MainActor.assumeIsolated { self?.reloadShadersIfChanged() }
+    }
+  }
+
+  private var shaderToken = 0
+
+  private func reloadShadersSoon() {
+    shaderToken += 1
+    let token = shaderToken
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+      guard let self, self.shaderToken == token else { return }
+      self.reloadShadersIfChanged()
+    }
+  }
+
+  private func reloadShadersIfChanged() {
+    let fresh = Shaders.all()
+    guard fresh != shaders else { return }
+    shaders = fresh
+    if Backgrounds.kind(options.background).moves { rebuild() }
+  }
+
+  /// Shows the shaders folder in Finder, making it if there isn't one yet.
+  func revealShaders() {
+    try? FileManager.default.createDirectory(at: Shaders.folder, withIntermediateDirectories: true)
+    NSWorkspace.shared.activateFileViewerSelecting([Shaders.folder])
+  }
+
+  /// Writes a new shader from the one showing, to edit, and opens it.
+  func newShader() {
+    let current: String? = { if case .shader(let name) = Backgrounds.kind(options.background) { return name } else { return nil } }()
+    var name = "my-shader"
+    var n = 2
+    while FileManager.default.fileExists(atPath: Shaders.folder.appendingPathComponent(name + ".metal").path) {
+      name = "my-shader-\(n)"
+      n += 1
+    }
+    do {
+      let url = try Shaders.create(name, from: current)
+      shaders = Shaders.all()
+      options.background = "shader:" + name
+      NSWorkspace.shared.open(url)
+    } catch {
+      message = "\(error)"
+    }
+  }
 
   private func rescanSoon() {
     rescanToken += 1
@@ -503,24 +569,6 @@ final class StudioModel: ObservableObject {
 
   // MARK: Saving
 
-  /// Saves these settings as the default for every render. With a preset
-  /// chosen, the default names it and keeps only what differs from it, so
-  /// editing the preset later still reaches every render.
-  func saveDefaults() {
-    var saved = options
-    if let name = options.preset, let preset = Presets.load(name) {
-      saved = options.changes(from: preset)
-      saved.preset = name
-    }
-    do {
-      try Defaults.save(saved)
-      presetBase = Self.base(of: options.preset)
-      say("Saved as the default for every render")
-    } catch {
-      message = "\(error)"
-    }
-  }
-
   /// Keeps these settings with this recording. With a preset chosen, the
   /// recording names it and keeps only its own changes over it.
   func saveToRecording() {
@@ -680,7 +728,8 @@ final class StudioModel: ObservableObject {
   }
 
   enum Style: String, CaseIterable, Identifiable {
-    case preset = "Built-in", colors = "Custom gradient", picture = "Picture", wallpaper = "Desktop wallpaper", none = "None"
+    case preset = "Built-in", colors = "Custom gradient", shader = "Shader", picture = "Picture", wallpaper = "Desktop wallpaper"
+    case none = "None"
     var id: String { rawValue }
   }
 
@@ -691,6 +740,7 @@ final class StudioModel: ObservableObject {
         case .none: return .none
         case .wallpaper: return .wallpaper
         case .image: return .picture
+        case .shader: return .shader
         case .preset: return .preset
         case .colors: return .colors
         }
@@ -701,6 +751,7 @@ final class StudioModel: ObservableObject {
         case .colors: self.options.background = Array(self.colors.prefix(3)).joined(separator: ",")
         case .picture: self.choosePicture()
         case .wallpaper: self.options.background = "wallpaper"
+        case .shader: self.options.background = "shader:" + (self.shaders.first?.name ?? "drift")
         case .none: self.options.background = "none"
         }
       })
@@ -974,9 +1025,9 @@ struct InspectorPanel: View {
       .padding(.horizontal, Kit.Space.xl)
       .background(Kit.Palette.sidebar)
       KitRule()
-      preset
       ScrollView {
         VStack(alignment: .leading, spacing: 0) {
+          preset
           background
           layout
           input
@@ -986,10 +1037,6 @@ struct InspectorPanel: View {
       }
       KitRule()
       KitFooter(spacing: 0) {
-        Button("Save as default") { model.saveDefaults() }
-          .buttonStyle(KitButtonStyle(kind: .ghost, wide: true))
-          .help("Every render starts from these settings")
-        KitRule(vertical: true).frame(height: Kit.Size.control)
         Button("Save to recording") { model.saveToRecording() }
           .buttonStyle(KitButtonStyle(kind: .ghost, wide: true))
           .disabled(model.selected == nil)
@@ -1072,6 +1119,8 @@ struct InspectorPanel: View {
         }
         KitToggle(label: "Three colours", isOn: model.threeColors)
         angle
+      case .shader:
+        shaderPicker
       case .picture:
         KitField(label: URL(fileURLWithPath: model.options.background ?? "").lastPathComponent) {
           Button("Choose…") { model.choosePicture() }.buttonStyle(KitButtonStyle(kind: .outline))
@@ -1085,6 +1134,39 @@ struct InspectorPanel: View {
       if model.style.wrappedValue != .none {
         KitValueSlider(label: "Dim", value: model.value(\.backgroundDim, 0), range: 0...0.8, format: "%.2f", reset: 0)
       }
+    }
+  }
+
+  /// The shaders as moving-background tiles, what's wrong with the chosen
+  /// one if it doesn't compile, and where to write more.
+  @ViewBuilder private var shaderPicker: some View {
+    let chosen: String? = { if case .shader(let name) = Backgrounds.kind(model.options.background) { return name } else { return nil } }()
+    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Kit.Space.s), count: 4), spacing: Kit.Space.s) {
+      ForEach(model.shaders, id: \.name) { entry in
+        KitSwatch(
+          name: entry.summary.isEmpty ? entry.name : "\(entry.name): \(entry.summary)",
+          image: Shaders.thumbnail(entry).map { NSImage(cgImage: $0, size: NSSize(width: 96, height: 54)) },
+          selected: chosen == entry.name
+        ) { model.options.background = "shader:" + entry.name }
+      }
+    }
+    if let chosen {
+      let entry = try? Shaders.find(chosen)
+      if let problem = entry.flatMap(Shaders.problem) ?? (entry == nil ? "no shader named \(chosen)" : nil) {
+        Text(problem + "\nShowing dark meanwhile.")
+          .font(Kit.Font.mono(11)).foregroundStyle(Kit.Palette.danger).textSelection(.enabled)
+          .frame(maxWidth: .infinity, alignment: .leading)
+      } else if let entry {
+        KitNote(text: "\(entry.name)\(entry.builtIn ? ", built in" : ""): \(entry.summary.isEmpty ? "a moving background." : entry.summary) It moves as the video plays.")
+      }
+    }
+    HStack(spacing: Kit.Space.s) {
+      Button("New shader…") { model.newShader() }
+        .buttonStyle(KitButtonStyle(kind: .outline))
+        .help("Copies this shader into the shaders folder and opens it to edit")
+      Button("Show folder") { model.revealShaders() }
+        .buttonStyle(KitButtonStyle(kind: .ghost))
+        .help((Shaders.folder.path as NSString).abbreviatingWithTildeInPath)
     }
   }
 

@@ -175,6 +175,8 @@ final class Renderer {
   private let fps: Int
   let canvas: CGRect
   private let none: Bool
+  /// The background is a shader, drawn for each frame.
+  private let moving: Bool
   /// The canvas's short side, which padding, shadow and pills are sized by.
   private let short: Double
   /// Window pixels to canvas pixels, before the camera.
@@ -209,6 +211,7 @@ final class Renderer {
     ctx = shared
     fps = options.fps ?? session.fps
     none = Backgrounds.kind(options.background) == .none
+    moving = Backgrounds.kind(options.background).moves
     let size = options.canvasSize(master: CGSize(width: session.width * session.scale, height: session.height * session.scale))
     canvas = CGRect(origin: .zero, size: size)
     short = min(size.width, size.height)
@@ -241,7 +244,7 @@ final class Renderer {
 
   /// One finished frame: `window` as captured at master time `s`, seen
   /// through `camera`.
-  private func compose(_ captured: CIImage, at s: Double, camera: Camera) -> CIImage {
+  private func compose(_ captured: CIImage, at s: Double, time t: Double, camera: Camera) -> CIImage {
     var window = captured
     if patch == nil {
       // The pill can fade in after the first frame; look until it shows.
@@ -256,7 +259,13 @@ final class Renderer {
     if let p = patch ?? nil { window = p.composited(over: window) }
     if !none, o.radius != nil || !session.alpha { window = rounded(window) }
     let placed = window.transformed(by: CGAffineTransform(a: k, b: 0, c: 0, d: k, tx: base.x, ty: base.y))
-    if background == nil {
+    if moving {
+      // A shader: drawn again at this moment of the finished video.
+      background = .some(
+        Backgrounds.image(
+          Backgrounds.kind(o.background), size: canvas.size, angle: o.backgroundAngle ?? 135,
+          blur: o.backgroundBlur ?? 0, dim: o.backgroundDim ?? 0, context: ctx, time: t))
+    } else if background == nil {
       let draw = { [o, canvas, ctx] in
         Backgrounds.image(
           Backgrounds.kind(o.background), size: canvas.size, angle: o.backgroundAngle ?? 135,
@@ -304,7 +313,7 @@ final class Renderer {
     generator.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 600)
     let time = CMTimeAdd(track.timeRange.start, CMTime(seconds: s, preferredTimescale: 600))
     let still = try generator.copyCGImage(at: time, actualTime: nil)
-    let frame = compose(CIImage(cgImage: still), at: s, camera: camera)
+    let frame = compose(CIImage(cgImage: still), at: s, time: t, camera: camera)
     let scale = width.map { min(1, Double($0) / canvas.width) } ?? 1
     let scaled = frame.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
     let rect = CGRect(x: 0, y: 0, width: (canvas.width * scale).rounded(), height: (canvas.height * scale).rounded())
@@ -342,7 +351,7 @@ final class Renderer {
       patch = .some(cache.map { $0.patch(find) } ?? find())
     }
     let still = cache.map { $0.clean(loadClean) } ?? loadClean()
-    if let still { _ = compose(still, at: 0, camera: Camera()) }
+    if let still { _ = compose(still, at: 0, time: 0, camera: Camera()) }
   }
 
   /// The finished frame at `t` seconds, from `captured`, the master's frame
@@ -350,7 +359,7 @@ final class Renderer {
   func liveFrame(_ captured: CIImage, at t: Double) -> CIImage {
     let camera = cameras.isEmpty ? Camera() : cameras[min(cameras.count - 1, max(0, Int((t * Double(fps)).rounded())))]
     let window = captured.transformed(by: CGAffineTransform(translationX: -captured.extent.minX, y: -captured.extent.minY))
-    return compose(window, at: Span.source(spans, at: t), camera: camera)
+    return compose(window, at: Span.source(spans, at: t), time: t, camera: camera)
   }
 
   /// The master cut down to the finished timeline, for a player.
@@ -453,7 +462,7 @@ final class Renderer {
       let s = timeline.source(at: Double(n) * dt)
       guard let pixels = frames.frame(at: s) else { continue }
       camera.step(target: zoomTarget(at: s, camera: camera), dt: dt)
-      let frame = compose(CIImage(cvPixelBuffer: pixels), at: s, camera: camera)
+      let frame = compose(CIImage(cvPixelBuffer: pixels), at: s, time: Double(n) * dt, camera: camera)
 
       guard let pool = adaptor.pixelBufferPool else { throw RollingError("the writer has no buffers: \(writer.error?.localizedDescription ?? "")") }
       var out: CVPixelBuffer?
