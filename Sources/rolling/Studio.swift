@@ -90,14 +90,28 @@ final class StudioModel: ObservableObject {
   @Published var root: URL
   @Published private(set) var recordings: [RecordingInfo] = []
   @Published var selected: URL? { didSet { if selected != oldValue { load() } } }
-  @Published var options = RenderOptions() { didSet { if options != oldValue { rebuild() } } }
+  @Published var options = RenderOptions() {
+    didSet {
+      guard options != oldValue else { return }
+      if options.preset != oldValue.preset { presetBase = Self.base(of: options.preset) }
+      rebuild()
+    }
+  }
+  /// Every preset to pick from, built-ins first.
+  @Published private(set) var presets: [Presets.Entry] = Presets.all()
+  /// The look the chosen preset gives on its own (over the saved defaults),
+  /// to tell whether these settings have moved off it.
+  @Published private(set) var presetBase: RenderOptions?
   /// The size the video renders at.
   @Published private(set) var canvas = CGSize(width: 1920, height: 1080)
   @Published private(set) var progress: Double?
   @Published private(set) var output: URL?
   @Published private(set) var ready = false
-  /// The options the video on disk was rendered with.
+  /// A problem, shown until the next one or a successful render.
   @Published var message: String?
+  /// A passing word ("Saved …"), gone after a few seconds.
+  @Published private(set) var notice: String?
+  private var noticeToken = 0
 
   let playhead = Playhead()
   let live = LivePlayer()
@@ -196,8 +210,9 @@ final class StudioModel: ObservableObject {
     cache = RenderCache()
     let existing = dir.appendingPathComponent("demo.mp4")
     output = FileManager.default.fileExists(atPath: existing.path) ? existing : nil
-    var start = (session.render ?? RenderOptions()).over(Defaults.load())
+    var start = RenderOptions.layered([session.render, Defaults.load()])
     start.output = nil
+    presets = Presets.all()
     playhead.time = min(playhead.time, session.duration)
     if start == options { rebuild() } else { options = start }
   }
@@ -327,26 +342,164 @@ final class StudioModel: ObservableObject {
 
   // MARK: Saving
 
+  /// Saves these settings as the default for every render. With a preset
+  /// chosen, the default names it and keeps only what differs from it, so
+  /// editing the preset later still reaches every render.
   func saveDefaults() {
+    var saved = options
+    if let name = options.preset, let preset = Presets.load(name) {
+      saved = options.changes(from: preset)
+      saved.preset = name
+    }
     do {
-      try Defaults.save(options)
-      message = "Saved as the default for every render"
+      try Defaults.save(saved)
+      presetBase = Self.base(of: options.preset)
+      say("Saved as the default for every render")
     } catch {
       message = "\(error)"
     }
   }
 
+  /// Keeps these settings with this recording. With a preset chosen, the
+  /// recording names it and keeps only its own changes over it.
   func saveToRecording() {
     guard let dir = selected, var session else { return }
     var options = self.options
     options.output = nil
+    if let name = options.preset, let base = presetBase {
+      options = options.changes(from: base)
+      options.preset = name
+    }
     session.render = options
     do {
       try session.save(dir)
       self.session = session
-      message = "Saved to this recording"
+      say("Saved to this recording")
     } catch {
       message = "\(error)"
+    }
+  }
+
+  // MARK: Presets
+
+  /// The look `name` gives over the saved defaults, as a recording that
+  /// named it would start.
+  private static func base(of name: String?) -> RenderOptions? {
+    guard let name, Presets.exists(name) else { return nil }
+    var base = RenderOptions.layered([RenderOptions(preset: name), Defaults.load()])
+    base.output = nil
+    return base
+  }
+
+  /// These settings differ from the chosen preset's.
+  var presetChanged: Bool {
+    guard let base = presetBase else { return false }
+    var mine = options
+    mine.output = nil
+    return mine != base
+  }
+
+  /// A saved preset with a built-in's name: deleting it brings the built-in back.
+  var presetOverridesBuiltIn: Bool {
+    guard let name = options.preset else { return false }
+    return Presets.builtIns.contains { $0.0 == name } && presets.contains { $0.name == name && !$0.builtIn }
+  }
+
+  /// The chosen preset is a file on disk (a saved one, or a built-in's replacement).
+  var presetSaved: Bool {
+    guard let name = options.preset else { return false }
+    return presets.contains { $0.name == name && !$0.builtIn }
+  }
+
+  /// Switches to preset `name`'s look, or, for nil, keeps the look and
+  /// stops following any preset.
+  func choosePreset(_ name: String?) {
+    guard let name else {
+      options.preset = nil
+      return
+    }
+    var next = RenderOptions.layered([RenderOptions(preset: name), Defaults.load()])
+    next.output = nil
+    options = next
+  }
+
+  /// Writes these settings into the chosen preset.
+  func savePreset() {
+    guard let name = options.preset else { return }
+    storePreset(name)
+  }
+
+  /// Saves these settings as a new preset (or over one of that name) and
+  /// chooses it.
+  func savePreset(as raw: String) {
+    let name = Presets.slug(raw)
+    guard !name.isEmpty else {
+      message = "A preset needs a name made of letters or digits"
+      return
+    }
+    storePreset(name)
+  }
+
+  private func storePreset(_ name: String) {
+    do {
+      let key = try Presets.save(name, options)
+      presets = Presets.all()
+      options.preset = key
+      presetBase = Self.base(of: key)
+      message = nil
+      say("Saved preset \(key)")
+    } catch {
+      message = "\(error)"
+    }
+  }
+
+  /// Deletes the chosen saved preset, after asking. A built-in's
+  /// replacement goes and the built-in's look comes back; otherwise the look
+  /// stays, following no preset.
+  func deletePreset() {
+    guard let name = options.preset, presetSaved else { return }
+    let reset = presetOverridesBuiltIn
+    let alert = NSAlert()
+    alert.messageText = reset ? "Put back the built-in \(name)?" : "Delete the preset \(name)?"
+    alert.informativeText =
+      reset
+      ? "Your saved version of \(name) is deleted. Recordings that use \(name) get the built-in look."
+      : "Recordings and defaults that name \(name) keep only their own changes."
+    alert.addButton(withTitle: reset ? "Put back" : "Delete")
+    alert.addButton(withTitle: "Cancel")
+    guard alert.runModal() == .alertFirstButtonReturn else { return }
+    do {
+      try Presets.delete(name)
+      presets = Presets.all()
+      if reset {
+        choosePreset(name)
+        presetBase = Self.base(of: name)
+      } else {
+        options.preset = nil
+      }
+      say(reset ? "Put back the built-in \(name)" : "Deleted preset \(name)")
+    } catch {
+      message = "\(error)"
+    }
+  }
+
+  var presetChoice: Binding<String> {
+    Binding(get: { self.options.preset ?? "" }, set: { self.choosePreset($0.isEmpty ? nil : $0) })
+  }
+
+  var presetOptions: [(String, String)] {
+    var list = [("", "None")] + presets.map { ($0.name, $0.name) }
+    if let name = options.preset, !presets.contains(where: { $0.name == name }) { list.append((name, "\(name) (missing)")) }
+    return list
+  }
+
+  /// Shows `text` quietly for a few seconds.
+  private func say(_ text: String) {
+    noticeToken += 1
+    let token = noticeToken
+    notice = text
+    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+      if self?.noticeToken == token { self?.notice = nil }
     }
   }
 
@@ -365,7 +518,7 @@ final class StudioModel: ObservableObject {
   }
 
   enum Style: String, CaseIterable, Identifiable {
-    case preset = "Preset", colors = "Custom gradient", picture = "Picture", wallpaper = "Desktop wallpaper", none = "None"
+    case preset = "Built-in", colors = "Custom gradient", picture = "Picture", wallpaper = "Desktop wallpaper", none = "None"
     var id: String { rawValue }
   }
 
@@ -553,10 +706,10 @@ struct StageHeader: View {
       }
       .layoutPriority(1)
       Spacer(minLength: Kit.Space.s)
-      // Only a problem is shown here; dropped first when the stage is narrow.
-      if let message = model.message {
+      // A problem, or a passing word; dropped first when the stage is narrow.
+      if let line = model.message ?? model.notice {
         ViewThatFits(in: .horizontal) {
-          KitStatus(text: message, tone: .warning).fixedSize()
+          KitStatus(text: line, tone: model.message == nil ? .quiet : .warning).fixedSize()
           Color.clear.frame(width: 0, height: 0)
         }
       }
@@ -618,6 +771,8 @@ struct Transport: View {
 
 struct InspectorPanel: View {
   @ObservedObject var model: StudioModel
+  /// The name typed for "Save as…", while it's being typed.
+  @State private var naming: String?
 
   var body: some View {
     VStack(spacing: 0) {
@@ -628,6 +783,7 @@ struct InspectorPanel: View {
       .padding(.horizontal, Kit.Space.xl)
       .background(Kit.Palette.sidebar)
       KitRule()
+      preset
       ScrollView {
         VStack(alignment: .leading, spacing: 0) {
           background
@@ -653,6 +809,51 @@ struct InspectorPanel: View {
     }
     .frame(width: Kit.Size.panel)
     .background(Kit.Palette.sidebar)
+  }
+
+  /// Pick a named look, see whether it's been changed, save or delete it.
+  private var preset: some View {
+    KitSection(title: "Preset") {
+      KitDropdown(selection: model.presetChoice, options: model.presetOptions, wide: true)
+      if let name = model.options.preset, model.presetChanged {
+        KitNote(text: "Changed from \(name), not saved")
+      } else if model.options.preset == nil {
+        KitNote(text: "No preset: these settings stand on their own.")
+      }
+      if let typed = naming {
+        HStack(spacing: Kit.Space.s) {
+          KitTextField(placeholder: "Preset name", text: Binding(get: { typed }, set: { naming = $0 })) {
+            commitName()
+          } cancel: {
+            naming = nil
+          }
+          Button("Save") { commitName() }
+            .buttonStyle(KitButtonStyle(kind: .primary))
+            .disabled(Presets.slug(typed).isEmpty)
+          KitIconButton(systemName: "xmark", help: "Cancel (esc)", bordered: true) { naming = nil }
+        }
+      } else {
+        HStack(spacing: Kit.Space.s) {
+          Button("Save") { model.savePreset() }
+            .buttonStyle(KitButtonStyle(kind: .outline, wide: true))
+            .disabled(model.options.preset == nil || !model.presetChanged)
+            .help("Write these settings into the chosen preset")
+          Button("Save as…") { naming = "" }
+            .buttonStyle(KitButtonStyle(kind: .outline, wide: true))
+            .help("Save these settings as a new preset")
+          Button(model.presetOverridesBuiltIn ? "Reset" : "Delete") { model.deletePreset() }
+            .buttonStyle(KitButtonStyle(kind: .outline, wide: true))
+            .disabled(!model.presetSaved)
+            .help(model.presetOverridesBuiltIn ? "Put back the built-in preset" : "Delete this saved preset")
+        }
+      }
+    }
+  }
+
+  private func commitName() {
+    guard let typed = naming, !Presets.slug(typed).isEmpty else { return }
+    naming = nil
+    model.savePreset(as: typed)
   }
 
   private var background: some View {

@@ -139,6 +139,31 @@ struct KitField<Control: View>: View {
   }
 }
 
+/// A one-line text field, square and bordered like the other controls.
+/// Return commits, Escape cancels; it takes focus when it appears.
+struct KitTextField: View {
+  let placeholder: String
+  @Binding var text: String
+  var commit: () -> Void = {}
+  var cancel: () -> Void = {}
+  @FocusState private var focused: Bool
+
+  var body: some View {
+    TextField("", text: $text, prompt: Text(placeholder).foregroundColor(Kit.Palette.subtle))
+      .textFieldStyle(.plain)
+      .font(Kit.Font.body)
+      .foregroundStyle(Kit.Palette.foreground)
+      .focused($focused)
+      .onSubmit(commit)
+      .onExitCommand(perform: cancel)
+      .padding(.horizontal, Kit.Space.m + 2)
+      .frame(maxWidth: .infinity, minHeight: Kit.Size.control)
+      .background(Kit.Palette.background, ignoresSafeAreaEdges: [])
+      .overlay(Rectangle().strokeBorder(focused ? Kit.Palette.ring : Kit.Palette.border, lineWidth: 1))
+      .onAppear { focused = true }
+  }
+}
+
 struct KitNote: View {
   let text: String
   var body: some View {

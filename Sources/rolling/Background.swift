@@ -214,7 +214,7 @@ enum Backgrounds {
 /// Render options saved as everyone's starting point, under the script's,
 /// the session's and the command line's.
 enum Defaults {
-  static let url = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".rolling/settings.json")
+  static let url = rollingHome.appendingPathComponent("settings.json")
   /// Where they were saved while Rolling was called demorec. Read when
   /// there's nothing at `url` yet; the next save writes the new place.
   static let formerURL = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".demorec/settings.json")

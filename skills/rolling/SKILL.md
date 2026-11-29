@@ -16,6 +16,15 @@ Prefer a script: you think while writing it, so the video has no dead pauses.
    at a few moments, fix the script, and run again.
 5. To change only the look, re-render: `rolling render recordings/<name> --background ocean --auto-zoom`.
 
+Looks are presets: `rolling preset list --json` shows them (built in: studio,
+launch, minimal, square, vertical, raw, plus the user's own). Use one with
+`--preset NAME` on `run`, `record` or `render`, or `"render": {"preset": "launch"}`
+in a script; your other options still apply over it. Prefer the user's saved
+presets when they have them. Save a look you settled on with
+`rolling preset save NAME [options]` (or `--from <recording>`), and point
+recordings at it with `rolling preset apply NAME <dirs>`. Don't overwrite or
+delete the user's presets unless asked.
+
 Script tips:
 - Target elements by label (`"click": "Save"`) rather than coordinates.
 - Put `pause` after anything that animates or loads, so viewers can read it.

@@ -28,7 +28,24 @@ let usage = """
     rolling render [DIR] --frame SECONDS [--output FILE.png] [render options]
         Renders one frame to a PNG, to check a look quickly.
     rolling render --save-defaults [render options]
-        Saves render options as the defaults every render starts from.
+        Saves render options as the defaults every render starts from
+        (`--save-defaults --preset NAME` makes a preset everyone's start).
+
+  PRESETS (named looks; every render, run and record takes --preset NAME)
+    rolling preset list [--json]
+        Every preset, built in and saved, with what it sets.
+    rolling preset show NAME
+        The preset's options as JSON (the keys a script's "render" takes).
+    rolling preset save NAME [render options] [--from DIR] [--base PRESET]
+        Saves a preset, replacing one of that name: the options given, over
+        a recording's look (--from) or another preset (--base).
+    rolling preset set NAME [render options]
+        Changes only the options given in a preset, keeping the rest.
+    rolling preset delete NAME
+        Deletes a saved preset (a built-in comes back as it was).
+    rolling preset apply NAME DIR...
+        Makes recordings use a preset from now on: the preset replaces what
+        each recording set itself for the same options.
     rolling studio [DIR]
         Opens the settings window: pick a background and layout, preview, render.
 
@@ -49,6 +66,7 @@ let usage = """
     --cursor-scale S        cursor size (1.25)
     --no-cursor  --no-clicks  --no-keys  --no-shadow  --no-smooth-cursor  --no-hide-indicator
     --fps N  --codec hevc|h264  --quality BITS_PER_PIXEL  --output FILE
+    --preset NAME           a named look; the options above override it
   """
 
 struct Args {
@@ -61,6 +79,7 @@ struct Args {
       "out", "app", "window", "size", "for", "fps", "codec", "capture", "scale", "x", "y", "background",
       "padding", "zoom-scale", "cut-idle", "cursor-scale", "quality", "output", "dir", "aspect",
       "background-angle", "background-blur", "background-dim", "radius", "shadow-opacity", "shadow-size", "frame",
+      "preset", "from", "base",
     ]
     var i = 0
     while i < raw.count {
@@ -130,6 +149,10 @@ struct Args {
     o.codec = flags["codec"]
     o.quality = try double("quality")
     o.output = flags["output"]
+    if let preset = flags["preset"] {
+      guard Presets.exists(preset) else { throw RollingError("no preset named \(preset); `rolling preset list` shows them") }
+      o.preset = Presets.slug(preset)
+    }
     return o
   }
 }
@@ -139,7 +162,7 @@ struct Current: Codable {
   var dir: String
   var pid: Int32
 
-  static let url = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".rolling/current.json")
+  static let url = rollingHome.appendingPathComponent("current.json")
 
   static func load() throws -> Current {
     guard let data = try? Data(contentsOf: url), let current = try? JSONDecoder().decode(Current.self, from: data),
@@ -200,9 +223,90 @@ func requirePermissions(input: Bool) throws {
 }
 
 /// The options a render of `dir` uses: the command line's over the
-/// session's over the saved defaults.
+/// session's over the saved defaults, with a named preset under the layer
+/// that names it.
 func layered(_ options: RenderOptions, session: Session) -> RenderOptions {
-  options.over(session.render).over(Defaults.load())
+  RenderOptions.layered([options, session.render, Defaults.load()])
+}
+
+/// `rolling preset …`: lists, shows, saves, changes, deletes and applies
+/// named looks.
+func preset(_ args: Args) throws {
+  let words = Array(args.positional.dropFirst())
+  let action = words.first ?? "list"
+  let name = words.dropFirst().first
+  func needName() throws -> String {
+    guard let name else { throw RollingError("preset \(action) needs a name") }
+    return name
+  }
+  func json(_ options: RenderOptions) throws -> String {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    return String(decoding: try encoder.encode(options), as: UTF8.self)
+  }
+  func given() throws -> RenderOptions {
+    var o = try args.renderOptions()
+    o.preset = nil
+    return o
+  }
+  switch action {
+  case "list":
+    let all = Presets.all()
+    if args.switches.contains("json") {
+      let list: [[String: Any]] = try all.map { entry in
+        let options = try JSONSerialization.jsonObject(with: JSONEncoder().encode(entry.options))
+        return ["name": entry.name, "builtIn": entry.builtIn, "options": options]
+      }
+      print(String(decoding: try JSONSerialization.data(withJSONObject: list, options: [.prettyPrinted, .sortedKeys]), as: UTF8.self))
+    } else {
+      for entry in all {
+        let summary = try JSONSerialization.jsonObject(with: JSONEncoder().encode(entry.options)) as? [String: Any] ?? [:]
+        let text = summary.keys.sorted().map { "\($0)=\(summary[$0]!)" }.joined(separator: " ")
+        print("\(entry.name.padding(toLength: 12, withPad: " ", startingAt: 0)) \(entry.builtIn ? "built in" : "saved   ")  \(text)")
+      }
+    }
+  case "show":
+    let name = try needName()
+    guard let options = Presets.load(name) else { throw RollingError("no preset named \(name)") }
+    print(try json(options))
+  case "save":
+    let name = try needName()
+    var base = RenderOptions()
+    if let from = args.flags["from"] {
+      let dir = URL(fileURLWithPath: from)
+      base = layered(RenderOptions(), session: try Session.load(dir))
+    } else if let other = args.flags["base"] {
+      guard let options = Presets.load(other) else { throw RollingError("no preset named \(other)") }
+      base = options
+    }
+    let saved = try Presets.save(name, try given().over(base))
+    print("saved preset \(saved) to \(Presets.url(saved).path)")
+  case "set":
+    let name = try needName()
+    let saved = try Presets.save(name, try given().over(Presets.load(name)))
+    print("saved preset \(saved) to \(Presets.url(saved).path)")
+  case "delete":
+    let name = try needName()
+    try Presets.delete(name)
+    print(Presets.exists(name) ? "deleted the saved \(Presets.slug(name)); the built-in one is back" : "deleted preset \(Presets.slug(name))")
+  case "apply":
+    let name = try needName()
+    guard let look = Presets.load(name) else { throw RollingError("no preset named \(name)") }
+    let dirs = words.dropFirst(2)
+    guard !dirs.isEmpty else { throw RollingError("preset apply needs a recording folder") }
+    for path in dirs {
+      let dir = URL(fileURLWithPath: path)
+      var session = try Session.load(dir)
+      // The preset takes over what it sets; the recording keeps the rest.
+      var own = (session.render ?? RenderOptions()).dropping(look)
+      own.preset = Presets.slug(name)
+      session.render = own
+      try session.save(dir)
+      print("\(dir.lastPathComponent) now uses \(Presets.slug(name))")
+    }
+  default:
+    throw RollingError("preset takes list, show, save, set, delete or apply, not \(action)")
+  }
 }
 
 func render(_ dir: URL, options: RenderOptions) throws {
@@ -242,7 +346,10 @@ func runScript(_ args: Args) async throws {
   } catch {
     failure = error
   }
-  _ = try await capture.finish(render: script.render)
+  var saved = script.render ?? RenderOptions()
+  // A preset given here stays with the recording, for later renders.
+  if let preset = try args.renderOptions().preset { saved.preset = preset }
+  _ = try await capture.finish(render: saved)
   if let failure { throw failure }
   if !args.switches.contains("no-render") { try render(dir, options: try args.renderOptions()) }
 }
@@ -261,7 +368,8 @@ func record(_ args: Args) async throws {
   await waitForStop(seconds: try args.double("for"))
   Current.clear()
   // Someone else drove it, so cut their pauses and zoom on what they did.
-  let defaults = RenderOptions(autoZoom: true, cutIdle: 1.5)
+  // A preset given here stays with the recording, for later renders.
+  let defaults = RenderOptions(autoZoom: true, cutIdle: 1.5, preset: try args.renderOptions().preset)
   _ = try await capture.finish(render: defaults)
   if !args.switches.contains("no-render") { try render(dir, options: try args.renderOptions()) }
 }
@@ -362,6 +470,7 @@ struct Main {
         } else {
           try render(dir, options: try args.renderOptions())
         }
+      case "preset", "presets": try preset(args)
       case "studio":
         await Studio.open(args.positional.dropFirst().first.map { URL(fileURLWithPath: $0) })
       case "windows": try await listWindows()

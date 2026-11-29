@@ -56,6 +56,9 @@ struct RenderOptions: Codable, Equatable {
   var quality: Double?
   /// File name in the session folder, or a path.
   var output: String?
+  /// A named look (`Presets`) that fills in what these leave unset, ahead
+  /// of the saved defaults.
+  var preset: String?
 
   /// These options, with `base` filling what they leave unset.
   func over(_ base: RenderOptions?) -> RenderOptions {
@@ -68,7 +71,7 @@ struct RenderOptions: Codable, Equatable {
     fill(\.backgroundBlur); fill(\.backgroundDim); fill(\.padding); fill(\.radius); fill(\.shadow)
     fill(\.shadowOpacity); fill(\.shadowSize); fill(\.cursor); fill(\.cursorScale); fill(\.clicks)
     fill(\.keys); fill(\.autoZoom); fill(\.zoomScale); fill(\.cutIdle); fill(\.smoothCursor)
-    fill(\.hideIndicator); fill(\.fps); fill(\.codec); fill(\.quality); fill(\.output)
+    fill(\.hideIndicator); fill(\.fps); fill(\.codec); fill(\.quality); fill(\.output); fill(\.preset)
     return r
   }
 

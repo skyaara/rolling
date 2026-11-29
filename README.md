@@ -140,7 +140,8 @@ the settings as they are now, so a change shows from the next frame, playing
 or paused (drawn at up to 1920 px; the export keeps its full size). **Render
 video** (⌘R) writes `demo.mp4`. **Save as default** makes the choices every render's
 starting point (`~/.rolling/settings.json`); **Save to this recording** keeps
-them with that recording only.
+them with that recording only. The Preset menu above them picks, saves and
+deletes named looks (see Presets).
 
 From the command line, the same looks:
 
@@ -151,7 +152,55 @@ rolling render --save-defaults --background ink --padding 0.06
 ```
 
 Options layer: the command line over the script's or recording's over the
-saved defaults over Rolling's own.
+saved defaults over Rolling's own. A preset named in any layer sits just
+under that layer (see Presets).
+
+## Presets
+
+A preset is a named look: render options saved under a name, for a person in
+the studio or an agent on the command line to choose for a recording, a script
+or one export. Built in: `studio`, `launch` (sunset, zoom on clicks),
+`minimal`, `square` (1:1), `vertical` (9:16) and `raw` (the window alone).
+
+```sh
+rolling preset list                     # names and what each sets; --json for agents
+rolling preset show launch              # its options as JSON
+rolling preset save talk --background ocean --padding 0.1 --auto-zoom
+rolling preset save talk --from recordings/napdock     # the look that recording renders with
+rolling preset save wide --base launch --aspect 21:9   # launch, changed
+rolling preset set talk --radius 18     # change some of its options, keep the rest
+rolling preset apply talk recordings/napdock recordings/calc   # recordings follow it
+rolling preset delete talk
+
+rolling render recordings/napdock --preset launch             # one export
+rolling run demo.json --preset vertical                       # a script's recording
+rolling record --app Notes --preset minimal                   # a live recording
+rolling render --save-defaults --preset studio                # every render's start
+```
+
+In a script, `"render": { "preset": "launch", "keys": false }`.
+
+Each saved preset is `~/.rolling/presets/<name>.json` holding the options it
+sets, the same keys as a script's `render`, so an agent can also write one
+directly. Names are lowercase letters, digits and dashes (`My Launch!` saves as
+`my-launch`). A saved preset with a built-in's name replaces it; deleting it
+brings the built-in back.
+
+**Where a preset sits.** The layers are the command line, the recording's (or
+script's) own options, then the saved defaults; the first to name a preset
+brings it in right under itself. So `--preset launch` takes over a recording's
+own look for that export, while the recording's own options still beat a
+preset it names. A recording or default that names a preset keeps only its own
+changes over it, so editing the preset later changes everything that follows it.
+
+**In the studio**, the Preset menu at the top of the Look panel picks one
+(the settings take its look), says when the settings have moved off it, and
+has **Save** (into the chosen preset), **Save as…** (a new one) and **Delete**
+(a saved preset; **Reset** for a replaced built-in). **Save to recording** and
+**Save as default** then store the preset's name plus only what differs from it.
+
+`ROLLING_HOME` moves `~/.rolling` (defaults, presets, the running recording's
+note) somewhere else: for tests, or an agent keeping its own looks apart.
 
 ## Render options
 
@@ -176,9 +225,10 @@ Set them in a script's `render`, or on `rolling render <dir>` to redo a video:
 | smoothCursor | `--no-smooth-cursor` | on |
 | hideIndicator | `--no-hide-indicator` | on: covers the purple pill macOS puts over a recorded window's buttons with a still taken just before recording |
 | fps, codec, quality | `--fps 60`, `--codec hevc\|h264`, `--quality 0.08` | |
+| preset | `--preset launch` | a named look, under this layer (see Presets) |
 | output | `--output demo.mp4` | in the session folder |
 
-Presets: dark, light, slate, sand, ink, midnight, ember, brass, sunset, rose,
+Background names: dark, light, slate, sand, ink, midnight, ember, brass, sunset, rose,
 grape, aurora, ocean, cobalt, mint, forest. Most are soft lights over a base
 colour (mesh or glow) that the angle turns; every gradient gets fine grain so
 the encoder doesn't band it.
