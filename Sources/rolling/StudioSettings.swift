@@ -1,36 +1,11 @@
 import AppKit
 import SwiftUI
 
-/// The studio's Settings window (⌘,): when live recordings stop by
-/// themselves, the recording happening now, and the save folder. The limits
-/// are the same ones `rolling settings` shows and every recording reads.
-@MainActor
-enum SettingsWindow {
-  private static var window: NSWindow?
-
-  static func show(studio: StudioModel) {
-    if let window {
-      window.makeKeyAndOrderFront(nil)
-      return
-    }
-    let model = SettingsModel(studio: studio)
-    let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 460, height: 700),
-      styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-    window.title = "Settings"
-    window.appearance = NSAppearance(named: .darkAqua)
-    window.backgroundColor = NSColor(Kit.Palette.sidebar)
-    window.isReleasedWhenClosed = false
-    window.contentViewController = NSHostingController(rootView: SettingsView(model: model))
-    window.setContentSize(NSSize(width: 460, height: 700))
-    window.contentMinSize = NSSize(width: 420, height: 480)
-    KitWindowChrome.install(on: window)
-    window.center()
-    window.makeKeyAndOrderFront(nil)
-    Self.window = window
-  }
-}
-
+/// The studio's settings, shown in the panel beside the stage (the gear,
+/// or ⌘,): the recording happening now, the safety guards that stop live
+/// recordings by themselves, the studio's appearance, and the save folder.
+/// The guards are the same ones `rolling settings` shows and every
+/// recording reads.
 @MainActor
 final class SettingsModel: ObservableObject {
   /// The saved limits; a change is saved at once.
@@ -54,10 +29,20 @@ final class SettingsModel: ObservableObject {
 
   init(studio: StudioModel) {
     self.studio = studio
+  }
+
+  /// Follows the live recording and the disk once a second while shown.
+  func watch() {
     refresh()
+    guard timer == nil else { return }
     timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
       MainActor.assumeIsolated { self?.refresh() }
     }
+  }
+
+  func unwatch() {
+    timer?.invalidate()
+    timer = nil
   }
 
   /// Reads the live recording, the space free and, when `rolling settings`
@@ -85,34 +70,21 @@ final class SettingsModel: ObservableObject {
   }
 }
 
+/// The settings, block by block, for the panel's scroll view.
 struct SettingsView: View {
   @ObservedObject var model: SettingsModel
   @AppStorage(Appearance.accentKey) private var accent = Appearance.standardAccent
   @AppStorage(Appearance.stageKey) private var stage = Appearance.standardStage
 
   var body: some View {
-    VStack(spacing: 0) {
-      KitBar {
-        Spacer()
-        Text("Settings").font(Kit.Font.title).foregroundStyle(Kit.Palette.foreground)
-        Spacer()
-      }
-      .background(Kit.Palette.sidebar)
-      KitRule()
-      ScrollView {
-        VStack(alignment: .leading, spacing: 0) {
-          now
-          limits
-          appearance
-          folder
-        }
-        .id(accent)
-      }
+    VStack(alignment: .leading, spacing: 0) {
+      now
+      limits
+      appearance
+      folder
     }
-    .background(Kit.Palette.sidebar)
-    .ignoresSafeArea()
-    .preferredColorScheme(.dark)
-    .tint(Kit.Palette.primary)
+    .onAppear { model.watch() }
+    .onDisappear { model.unwatch() }
   }
 
   // MARK: Now
@@ -164,7 +136,7 @@ struct SettingsView: View {
       KitField(label: "Longest recording") {
         KitDropdown(selection: model.binding(\.maxMinutes, 30), options: Self.choices([5, 10, 15, 20, 30, 45, 60, 90, 120, 240, 480], keeping: model.settings.max, label: Self.minutes))
       }
-      KitField(label: "With nothing happening for") {
+      KitField(label: "Idle for") {
         KitDropdown(selection: model.binding(\.idleMinutes, 10), options: Self.choices([0, 1, 2, 5, 10, 15, 30, 60], keeping: model.settings.idle) { $0 == 0 ? "Never" : Self.minutes($0) })
       }
       KitToggle(label: "When the screen stays locked", isOn: model.binding(\.stopWhenLocked, true))

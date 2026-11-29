@@ -65,7 +65,7 @@ enum Studio {
     let appItem = NSMenuItem()
     main.addItem(appItem)
     let appMenu = NSMenu()
-    appMenu.addItem(actions.item("Settings…", key: ",") { SettingsWindow.show(studio: model) })
+    appMenu.addItem(actions.item("Settings…", key: ",") { model.showingSettings.toggle() })
     appMenu.addItem(actions.item("Welcome…") { withAnimation(.smooth(duration: 0.45)) { model.onboarding = true } })
     appMenu.addItem(actions.item("Choose Save Folder…", key: "o", modifiers: [.command, .shift]) { model.chooseFolder() })
     appMenu.addItem(.separator())
@@ -163,6 +163,11 @@ final class StudioModel: ObservableObject {
 
   let playhead = Playhead()
   let live = LivePlayer()
+
+  /// The panel beside the stage shows the studio's settings rather than the
+  /// recording's look.
+  @Published var showingSettings = false
+  private(set) lazy var settings = SettingsModel(studio: self)
 
   /// The voice and pace narration is said in: the recording's own until
   /// changed here.
@@ -1138,37 +1143,49 @@ struct InspectorPanel: View {
   var body: some View {
     VStack(spacing: 0) {
       KitBar {
+        if model.showingSettings {
+          KitIconButton(systemName: "chevron.left", help: "Back to the recording's look (⌘,)") { model.showingSettings = false }
+            .accessibilityLabel("Back")
+          Text("Settings").font(Kit.Font.section).foregroundStyle(Kit.Palette.foreground)
+        }
         Spacer()
-        KitIconButton(systemName: "gearshape", help: "Settings: safety guards, appearance and the save folder (⌘,)") {
-          SettingsWindow.show(studio: model)
+        KitIconButton(systemName: model.showingSettings ? "gearshape.fill" : "gearshape", help: model.showingSettings ? "Back to the recording's look (⌘,)" : "Settings: safety guards, appearance and the save folder (⌘,)") {
+          model.showingSettings.toggle()
         }
         .accessibilityLabel("Settings")
+        .accessibilityValue(model.showingSettings ? "open" : "closed")
       }
-      .padding(.leading, Kit.Space.xl)
+      .padding(.leading, model.showingSettings ? Kit.Space.s : Kit.Space.xl)
       .padding(.trailing, Kit.Space.s)
       .background(Kit.Palette.sidebar)
       KitRule()
-      ScrollView {
-        VStack(alignment: .leading, spacing: 0) {
-          preset
-          background
-          layout
-          input
-          narrationSection
-          captionsSection
-          camera
-          outputSection
+      if model.showingSettings {
+        ScrollView {
+          SettingsView(model: model.settings)
         }
+      } else {
+        ScrollView {
+          VStack(alignment: .leading, spacing: 0) {
+            preset
+            background
+            layout
+            input
+            narrationSection
+            captionsSection
+            camera
+            outputSection
+          }
+        }
+        KitRule()
+        KitFooter(spacing: 0) {
+          Button("Save to recording") { model.saveToRecording() }
+            .buttonStyle(KitButtonStyle(kind: .ghost, wide: true))
+            .disabled(model.selected == nil)
+            .help("Keep these settings with this recording only")
+        }
+        .padding(.horizontal, Kit.Space.s)
+        .background(Kit.Palette.sidebar)
       }
-      KitRule()
-      KitFooter(spacing: 0) {
-        Button("Save to recording") { model.saveToRecording() }
-          .buttonStyle(KitButtonStyle(kind: .ghost, wide: true))
-          .disabled(model.selected == nil)
-          .help("Keep these settings with this recording only")
-      }
-      .padding(.horizontal, Kit.Space.s)
-      .background(Kit.Palette.sidebar)
     }
     .frame(maxWidth: .infinity)
     .background(Kit.Palette.sidebar)

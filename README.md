@@ -188,7 +188,7 @@ live recording stops by itself, keeps what it recorded, and renders it:
 | The Mac goes to sleep | on waking | |
 | The window closes or the app quits | 3 s | |
 
-Change them in the studio's **Settings** window (the gear above the panel, or ⌘,), under Safety guards, or with `rolling
+Change them in the studio's **Settings** (the gear above the panel, or ⌘,), under Safety guards, or with `rolling
 settings`; they live in `~/.rolling/config.json`, so the studio, the command
 line and agents all use the same ones. One recording can override two of them
 with `--max SECONDS` and `--idle-stop SECONDS`.
@@ -201,7 +201,7 @@ rolling settings reset
 
 It warns a minute before its limit. Only one recording runs at a time (a lock
 the system lets go of if Rolling dies); a second `record` or `run` is refused
-until `rolling stop`. Ctrl-C, `rolling stop`, the Settings window's Stop button
+until `rolling stop`. Ctrl-C, `rolling stop`, Settings' Stop recording button
 and closing the terminal all stop it the same way, keeping the recording. A
 recording needs 1 GB more than it keeps free (2 GB at least) to start, and
 won't start while the screen is locked, since nothing can be captured then.
@@ -326,8 +326,8 @@ zoom and pause cutting, the narration's voice and pace, and the captions'
 font, weight, size, colours, plate and position. Each block of settings
 folds away by its heading, colours are picked in the app (a saturation and
 brightness square, hue, hex, a palette, recent colours and a screen dropper), and the columns either side of the stage drag to
-any width (double-click their edge for the usual one). Settings › Appearance picks the
-studio's accent colour and the backdrop around the video. The stage is a live player: space or a click plays
+any width (double-click their edge for the usual one). Settings (the gear, shown in the same
+panel) › Appearance picks the studio's accent colour and the backdrop around the video. The stage is a live player: space or a click plays
 the recording as it will render, each frame composed from the master with
 the settings as they are now, so a change shows from the next frame, playing
 or paused (drawn at up to 1920 px; the export keeps its full size). **Render
