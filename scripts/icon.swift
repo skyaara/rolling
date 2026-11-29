@@ -52,8 +52,8 @@ func squircle(center: CGPoint, side: Double) -> CGPath {
 // Three frames stacked, back (top left, faint) to front (bottom right,
 // brightest), as panes of yellow glass screened over each other, so each
 // overlap is brighter. Each pane has a pale rim.
-let side = 372.0
-let step = 92.0
+let side = 452.0
+let step = 52.0
 for (i, alpha) in [0.16, 0.30, 0.52].enumerated() {
   let offset = (Double(i) - 1) * step
   let pane = squircle(center: CGPoint(x: 512 + offset, y: 512 - offset), side: side)
