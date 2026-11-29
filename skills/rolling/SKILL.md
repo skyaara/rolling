@@ -11,10 +11,17 @@ Prefer a script: you think while writing it, so the video has no dead pauses.
 2. Open the app, then `rolling elements --app <App>` to see the labels and
    positions of what you can click.
 3. Write a script (see the repo README for every step) and run it:
-   `rolling run demo.json --out recordings/<name>`.
-4. Look at the result: `ffmpeg -ss <t> -i recordings/<name>/demo.mp4 -frames:v 1 frame.png`
+   `rolling run demo.json --name <name>`. It lands in the user's save folder
+   (`rolling folder` prints it); use `--out PATH` only when the user asked for
+   a particular place.
+4. Look at the result: `ffmpeg -ss <t> -i "$(rolling folder)/<name>/demo.mp4" -frames:v 1 frame.png`
    at a few moments, fix the script, and run again.
-5. To change only the look, re-render: `rolling render recordings/<name> --background ocean --auto-zoom`.
+5. To change only the look, re-render: `rolling render <name> --background ocean --auto-zoom`.
+
+Recordings: `rolling list --json` shows them (name, path, app, duration,
+video). `rolling rename` and `rolling delete` (to the Trash) work only on
+Rolling's recordings. Delete only what you made in this task, or what the user
+asked you to; never another folder.
 
 Looks are presets: `rolling preset list --json` shows them (built in: studio,
 launch, minimal, square, vertical, raw, plus the user's own). Use one with

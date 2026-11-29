@@ -41,7 +41,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <dict>
   <key>CFBundleName</key><string>Rolling</string>
   <key>CFBundleDisplayName</key><string>Rolling</string>
-  <key>CFBundleIdentifier</key><string>com.skyaara.rolling</string>
+  <key>CFBundleIdentifier</key><string>video.rolling.mac</string>
   <key>CFBundleExecutable</key><string>rolling</string>
   <key>CFBundleIconFile</key><string>rolling</string>
   <key>CFBundlePackageType</key><string>APPL</string>

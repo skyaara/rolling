@@ -29,6 +29,7 @@ enum Kit {
     static let subtle = hex(0x71717a)  // zinc-500
     static let success = hex(0x22c55e)
     static let warning = hex(0xf59e0b)
+    static let danger = hex(0xef4444)
 
     static func hex(_ v: UInt32) -> Color {
       Color(.sRGB, red: Double((v >> 16) & 0xff) / 255, green: Double((v >> 8) & 0xff) / 255, blue: Double(v & 0xff) / 255)
@@ -136,6 +137,82 @@ struct KitField<Control: View>: View {
       control
     }
     .frame(minHeight: Kit.Size.row)
+  }
+}
+
+// MARK: Dialog
+
+/// Rolling's own dialog, over the window it asks in: a title, a line of
+/// explanation, maybe a field, and Cancel beside the action. Return
+/// confirms, Escape or a click outside cancels.
+struct KitDialog: View {
+  struct Request: Identifiable {
+    let id = UUID()
+    var title: String
+    var message: String
+    /// A text field's starting text; nil for no field.
+    var field: String?
+    var confirm: String
+    var destructive = false
+    var action: (String) -> Void
+  }
+
+  let request: Request
+  let dismiss: () -> Void
+  @State private var text = ""
+  @State private var shown = false
+
+  var body: some View {
+    ZStack {
+      Color.black.opacity(shown ? 0.55 : 0)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: close)
+      VStack(alignment: .leading, spacing: Kit.Space.l) {
+        Text(request.title).font(Kit.Font.sans(16, .semibold)).foregroundStyle(Kit.Palette.foreground)
+          .fixedSize(horizontal: false, vertical: true)
+        Text(request.message).font(Kit.Font.body).foregroundStyle(Kit.Palette.mutedForeground)
+          .lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+        if request.field != nil {
+          KitTextField(placeholder: "Name", text: $text, commit: confirm, cancel: close)
+        }
+        HStack(spacing: Kit.Space.m) {
+          Spacer()
+          Button("Cancel", action: close)
+            .buttonStyle(KitButtonStyle(kind: .outline))
+            .keyboardShortcut(.cancelAction)
+          Button(request.confirm, action: confirm)
+            .buttonStyle(KitButtonStyle(kind: request.destructive ? .destructive : .primary))
+            .keyboardShortcut(.defaultAction)
+            .disabled(request.field != nil && text.trimmingCharacters(in: .whitespaces).isEmpty)
+        }
+        .padding(.top, Kit.Space.s)
+      }
+      .padding(Kit.Space.xxl)
+      .frame(width: 420)
+      .background(Kit.Palette.popover, ignoresSafeAreaEdges: [])
+      .overlay(Rectangle().strokeBorder(Kit.Palette.borderStrong, lineWidth: 1))
+      .shadow(color: .black.opacity(0.55), radius: 40, y: 18)
+      .scaleEffect(shown ? 1 : 0.96)
+      .offset(y: shown ? 0 : 10)
+      .opacity(shown ? 1 : 0)
+    }
+    .onAppear {
+      text = request.field ?? ""
+      withAnimation(.smooth(duration: 0.22)) { shown = true }
+    }
+  }
+
+  private func confirm() {
+    if request.field != nil, text.trimmingCharacters(in: .whitespaces).isEmpty { return }
+    let value = text
+    let action = request.action
+    close()
+    action(value)
+  }
+
+  private func close() {
+    withAnimation(.smooth(duration: 0.16)) { shown = false }
+    dismiss()
   }
 }
 
@@ -507,7 +584,7 @@ struct KitSwatch: View {
 
 /// Square buttons: primary (white), secondary (filled), outline and ghost.
 struct KitButtonStyle: ButtonStyle {
-  enum Kind { case primary, secondary, outline, ghost }
+  enum Kind { case primary, secondary, outline, ghost, destructive }
   var kind: Kind = .outline
   var wide = false
 
@@ -543,6 +620,7 @@ struct KitButtonStyle: ButtonStyle {
       case .secondary: return active ? Kit.Palette.accent : Kit.Palette.secondary
       case .outline: return active ? Kit.Palette.secondary : .clear
       case .ghost: return active ? Kit.Palette.secondary : .clear
+      case .destructive: return Kit.Palette.danger.opacity(configuration.isPressed ? 0.75 : (hovering ? 0.88 : 1))
       }
     }
 

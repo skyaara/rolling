@@ -5,12 +5,14 @@ let usage = """
   rolling: record real app windows as polished demo videos, driven by a script or an agent.
 
   USAGE
-    rolling run <script.json> [--out DIR] [--no-render]
+    rolling run <script.json> [--out DIR | --name NAME] [--no-render]
         Plays a script against the app while recording, then renders demo.mp4.
-    rolling record --app NAME [--window TITLE] [--size WxH] [--for SECONDS] [--out DIR]
+    rolling record --app NAME [--window TITLE] [--size WxH] [--for SECONDS] [--out DIR | --name NAME]
                    [--fps N] [--codec hevc|prores] [--capture window|app] [--no-render]
         Records while you or another agent drive the app. Stops after --for,
         on Ctrl-C, or on `rolling stop`.
+        A recording goes in the save folder as NAME (or the app's name and the
+        time), or exactly at --out DIR, anywhere.
     rolling stop
         Stops the running recording and waits for its render.
     rolling mark zoom [--scale 2] [--for SECONDS] [--x X --y Y]
@@ -30,6 +32,16 @@ let usage = """
     rolling render --save-defaults [render options]
         Saves render options as the defaults every render starts from
         (`--save-defaults --preset NAME` makes a preset everyone's start).
+
+  RECORDINGS (only folders Rolling recorded; NAME is one in the save folder, or a path)
+    rolling list [--json] [--folder DIR]
+        The recordings in the save folder, newest first.
+    rolling rename NAME NEW_NAME
+    rolling delete NAME...
+        Moves recordings to the Trash (never one recording now).
+    rolling folder [set DIR | reset | open]
+        Prints the save folder (~/Documents/Rolling until changed), sets it,
+        puts it back to ~/Documents/Rolling, or shows it in Finder.
 
   PRESETS (named looks; every render, run and record takes --preset NAME)
     rolling preset list [--json]
@@ -79,7 +91,7 @@ struct Args {
       "out", "app", "window", "size", "for", "fps", "codec", "capture", "scale", "x", "y", "background",
       "padding", "zoom-scale", "cut-idle", "cursor-scale", "quality", "output", "dir", "aspect",
       "background-angle", "background-blur", "background-dim", "radius", "shadow-opacity", "shadow-size", "frame",
-      "preset", "from", "base",
+      "preset", "from", "base", "name", "folder",
     ]
     var i = 0
     while i < raw.count {
@@ -204,12 +216,85 @@ func waitForStop(seconds: Double?) async {
   }
 }
 
-func outputDir(_ args: Args, name: String) -> URL {
-  if let out = args.flags["out"] { return URL(fileURLWithPath: out) }
-  let stamp = DateFormatter()
-  stamp.dateFormat = "yyyyMMdd-HHmmss"
-  let safe = name.lowercased().map { $0.isLetter || $0.isNumber ? $0 : "-" }
-  return URL(fileURLWithPath: "recordings").appendingPathComponent("\(String(safe))-\(stamp.string(from: Date()))")
+/// `--out DIR` exactly, else `--name NAME` in the save folder, else the
+/// app's (or script's) name and the time there. Refuses to record over a
+/// recording.
+func outputDir(_ args: Args, name: String) throws -> URL {
+  let dir: URL
+  if let out = args.flags["out"] {
+    dir = URL(fileURLWithPath: (out as NSString).expandingTildeInPath)
+  } else if let given = args.flags["name"] {
+    let clean = Library.cleanName(given)
+    guard !clean.isEmpty else { throw RollingError("--name needs a name") }
+    dir = Library.folder.appendingPathComponent(clean)
+  } else {
+    let stamp = DateFormatter()
+    stamp.dateFormat = "yyyyMMdd-HHmmss"
+    let safe = name.lowercased().map { $0.isLetter || $0.isNumber ? $0 : "-" }
+    dir = Library.folder.appendingPathComponent("\(String(safe))-\(stamp.string(from: Date()))")
+  }
+  if Library.isRecording(dir) { throw RollingError("\(dir.path) already holds a recording; pick another --out or --name") }
+  return dir.standardizedFileURL
+}
+
+// MARK: Recordings
+
+func listRecordings(_ args: Args) throws {
+  let folder = args.flags["folder"].map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) } ?? Library.folder
+  let items = Library.list(folder)
+  if args.switches.contains("json") {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    encoder.dateEncodingStrategy = .iso8601
+    print(String(decoding: try encoder.encode(items), as: UTF8.self))
+    return
+  }
+  print("\(folder.path)  (\(items.count) recording\(items.count == 1 ? "" : "s"))")
+  let date = DateFormatter()
+  date.dateFormat = "yyyy-MM-dd HH:mm"
+  for item in items {
+    let video = item.video == nil ? "not rendered" : "demo.mp4"
+    print("  \(item.name)  \(item.app) · \(String(format: "%.0f", item.duration))s · \(Library.size(item.bytes)) · \(video) · \(date.string(from: item.created))")
+  }
+}
+
+func renameRecording(_ args: Args) throws {
+  let rest = Array(args.positional.dropFirst())
+  guard rest.count == 2 else { throw RollingError("rename takes NAME NEW_NAME") }
+  let moved = try Library.rename(try Library.find(rest[0]), to: rest[1])
+  print(moved.path)
+}
+
+func deleteRecordings(_ args: Args) throws {
+  let names = Array(args.positional.dropFirst())
+  guard !names.isEmpty else { throw RollingError("delete takes one or more recording names or paths") }
+  // Find them all first, so a typo deletes nothing.
+  let dirs = try names.map { try Library.find($0) }
+  for dir in dirs {
+    let landed = try Library.trash(dir)
+    print("moved \(dir.lastPathComponent) to the Trash\(landed.map { " (\($0.path))" } ?? "")")
+  }
+}
+
+func folder(_ args: Args) throws {
+  switch args.positional.dropFirst().first {
+  case nil:
+    print(Library.folder.path)
+  case "set":
+    guard let path = args.positional.dropFirst(2).first else { throw RollingError("folder set takes a folder") }
+    try Library.setFolder(URL(fileURLWithPath: (path as NSString).expandingTildeInPath))
+    print(Library.folder.path)
+  case "reset":
+    var config = Library.config()
+    config.folder = nil
+    try Library.save(config)
+    print(Library.folder.path)
+  case "open":
+    try FileManager.default.createDirectory(at: Library.folder, withIntermediateDirectories: true)
+    NSWorkspace.shared.open(Library.folder)
+  case let other?:
+    throw RollingError("folder takes set, reset or open, not \(other)")
+  }
 }
 
 func requirePermissions(input: Bool) throws {
@@ -273,7 +358,7 @@ func preset(_ args: Args) throws {
     let name = try needName()
     var base = RenderOptions()
     if let from = args.flags["from"] {
-      let dir = URL(fileURLWithPath: from)
+      let dir = try Library.find(from)
       base = layered(RenderOptions(), session: try Session.load(dir))
     } else if let other = args.flags["base"] {
       guard let options = Presets.load(other) else { throw RollingError("no preset named \(other)") }
@@ -294,8 +379,7 @@ func preset(_ args: Args) throws {
     guard let look = Presets.load(name) else { throw RollingError("no preset named \(name)") }
     let dirs = words.dropFirst(2)
     guard !dirs.isEmpty else { throw RollingError("preset apply needs a recording folder") }
-    for path in dirs {
-      let dir = URL(fileURLWithPath: path)
+    for dir in try dirs.map({ try Library.find($0) }) {
       var session = try Session.load(dir)
       // The preset takes over what it sets; the recording keeps the rest.
       var own = (session.render ?? RenderOptions()).dropping(look)
@@ -331,7 +415,7 @@ func runScript(_ args: Args) async throws {
   let url = URL(fileURLWithPath: path)
   let script = try Script.load(url)
   try requirePermissions(input: true)
-  let dir = outputDir(args, name: url.deletingPathExtension().lastPathComponent)
+  let dir = try outputDir(args, name: url.deletingPathExtension().lastPathComponent)
   let options = Capture.Options(
     app: script.app, title: script.window,
     size: script.size.flatMap { $0.count == 2 ? CGSize(width: $0[0], height: $0[1]) : nil },
@@ -357,7 +441,7 @@ func runScript(_ args: Args) async throws {
 func record(_ args: Args) async throws {
   guard let app = args.flags["app"] else { throw RollingError("record needs --app") }
   try requirePermissions(input: false)
-  let dir = outputDir(args, name: app)
+  let dir = try outputDir(args, name: app)
   let options = Capture.Options(
     app: app, title: args.flags["window"], size: try args.size("size"), origin: nil,
     fps: Int(try args.double("fps") ?? 60), codec: Recorder.Codec(rawValue: args.flags["codec"] ?? "hevc") ?? .hevc,
@@ -464,13 +548,17 @@ struct Main {
         print("saved defaults to \(Defaults.url.path)")
       case "render":
         let given = args.positional.dropFirst().first
-        let dir = URL(fileURLWithPath: try given ?? Current.load().dir)
+        let dir = try given.map { try Library.find($0) } ?? URL(fileURLWithPath: try Current.load().dir)
         if args.flags["frame"] != nil {
           try renderFrame(dir, args: args)
         } else {
           try render(dir, options: try args.renderOptions())
         }
       case "preset", "presets": try preset(args)
+      case "list", "ls": try listRecordings(args)
+      case "rename", "mv": try renameRecording(args)
+      case "delete", "rm": try deleteRecordings(args)
+      case "folder": try folder(args)
       case "studio":
         await Studio.open(args.positional.dropFirst().first.map { URL(fileURLWithPath: $0) })
       case "windows": try await listWindows()

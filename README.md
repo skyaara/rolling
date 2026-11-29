@@ -32,8 +32,11 @@ scripts/make-app.sh            # builds Rolling.app into ~/Applications
 ```
 
 Open it from Finder, Spotlight or the Dock (right-click its Dock icon ›
-Options › Keep in Dock) and it starts the studio window on the recordings
-folder you used last. The app's binary is also the full command line tool:
+Options › Keep in Dock). The first time, a welcome fills the window: what
+Rolling does, the two permissions it records with, and where recordings are
+saved. Then the studio opens on that save folder. Rolling › Welcome… shows the
+welcome again. The app's bundle id is `video.rolling.mac` (it was
+`com.skyaara.rolling`, so macOS asks for its permissions once more). The app's binary is also the full command line tool:
 `~/Applications/Rolling.app/Contents/MacOS/rolling run demo.json`.
 
 The script signs with your Developer ID or Apple Development certificate when
@@ -55,7 +58,7 @@ at a human pace. The same script records the same way twice.
 
 ```sh
 rolling elements --app Calculator     # what's on screen, by label and position
-rolling run examples/calculator.json  # → recordings/calculator-<time>/demo.mp4
+rolling run examples/calculator.json  # → ~/Documents/Rolling/calculator-<time>/demo.mp4
 ```
 
 ```json
@@ -89,6 +92,41 @@ Live recordings render with auto zoom on clicks and with pauses longer than
 (computer use teleports the mouse) become glides that land just as the click
 happens. Only chords with ⌘/⌃/⌥ and named keys are logged, never plain typing,
 and only input to the recorded window counts.
+
+## Where recordings go
+
+Each recording is a folder in the **save folder**, `~/Documents/Rolling`
+until you pick another in the welcome, with the studio's folder button
+(⇧⌘O), or `rolling folder set PATH`. The setting lives in
+`~/.rolling/config.json`, so the app, the command line and agents agree.
+
+```sh
+rolling run demo.json --name onboarding          # → <save folder>/onboarding
+rolling record --app Notes --out ~/Desktop/notes  # exactly there, anywhere
+rolling folder                                   # prints the save folder
+rolling folder set ~/Movies/Demos                # or reset, or open
+```
+
+Without `--out` or `--name`, a recording is named after the app (or script)
+and the time. Rolling won't record into a folder that already holds a
+recording.
+
+### Managing recordings
+
+Rolling only touches its own recordings, folders with a `session.json`; it
+refuses anything else, and the one recording right now.
+
+```sh
+rolling list                       # the save folder's recordings, newest first; --json for agents
+rolling rename calc-20261129 "Calculator demo"
+rolling delete "Calculator demo"   # moves it to the Trash, from where it can be put back
+```
+
+A recording can be named by its name in the save folder or by its path,
+anywhere `render`, `preset apply` and `preset save --from` take one. In the
+studio, right-click a recording (or use the Recording menu) to rename it, show
+it in Finder or move it to the Trash (⌘⌫); the list follows changes made from
+the command line as they happen.
 
 ## Script reference
 
@@ -127,7 +165,8 @@ Apps that don't expose Accessibility (games, some custom-drawn UIs) need
 ## Studio: a settings window
 
 ```sh
-rolling studio recordings/napdock
+rolling studio                       # the save folder
+rolling studio ~/Desktop/notes       # or one recording, or another folder
 ```
 
 A small SwiftUI window over the same renderer: pick a recording, then

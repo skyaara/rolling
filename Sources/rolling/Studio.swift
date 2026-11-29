@@ -18,9 +18,8 @@ enum Studio {
     let delegate = AppDelegate()
     Self.delegate = delegate
     app.delegate = delegate
-    app.mainMenu = menu()
-
     let model = StudioModel(start: dir)
+    app.mainMenu = menu(model)
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 1360, height: 840),
       styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
@@ -37,11 +36,38 @@ enum Studio {
     app.run()
   }
 
-  private static func menu() -> NSMenu {
+  /// Menu items that call back into the studio.
+  @MainActor
+  private final class Actions: NSObject, NSMenuItemValidation {
+    var handlers: [Int: @MainActor () -> Void] = [:]
+    var enabled: [Int: @MainActor () -> Bool] = [:]
+
+    func item(_ title: String, key: String = "", modifiers: NSEvent.ModifierFlags = .command,
+              enabled: (@MainActor () -> Bool)? = nil, _ run: @escaping @MainActor () -> Void) -> NSMenuItem {
+      let item = NSMenuItem(title: title, action: #selector(fire(_:)), keyEquivalent: key)
+      item.keyEquivalentModifierMask = modifiers
+      item.target = self
+      item.tag = handlers.count
+      handlers[item.tag] = run
+      if let enabled { self.enabled[item.tag] = enabled }
+      return item
+    }
+
+    @objc func fire(_ sender: NSMenuItem) { handlers[sender.tag]?() }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool { enabled[item.tag]?() ?? true }
+  }
+
+  @MainActor private static let actions = Actions()
+
+  @MainActor private static func menu(_ model: StudioModel) -> NSMenu {
     let main = NSMenu()
     let appItem = NSMenuItem()
     main.addItem(appItem)
     let appMenu = NSMenu()
+    appMenu.addItem(actions.item("Welcome…") { withAnimation(.smooth(duration: 0.45)) { model.onboarding = true } })
+    appMenu.addItem(actions.item("Choose Save Folder…", key: "o", modifiers: [.command, .shift]) { model.chooseFolder() })
+    appMenu.addItem(.separator())
     appMenu.addItem(withTitle: "Quit Rolling", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     appItem.submenu = appMenu
     let editItem = NSMenuItem()
@@ -52,6 +78,22 @@ enum Studio {
     edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
     edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
     editItem.submenu = edit
+    let recordingItem = NSMenuItem()
+    main.addItem(recordingItem)
+    let recording = NSMenu(title: "Recording")
+    let chosen = { model.selected != nil }
+    recording.addItem(actions.item("Render Video", key: "r", enabled: chosen) { model.render() })
+    recording.addItem(actions.item("Show in Finder", key: "r", modifiers: [.command, .shift], enabled: chosen) {
+      if let url = model.selected { model.reveal(url) }
+    })
+    recording.addItem(actions.item("Rename…", enabled: chosen) { if let url = model.selected { model.rename(url) } })
+    recording.addItem(.separator())
+    // Off while typing, so ⌘⌫ still deletes text in a field.
+    let notTyping = { chosen() && !(NSApp.keyWindow?.firstResponder is NSText) }
+    recording.addItem(actions.item("Move to Trash", key: "\u{8}", enabled: notTyping) { if let url = model.selected { model.trash(url) } })
+    recording.addItem(.separator())
+    recording.addItem(actions.item("Show Save Folder") { model.revealFolder() })
+    recordingItem.submenu = recording
     let windowItem = NSMenuItem()
     main.addItem(windowItem)
     let window = NSMenu(title: "Window")
@@ -109,6 +151,8 @@ final class StudioModel: ObservableObject {
   @Published private(set) var ready = false
   /// A problem, shown until the next one or a successful render.
   @Published var message: String?
+  /// The question Rolling is asking, in its own dialog over the window.
+  @Published var dialog: KitDialog.Request?
   /// A passing word ("Saved …"), gone after a few seconds.
   @Published private(set) var notice: String?
   private var noticeToken = 0
@@ -126,17 +170,28 @@ final class StudioModel: ObservableObject {
   private var liveTimeline: [Span] = []
   private var resumeAfterScrub = false
 
+  /// The first-run welcome is showing.
+  @Published var onboarding: Bool
+  /// Where recordings were looked for before the save folder (demorec's or
+  /// an earlier Rolling's last folder), offered in the welcome.
+  let formerFolder: URL?
+  private var watcher: DispatchSourceFileSystemObject?
+
   init(start: URL?) {
-    let fm = FileManager.default
-    let isRecording = start.map { fm.fileExists(atPath: $0.appendingPathComponent("session.json").path) } ?? false
-    root = isRecording ? start!.deletingLastPathComponent() : (start ?? Self.defaultRoot())
+    let isRecording = start.map(Library.isRecording) ?? false
+    let config = Library.config()
+    onboarding = config.onboarded != true
+    formerFolder = Self.former(excluding: Library.folder)
+    root = isRecording ? start!.deletingLastPathComponent() : (start ?? Library.folder)
     live.onTime = { [weak self] t in
       guard let self else { return }
       self.playhead.time = min(t, self.playhead.duration)
     }
     live.onEnd = { [weak self] in self?.playhead.playing = false }
     // Look at the folder once the window is up: reading it can wait on a
-    // macOS permission prompt, and the window shouldn't.
+    // macOS permission prompt, and the window shouldn't. On a first run the
+    // welcome picks the folder first.
+    guard !onboarding || start != nil else { return }
     DispatchQueue.main.async { [weak self] in
       guard let self else { return }
       self.scan()
@@ -144,52 +199,157 @@ final class StudioModel: ObservableObject {
     }
   }
 
-  /// Where to look for recordings: the folder opened last, else
-  /// `recordings` beside the working directory, else ~/Movies.
-  private static func defaultRoot() -> URL {
-    let fm = FileManager.default
-    // The folder demorec (Rolling's former name) opened last, until Rolling has its own.
-    let former = UserDefaults(suiteName: "com.skyaara.demorec")?.string(forKey: "root")
-    if let saved = UserDefaults.standard.string(forKey: "root") ?? former, fm.fileExists(atPath: saved) {
-      return URL(fileURLWithPath: saved)
-    }
-    let cwd = URL(fileURLWithPath: fm.currentDirectoryPath)
-    let recordings = cwd.appendingPathComponent("recordings")
-    if cwd.path != "/", fm.fileExists(atPath: recordings.path) { return recordings }
-    return fm.urls(for: .moviesDirectory, in: .userDomainMask).first ?? URL(fileURLWithPath: NSHomeDirectory())
+  /// The folder the studio showed last before there was a save folder, if
+  /// it still has recordings.
+  private static func former(excluding current: URL) -> URL? {
+    // Rolling was com.skyaara.rolling, and demorec before that.
+    let saved = ["com.skyaara.rolling", "com.skyaara.demorec"].lazy
+      .compactMap { UserDefaults(suiteName: $0)?.string(forKey: "root") }.first
+      ?? UserDefaults.standard.string(forKey: "root")
+    guard let saved else { return nil }
+    let url = URL(fileURLWithPath: saved).standardizedFileURL
+    guard url != current.standardizedFileURL, !Library.list(url).isEmpty else { return nil }
+    return url
   }
 
-  /// Folders under the root that hold a recording, newest first.
+  /// Folders under the root that hold a recording, newest first. Watches
+  /// the root, so recordings an agent adds, renames or deletes show up.
   func scan() {
-    UserDefaults.standard.set(root.path, forKey: "root")
-    let fm = FileManager.default
-    let items = (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-    func date(_ url: URL) -> Date { (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast }
-    recordings = items
-      .filter { fm.fileExists(atPath: $0.appendingPathComponent("session.json").path) }
-      .map(\.standardizedFileURL)
-      .sorted { date($0) > date($1) }
-      .compactMap { url in
-        guard let session = try? Session.load(url) else { return nil }
-        return RecordingInfo(url: url, app: session.app, duration: session.duration)
-      }
+    recordings = Library.list(root).map { RecordingInfo(url: URL(fileURLWithPath: $0.path), app: $0.app, duration: $0.duration) }
+    if let selected, !recordings.contains(where: { $0.url == selected }) { self.selected = recordings.first?.url }
+    watch()
   }
 
+  private func watch() {
+    if watcher != nil, watchedRoot == root { return }
+    watcher?.cancel()
+    watcher = nil
+    watchedRoot = root
+    let fd = open(root.path, O_EVTONLY)
+    guard fd >= 0 else { return }
+    let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete], queue: .main)
+    source.setEventHandler { [weak self] in
+      // A recording being written changes the folder many times; look once it settles.
+      self?.rescanSoon()
+    }
+    source.setCancelHandler { close(fd) }
+    source.resume()
+    watcher = source
+  }
+
+  private var watchedRoot: URL?
+  private var rescanToken = 0
+
+  private func rescanSoon() {
+    rescanToken += 1
+    let token = rescanToken
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+      guard let self, self.rescanToken == token else { return }
+      self.scan()
+    }
+  }
+
+  /// Choose the save folder (or, picking a recording, open just that one).
   func chooseFolder() {
     let panel = NSOpenPanel()
     panel.canChooseDirectories = true
     panel.canChooseFiles = false
-    panel.prompt = "Open"
-    panel.message = "Choose a recording, or a folder of recordings"
-    guard panel.runModal() == .OK, let url = panel.url else { return }
-    if FileManager.default.fileExists(atPath: url.appendingPathComponent("session.json").path) {
+    panel.canCreateDirectories = true
+    panel.directoryURL = root
+    panel.prompt = "Use this folder"
+    panel.message = "Choose where recordings are saved, or open one recording"
+    guard panel.runModal() == .OK, let url = panel.url?.standardizedFileURL else { return }
+    if Library.isRecording(url) {
       root = url.deletingLastPathComponent()
       scan()
-      selected = url.standardizedFileURL
-    } else {
-      root = url
+      selected = url
+      return
+    }
+    useFolder(url)
+  }
+
+  /// Makes `url` the save folder and shows it.
+  func useFolder(_ url: URL) {
+    do {
+      try Library.setFolder(url)
+    } catch {
+      message = "\(error)"
+      return
+    }
+    root = Library.folder
+    scan()
+    selected = recordings.first?.url
+    say("Recordings save to \((root.path as NSString).abbreviatingWithTildeInPath)")
+  }
+
+  /// The welcome is done: save to `folder` from now on.
+  func finishOnboarding(folder: URL) {
+    do {
+      try Library.setFolder(folder)
+      try Library.markOnboarded()
+    } catch {
+      message = "\(error)"
+    }
+    withAnimation(.smooth(duration: 0.45)) { onboarding = false }
+    root = Library.folder
+    scan()
+    selected = recordings.first?.url
+  }
+
+  // MARK: Managing recordings
+
+  func reveal(_ url: URL) {
+    NSWorkspace.shared.activateFileViewerSelecting([url])
+  }
+
+  func revealFolder() {
+    try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    NSWorkspace.shared.open(root)
+  }
+
+  /// Asks for a new name and renames the recording's folder.
+  func rename(_ url: URL) {
+    dialog = KitDialog.Request(
+      title: "Rename recording",
+      message: "The recording's folder takes the new name.",
+      field: url.lastPathComponent, confirm: "Rename"
+    ) { [weak self] name in self?.rename(url, to: name) }
+  }
+
+  private func rename(_ url: URL, to name: String) {
+    let wasSelected = selected == url
+    if wasSelected { selected = nil }
+    do {
+      let moved = try Library.rename(url, to: name)
       scan()
-      selected = recordings.first?.url
+      if wasSelected { selected = moved.standardizedFileURL }
+    } catch {
+      if wasSelected { selected = url }
+      message = "\(error)"
+    }
+  }
+
+  /// Moves the recording to the Trash, after asking.
+  func trash(_ url: URL) {
+    dialog = KitDialog.Request(
+      title: "Move “\(url.lastPathComponent)” to the Trash?",
+      message: "Its recording, settings and rendered video go together. You can put it back from the Trash.",
+      confirm: "Move to Trash", destructive: true
+    ) { [weak self] _ in self?.moveToTrash(url) }
+  }
+
+  private func moveToTrash(_ url: URL) {
+    let index = recordings.firstIndex { $0.url == url }
+    if selected == url { selected = nil }
+    do {
+      try Library.trash(url)
+      scan()
+      if selected == nil, !recordings.isEmpty {
+        selected = recordings[min(index ?? 0, recordings.count - 1)].url
+      }
+      say("Moved \(url.lastPathComponent) to the Trash")
+    } catch {
+      message = "\(error)"
     }
   }
 
@@ -210,6 +370,7 @@ final class StudioModel: ObservableObject {
     cache = RenderCache()
     let existing = dir.appendingPathComponent("demo.mp4")
     output = FileManager.default.fileExists(atPath: existing.path) ? existing : nil
+    message = nil
     var start = RenderOptions.layered([session.render, Defaults.load()])
     start.output = nil
     presets = Presets.all()
@@ -459,15 +620,16 @@ final class StudioModel: ObservableObject {
   func deletePreset() {
     guard let name = options.preset, presetSaved else { return }
     let reset = presetOverridesBuiltIn
-    let alert = NSAlert()
-    alert.messageText = reset ? "Put back the built-in \(name)?" : "Delete the preset \(name)?"
-    alert.informativeText =
-      reset
-      ? "Your saved version of \(name) is deleted. Recordings that use \(name) get the built-in look."
-      : "Recordings and defaults that name \(name) keep only their own changes."
-    alert.addButton(withTitle: reset ? "Put back" : "Delete")
-    alert.addButton(withTitle: "Cancel")
-    guard alert.runModal() == .alertFirstButtonReturn else { return }
+    dialog = KitDialog.Request(
+      title: reset ? "Put back the built-in \(name)?" : "Delete the preset \(name)?",
+      message: reset
+        ? "Your saved version of \(name) is deleted. Recordings that use \(name) get the built-in look."
+        : "Recordings and defaults that name \(name) keep only their own changes.",
+      confirm: reset ? "Put back" : "Delete", destructive: !reset
+    ) { [weak self] _ in self?.removePreset(name, reset: reset) }
+  }
+
+  private func removePreset(_ name: String, reset: Bool) {
     do {
       try Presets.delete(name)
       presets = Presets.all()
@@ -635,6 +797,15 @@ struct StudioView: View {
       InspectorPanel(model: model)
     }
     .background(Kit.Palette.sidebar)
+    .overlay {
+      if model.onboarding { Onboarding(model: model).transition(.opacity) }
+    }
+    .overlay {
+      if let request = model.dialog {
+        KitDialog(request: request) { model.dialog = nil }
+      }
+    }
+    .animation(.smooth(duration: 0.22), value: model.dialog?.id)
     .ignoresSafeArea()
     .preferredColorScheme(.dark)
     .tint(Kit.Palette.primary)
@@ -651,7 +822,7 @@ struct Sidebar: View {
         Spacer()
         HStack(spacing: 0) {
           KitIconButton(systemName: "arrow.clockwise", help: "Look again", size: 26, symbol: 11) { model.scan() }
-          KitIconButton(systemName: "folder", help: "Open a folder", size: 26, symbol: 11) { model.chooseFolder() }
+          KitIconButton(systemName: "folder", help: "Choose where recordings are saved", size: 26, symbol: 11) { model.chooseFolder() }
         }
       }
       .padding(.trailing, Kit.Space.s)
@@ -672,18 +843,39 @@ struct Sidebar: View {
               title: info.name, detail: String(format: "%@ · %.0fs", info.app, info.duration),
               selected: info.url == model.selected
             ) { model.selected = info.url }
+            .contextMenu {
+              Button("Show in Finder") { model.reveal(info.url) }
+              Button("Rename…") { model.rename(info.url) }
+              Divider()
+              Button("Move to Trash") { model.trash(info.url) }
+            }
             KitRule()
           }
+        }
+        if model.recordings.isEmpty, !model.onboarding {
+          VStack(alignment: .leading, spacing: Kit.Space.s) {
+            Text("No recordings yet").font(Kit.Font.strong).foregroundStyle(Kit.Palette.mutedForeground)
+            Text("Record with `rolling record --app NAME`, or have an agent run a script. They land in this folder.")
+              .font(Kit.Font.caption).foregroundStyle(Kit.Palette.subtle)
+              .fixedSize(horizontal: false, vertical: true)
+          }
+          .padding(Kit.Space.l)
         }
       }
       KitRule()
       KitFooter(spacing: Kit.Space.s) {
-        Image(systemName: "folder").font(.system(size: 11)).foregroundStyle(Kit.Palette.subtle)
-        Text(model.root.path)
-          .font(Kit.Font.mono(10.5)).foregroundStyle(Kit.Palette.subtle)
-          .lineLimit(1).truncationMode(.head)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .help(model.root.path)
+        Button { model.revealFolder() } label: {
+          HStack(spacing: Kit.Space.s) {
+            Image(systemName: "folder").font(.system(size: 11)).foregroundStyle(Kit.Palette.subtle)
+            Text((model.root.path as NSString).abbreviatingWithTildeInPath)
+              .font(Kit.Font.mono(10.5)).foregroundStyle(Kit.Palette.subtle)
+              .lineLimit(1).truncationMode(.head)
+              .frame(maxWidth: .infinity, alignment: .leading)
+          }
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Show \(model.root.path) in Finder")
       }
       .padding(.horizontal, Kit.Space.l)
       .background(Kit.Palette.sidebar)
@@ -735,7 +927,6 @@ struct StageHeader: View {
       } else {
         Button(model.output == nil ? "Render video" : "Render again") { model.render() }
           .buttonStyle(KitButtonStyle(kind: .primary))
-          .keyboardShortcut("r")
           .disabled(model.selected == nil)
       }
     }
