@@ -97,7 +97,6 @@ final class StudioModel: ObservableObject {
   @Published private(set) var output: URL?
   @Published private(set) var ready = false
   /// The options the video on disk was rendered with.
-  @Published private(set) var renderedWith: RenderOptions?
   @Published var message: String?
 
   let playhead = Playhead()
@@ -182,7 +181,6 @@ final class StudioModel: ObservableObject {
 
   private func load() {
     output = nil
-    renderedWith = nil
     playhead.playing = false
     live.close()
     ready = false
@@ -200,8 +198,6 @@ final class StudioModel: ObservableObject {
     start.output = nil
     playhead.time = min(playhead.time, session.duration)
     if start == options { rebuild() } else { options = start }
-    // A video already there is taken to match the settings it opens with.
-    if output != nil { renderedWith = options }
   }
 
   /// Builds a renderer for the current settings off the main thread and
@@ -280,7 +276,6 @@ final class StudioModel: ObservableObject {
         }
         DispatchQueue.main.async {
           self?.progress = nil
-          self?.renderedWith = options
           self?.output = url
           self?.message = nil
         }
@@ -454,11 +449,6 @@ final class StudioModel: ObservableObject {
     Binding(get: { self.options.radius != nil }, set: { self.options.radius = $0 ? 14 : nil })
   }
 
-  var status: (String, KitStatus.Tone) {
-    if let message { return (message, .quiet) }
-    if output == nil { return ("Not rendered yet", .quiet) }
-    return renderedWith == options ? ("Rendered", .good) : ("Changed since the last render", .warning)
-  }
 }
 
 // MARK: Views
@@ -561,11 +551,12 @@ struct StageHeader: View {
       }
       .layoutPriority(1)
       Spacer(minLength: Kit.Space.s)
-      let status = model.status
-      // Dropped before anything else when the stage is narrow.
-      ViewThatFits(in: .horizontal) {
-        KitStatus(text: status.0, tone: status.1).fixedSize()
-        Color.clear.frame(width: 0, height: 0)
+      // Only a problem is shown here; dropped first when the stage is narrow.
+      if let message = model.message {
+        ViewThatFits(in: .horizontal) {
+          KitStatus(text: message, tone: .warning).fixedSize()
+          Color.clear.frame(width: 0, height: 0)
+        }
       }
       actions.fixedSize()
     }
