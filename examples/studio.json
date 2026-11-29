@@ -1,0 +1,21 @@
+{
+  "app": "demorec",
+  "window": "studio",
+  "render": { "background": "aurora", "padding": 0.06 },
+  "steps": [
+    { "click": "sunset" },
+    { "pause": 1.2 },
+    { "click": "ocean" },
+    { "pause": 1.2 },
+    { "click": "aurora" },
+    { "pause": 1.2 },
+    { "click": "Custom corners" },
+    { "pause": 1.2 },
+    { "drag": { "from": { "x": 265, "y": 832 }, "to": { "x": 620, "y": 832 } }, "duration": 1.4 },
+    { "pause": 1.6 },
+    { "click": "dark" },
+    { "pause": 1.0 },
+    { "click": "Custom corners" },
+    { "pause": 1.0 }
+  ]
+}

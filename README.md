@@ -106,24 +106,59 @@ title, description, value, placeholder or identifier, exact matches first.
 Apps that don't expose Accessibility (games, some custom-drawn UIs) need
 `x`/`y`.
 
+## Studio: a settings window
+
+```sh
+demorec studio recordings/napdock
+```
+
+A small SwiftUI window over the same renderer: pick a recording, then
+change the background (presets, your own colours and angle, a picture, the
+desktop wallpaper, blur and dim), the shape (16:9, 4:3, 1:1, 9:16, 21:9 or the
+window's own), size, padding, corners, shadow, cursor, click rings, key pills,
+zoom and pause cutting, with a live preview you can scrub. **Render video**
+writes `demo.mp4`; **Save as default** makes the choices every render's
+starting point (`~/.demorec/settings.json`); **Save to this recording** keeps
+them with that recording only.
+
+From the command line, the same looks:
+
+```sh
+demorec render recordings/napdock --frame 3 --background brass --radius 18 --output look.png   # one frame, fast
+demorec render recordings/napdock --background wallpaper --background-blur 0.02 --aspect 1:1
+demorec render --save-defaults --background ink --padding 0.06
+```
+
+Options layer: the command line over the script's or recording's over the
+saved defaults over demorec's own.
+
 ## Render options
 
 Set them in a script's `render`, or on `demorec render <dir>` to redo a video:
 
 | Option | Flag | Default |
 | --- | --- | --- |
-| background | `--background dark\|light\|sunset\|ocean\|mint\|grape\|none\|#hex\|#top,#bottom` | `dark` |
-| width/height | `--size 3840x2160` | 4K for Retina windows, else 1080p |
-| padding | `--padding 0.075` | fraction of the height |
+| background | `--background PRESET\|#hex\|#a,#b,#c\|wallpaper\|/path/to/picture\|none` | `dark` |
+| backgroundAngle | `--background-angle 135` | gradient direction, like CSS |
+| backgroundBlur | `--background-blur 0.02` | for pictures and wallpaper, fraction of the short side |
+| backgroundDim | `--background-dim 0.2` | darkens the background |
+| aspect | `--aspect 16:9\|4:3\|1:1\|9:16\|21:9\|window` | `16:9` |
+| width/height | `--size 3840x2160` | short side 2160 for Retina windows, else 1080 |
+| padding | `--padding 0.075` | fraction of the short side |
+| radius | `--radius 14` | the window's own corners |
+| shadow, shadowOpacity, shadowSize | `--no-shadow`, `--shadow-opacity 0.62`, `--shadow-size 0.022` | |
 | autoZoom | `--auto-zoom` / `--no-auto-zoom` | on for live, off for scripts |
 | zoomScale | `--zoom-scale 1.8` | |
 | cutIdle | `--cut-idle 1.5` | 1.5 live, 0 for scripts |
 | cursor, cursorScale | `--no-cursor`, `--cursor-scale 1.25` | |
-| clicks, keys, shadow | `--no-clicks`, `--no-keys`, `--no-shadow` | on |
+| clicks, keys | `--no-clicks`, `--no-keys` | on |
 | smoothCursor | `--no-smooth-cursor` | on |
 | hideIndicator | `--no-hide-indicator` | on: covers the purple pill macOS puts over a recorded window's buttons with a still taken just before recording |
 | fps, codec, quality | `--fps 60`, `--codec hevc\|h264`, `--quality 0.08` | |
 | output | `--output demo.mp4` | in the session folder |
+
+Presets: dark, light, ink, brass, sunset, ocean, mint, grape, rose, forest,
+slate, aurora.
 
 `background: none` renders the window alone at its own pixel size.
 

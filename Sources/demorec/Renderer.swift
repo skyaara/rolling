@@ -3,19 +3,34 @@ import CoreImage
 import Metal
 
 /// How a session is turned into the finished video. Every field is optional,
-/// so a script's choices, a session's and the command line's layer.
-struct RenderOptions: Codable {
-  /// Output size in pixels; 3840x2160 for a Retina master, else 1920x1080.
+/// so the saved defaults, a script's or session's choices, and the command
+/// line layer, each filling what the one above leaves unset.
+struct RenderOptions: Codable, Equatable {
+  /// Output size in pixels. When unset, the short side is 2160 for a Retina
+  /// master (else 1080) and `aspect` sets the long one.
   var width: Int?
   var height: Int?
-  /// `dark`, `light`, `sunset`, `ocean`, `mint`, `grape`, `#rrggbb`,
-  /// `#top,#bottom`, or `none` for just the window at its own size.
+  /// `16:9` (default), `4:3`, `1:1`, `9:16`, `21:9`, or `window` to follow
+  /// the window's own shape.
+  var aspect: String?
+  /// A preset (`dark`, `ink`, `ocean`…), `#rrggbb`, colours `#a,#b,#c`,
+  /// `wallpaper`, a picture's path, or `none` for just the window.
   var background: String?
-  /// Space around the window, as a fraction of the output height.
+  /// Gradient direction in degrees, like CSS; 135 runs to the bottom-right.
+  var backgroundAngle: Double?
+  /// Blur for a picture or wallpaper, as a fraction of the short side.
+  var backgroundBlur: Double?
+  /// Darkens the background, 0 to 1.
+  var backgroundDim: Double?
+  /// Space around the window, as a fraction of the short side.
   var padding: Double?
-  /// Corner radius in points for a master without its own transparent corners.
+  /// Window corner radius in points; unset keeps the window's own corners.
   var radius: Double?
   var shadow: Bool?
+  /// 0 to 1.
+  var shadowOpacity: Double?
+  /// Shadow softness, as a fraction of the short side.
+  var shadowSize: Double?
   var cursor: Bool?
   /// 1 is the size of the system cursor.
   var cursorScale: Double?
@@ -44,13 +59,42 @@ struct RenderOptions: Codable {
   /// These options, with `base` filling what they leave unset.
   func over(_ base: RenderOptions?) -> RenderOptions {
     guard let b = base else { return self }
-    return RenderOptions(
-      width: width ?? b.width, height: height ?? b.height, background: background ?? b.background,
-      padding: padding ?? b.padding, radius: radius ?? b.radius, shadow: shadow ?? b.shadow,
-      cursor: cursor ?? b.cursor, cursorScale: cursorScale ?? b.cursorScale, clicks: clicks ?? b.clicks,
-      keys: keys ?? b.keys, autoZoom: autoZoom ?? b.autoZoom, zoomScale: zoomScale ?? b.zoomScale,
-      cutIdle: cutIdle ?? b.cutIdle, smoothCursor: smoothCursor ?? b.smoothCursor, hideIndicator: hideIndicator ?? b.hideIndicator, fps: fps ?? b.fps,
-      codec: codec ?? b.codec, quality: quality ?? b.quality, output: output ?? b.output)
+    var r = self
+    func fill<T>(_ path: WritableKeyPath<RenderOptions, T?>) {
+      if r[keyPath: path] == nil { r[keyPath: path] = b[keyPath: path] }
+    }
+    fill(\.width); fill(\.height); fill(\.aspect); fill(\.background); fill(\.backgroundAngle)
+    fill(\.backgroundBlur); fill(\.backgroundDim); fill(\.padding); fill(\.radius); fill(\.shadow)
+    fill(\.shadowOpacity); fill(\.shadowSize); fill(\.cursor); fill(\.cursorScale); fill(\.clicks)
+    fill(\.keys); fill(\.autoZoom); fill(\.zoomScale); fill(\.cutIdle); fill(\.smoothCursor)
+    fill(\.hideIndicator); fill(\.fps); fill(\.codec); fill(\.quality); fill(\.output)
+    return r
+  }
+
+  /// The output size for a master of `master` pixels.
+  func canvasSize(master: CGSize) -> CGSize {
+    func even(_ v: Double) -> Double { Double(max(2, Int(v.rounded()) & ~1)) }
+    if Backgrounds.kind(background) == .none {
+      return CGSize(width: even(master.width), height: even(master.height))
+    }
+    if let width, let height { return CGSize(width: even(Double(width)), height: even(Double(height))) }
+    let big = master.width >= 2400 || master.height >= 1600
+    var short = Double(big ? 2160 : 1080)
+    if aspect == "window" {
+      // The window's own shape, with the padding around it.
+      let pad = (padding ?? 0.075) * short
+      if master.width >= master.height {
+        return CGSize(width: even(master.width / master.height * (short - pad * 2) + pad * 2), height: short)
+      }
+      return CGSize(width: short, height: even(master.height / master.width * (short - pad * 2) + pad * 2))
+    }
+    let parts = (aspect ?? "16:9").split(separator: ":").compactMap { Double($0) }
+    let (a, b) = parts.count == 2 && parts[0] > 0 && parts[1] > 0 ? (parts[0], parts[1]) : (16.0, 9.0)
+    // One side given: the other follows the aspect.
+    if let width { return CGSize(width: even(Double(width)), height: even(Double(width) * b / a)) }
+    if let height { return CGSize(width: even(Double(height) * a / b), height: even(Double(height))) }
+    if a < b { short = Double(big ? 2160 : 1080) }
+    return a >= b ? CGSize(width: even(short * a / b), height: short) : CGSize(width: short, height: even(short * b / a))
   }
 }
 
@@ -65,8 +109,10 @@ final class Renderer {
   private let space = CGColorSpace(name: CGColorSpace.sRGB)!
 
   private let fps: Int
-  private let canvas: CGRect
+  let canvas: CGRect
   private let none: Bool
+  /// The canvas's short side, which padding, shadow and pills are sized by.
+  private let short: Double
   /// Window pixels to canvas pixels, before the camera.
   private var k = 1.0
   private var base = CGPoint.zero
@@ -81,6 +127,12 @@ final class Renderer {
   private let cursorArt = Overlays.cursor()
   private let ring = Overlays.ring()
   private var pills: [String: CIImage] = [:]
+  private var background: CIImage??
+  private var shadow: CIImage??
+  private var patch: CIImage??
+
+  /// The finished video's length, after idle cuts.
+  var duration: Double { Span.length(spans) }
 
   init(session: Session, dir: URL, options: RenderOptions) throws {
     self.session = session
@@ -89,16 +141,10 @@ final class Renderer {
     guard let device = MTLCreateSystemDefaultDevice() else { throw DemorecError("no Metal device") }
     ctx = CIContext(mtlDevice: device, options: [.cacheIntermediates: false, .outputColorSpace: space, .workingColorSpace: CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!])
     fps = options.fps ?? session.fps
-    none = options.background == "none"
-
-    let masterW = session.width * session.scale
-    let masterH = session.height * session.scale
-    if none {
-      canvas = CGRect(x: 0, y: 0, width: Double(Int(masterW) & ~1), height: Double(Int(masterH) & ~1))
-    } else {
-      let big = masterW >= 2400
-      canvas = CGRect(x: 0, y: 0, width: Double(options.width ?? (big ? 3840 : 1920)), height: Double(options.height ?? (big ? 2160 : 1080)))
-    }
+    none = Backgrounds.kind(options.background) == .none
+    let size = options.canvasSize(master: CGSize(width: session.width * session.scale, height: session.height * session.scale))
+    canvas = CGRect(origin: .zero, size: size)
+    short = min(size.width, size.height)
 
     cursorPath = CursorPath(session.cursor, events: session.events, smooth: options.smoothCursor ?? true)
     clicks = session.events.filter { $0.kind == .click || $0.kind == .rightClick }
@@ -107,10 +153,88 @@ final class Renderer {
     spans = Span.build(session: session, cursor: cursorPath, zooms: zooms, cutIdle: options.cutIdle ?? 0)
   }
 
-  /// Renders and returns the finished file.
-  func run() throws -> URL {
+  private func openMaster() throws -> (AVURLAsset, AVAssetTrack) {
     let asset = AVURLAsset(url: dir.appendingPathComponent(session.video))
     guard let track = asset.tracks(withMediaType: .video).first else { throw DemorecError("\(session.video) has no video") }
+    masterSize = track.naturalSize
+    // Fit the window inside the padding, centred.
+    if none {
+      k = canvas.width / masterSize.width
+    } else {
+      let pad = (o.padding ?? 0.075) * short
+      k = min((canvas.width - pad * 2) / masterSize.width, (canvas.height - pad * 2) / masterSize.height)
+      base = CGPoint(x: ((canvas.width - masterSize.width * k) / 2).rounded(), y: ((canvas.height - masterSize.height * k) / 2).rounded())
+    }
+    return (asset, track)
+  }
+
+  /// One finished frame: `window` as captured at master time `s`, seen
+  /// through `camera`.
+  private func compose(_ captured: CIImage, at s: Double, camera: Camera) -> CIImage {
+    var window = captured
+    if patch == nil {
+      // The pill can fade in after the first frame; look until it shows.
+      if !(o.hideIndicator ?? true) {
+        patch = .some(nil)
+      } else if let found = indicatorPatch(firstFrame: window) {
+        patch = .some(found)
+      } else if s > 2 {
+        patch = .some(nil)
+      }
+    }
+    if let p = patch ?? nil { window = p.composited(over: window) }
+    if !none, o.radius != nil || !session.alpha { window = rounded(window) }
+    let placed = window.transformed(by: CGAffineTransform(a: k, b: 0, c: 0, d: k, tx: base.x, ty: base.y))
+    if background == nil {
+      background = .some(Backgrounds.image(
+        Backgrounds.kind(o.background), size: canvas.size, angle: o.backgroundAngle ?? 135,
+        blur: o.backgroundBlur ?? 0, dim: o.backgroundDim ?? 0, context: ctx))
+    }
+    if shadow == nil { shadow = .some(none || !(o.shadow ?? true) ? nil : makeShadow(placed)) }
+
+    var scene = (background ?? nil) ?? CIImage(color: .clear).cropped(to: canvas)
+    if let shadow = shadow ?? nil { scene = shadow.composited(over: scene) }
+    scene = placed.composited(over: scene)
+    scene = overlays(at: s).composited(over: scene)
+    let offset = camera.offset(canvas: canvas)
+    var frame = scene.transformed(by: CGAffineTransform(a: camera.zoom, b: 0, c: 0, d: camera.zoom, tx: offset.x, ty: offset.y)).cropped(to: canvas)
+    if o.keys ?? true, let pill = keyPill(at: s) { frame = pill.composited(over: frame) }
+    if none { frame = frame.composited(over: CIImage(color: .black).cropped(to: canvas)) }
+    return frame
+  }
+
+  /// One finished frame at `t` seconds into the finished video, as a picture
+  /// at most `width` pixels wide.
+  func preview(at t: Double, width: Int? = nil) throws -> CGImage {
+    let (asset, track) = try openMaster()
+    var timeline = Span.Cursor(spans)
+    let dt = 1 / Double(fps)
+    var camera = Camera()
+    // The camera is springs: play them up to `t` to know where it is.
+    let steps = Int((min(t, duration) / dt).rounded())
+    var s = timeline.source(at: 0)
+    for n in 0...max(0, steps) {
+      s = timeline.source(at: Double(n) * dt)
+      camera.step(target: zoomTarget(at: s, camera: camera), dt: dt)
+    }
+    let generator = AVAssetImageGenerator(asset: asset)
+    generator.requestedTimeToleranceBefore = .zero
+    generator.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 600)
+    let time = CMTimeAdd(track.timeRange.start, CMTime(seconds: s, preferredTimescale: 600))
+    let still = try generator.copyCGImage(at: time, actualTime: nil)
+    let frame = compose(CIImage(cgImage: still), at: s, camera: camera)
+    let scale = width.map { min(1, Double($0) / canvas.width) } ?? 1
+    let scaled = frame.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+    let rect = CGRect(x: 0, y: 0, width: (canvas.width * scale).rounded(), height: (canvas.height * scale).rounded())
+    guard let image = ctx.createCGImage(scaled, from: rect, format: .RGBA8, colorSpace: space) else {
+      throw DemorecError("couldn't draw the preview")
+    }
+    return image
+  }
+
+  /// Renders and returns the finished file, reporting progress from 0 to 1.
+  func run(progress: ((Double) -> Void)? = nil) throws -> URL {
+    let (asset, track) = try openMaster()
     let reader = try AVAssetReader(asset: asset)
     let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
       kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
@@ -119,16 +243,6 @@ final class Renderer {
     output.alwaysCopiesSampleData = false
     reader.add(output)
     guard reader.startReading() else { throw DemorecError("can't read \(session.video): \(reader.error?.localizedDescription ?? "")") }
-    masterSize = track.naturalSize
-
-    // Fit the window inside the padding, centred.
-    if none {
-      k = canvas.width / masterSize.width
-    } else {
-      let pad = (o.padding ?? 0.075) * canvas.height
-      k = min((canvas.width - pad * 2) / masterSize.width, (canvas.height - pad * 2) / masterSize.height)
-      base = CGPoint(x: ((canvas.width - masterSize.width * k) / 2).rounded(), y: ((canvas.height - masterSize.height * k) / 2).rounded())
-    }
 
     let url = outputURL()
     try? FileManager.default.removeItem(at: url)
@@ -146,10 +260,7 @@ final class Renderer {
 
     var frames = FrameSource(output: output)
     var camera = Camera()
-    let background = backgroundImage()
-    var shadow: CIImage?
-    var patch: CIImage??
-    let total = Span.length(spans)
+    let total = duration
     let count = max(1, Int((total * Double(fps)).rounded()))
     let dt = 1 / Double(fps)
     var timeline = Span.Cursor(spans)
@@ -159,31 +270,8 @@ final class Renderer {
     for n in 0..<count {
       let s = timeline.source(at: Double(n) * dt)
       guard let pixels = frames.frame(at: s) else { continue }
-      var window = CIImage(cvPixelBuffer: pixels)
-      if patch == nil {
-        // The pill can fade in after the first frame; look until it shows.
-        if !(o.hideIndicator ?? true) {
-          patch = .some(nil)
-        } else if let found = indicatorPatch(firstFrame: window) {
-          patch = .some(found)
-        } else if s > 2 {
-          patch = .some(nil)
-        }
-      }
-      if let p = patch ?? nil { window = p.composited(over: window) }
-      if !session.alpha && !none { window = rounded(window) }
-      let placed = window.transformed(by: CGAffineTransform(a: k, b: 0, c: 0, d: k, tx: base.x, ty: base.y))
-      if shadow == nil, !none, o.shadow ?? true { shadow = makeShadow(placed) }
-
       camera.step(target: zoomTarget(at: s, camera: camera), dt: dt)
-      var scene = background ?? CIImage(color: .clear).cropped(to: canvas)
-      if let shadow { scene = shadow.composited(over: scene) }
-      scene = placed.composited(over: scene)
-      scene = overlays(at: s).composited(over: scene)
-      let view = CGAffineTransform(a: camera.zoom, b: 0, c: 0, d: camera.zoom, tx: camera.offset(canvas: canvas).x, ty: camera.offset(canvas: canvas).y)
-      var frame = scene.transformed(by: view).cropped(to: canvas)
-      if o.keys ?? true, let pill = keyPill(at: s) { frame = pill.composited(over: frame) }
-      if none { frame = frame.composited(over: CIImage(color: .black).cropped(to: canvas)) }
+      let frame = compose(CIImage(cvPixelBuffer: pixels), at: s, camera: camera)
 
       while !input.isReadyForMoreMediaData { pause(0.001) }
       guard let pool = adaptor.pixelBufferPool else { throw DemorecError("the writer has no buffers: \(writer.error?.localizedDescription ?? "")") }
@@ -194,9 +282,10 @@ final class Renderer {
       if !adaptor.append(out, withPresentationTime: CMTime(value: CMTimeValue(n), timescale: CMTimeScale(fps))) {
         throw DemorecError("writing frame \(n) failed: \(writer.error?.localizedDescription ?? "")")
       }
-      if Date().timeIntervalSince(lastReport) > 1 {
+      if Date().timeIntervalSince(lastReport) > 0.25 {
         lastReport = Date()
-        FileHandle.standardError.write(Data(String(format: "\rrendering %3.0f%%", Double(n) / Double(count) * 100).utf8))
+        let done = Double(n) / Double(count)
+        if let progress { progress(done) } else { FileHandle.standardError.write(Data(String(format: "\rrendering %3.0f%%", done * 100).utf8)) }
       }
     }
     input.markAsFinished()
@@ -205,8 +294,9 @@ final class Renderer {
     done.wait()
     reader.cancelReading()
     guard writer.status == .completed else { throw DemorecError("finishing \(url.lastPathComponent) failed: \(writer.error?.localizedDescription ?? "")") }
+    progress?(1)
     let took = Date().timeIntervalSince(began)
-    FileHandle.standardError.write(Data("\r".utf8))
+    if progress == nil { FileHandle.standardError.write(Data("\r".utf8)) }
     print(String(format: "rendered %@: %.1fs at %dx%d %dfps (cut %.1fs of idle) in %.1fs", url.path, total, Int(canvas.width), Int(canvas.height), fps, session.duration - total, took))
     return url
   }
@@ -239,39 +329,9 @@ final class Renderer {
 
   // MARK: Pictures
 
-  private func backgroundImage() -> CIImage? {
-    if none { return nil }
-    let presets: [String: (String, String)] = [
-      "dark": ("#262a33", "#0b0c0f"), "light": ("#f6f7f9", "#d9dee7"), "sunset": ("#ffb36b", "#c2457d"),
-      "ocean": ("#5fb8ff", "#1e3c72"), "mint": ("#b4f0e6", "#2f9e8f"), "grape": ("#9b7bff", "#3b1d8f"),
-    ]
-    let name = o.background ?? "dark"
-    let pair: (CIColor, CIColor)
-    if let p = presets[name] {
-      pair = (color(p.0), color(p.1))
-    } else {
-      let parts = name.split(separator: ",").map(String.init)
-      pair = (color(parts[0]), color(parts.count > 1 ? parts[1] : parts[0]))
-    }
-    let gradient = CIFilter(name: "CILinearGradient", parameters: [
-      "inputPoint0": CIVector(x: canvas.width * 0.2, y: canvas.height),
-      "inputPoint1": CIVector(x: canvas.width * 0.8, y: 0),
-      "inputColor0": pair.0, "inputColor1": pair.1,
-    ])!.outputImage!.cropped(to: canvas)
-    // Render it once; a gradient is cheap but not free at 4K, every frame.
-    guard let cg = ctx.createCGImage(gradient, from: canvas) else { return gradient }
-    return CIImage(cgImage: cg)
-  }
-
-  private func color(_ hex: String) -> CIColor {
-    var s = hex.trimmingCharacters(in: .whitespaces)
-    if s.hasPrefix("#") { s.removeFirst() }
-    let v = UInt32(s, radix: 16) ?? 0x111111
-    return CIColor(red: Double((v >> 16) & 0xff) / 255, green: Double((v >> 8) & 0xff) / 255, blue: Double(v & 0xff) / 255, colorSpace: space)!
-  }
-
   private func rounded(_ image: CIImage) -> CIImage {
     let r = (o.radius ?? 12) * session.scale
+    guard r > 0 else { return image }
     let mask = CIFilter(name: "CIRoundedRectangleGenerator", parameters: [
       "inputExtent": CIVector(cgRect: image.extent), "inputRadius": r, "inputColor": CIColor.white,
     ])!.outputImage!
@@ -281,17 +341,19 @@ final class Renderer {
   }
 
   private func makeShadow(_ placed: CIImage) -> CIImage? {
-    let blur = canvas.height * 0.022
+    let blur = short * (o.shadowSize ?? 0.022)
+    let opacity = min(1, max(0, o.shadowOpacity ?? 0.62))
+    guard opacity > 0 else { return nil }
     let dark = placed.applyingFilter("CIColorMatrix", parameters: [
       "inputRVector": CIVector(x: 0, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: 0, z: 0, w: 0),
-      "inputBVector": CIVector(x: 0, y: 0, z: 0, w: 0), "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0.62),
+      "inputBVector": CIVector(x: 0, y: 0, z: 0, w: 0), "inputAVector": CIVector(x: 0, y: 0, z: 0, w: opacity),
     ])
     // Pad with clear rather than clamping: clamping smears the window's edge
     // outwards and the shadow turns into a box.
     let room = placed.extent.insetBy(dx: -blur * 3, dy: -blur * 3)
     let padded = dark.composited(over: CIImage(color: .clear).cropped(to: room))
-    let soft = padded.applyingGaussianBlur(sigma: blur).cropped(to: room)
-      .transformed(by: CGAffineTransform(translationX: 0, y: -canvas.height * 0.016))
+    let soft = padded.applyingGaussianBlur(sigma: max(0.5, blur)).cropped(to: room)
+      .transformed(by: CGAffineTransform(translationX: 0, y: -blur * 0.7))
     let area = soft.extent.intersection(canvas)
     guard let cg = ctx.createCGImage(soft, from: area) else { return nil }
     return CIImage(cgImage: cg).transformed(by: CGAffineTransform(translationX: area.minX, y: area.minY))
@@ -387,11 +449,11 @@ final class Renderer {
     let fadeIn = min(1, age / 0.12)
     let fadeOut = min(1, (1.4 - age) / 0.3)
     let alpha = min(fadeIn, fadeOut)
-    let pill = pills[label] ?? Overlays.pill(label, fontSize: canvas.height * 0.04)
+    let pill = pills[label] ?? Overlays.pill(label, fontSize: short * 0.04)
     pills[label] = pill
-    let rise = (1 - (1 - pow(1 - fadeIn, 3))) * canvas.height * 0.012
+    let rise = (1 - (1 - pow(1 - fadeIn, 3))) * short * 0.012
     let x = (canvas.width - pill.extent.width) / 2
-    let y = canvas.height * 0.055 - rise
+    let y = short * 0.055 - rise
     return pill
       .applyingFilter("CIColorMatrix", parameters: [
         "inputRVector": CIVector(x: alpha, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: alpha, z: 0, w: 0),

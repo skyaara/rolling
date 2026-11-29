@@ -25,10 +25,24 @@ let usage = """
     demorec check
         Checks, and asks for, the Screen Recording and Accessibility permissions.
 
+    demorec render [DIR] --frame SECONDS [--output FILE.png] [render options]
+        Renders one frame to a PNG, to check a look quickly.
+    demorec render --save-defaults [render options]
+        Saves render options as the defaults every render starts from.
+    demorec studio [DIR]
+        Opens the settings window: pick a background and layout, preview, render.
+
   RENDER OPTIONS
-    --background dark|light|sunset|ocean|mint|grape|none|#rrggbb|#top,#bottom
-    --size WxH              output size (3840x2160 for Retina, else 1920x1080)
-    --padding F             space around the window, fraction of the height (0.075)
+    --background PRESET|#rrggbb|#a,#b,#c|wallpaper|/path/to/picture|none
+                            presets: dark light ink brass sunset ocean mint grape rose forest slate aurora
+    --background-angle DEG  gradient direction, like CSS (135)
+    --background-blur F     blur a picture, fraction of the short side (0)
+    --background-dim F      darken the background, 0 to 1 (0)
+    --aspect 16:9|4:3|1:1|9:16|21:9|window
+    --size WxH              output size (short side 2160 for Retina, else 1080)
+    --padding F             space around the window, fraction of the short side (0.075)
+    --radius POINTS         window corner radius (the window's own by default)
+    --shadow-opacity F  --shadow-size F
     --auto-zoom / --no-auto-zoom   zoom in on bursts of clicks
     --zoom-scale S          how far auto zoom goes in (1.8)
     --cut-idle SECONDS      shorten pauses longer than this (0 keeps them)
@@ -45,7 +59,8 @@ struct Args {
   init(_ raw: [String]) {
     let valued: Set<String> = [
       "out", "app", "window", "size", "for", "fps", "codec", "capture", "scale", "x", "y", "background",
-      "padding", "zoom-scale", "cut-idle", "cursor-scale", "quality", "output", "dir",
+      "padding", "zoom-scale", "cut-idle", "cursor-scale", "quality", "output", "dir", "aspect",
+      "background-angle", "background-blur", "background-dim", "radius", "shadow-opacity", "shadow-size", "frame",
     ]
     var i = 0
     while i < raw.count {
@@ -87,14 +102,35 @@ struct Args {
   }
 
   func renderOptions() throws -> RenderOptions {
-    let size = try size("size")
-    return RenderOptions(
-      width: size.map { Int($0.width) }, height: size.map { Int($0.height) }, background: flags["background"],
-      padding: try double("padding"), radius: nil, shadow: toggle("shadow"), cursor: toggle("cursor"),
-      cursorScale: try double("cursor-scale"), clicks: toggle("clicks"), keys: toggle("keys"),
-      autoZoom: toggle("auto-zoom"), zoomScale: try double("zoom-scale"), cutIdle: try double("cut-idle"),
-      smoothCursor: toggle("smooth-cursor"), hideIndicator: toggle("hide-indicator"), fps: try double("fps").map { Int($0) }, codec: flags["codec"],
-      quality: try double("quality"), output: flags["output"])
+    var o = RenderOptions()
+    if let size = try size("size") {
+      o.width = Int(size.width)
+      o.height = Int(size.height)
+    }
+    o.aspect = flags["aspect"]
+    o.background = flags["background"]
+    o.backgroundAngle = try double("background-angle")
+    o.backgroundBlur = try double("background-blur")
+    o.backgroundDim = try double("background-dim")
+    o.padding = try double("padding")
+    o.radius = try double("radius")
+    o.shadow = toggle("shadow")
+    o.shadowOpacity = try double("shadow-opacity")
+    o.shadowSize = try double("shadow-size")
+    o.cursor = toggle("cursor")
+    o.cursorScale = try double("cursor-scale")
+    o.clicks = toggle("clicks")
+    o.keys = toggle("keys")
+    o.autoZoom = toggle("auto-zoom")
+    o.zoomScale = try double("zoom-scale")
+    o.cutIdle = try double("cut-idle")
+    o.smoothCursor = toggle("smooth-cursor")
+    o.hideIndicator = toggle("hide-indicator")
+    o.fps = try double("fps").map { Int($0) }
+    o.codec = flags["codec"]
+    o.quality = try double("quality")
+    o.output = flags["output"]
+    return o
   }
 }
 
@@ -163,9 +199,27 @@ func requirePermissions(input: Bool) throws {
   }
 }
 
+/// The options a render of `dir` uses: the command line's over the
+/// session's over the saved defaults.
+func layered(_ options: RenderOptions, session: Session) -> RenderOptions {
+  options.over(session.render).over(Defaults.load())
+}
+
 func render(_ dir: URL, options: RenderOptions) throws {
   let session = try Session.load(dir)
-  _ = try Renderer(session: session, dir: dir, options: options.over(session.render)).run()
+  _ = try Renderer(session: session, dir: dir, options: layered(options, session: session)).run()
+}
+
+/// Renders the one frame at `--frame` seconds to a PNG.
+func renderFrame(_ dir: URL, args: Args) throws {
+  let session = try Session.load(dir)
+  var options = try args.renderOptions()
+  let out = options.output.map { URL(fileURLWithPath: $0) } ?? dir.appendingPathComponent("frame.png")
+  options.output = nil
+  let renderer = try Renderer(session: session, dir: dir, options: layered(options, session: session))
+  let image = try renderer.preview(at: try args.double("frame") ?? 0)
+  savePNG(image, to: out)
+  print(out.path)
 }
 
 func runScript(_ args: Args) async throws {
@@ -286,10 +340,19 @@ struct Main {
       case "record": try await record(args)
       case "stop": try stop()
       case "mark": try mark(args)
+      case "render" where args.switches.contains("save-defaults"):
+        try Defaults.save(try args.renderOptions().over(Defaults.load()))
+        print("saved defaults to \(Defaults.url.path)")
       case "render":
         let given = args.positional.dropFirst().first
         let dir = URL(fileURLWithPath: try given ?? Current.load().dir)
-        try render(dir, options: try args.renderOptions())
+        if args.flags["frame"] != nil {
+          try renderFrame(dir, args: args)
+        } else {
+          try render(dir, options: try args.renderOptions())
+        }
+      case "studio":
+        await Studio.open(args.positional.dropFirst().first.map { URL(fileURLWithPath: $0) })
       case "windows": try await listWindows()
       case "elements": try await listElements(args)
       case "check": check()
