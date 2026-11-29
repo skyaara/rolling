@@ -26,11 +26,10 @@ enum Studio {
       styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
     window.title = "demorec studio"
     window.appearance = NSAppearance(named: .darkAqua)
-    window.titlebarAppearsTransparent = true
-    window.titleVisibility = .hidden
     window.backgroundColor = NSColor(Kit.Palette.sidebar)
     window.contentViewController = NSHostingController(rootView: StudioView(model: model))
     window.setContentSize(NSSize(width: 1360, height: 840))
+    KitWindowChrome.install(on: window)
     window.center()
     window.makeKeyAndOrderFront(nil)
     app.activate(ignoringOtherApps: true)
@@ -481,6 +480,7 @@ struct StudioView: View {
       InspectorPanel(model: model)
     }
     .background(Kit.Palette.sidebar)
+    .ignoresSafeArea()
     .preferredColorScheme(.dark)
     .tint(Kit.Palette.primary)
     .frame(minWidth: 1100, minHeight: 680)
@@ -492,15 +492,23 @@ struct Sidebar: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      HStack(spacing: 0) {
+      KitBar {
+        Spacer()
+        HStack(spacing: 0) {
+          KitIconButton(systemName: "arrow.clockwise", help: "Look again", size: 26, symbol: 11) { model.scan() }
+          KitIconButton(systemName: "folder", help: "Open a folder", size: 26, symbol: 11) { model.chooseFolder() }
+        }
+      }
+      .padding(.trailing, Kit.Space.s)
+      .background(Kit.Palette.sidebar)
+      KitRule()
+      HStack {
         Text("RECORDINGS").font(Kit.Font.section).tracking(0.8).foregroundStyle(Kit.Palette.subtle)
         Spacer()
-        KitIconButton(systemName: "arrow.clockwise", help: "Look again", size: 26, symbol: 11) { model.scan() }
-        KitIconButton(systemName: "folder", help: "Open a folder", size: 26, symbol: 11) { model.chooseFolder() }
+        Text("\(model.recordings.count)").font(Kit.Font.section).foregroundStyle(Kit.Palette.subtle)
       }
-      .padding(.leading, Kit.Space.l)
-      .padding(.trailing, Kit.Space.s)
-      .frame(height: 44)
+      .padding(.horizontal, Kit.Space.l)
+      .frame(height: 32)
       KitRule()
       ScrollView {
         LazyVStack(spacing: 0) {
@@ -528,7 +536,7 @@ struct StageHeader: View {
   @ObservedObject var model: StudioModel
 
   var body: some View {
-    HStack(spacing: Kit.Space.l) {
+    KitBar(fill: Kit.Palette.background) {
       HStack(alignment: .firstTextBaseline, spacing: Kit.Space.m) {
         Text(model.current?.name ?? "No recording").font(Kit.Font.title).foregroundStyle(Kit.Palette.foreground)
         Text("\(Int(model.canvas.width))×\(Int(model.canvas.height))").font(Kit.Font.value).foregroundStyle(Kit.Palette.subtle)
@@ -555,7 +563,6 @@ struct StageHeader: View {
     }
     .padding(.leading, Kit.Space.xl)
     .padding(.trailing, Kit.Space.l)
-    .frame(height: 44)
     .background(Kit.Palette.background)
   }
 }
@@ -593,12 +600,12 @@ struct InspectorPanel: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      HStack {
+      KitBar {
         Text("LOOK").font(Kit.Font.section).tracking(0.8).foregroundStyle(Kit.Palette.subtle)
         Spacer()
       }
       .padding(.horizontal, Kit.Space.xl)
-      .frame(height: 44)
+      .background(Kit.Palette.sidebar)
       KitRule()
       ScrollView {
         VStack(alignment: .leading, spacing: 0) {

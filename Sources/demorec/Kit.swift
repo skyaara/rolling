@@ -14,8 +14,9 @@ enum Kit {
     static let background = hex(0x09090b)  // zinc-950
     static let foreground = hex(0xfafafa)  // zinc-50
     static let popover = hex(0x0c0c0e)
-    static let primary = hex(0xfafafa)
-    static let primaryForeground = hex(0x09090b)
+    /// The one accent: a darkish yellow, with near-black text on it.
+    static let primary = hex(0xd9ad3c)
+    static let primaryForeground = hex(0x1c1606)
     static let secondary = hex(0x18181b)  // zinc-900
     static let muted = hex(0x18181b)
     static let mutedForeground = hex(0xa1a1aa)  // zinc-400
@@ -618,5 +619,89 @@ struct KitProgress: View {
       }
     }
     .frame(height: 2)
+  }
+}
+
+// MARK: Window
+
+/// Puts the window's bars in the title bar: the content runs to the top
+/// edge, the title bar grows to `barHeight`, and the traffic lights sit
+/// centred in it. AppKit lays the buttons out again on resize and focus
+/// changes, so this does it after each.
+@MainActor
+final class KitWindowChrome {
+  static let barHeight: CGFloat = 44
+  private static var installed: [KitWindowChrome] = []
+
+  private weak var window: NSWindow?
+  private var observers: [NSObjectProtocol] = []
+
+  static func install(on window: NSWindow) {
+    window.styleMask.insert(.fullSizeContentView)
+    window.titlebarAppearsTransparent = true
+    window.titleVisibility = .hidden
+    installed.append(KitWindowChrome(window))
+  }
+
+  private init(_ window: NSWindow) {
+    self.window = window
+    let names: [Notification.Name] = [
+      NSWindow.didResizeNotification, NSWindow.didEndLiveResizeNotification, NSWindow.didBecomeKeyNotification,
+      NSWindow.didResignKeyNotification, NSWindow.didExitFullScreenNotification, NSWindow.didBecomeMainNotification,
+    ]
+    for name in names {
+      observers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { self?.layout() }
+      })
+    }
+    layout()
+    DispatchQueue.main.async { [weak self] in self?.layout() }
+  }
+
+  private func layout() {
+    guard let window, !window.styleMask.contains(.fullScreen),
+      let close = window.standardWindowButton(.closeButton),
+      let titlebar = close.superview, let container = titlebar.superview
+    else { return }
+    let h = Self.barHeight
+    container.frame = NSRect(x: 0, y: window.frame.height - h, width: window.frame.width, height: h)
+    titlebar.frame = container.bounds
+    var x: CGFloat = 16
+    for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+      guard let button = window.standardWindowButton(kind) else { continue }
+      button.setFrameOrigin(NSPoint(x: x, y: ((h - button.frame.height) / 2).rounded()))
+      x += 20
+    }
+  }
+}
+
+/// Empty bar space that moves the window, and zooms it on a double-click,
+/// as a title bar does.
+struct KitDragArea: NSViewRepresentable {
+  final class DragView: NSView {
+    override var mouseDownCanMoveWindow: Bool { true }
+    override func mouseDown(with event: NSEvent) {
+      if event.clickCount == 2 {
+        window?.performZoom(nil)
+      } else {
+        window?.performDrag(with: event)
+      }
+    }
+  }
+
+  func makeNSView(context: Context) -> DragView { DragView() }
+  func updateNSView(_ view: DragView, context: Context) {}
+}
+
+/// A bar along the top of a column: the title bar's height, draggable where
+/// nothing else is, with a rule under it.
+struct KitBar<Content: View>: View {
+  var fill: Color = Kit.Palette.sidebar
+  @ViewBuilder let content: Content
+
+  var body: some View {
+    HStack(spacing: Kit.Space.l) { content }
+      .frame(maxWidth: .infinity, minHeight: KitWindowChrome.barHeight, maxHeight: KitWindowChrome.barHeight)
+      .background(ZStack { fill; KitDragArea() })
   }
 }

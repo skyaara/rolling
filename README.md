@@ -1,3 +1,5 @@
+<img src="docs/icon.png" width="96" alt="demorec">
+
 # demorec
 
 Record any Mac app's real window as a polished demo video, driven by a script
@@ -210,9 +212,10 @@ renderer straight into a Metal view. A settings change builds a renderer in
 about 5 ms (renderers of one recording share the opened master, the
 sharing-pill patch, and backgrounds and shadows), and the next frame shows
 it. Its controls come from `Kit.swift`, demorec's design kit: shadcn/ui's dark
-zinc colours drawn square (no corner radius), Geist and Geist Mono (SIL OFL,
+zinc colours with one brass-yellow accent, drawn square (no corner radius), Geist and Geist Mono (SIL OFL,
 in `Resources/Fonts`), and a slider, switch, segmented strip, dropdown (a
 floating panel, not the system menu), buttons, preset tiles, list rows and
-status built on them.
+status built on them. The window has no separate title bar: its top bars run
+to the edge, with the traffic lights centred in the sidebar's.
 
 ![The studio](docs/studio.jpg)

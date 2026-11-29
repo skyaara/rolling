@@ -1,5 +1,9 @@
 // Draws demorec's app icon, 1024 pixels square, to the path given.
 // swift scripts/icon.swift out.png
+//
+// The mark: a camera's viewfinder, square-cornered and brass yellow (the
+// studio's accent), framing a cursor, with the record light on. Zinc tile,
+// as the studio is.
 import AppKit
 
 let size = 1024.0
@@ -15,97 +19,81 @@ func gradient(_ colors: [CGColor]) -> CGGradient {
   CGGradient(colorsSpace: space, colors: colors as CFArray, locations: nil)!
 }
 
+let yellow: UInt32 = 0xd9ad3c
+
 // The macOS icon grid: an 824-point rounded square, centred, with room for its shadow.
 let tile = CGRect(x: 100, y: 100, width: 824, height: 824)
 let tilePath = CGPath(roundedRect: tile, cornerWidth: 185, cornerHeight: 185, transform: nil)
 
 ctx.saveGState()
-ctx.setShadow(offset: CGSize(width: 0, height: -12), blur: 28, color: color(0x000000, 0.45))
+ctx.setShadow(offset: CGSize(width: 0, height: -12), blur: 28, color: color(0x000000, 0.5))
 ctx.addPath(tilePath)
-ctx.setFillColor(color(0x101218))
+ctx.setFillColor(color(0x0c0c0e))
 ctx.fillPath()
 ctx.restoreGState()
 
-// Backdrop: a deep indigo to violet sweep, the look of a rendered demo.
 ctx.saveGState()
 ctx.addPath(tilePath)
 ctx.clip()
-ctx.drawLinearGradient(gradient([color(0x5b6cff), color(0x7a3cf0), color(0x2a0f5e)]), start: CGPoint(x: tile.minX, y: tile.maxY), end: CGPoint(x: tile.maxX, y: tile.minY), options: [])
-ctx.drawRadialGradient(gradient([color(0xffffff, 0.22), color(0xffffff, 0)]), startCenter: CGPoint(x: 330, y: 800), startRadius: 0, endCenter: CGPoint(x: 330, y: 800), endRadius: 520, options: [])
+// Zinc, lit from above.
+ctx.drawLinearGradient(gradient([color(0x232327), color(0x09090b)]), start: CGPoint(x: 0, y: tile.maxY), end: CGPoint(x: 0, y: tile.minY), options: [])
+// Warm light from the frame.
+let mid = CGPoint(x: 512, y: 500)
+ctx.drawRadialGradient(gradient([color(yellow, 0.16), color(yellow, 0)]), startCenter: mid, startRadius: 0, endCenter: mid, endRadius: 430, options: [])
+ctx.restoreGState()
 
-// A window floating on it, with its shadow and three buttons.
-let window = CGRect(x: 205, y: 285, width: 614, height: 450)
-let windowPath = CGPath(roundedRect: window, cornerWidth: 46, cornerHeight: 46, transform: nil)
-ctx.saveGState()
-ctx.setShadow(offset: CGSize(width: 0, height: -22), blur: 48, color: color(0x000000, 0.5))
-ctx.addPath(windowPath)
-ctx.setFillColor(color(0x1c1f27))
-ctx.fillPath()
-ctx.restoreGState()
-ctx.saveGState()
-ctx.addPath(windowPath)
-ctx.clip()
-ctx.setFillColor(color(0x252935))
-ctx.fill(CGRect(x: window.minX, y: window.maxY - 78, width: window.width, height: 78))
-ctx.setFillColor(color(0x20232c))
-ctx.fill(CGRect(x: window.minX, y: window.minY, width: 150, height: window.height - 78))
-// Lines of content.
-for (i, w) in [300.0, 380, 250, 340].enumerated() {
-  let y = window.maxY - 140 - Double(i) * 62
-  ctx.addPath(CGPath(roundedRect: CGRect(x: window.minX + 190, y: y, width: w, height: 22), cornerWidth: 11, cornerHeight: 11, transform: nil))
-  ctx.setFillColor(color(0xffffff, i == 0 ? 0.55 : 0.22))
-  ctx.fillPath()
+// The viewfinder: four square corners.
+let frame = CGRect(x: 252, y: 252, width: 520, height: 520)
+let arm = 150.0
+let line = 46.0
+let inset = frame.insetBy(dx: line / 2, dy: line / 2)
+let corners = CGMutablePath()
+for (corner, dx, dy) in [
+  (CGPoint(x: inset.minX, y: inset.maxY), 1.0, -1.0), (CGPoint(x: inset.maxX, y: inset.maxY), -1.0, -1.0),
+  (CGPoint(x: inset.minX, y: inset.minY), 1.0, 1.0), (CGPoint(x: inset.maxX, y: inset.minY), -1.0, 1.0),
+] {
+  corners.move(to: CGPoint(x: corner.x, y: corner.y + dy * (arm - line / 2)))
+  corners.addLine(to: corner)
+  corners.addLine(to: CGPoint(x: corner.x + dx * (arm - line / 2), y: corner.y))
 }
-for i in 0..<4 {
-  let y = window.maxY - 140 - Double(i) * 62
-  ctx.addPath(CGPath(roundedRect: CGRect(x: window.minX + 34, y: y, width: 84, height: 18), cornerWidth: 9, cornerHeight: 9, transform: nil))
-  ctx.setFillColor(color(0xffffff, 0.16))
-  ctx.fillPath()
-}
-ctx.restoreGState()
-ctx.addPath(windowPath)
-ctx.setStrokeColor(color(0xffffff, 0.16))
-ctx.setLineWidth(3)
+ctx.saveGState()
+ctx.setShadow(offset: CGSize(width: 0, height: -6), blur: 22, color: color(0x000000, 0.55))
+ctx.addPath(corners)
+ctx.setLineWidth(line)
+ctx.setLineCap(.butt)
+ctx.setLineJoin(.miter)
+ctx.setStrokeColor(color(yellow))
 ctx.strokePath()
-for (i, hex) in [0xff5f57, 0xfebc2e, 0x28c840].enumerated() {
-  ctx.setFillColor(color(UInt32(hex)))
-  ctx.fillEllipse(in: CGRect(x: window.minX + 32 + Double(i) * 40, y: window.maxY - 52, width: 26, height: 26))
-}
-
-// The record dot, glowing.
-let dot = CGPoint(x: 742, y: 262)
-ctx.drawRadialGradient(gradient([color(0xff3b30, 0.55), color(0xff3b30, 0)]), startCenter: dot, startRadius: 40, endCenter: dot, endRadius: 170, options: [])
-ctx.setFillColor(color(0xffffff))
-ctx.fillEllipse(in: CGRect(x: dot.x - 92, y: dot.y - 92, width: 184, height: 184))
-ctx.saveGState()
-ctx.addEllipse(in: CGRect(x: dot.x - 76, y: dot.y - 76, width: 152, height: 152))
-ctx.clip()
-ctx.drawRadialGradient(gradient([color(0xff6a5f), color(0xd81e14)]), startCenter: CGPoint(x: dot.x - 22, y: dot.y + 26), startRadius: 0, endCenter: dot, endRadius: 80, options: [.drawsAfterEndLocation])
 ctx.restoreGState()
 
-// A cursor reaching into the window.
-let unit = 15.0
-let tip = CGPoint(x: 470, y: 520)
+// The record light, top right inside the frame.
+let dot = CGPoint(x: 648, y: 648)
+ctx.drawRadialGradient(gradient([color(0xef4444, 0.5), color(0xef4444, 0)]), startCenter: dot, startRadius: 16, endCenter: dot, endRadius: 78, options: [])
+ctx.setFillColor(color(0xef4444))
+ctx.fillEllipse(in: CGRect(x: dot.x - 32, y: dot.y - 32, width: 64, height: 64))
+
+// A cursor in the middle of the shot.
+let unit = 14.0
+let tip = CGPoint(x: 438, y: 650)
 let arrow: [(Double, Double)] = [(0, 0), (0, 17.2), (4.3, 13.3), (7.1, 19.6), (9.7, 18.5), (7.0, 12.4), (12.5, 12.4)]
 let cursor = CGMutablePath()
 cursor.addLines(between: arrow.map { CGPoint(x: tip.x + $0.0 * unit, y: tip.y - $0.1 * unit) })
 cursor.closeSubpath()
 ctx.saveGState()
-ctx.setShadow(offset: CGSize(width: 0, height: -8), blur: 18, color: color(0x000000, 0.45))
+ctx.setShadow(offset: CGSize(width: 0, height: -10), blur: 24, color: color(0x000000, 0.6))
 ctx.addPath(cursor)
-ctx.setStrokeColor(color(0xffffff))
-ctx.setLineWidth(unit * 1.6)
+ctx.setStrokeColor(color(0x09090b))
+ctx.setLineWidth(unit * 1.5)
 ctx.setLineJoin(.round)
 ctx.strokePath()
 ctx.restoreGState()
 ctx.addPath(cursor)
-ctx.setFillColor(color(0x0b0c10))
+ctx.setFillColor(color(0xfafafa))
 ctx.fillPath()
-ctx.restoreGState()
 
 // A hairline edge, as macOS icons have.
 ctx.addPath(tilePath)
-ctx.setStrokeColor(color(0xffffff, 0.12))
+ctx.setStrokeColor(color(0xffffff, 0.10))
 ctx.setLineWidth(2)
 ctx.strokePath()
 
