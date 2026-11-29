@@ -1,6 +1,6 @@
-<img src="docs/icon.png" width="96" alt="demorec">
+<img src="docs/icon.png" width="96" alt="Rolling">
 
-# demorec
+# Rolling
 
 Record any Mac app's real window as a polished demo video, driven by a script
 an agent writes or by an agent working live.
@@ -22,40 +22,40 @@ an agent writes or by an agent working live.
 
 ```sh
 swift build -c release
-cp .build/release/demorec /usr/local/bin/   # optional
+cp .build/release/rolling /usr/local/bin/   # optional
 ```
 
 ### As an app
 
 ```sh
-scripts/make-app.sh            # builds demorec.app into ~/Applications
+scripts/make-app.sh            # builds Rolling.app into ~/Applications
 ```
 
 Open it from Finder, Spotlight or the Dock (right-click its Dock icon ›
 Options › Keep in Dock) and it starts the studio window on the recordings
 folder you used last. The app's binary is also the full command line tool:
-`~/Applications/demorec.app/Contents/MacOS/demorec run demo.json`.
+`~/Applications/Rolling.app/Contents/MacOS/rolling run demo.json`.
 
 The script signs with your Developer ID or Apple Development certificate when
-the keychain has one (or `DEMOREC_SIGN_IDENTITY`), so the permissions macOS
+the keychain has one (or `ROLLING_SIGN_IDENTITY`), so the permissions macOS
 grants the app survive rebuilds; without one it signs for this Mac only and
 macOS asks again after each build.
 
-macOS 14 or later. The app running `demorec` (your terminal or agent host)
+macOS 14 or later. The app running `rolling` (your terminal or agent host)
 needs **Screen Recording**, and **Accessibility** to drive input or hear
-clicks. `demorec check` reports and asks for both.
+clicks. `rolling check` reports and asks for both.
 
 ## Two ways to record
 
-### 1. A script (the agent writes it, demorec performs it)
+### 1. A script (the agent writes it, Rolling performs it)
 
 The agent's thinking happens while writing the script, so the recording has
 no dead pauses, the mouse moves along eased curves at 120 Hz, and text types
 at a human pace. The same script records the same way twice.
 
 ```sh
-demorec elements --app Calculator     # what's on screen, by label and position
-demorec run examples/calculator.json  # → recordings/calculator-<time>/demo.mp4
+rolling elements --app Calculator     # what's on screen, by label and position
+rolling run examples/calculator.json  # → recordings/calculator-<time>/demo.mp4
 ```
 
 ```json
@@ -78,10 +78,10 @@ demorec run examples/calculator.json  # → recordings/calculator-<time>/demo.mp
 ### 2. Live (a person or another agent drives)
 
 ```sh
-demorec record --app Safari --size 1440x900 &   # starts recording the window
+rolling record --app Safari --size 1440x900 &   # starts recording the window
 # … drive the app: computer use, a person, anything …
-demorec mark zoom --scale 2 --for 3              # optional: zoom on the cursor now
-demorec stop                                     # stops, renders, prints the file
+rolling mark zoom --scale 2 --for 3              # optional: zoom on the cursor now
+rolling stop                                     # stops, renders, prints the file
 ```
 
 Live recordings render with auto zoom on clicks and with pauses longer than
@@ -127,7 +127,7 @@ Apps that don't expose Accessibility (games, some custom-drawn UIs) need
 ## Studio: a settings window
 
 ```sh
-demorec studio recordings/napdock
+rolling studio recordings/napdock
 ```
 
 A small SwiftUI window over the same renderer: pick a recording, then
@@ -139,23 +139,23 @@ the recording as it will render, each frame composed from the master with
 the settings as they are now, so a change shows from the next frame, playing
 or paused (drawn at up to 1920 px; the export keeps its full size). **Render
 video** (⌘R) writes `demo.mp4`. **Save as default** makes the choices every render's
-starting point (`~/.demorec/settings.json`); **Save to this recording** keeps
+starting point (`~/.rolling/settings.json`); **Save to this recording** keeps
 them with that recording only.
 
 From the command line, the same looks:
 
 ```sh
-demorec render recordings/napdock --frame 3 --background brass --radius 18 --output look.png   # one frame, fast
-demorec render recordings/napdock --background wallpaper --background-blur 0.02 --aspect 1:1
-demorec render --save-defaults --background ink --padding 0.06
+rolling render recordings/napdock --frame 3 --background brass --radius 18 --output look.png   # one frame, fast
+rolling render recordings/napdock --background wallpaper --background-blur 0.02 --aspect 1:1
+rolling render --save-defaults --background ink --padding 0.06
 ```
 
 Options layer: the command line over the script's or recording's over the
-saved defaults over demorec's own.
+saved defaults over Rolling's own.
 
 ## Render options
 
-Set them in a script's `render`, or on `demorec render <dir>` to redo a video:
+Set them in a script's `render`, or on `rolling render <dir>` to redo a video:
 
 | Option | Flag | Default |
 | --- | --- | --- |
@@ -192,7 +192,7 @@ the encoder doesn't band it.
   zooms and markers, all in seconds from the first frame.
 - `demo.mp4`: the render.
 - `clean.png`: the window just before recording, without macOS's sharing pill.
-- `marks.jsonl`: zooms and markers added live with `demorec mark`.
+- `marks.jsonl`: zooms and markers added live with `rolling mark`.
 
 ## How it works
 
@@ -213,7 +213,7 @@ the finished timeline, and each decoded frame is composed by the current
 renderer straight into a Metal view. A settings change builds a renderer in
 about 5 ms (renderers of one recording share the opened master, the
 sharing-pill patch, and backgrounds and shadows), and the next frame shows
-it. Its controls come from `Kit.swift`, demorec's design kit: shadcn/ui's dark
+it. Its controls come from `Kit.swift`, Rolling's design kit: shadcn/ui's dark
 zinc colours with one brass-yellow accent, drawn square (no corner radius), Geist and Geist Mono (SIL OFL,
 in `Resources/Fonts`), and a slider, switch, segmented strip, dropdown (a
 floating panel, not the system menu), buttons, preset tiles, list rows and

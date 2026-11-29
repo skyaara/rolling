@@ -78,7 +78,7 @@ final class Sampler: @unchecked Sendable {
           return Unmanaged.passUnretained(event)
         }, userInfo: me)
     else {
-      FileHandle.standardError.write(Data("demorec: can't listen for clicks (Accessibility is off); recording without click effects\n".utf8))
+      FileHandle.standardError.write(Data("rolling: can't listen for clicks (Accessibility is off); recording without click effects\n".utf8))
       return
     }
     let source = CFMachPortCreateRunLoopSource(nil, tap, 0)

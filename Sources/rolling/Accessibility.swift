@@ -192,7 +192,7 @@ enum Apps {
       app.activate(options: [.activateAllWindows])
       return app
     }
-    guard let url = url(for: name) else { throw DemorecError("no app named \(name)") }
+    guard let url = url(for: name) else { throw RollingError("no app named \(name)") }
     let config = NSWorkspace.OpenConfiguration()
     config.activates = true
     let app = try await NSWorkspace.shared.openApplication(at: url, configuration: config)
@@ -231,7 +231,7 @@ enum Apps {
       if let pick { return (pick, content) }
       if hostNow() > deadline {
         let names = candidates.map { "\"\($0.title ?? "")\"" }.joined(separator: ", ")
-        throw DemorecError("no window of \(app.localizedName ?? "the app")\(title.map { " titled \"\($0)\"" } ?? "") is on screen\(names.isEmpty ? "" : "; it has \(names)")")
+        throw RollingError("no window of \(app.localizedName ?? "the app")\(title.map { " titled \"\($0)\"" } ?? "") is on screen\(names.isEmpty ? "" : "; it has \(names)")")
       }
       try await Task.sleep(nanoseconds: 200_000_000)
     }

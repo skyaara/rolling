@@ -3,7 +3,7 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// `demorec studio`: a window for choosing how a recording looks, with a
+/// `rolling studio`: a window for choosing how a recording looks, with a
 /// live preview, then rendering it.
 enum Studio {
   private static var delegate: AppDelegate?
@@ -24,7 +24,7 @@ enum Studio {
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 1360, height: 840),
       styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
-    window.title = "demorec studio"
+    window.title = "Rolling"
     window.appearance = NSAppearance(named: .darkAqua)
     window.backgroundColor = NSColor(Kit.Palette.sidebar)
     window.contentViewController = NSHostingController(rootView: StudioView(model: model))
@@ -42,7 +42,7 @@ enum Studio {
     let appItem = NSMenuItem()
     main.addItem(appItem)
     let appMenu = NSMenu()
-    appMenu.addItem(withTitle: "Quit demorec", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    appMenu.addItem(withTitle: "Quit Rolling", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     appItem.submenu = appMenu
     let editItem = NSMenuItem()
     main.addItem(editItem)
@@ -104,7 +104,7 @@ final class StudioModel: ObservableObject {
 
   private var session: Session?
   private var cache: RenderCache?
-  private let work = DispatchQueue(label: "demorec.studio", qos: .userInteractive)
+  private let work = DispatchQueue(label: "rolling.studio", qos: .userInteractive)
   /// One renderer is built at a time; changes made meanwhile are folded into
   /// one more build when it finishes.
   private var building = false
@@ -134,7 +134,9 @@ final class StudioModel: ObservableObject {
   /// `recordings` beside the working directory, else ~/Movies.
   private static func defaultRoot() -> URL {
     let fm = FileManager.default
-    if let saved = UserDefaults.standard.string(forKey: "root"), fm.fileExists(atPath: saved) {
+    // The folder demorec (Rolling's former name) opened last, until Rolling has its own.
+    let former = UserDefaults(suiteName: "com.skyaara.demorec")?.string(forKey: "root")
+    if let saved = UserDefaults.standard.string(forKey: "root") ?? former, fm.fileExists(atPath: saved) {
       return URL(fileURLWithPath: saved)
     }
     let cwd = URL(fileURLWithPath: fm.currentDirectoryPath)
@@ -428,7 +430,7 @@ final class StudioModel: ObservableObject {
     return String(format: "#%02x%02x%02x", Int((ns.redComponent * 255).rounded()), Int((ns.greenComponent * 255).rounded()), Int((ns.blueComponent * 255).rounded()))
   }
 
-  /// Output resolution, by the short side; 0 lets demorec pick from the window.
+  /// Output resolution, by the short side; 0 lets rolling pick from the window.
   var resolution: Binding<Int> {
     Binding(
       get: { self.options.width == nil && self.options.height == nil ? 0 : Int(min(self.canvas.width, self.canvas.height)) },

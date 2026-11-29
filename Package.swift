@@ -2,9 +2,9 @@
 import PackageDescription
 
 let package = Package(
-  name: "demorec",
+  name: "rolling",
   platforms: [.macOS(.v14)],
   targets: [
-    .executableTarget(name: "demorec", path: "Sources/demorec")
+    .executableTarget(name: "rolling", path: "Sources/rolling")
   ]
 )

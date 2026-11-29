@@ -1,4 +1,4 @@
-// Draws demorec's app icon, 1024 pixels square, to the path given.
+// Draws Rolling's app icon, 1024 pixels square, to the path given.
 // swift scripts/icon.swift out.png
 //
 // The mark: three frames stacked, as panes of the studio's brass-yellow

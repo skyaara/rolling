@@ -202,7 +202,7 @@ final class Renderer {
     self.dir = dir
     o = options
     self.cache = cache
-    guard let shared = Self.sharedContext else { throw DemorecError("no Metal device") }
+    guard let shared = Self.sharedContext else { throw RollingError("no Metal device") }
     ctx = shared
     fps = options.fps ?? session.fps
     none = Backgrounds.kind(options.background) == .none
@@ -220,7 +220,7 @@ final class Renderer {
   private func openMaster() throws -> (AVURLAsset, AVAssetTrack) {
     let open = { [session, dir] () throws -> (AVURLAsset, AVAssetTrack) in
       let asset = AVURLAsset(url: dir.appendingPathComponent(session.video))
-      guard let track = asset.tracks(withMediaType: .video).first else { throw DemorecError("\(session.video) has no video") }
+      guard let track = asset.tracks(withMediaType: .video).first else { throw RollingError("\(session.video) has no video") }
       return (asset, track)
     }
     let (asset, track) = try cache?.master(open) ?? open()
@@ -306,7 +306,7 @@ final class Renderer {
     let scaled = frame.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
     let rect = CGRect(x: 0, y: 0, width: (canvas.width * scale).rounded(), height: (canvas.height * scale).rounded())
     guard let image = ctx.createCGImage(scaled, from: rect, format: .RGBA8, colorSpace: space) else {
-      throw DemorecError("couldn't draw the preview")
+      throw RollingError("couldn't draw the preview")
     }
     return image
   }
@@ -357,7 +357,7 @@ final class Renderer {
     defer { withExtendedLifetime(asset) {} }
     let composition = AVMutableComposition()
     guard let out = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else {
-      throw DemorecError("can't make a player for \(session.video)")
+      throw RollingError("can't make a player for \(session.video)")
     }
     var at = CMTime.zero
     for span in spans {
@@ -406,7 +406,7 @@ final class Renderer {
     ])
     output.alwaysCopiesSampleData = false
     reader.add(output)
-    guard reader.startReading() else { throw DemorecError("can't read \(session.video): \(reader.error?.localizedDescription ?? "")") }
+    guard reader.startReading() else { throw RollingError("can't read \(session.video): \(reader.error?.localizedDescription ?? "")") }
 
     let url = outputURL()
     try? FileManager.default.removeItem(at: url)
@@ -420,7 +420,7 @@ final class Renderer {
       kCVPixelBufferMetalCompatibilityKey as String: true,
     ])
     writer.add(input)
-    guard writer.startWriting() else { throw DemorecError("can't write \(url.lastPathComponent): \(writer.error?.localizedDescription ?? "")") }
+    guard writer.startWriting() else { throw RollingError("can't write \(url.lastPathComponent): \(writer.error?.localizedDescription ?? "")") }
     writer.startSession(atSourceTime: .zero)
 
     var frames = FrameSource(output: output)
@@ -442,7 +442,7 @@ final class Renderer {
       _ = try task.waitUntilCompleted()
       while !input.isReadyForMoreMediaData { pause(0.001) }
       if !adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(n), timescale: CMTimeScale(fps))) {
-        throw DemorecError("writing frame \(n) failed: \(writer.error?.localizedDescription ?? "")")
+        throw RollingError("writing frame \(n) failed: \(writer.error?.localizedDescription ?? "")")
       }
     }
 
@@ -452,10 +452,10 @@ final class Renderer {
       camera.step(target: zoomTarget(at: s, camera: camera), dt: dt)
       let frame = compose(CIImage(cvPixelBuffer: pixels), at: s, camera: camera)
 
-      guard let pool = adaptor.pixelBufferPool else { throw DemorecError("the writer has no buffers: \(writer.error?.localizedDescription ?? "")") }
+      guard let pool = adaptor.pixelBufferPool else { throw RollingError("the writer has no buffers: \(writer.error?.localizedDescription ?? "")") }
       var out: CVPixelBuffer?
       CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out)
-      guard let out else { throw DemorecError("out of frame buffers") }
+      guard let out else { throw RollingError("out of frame buffers") }
       let destination = CIRenderDestination(pixelBuffer: out)
       destination.colorSpace = space
       inFlight.append((n, out, try ctx.startTask(toRender: frame, from: canvas, to: destination, at: .zero)))
@@ -472,7 +472,7 @@ final class Renderer {
     writer.finishWriting { done.signal() }
     done.wait()
     reader.cancelReading()
-    guard writer.status == .completed else { throw DemorecError("finishing \(url.lastPathComponent) failed: \(writer.error?.localizedDescription ?? "")") }
+    guard writer.status == .completed else { throw RollingError("finishing \(url.lastPathComponent) failed: \(writer.error?.localizedDescription ?? "")") }
     progress?(1)
     let took = Date().timeIntervalSince(began)
     if progress == nil { FileHandle.standardError.write(Data("\r".utf8)) }

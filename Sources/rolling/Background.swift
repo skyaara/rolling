@@ -85,13 +85,13 @@ enum Backgrounds {
       image = gradient(hexes.isEmpty ? ["#111111"] : hexes, size: size, angle: angle)
     case .image(let url):
       guard let picture = CIImage(contentsOf: url) else {
-        FileHandle.standardError.write(Data("demorec: can't open background \(url.path); using dark\n".utf8))
+        FileHandle.standardError.write(Data("rolling: can't open background \(url.path); using dark\n".utf8))
         return Self.image(.preset(presets[0]), size: size, angle: angle, blur: 0, dim: 0, context: context)
       }
       image = fill(picture, size: size)
     case .wallpaper:
       guard let screen = NSScreen.main, let url = NSWorkspace.shared.desktopImageURL(for: screen), let picture = CIImage(contentsOf: url) else {
-        FileHandle.standardError.write(Data("demorec: can't read the desktop wallpaper; using dark\n".utf8))
+        FileHandle.standardError.write(Data("rolling: can't read the desktop wallpaper; using dark\n".utf8))
         return Self.image(.preset(presets[0]), size: size, angle: angle, blur: 0, dim: 0, context: context)
       }
       image = fill(picture, size: size)
@@ -214,10 +214,13 @@ enum Backgrounds {
 /// Render options saved as everyone's starting point, under the script's,
 /// the session's and the command line's.
 enum Defaults {
-  static let url = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".demorec/settings.json")
+  static let url = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".rolling/settings.json")
+  /// Where they were saved while Rolling was called demorec. Read when
+  /// there's nothing at `url` yet; the next save writes the new place.
+  static let formerURL = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".demorec/settings.json")
 
   static func load() -> RenderOptions? {
-    guard let data = try? Data(contentsOf: url) else { return nil }
+    guard let data = (try? Data(contentsOf: url)) ?? (try? Data(contentsOf: formerURL)) else { return nil }
     return try? JSONDecoder().decode(RenderOptions.self, from: data)
   }
 

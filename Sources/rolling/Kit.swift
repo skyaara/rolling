@@ -2,7 +2,7 @@ import AppKit
 import CoreText
 import SwiftUI
 
-/// demorec's design kit: shadcn/ui's dark zinc colours, drawn square. No
+/// rolling's design kit: shadcn/ui's dark zinc colours, drawn square. No
 /// corner radius anywhere: edges are 1 pt borders, choices are filled or
 /// outlined. Text is Geist, numbers and labels Geist Mono (both OFL, in
 /// `Resources/Fonts`).

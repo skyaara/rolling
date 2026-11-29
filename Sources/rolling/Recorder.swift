@@ -30,7 +30,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
   let fps: Int
   let alpha: Bool
 
-  private let queue = DispatchQueue(label: "demorec.capture", qos: .userInteractive)
+  private let queue = DispatchQueue(label: "rolling.capture", qos: .userInteractive)
   private var stream: SCStream!
   private let filter: SCContentFilter
   private let config: SCStreamConfiguration
@@ -52,7 +52,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
       if #available(macOS 14.2, *) { config.includeChildWindows = true }
       config.ignoreShadowsSingleWindow = true
     case .app:
-      guard let display, let app else { throw DemorecError("app capture needs the window's display and app") }
+      guard let display, let app else { throw RollingError("app capture needs the window's display and app") }
       filter = SCContentFilter(display: display, including: [app], exceptingWindows: [])
       let f = window.frame
       config.sourceRect = CGRect(x: f.minX - display.frame.minX, y: f.minY - display.frame.minY, width: f.width, height: f.height)
@@ -84,7 +84,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
     input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
     input.expectsMediaDataInRealTime = true
     adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: nil)
-    guard writer.canAdd(input) else { throw DemorecError("the writer refused the video settings") }
+    guard writer.canAdd(input) else { throw RollingError("the writer refused the video settings") }
     writer.add(input)
     self.filter = filter
     self.config = config
@@ -131,7 +131,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
       settings[AVVideoCodecKey] = AVVideoCodecType.hevc
       settings[AVVideoCompressionPropertiesKey] = compression
       guard writer.canApply(outputSettings: settings, forMediaType: .video) else {
-        throw DemorecError("this Mac can't encode HEVC at \(width)x\(height); try --codec prores")
+        throw RollingError("this Mac can't encode HEVC at \(width)x\(height); try --codec prores")
       }
       return settings
     }
@@ -151,7 +151,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
       if let t = queue.sync(execute: { firstTime.isValid ? firstTime.seconds : nil }) { return t }
       try await Task.sleep(nanoseconds: 5_000_000)
     }
-    throw DemorecError("no frame arrived from the window in 5 seconds; is it on screen and not minimized?")
+    throw RollingError("no frame arrived from the window in 5 seconds; is it on screen and not minimized?")
   }
 
   /// Stops capturing, holds the last frame until now, and finishes the file.
@@ -160,14 +160,14 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
     let end = CMClockGetTime(CMClockGetHostTimeClock())
     try? await stream.stopCapture()
     let (writer, input, first, last) = queue.sync { (self.writer, self.input, self.firstTime, self.lastTime) }
-    guard first.isValid else { throw DemorecError("nothing was recorded") }
+    guard first.isValid else { throw RollingError("nothing was recorded") }
     queue.sync {
       input.markAsFinished()
       writer.endSession(atSourceTime: CMTimeMaximum(end, last))
     }
     await writer.finishWriting()
     if writer.status != .completed {
-      throw DemorecError("writing the master failed: \(writer.error?.localizedDescription ?? "unknown error")")
+      throw RollingError("writing the master failed: \(writer.error?.localizedDescription ?? "unknown error")")
     }
     if let stopError { throw stopError }
     return CMTimeMaximum(end, last).seconds - first.seconds

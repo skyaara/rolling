@@ -83,7 +83,7 @@ final class Capture {
     return session
   }
 
-  /// Zooms and markers `demorec mark` added while recording.
+  /// Zooms and markers `rolling mark` added while recording.
   private func mergeMarks() {
     let url = dir.appendingPathComponent("marks.jsonl")
     guard let text = try? String(contentsOf: url, encoding: .utf8) else { return }
@@ -113,7 +113,7 @@ final class Runner {
       do {
         try perform(step)
       } catch {
-        throw DemorecError("step \(i + 1): \(error)")
+        throw RollingError("step \(i + 1): \(error)")
       }
     }
     if var zoom = openZoom {
@@ -187,7 +187,7 @@ final class Runner {
     if target.cursor == true { return driver.position }
     let offset = CGPoint(x: target.dx ?? 0, y: target.dy ?? 0)
     if target.text == nil, target.role == nil, target.id == nil {
-      guard let x = target.x, let y = target.y else { throw DemorecError("a target needs a label, role, id or x and y") }
+      guard let x = target.x, let y = target.y else { throw RollingError("a target needs a label, role, id or x and y") }
       return capture.tracker.global(CGPoint(x: x + offset.x, y: y + offset.y))
     }
     let query = AX.Query(text: target.text, role: target.role, id: target.id, index: target.index ?? 0)
@@ -202,7 +202,7 @@ final class Runner {
       }
       pause(0.15)
     } while hostNow() < deadline
-    throw DemorecError("nothing matching \(query.label) is on screen")
+    throw RollingError("nothing matching \(query.label) is on screen")
   }
 }
 

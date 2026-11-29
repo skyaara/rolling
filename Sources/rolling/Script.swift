@@ -28,7 +28,7 @@ struct Script: Codable {
     do {
       return try JSONDecoder().decode(Script.self, from: Data(contentsOf: url))
     } catch let error as DecodingError {
-      throw DemorecError("\(url.lastPathComponent): \(describe(error))")
+      throw RollingError("\(url.lastPathComponent): \(describe(error))")
     }
   }
 

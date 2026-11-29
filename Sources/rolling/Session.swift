@@ -162,7 +162,7 @@ struct Rng {
   mutating func signed() -> Double { next() * 2 - 1 }
 }
 
-struct DemorecError: Error, CustomStringConvertible {
+struct RollingError: Error, CustomStringConvertible {
   let description: String
   init(_ description: String) { self.description = description }
 }

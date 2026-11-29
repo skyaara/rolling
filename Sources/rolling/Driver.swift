@@ -200,7 +200,7 @@ enum Keys {
       default: key = raw
       }
     }
-    guard let key, let code = code[key] else { throw DemorecError("unknown key in \"\(chord)\"") }
+    guard let key, let code = code[key] else { throw RollingError("unknown key in \"\(chord)\"") }
     // Order modifiers the way macOS menus show them: ⌃⌥⇧⌘.
     let order: [Character] = ["⌃", "⌥", "⇧", "⌘"]
     label = String(order.filter { label.contains($0) })

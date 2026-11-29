@@ -2,34 +2,34 @@ import AppKit
 import ScreenCaptureKit
 
 let usage = """
-  demorec: record real app windows as polished demo videos, driven by a script or an agent.
+  rolling: record real app windows as polished demo videos, driven by a script or an agent.
 
   USAGE
-    demorec run <script.json> [--out DIR] [--no-render]
+    rolling run <script.json> [--out DIR] [--no-render]
         Plays a script against the app while recording, then renders demo.mp4.
-    demorec record --app NAME [--window TITLE] [--size WxH] [--for SECONDS] [--out DIR]
+    rolling record --app NAME [--window TITLE] [--size WxH] [--for SECONDS] [--out DIR]
                    [--fps N] [--codec hevc|prores] [--capture window|app] [--no-render]
         Records while you or another agent drive the app. Stops after --for,
-        on Ctrl-C, or on `demorec stop`.
-    demorec stop
+        on Ctrl-C, or on `rolling stop`.
+    rolling stop
         Stops the running recording and waits for its render.
-    demorec mark zoom [--scale 2] [--for SECONDS] [--x X --y Y]
-    demorec mark marker NAME
+    rolling mark zoom [--scale 2] [--for SECONDS] [--x X --y Y]
+    rolling mark marker NAME
         Marks the running recording: a zoom on the cursor (or X,Y) now, or a named marker.
-    demorec render [DIR] [render options]
+    rolling render [DIR] [render options]
         Renders a recorded session again, with new options. The master is untouched.
-    demorec windows
+    rolling windows
         Lists the windows that can be recorded.
-    demorec elements --app NAME [--window TITLE]
+    rolling elements --app NAME [--window TITLE]
         Lists the labelled elements in a window, with their positions, for writing scripts.
-    demorec check
+    rolling check
         Checks, and asks for, the Screen Recording and Accessibility permissions.
 
-    demorec render [DIR] --frame SECONDS [--output FILE.png] [render options]
+    rolling render [DIR] --frame SECONDS [--output FILE.png] [render options]
         Renders one frame to a PNG, to check a look quickly.
-    demorec render --save-defaults [render options]
+    rolling render --save-defaults [render options]
         Saves render options as the defaults every render starts from.
-    demorec studio [DIR]
+    rolling studio [DIR]
         Opens the settings window: pick a background and layout, preview, render.
 
   RENDER OPTIONS
@@ -84,14 +84,14 @@ struct Args {
 
   func double(_ name: String) throws -> Double? {
     guard let v = flags[name] else { return nil }
-    guard let d = Double(v) else { throw DemorecError("--\(name) needs a number, not \(v)") }
+    guard let d = Double(v) else { throw RollingError("--\(name) needs a number, not \(v)") }
     return d
   }
 
   func size(_ name: String) throws -> CGSize? {
     guard let v = flags[name] else { return nil }
     let parts = v.lowercased().split(separator: "x").compactMap { Double($0) }
-    guard parts.count == 2 else { throw DemorecError("--\(name) needs WIDTHxHEIGHT, not \(v)") }
+    guard parts.count == 2 else { throw RollingError("--\(name) needs WIDTHxHEIGHT, not \(v)") }
     return CGSize(width: parts[0], height: parts[1])
   }
 
@@ -139,12 +139,12 @@ struct Current: Codable {
   var dir: String
   var pid: Int32
 
-  static let url = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".demorec/current.json")
+  static let url = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".rolling/current.json")
 
   static func load() throws -> Current {
     guard let data = try? Data(contentsOf: url), let current = try? JSONDecoder().decode(Current.self, from: data),
       kill(current.pid, 0) == 0
-    else { throw DemorecError("nothing is recording") }
+    else { throw RollingError("nothing is recording") }
     return current
   }
 
@@ -158,7 +158,7 @@ struct Current: Codable {
 
 private var signalSources: [DispatchSourceSignal] = []
 
-/// Waits for Ctrl-C, `demorec stop`, or `seconds`.
+/// Waits for Ctrl-C, `rolling stop`, or `seconds`.
 func waitForStop(seconds: Double?) async {
   let lock = NSLock()
   var fired = false
@@ -192,10 +192,10 @@ func outputDir(_ args: Args, name: String) -> URL {
 func requirePermissions(input: Bool) throws {
   if !CGPreflightScreenCaptureAccess() {
     CGRequestScreenCaptureAccess()
-    throw DemorecError("Screen Recording is off for the app running demorec; turn it on in System Settings › Privacy & Security, then run again")
+    throw RollingError("Screen Recording is off for the app running rolling; turn it on in System Settings › Privacy & Security, then run again")
   }
   if input, !AX.isTrusted(prompt: true) {
-    throw DemorecError("Accessibility is off for the app running demorec; turn it on in System Settings › Privacy & Security, then run again")
+    throw RollingError("Accessibility is off for the app running rolling; turn it on in System Settings › Privacy & Security, then run again")
   }
 }
 
@@ -223,7 +223,7 @@ func renderFrame(_ dir: URL, args: Args) throws {
 }
 
 func runScript(_ args: Args) async throws {
-  guard let path = args.positional.dropFirst().first else { throw DemorecError("run needs a script") }
+  guard let path = args.positional.dropFirst().first else { throw RollingError("run needs a script") }
   let url = URL(fileURLWithPath: path)
   let script = try Script.load(url)
   try requirePermissions(input: true)
@@ -248,7 +248,7 @@ func runScript(_ args: Args) async throws {
 }
 
 func record(_ args: Args) async throws {
-  guard let app = args.flags["app"] else { throw DemorecError("record needs --app") }
+  guard let app = args.flags["app"] else { throw RollingError("record needs --app") }
   try requirePermissions(input: false)
   let dir = outputDir(args, name: app)
   let options = Capture.Options(
@@ -257,7 +257,7 @@ func record(_ args: Args) async throws {
     mode: Recorder.Mode(rawValue: args.flags["capture"] ?? "window") ?? .window, listen: true)
   let capture = try await Capture.begin(options, into: dir)
   try Current(dir: dir.path, pid: getpid()).save()
-  print("recording \(capture.app.localizedName ?? app) “\(capture.window.title ?? "")” into \(dir.path); stop with `demorec stop` or Ctrl-C")
+  print("recording \(capture.app.localizedName ?? app) “\(capture.window.title ?? "")” into \(dir.path); stop with `rolling stop` or Ctrl-C")
   await waitForStop(seconds: try args.double("for"))
   Current.clear()
   // Someone else drove it, so cut their pauses and zoom on what they did.
@@ -287,7 +287,7 @@ func mark(_ args: Args) throws {
   case "marker":
     event = Event(t: hostNow(), kind: .marker, text: args.positional.dropFirst(2).first ?? "mark")
   default:
-    throw DemorecError("mark takes zoom or marker, not \(kind)")
+    throw RollingError("mark takes zoom or marker, not \(kind)")
   }
   let url = URL(fileURLWithPath: dir).appendingPathComponent("marks.jsonl")
   var line = try JSONEncoder().encode(event)
@@ -311,9 +311,9 @@ func listWindows() async throws {
 }
 
 func listElements(_ args: Args) async throws {
-  guard let name = args.flags["app"] ?? args.positional.dropFirst().first else { throw DemorecError("elements needs --app") }
+  guard let name = args.flags["app"] ?? args.positional.dropFirst().first else { throw RollingError("elements needs --app") }
   try requirePermissions(input: true)
-  guard let app = Apps.running(name) else { throw DemorecError("\(name) isn't running") }
+  guard let app = Apps.running(name) else { throw RollingError("\(name) isn't running") }
   let (window, _) = try await Apps.window(of: app, title: args.flags["window"])
   let root = AX.window(app.processIdentifier, near: window.frame) ?? AX.app(app.processIdentifier)
   for line in AX.describe(root, origin: window.frame.origin) { print(line) }
@@ -326,7 +326,7 @@ func check() {
   print("Accessibility:    \(ax ? "on" : "off")")
   if !screen { CGRequestScreenCaptureAccess() }
   if !ax { _ = AX.isTrusted(prompt: true) }
-  if !screen || !ax { print("Turn them on for the app running demorec (your terminal or agent host) in System Settings › Privacy & Security.") }
+  if !screen || !ax { print("Turn them on for the app running rolling (your terminal or agent host) in System Settings › Privacy & Security.") }
 }
 
 @main
@@ -367,7 +367,7 @@ struct Main {
         exit(args.positional.isEmpty || args.switches.contains("help") ? 0 : 64)
       }
     } catch {
-      FileHandle.standardError.write(Data("demorec: \(error)\n".utf8))
+      FileHandle.standardError.write(Data("rolling: \(error)\n".utf8))
       exit(1)
     }
     exit(0)
