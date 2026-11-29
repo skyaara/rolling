@@ -30,6 +30,9 @@ struct RenderOptions: Codable {
   var cutIdle: Double?
   /// Turns cursor jumps into glides that land as the click happens.
   var smoothCursor: Bool?
+  /// Covers the pill macOS draws over a shared window's buttons with how
+  /// they looked just before recording.
+  var hideIndicator: Bool?
   var fps: Int?
   /// `hevc` or `h264`.
   var codec: String?
@@ -46,7 +49,7 @@ struct RenderOptions: Codable {
       padding: padding ?? b.padding, radius: radius ?? b.radius, shadow: shadow ?? b.shadow,
       cursor: cursor ?? b.cursor, cursorScale: cursorScale ?? b.cursorScale, clicks: clicks ?? b.clicks,
       keys: keys ?? b.keys, autoZoom: autoZoom ?? b.autoZoom, zoomScale: zoomScale ?? b.zoomScale,
-      cutIdle: cutIdle ?? b.cutIdle, smoothCursor: smoothCursor ?? b.smoothCursor, fps: fps ?? b.fps,
+      cutIdle: cutIdle ?? b.cutIdle, smoothCursor: smoothCursor ?? b.smoothCursor, hideIndicator: hideIndicator ?? b.hideIndicator, fps: fps ?? b.fps,
       codec: codec ?? b.codec, quality: quality ?? b.quality, output: output ?? b.output)
   }
 }
@@ -145,6 +148,7 @@ final class Renderer {
     var camera = Camera()
     let background = backgroundImage()
     var shadow: CIImage?
+    var patch: CIImage??
     let total = Span.length(spans)
     let count = max(1, Int((total * Double(fps)).rounded()))
     let dt = 1 / Double(fps)
@@ -156,6 +160,17 @@ final class Renderer {
       let s = timeline.source(at: Double(n) * dt)
       guard let pixels = frames.frame(at: s) else { continue }
       var window = CIImage(cvPixelBuffer: pixels)
+      if patch == nil {
+        // The pill can fade in after the first frame; look until it shows.
+        if !(o.hideIndicator ?? true) {
+          patch = .some(nil)
+        } else if let found = indicatorPatch(firstFrame: window) {
+          patch = .some(found)
+        } else if s > 2 {
+          patch = .some(nil)
+        }
+      }
+      if let p = patch ?? nil { window = p.composited(over: window) }
       if !session.alpha && !none { window = rounded(window) }
       let placed = window.transformed(by: CGAffineTransform(a: k, b: 0, c: 0, d: k, tx: base.x, ty: base.y))
       if shadow == nil, !none, o.shadow ?? true { shadow = makeShadow(placed) }
@@ -280,6 +295,48 @@ final class Renderer {
     let area = soft.extent.intersection(canvas)
     guard let cg = ctx.createCGImage(soft, from: area) else { return nil }
     return CIImage(cgImage: cg).transformed(by: CGAffineTransform(translationX: area.minX, y: area.minY))
+  }
+
+  /// The part of the clean still where the first frame differs from it, in
+  /// the window's top-left corner: the sharing pill, wherever this window
+  /// keeps its buttons.
+  private func indicatorPatch(firstFrame: CIImage) -> CIImage? {
+    guard let source = CGImageSourceCreateWithURL(dir.appendingPathComponent("clean.png") as CFURL, nil),
+      let cg = CGImageSourceCreateImageAtIndex(source, 0, nil)
+    else { return nil }
+    let clean = CIImage(cgImage: cg)
+    guard clean.extent.size == firstFrame.extent.size else { return nil }
+    let w = Int(min(firstFrame.extent.width, 220 * session.scale))
+    let h = Int(min(firstFrame.extent.height, 64 * session.scale))
+    let region = CGRect(x: 0, y: firstFrame.extent.height - Double(h), width: Double(w), height: Double(h))
+    func pixels(_ image: CIImage) -> [UInt8] {
+      var data = [UInt8](repeating: 0, count: w * h * 4)
+      ctx.render(image, toBitmap: &data, rowBytes: w * 4, bounds: region, format: .RGBA8, colorSpace: space)
+      return data
+    }
+    let a = pixels(firstFrame)
+    let b = pixels(clean)
+    var minX = w, minY = h, maxX = -1, maxY = -1
+    for y in 0..<h {
+      for x in 0..<w {
+        let i = (y * w + x) * 4
+        let d = max(abs(Int(a[i]) - Int(b[i])), abs(Int(a[i + 1]) - Int(b[i + 1])), abs(Int(a[i + 2]) - Int(b[i + 2])))
+        if d > 14 {
+          minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y)
+        }
+      }
+    }
+    guard maxX >= 0 else { return nil }
+    // Bitmap rows run top-down; the image's y runs bottom-up.
+    // The pill's soft edge fades below any threshold; take a little extra.
+    let margin = 7 * session.scale
+    let box = CGRect(
+      x: Double(minX) - margin, y: firstFrame.extent.height - Double(maxY + 1) - margin,
+      width: Double(maxX - minX + 1) + margin * 2, height: Double(maxY - minY + 1) + margin * 2
+    ).intersection(firstFrame.extent)
+    // Too large to be the pill: something else changed; leave the frame be.
+    guard box.width < 160 * session.scale, box.height < 48 * session.scale else { return nil }
+    return clean.cropped(to: box)
   }
 
   /// Window points (top-left origin) to canvas pixels (bottom-left origin).

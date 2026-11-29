@@ -33,7 +33,7 @@ let usage = """
     --zoom-scale S          how far auto zoom goes in (1.8)
     --cut-idle SECONDS      shorten pauses longer than this (0 keeps them)
     --cursor-scale S        cursor size (1.25)
-    --no-cursor  --no-clicks  --no-keys  --no-shadow  --no-smooth-cursor
+    --no-cursor  --no-clicks  --no-keys  --no-shadow  --no-smooth-cursor  --no-hide-indicator
     --fps N  --codec hevc|h264  --quality BITS_PER_PIXEL  --output FILE
   """
 
@@ -93,7 +93,7 @@ struct Args {
       padding: try double("padding"), radius: nil, shadow: toggle("shadow"), cursor: toggle("cursor"),
       cursorScale: try double("cursor-scale"), clicks: toggle("clicks"), keys: toggle("keys"),
       autoZoom: toggle("auto-zoom"), zoomScale: try double("zoom-scale"), cutIdle: try double("cut-idle"),
-      smoothCursor: toggle("smooth-cursor"), fps: try double("fps").map { Int($0) }, codec: flags["codec"],
+      smoothCursor: toggle("smooth-cursor"), hideIndicator: toggle("hide-indicator"), fps: try double("fps").map { Int($0) }, codec: flags["codec"],
       quality: try double("quality"), output: flags["output"])
   }
 }

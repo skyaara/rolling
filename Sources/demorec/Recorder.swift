@@ -32,6 +32,8 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
 
   private let queue = DispatchQueue(label: "demorec.capture", qos: .userInteractive)
   private var stream: SCStream!
+  private let filter: SCContentFilter
+  private let config: SCStreamConfiguration
   private let writer: AVAssetWriter
   private let input: AVAssetWriterInput
   private let adaptor: AVAssetWriterInputPixelBufferAdaptor
@@ -84,6 +86,8 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
     adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: nil)
     guard writer.canAdd(input) else { throw DemorecError("the writer refused the video settings") }
     writer.add(input)
+    self.filter = filter
+    self.config = config
     super.init()
     stream = SCStream(filter: filter, configuration: config, delegate: self)
     try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
@@ -134,6 +138,12 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
   }
 
   /// Starts capturing and returns the host time of the first frame.
+  /// A still of the window taken before capture starts, while macOS hasn't
+  /// yet put its "being shared" pill over the window's buttons.
+  func still() async -> CGImage? {
+    try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+  }
+
   func start() async throws -> Double {
     try await stream.startCapture()
     let deadline = hostNow() + 5

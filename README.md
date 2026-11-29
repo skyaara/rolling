@@ -121,6 +121,7 @@ Set them in a script's `render`, or on `demorec render <dir>` to redo a video:
 | cursor, cursorScale | `--no-cursor`, `--cursor-scale 1.25` | |
 | clicks, keys, shadow | `--no-clicks`, `--no-keys`, `--no-shadow` | on |
 | smoothCursor | `--no-smooth-cursor` | on |
+| hideIndicator | `--no-hide-indicator` | on: covers the purple pill macOS puts over a recorded window's buttons with a still taken just before recording |
 | fps, codec, quality | `--fps 60`, `--codec hevc\|h264`, `--quality 0.08` | |
 | output | `--output demo.mp4` | in the session folder |
 
@@ -132,6 +133,7 @@ Set them in a script's `render`, or on `demorec render <dir>` to redo a video:
 - `session.json`: window size and scale, the cursor at 120 Hz, clicks, keys,
   zooms and markers, all in seconds from the first frame.
 - `demo.mp4`: the render.
+- `clean.png`: the window just before recording, without macOS's sharing pill.
 - `marks.jsonl`: zooms and markers added live with `demorec mark`.
 
 ## How it works

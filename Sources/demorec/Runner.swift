@@ -60,6 +60,7 @@ final class Capture {
     let log = Log()
     let sampler = Sampler(log: log, window: tracker, pid: app.processIdentifier, listen: o.listen, followWindow: o.mode == .window)
     let started = Capture(app: app, window: window, dir: dir, tracker: tracker, log: log, recorder: recorder, sampler: sampler, fps: o.fps)
+    if let still = await recorder.still() { savePNG(still, to: dir.appendingPathComponent("clean.png")) }
     started.start = try await recorder.start()
     sampler.start()
     return started
@@ -210,4 +211,13 @@ extension Target {
     // swiftlint:disable:next force_try
     try! JSONDecoder().decode(Target.self, from: Data("\"cursor\"".utf8))
   }
+}
+
+import ImageIO
+import UniformTypeIdentifiers
+
+func savePNG(_ image: CGImage, to url: URL) {
+  guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else { return }
+  CGImageDestinationAddImage(dest, image, nil)
+  CGImageDestinationFinalize(dest)
 }
