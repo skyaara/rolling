@@ -1,0 +1,213 @@
+import AVFoundation
+import CoreGraphics
+import Darwin
+import Foundation
+
+/// Free space, and the floors Rolling keeps so a recording or a render never
+/// fills the disk.
+enum Disk {
+  static let gb: Int64 = 1 << 30
+  /// Space a recording needs free before it starts.
+  static let toStart: Int64 = 2 * gb
+  /// Space always left free. A recording stops, and a render gives up,
+  /// before the disk gets this full.
+  static let reserve: Int64 = 1 * gb
+  /// A busy Retina window's master grows about 460 MB a minute; a final
+  /// render is about 0.6 of its master. A recording stops while there is
+  /// still room to render it.
+  static let renderShare = 0.7
+
+  /// Bytes free on the volume holding `url` (or its nearest existing
+  /// folder), counting space macOS frees on demand.
+  static func free(_ url: URL) -> Int64? {
+    var probe = url.standardizedFileURL
+    while !FileManager.default.fileExists(atPath: probe.path), probe.pathComponents.count > 1 {
+      probe.deleteLastPathComponent()
+    }
+    let values = try? probe.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
+    if let important = values?.volumeAvailableCapacityForImportantUsage, important > 0 { return important }
+    return values?.volumeAvailableCapacity.map(Int64.init)
+  }
+
+  static func size(_ bytes: Int64) -> String { Library.size(bytes) }
+}
+
+enum Screen {
+  /// Whether the screen is locked. Nothing is drawn while it is, so a
+  /// capture gets no frames.
+  static var isLocked: Bool {
+    guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
+    let value = session["CGSSessionScreenIsLocked"]
+    return (value as? Bool) == true || (value as? Int) == 1
+  }
+}
+
+/// When a recording stops by itself, so one that is started and forgotten
+/// can't run on and fill the disk.
+struct Limits: Codable {
+  /// The longest a recording runs.
+  var maxSeconds = 1800.0
+  /// Stops after this long with nothing happening (the cursor still, no
+  /// clicks, scrolls or keys); nil never stops for that.
+  var idleSeconds: Double? = 600
+  /// Stops once the screen has been locked this long.
+  var lockedSeconds = 30.0
+
+  static func minutes(_ seconds: Double) -> String {
+    seconds < 90 ? String(format: "%.0f s", seconds) : String(format: "%.0f min", seconds / 60)
+  }
+}
+
+/// The first reason to stop wins: Ctrl-C, `rolling stop`, `--for`, or a
+/// limit the watchdog hit.
+final class StopSignal: @unchecked Sendable {
+  private let lock = NSLock()
+  private var reason: String?
+  private var continuation: CheckedContinuation<String, Never>?
+
+  func fire(_ why: String) {
+    lock.lock()
+    guard reason == nil else {
+      lock.unlock()
+      return
+    }
+    reason = why
+    let waiting = continuation
+    continuation = nil
+    lock.unlock()
+    waiting?.resume(returning: why)
+  }
+
+  func wait() async -> String {
+    await withCheckedContinuation { (c: CheckedContinuation<String, Never>) in
+      lock.lock()
+      if let reason {
+        lock.unlock()
+        c.resume(returning: reason)
+        return
+      }
+      continuation = c
+      lock.unlock()
+    }
+  }
+}
+
+/// What a recording in progress keeps beside its master (`recording.json`),
+/// with its input written out every second to `input.jsonl`, so a recording
+/// cut off by a crash, a kill or a power cut can be put back together.
+/// Both go when the recording finishes and writes `session.json`.
+struct Pending: Codable {
+  var pid: Int32
+  /// Host-clock seconds of the master's first frame.
+  var start: Double
+  var startedAt: Date
+  var app: String
+  var title: String
+  var width: Double
+  var height: Double
+  var scale: Double
+  var fps: Int
+  var alpha: Bool
+  var limits: Limits
+  var render: RenderOptions?
+
+  static let file = "recording.json"
+  static let journal = "input.jsonl"
+
+  static func load(_ dir: URL) -> Pending? {
+    guard let data = try? Data(contentsOf: dir.appendingPathComponent(file)) else { return nil }
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .iso8601
+    return try? decoder.decode(Pending.self, from: data)
+  }
+
+  func save(_ dir: URL) throws {
+    let encoder = JSONEncoder()
+    encoder.dateEncodingStrategy = .iso8601
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    try encoder.encode(self).write(to: dir.appendingPathComponent(Self.file), options: .atomic)
+  }
+
+  /// Whether the process that wrote this is still running.
+  var alive: Bool { isRolling(pid) }
+}
+
+/// Whether `pid` is a running Rolling process. A process id is used again
+/// after a restart, so the one a stale file names may now be anything else.
+func isRolling(_ pid: pid_t) -> Bool {
+  guard pid > 0, kill(pid, 0) == 0 || errno == EPERM else { return false }
+  var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+  guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return false }
+  let path = String(cString: buffer)
+  return (path as NSString).lastPathComponent == (CommandLine.arguments[0] as NSString).lastPathComponent
+    || (path as NSString).lastPathComponent == "rolling"
+}
+
+/// One second of input in `input.jsonl`. Cursor samples are `[t, x, y]`.
+struct JournalLine: Codable {
+  var cursor: [[Double]]
+  var events: [Event]
+}
+
+enum Recovery {
+  /// Recordings in `folder` whose recorder stopped without finishing them.
+  static func interrupted(in folder: URL) -> [URL] {
+    let dirs = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+    return dirs.map(\.standardizedFileURL).filter { dir in
+      !Library.isRecording(dir) && Pending.load(dir).map { !$0.alive } == true
+        && FileManager.default.fileExists(atPath: dir.appendingPathComponent("master.mov").path)
+    }
+  }
+
+  /// Rebuilds `session.json` from what an interrupted recording left: the
+  /// master up to its last fragment, and the input written out each second.
+  /// Nothing it reads is changed or deleted until the session is saved.
+  @discardableResult
+  static func recover(_ dir: URL) async throws -> Session {
+    guard let pending = Pending.load(dir) else {
+      if Library.isRecording(dir) { throw RollingError("\(dir.lastPathComponent) wasn't cut off; there's nothing to recover") }
+      throw RollingError("\(dir.path) has no \(Pending.file) to recover from")
+    }
+    guard !pending.alive else { throw RollingError("\(dir.lastPathComponent) is still recording; `rolling stop` it instead") }
+    let master = dir.appendingPathComponent("master.mov")
+    let asset = AVURLAsset(url: master)
+    let duration = (try? await asset.load(.duration).seconds) ?? 0
+    guard duration.isFinite, duration > 0.1 else {
+      throw RollingError("\(dir.lastPathComponent)'s master has nothing readable in it; it was cut off before its first fragment")
+    }
+    let log = Log()
+    if let text = try? String(contentsOf: dir.appendingPathComponent(Pending.journal), encoding: .utf8) {
+      for line in text.split(separator: "\n") {
+        // A line cut off mid-write is skipped; the rest still count.
+        guard let entry = try? JSONDecoder().decode(JournalLine.self, from: Data(line.utf8)) else { continue }
+        for c in entry.cursor where c.count == 3 { log.cursor(at: c[0], CGPoint(x: c[1], y: c[2])) }
+        for e in entry.events { log.add(e) }
+      }
+    }
+    if let marks = try? String(contentsOf: dir.appendingPathComponent("marks.jsonl"), encoding: .utf8) {
+      for line in marks.split(separator: "\n") {
+        if let mark = try? JSONDecoder().decode(Event.self, from: Data(line.utf8)) { log.add(mark) }
+      }
+    }
+    let (cursor, events) = log.relative(to: pending.start, duration: duration)
+    let session = Session(
+      app: pending.app, title: pending.title, width: pending.width, height: pending.height, scale: pending.scale,
+      fps: pending.fps, duration: duration, alpha: pending.alpha, cursor: cursor, events: events, render: pending.render)
+    try session.save(dir)
+    try? FileManager.default.removeItem(at: dir.appendingPathComponent(Pending.file))
+    try? FileManager.default.removeItem(at: dir.appendingPathComponent(Pending.journal))
+    return session
+  }
+
+  /// Recovers every interrupted recording in `folder`, saying what it did.
+  static func recoverAll(in folder: URL) async {
+    for dir in interrupted(in: folder) {
+      do {
+        let session = try await recover(dir)
+        FileHandle.standardError.write(Data("rolling: recovered \(dir.lastPathComponent), cut off after \(String(format: "%.0f", session.duration)) s\n".utf8))
+      } catch {
+        FileHandle.standardError.write(Data("rolling: can't recover \(dir.lastPathComponent): \(error)\n".utf8))
+      }
+    }
+  }
+}

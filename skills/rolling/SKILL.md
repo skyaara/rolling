@@ -50,4 +50,8 @@ Script tips:
 When you must drive the app live (computer use), record around it:
 `rolling record --app <App> &`, do the work, `rolling mark zoom` at key
 moments, then `rolling stop`. Pauses over 1.5 s are cut and clicks zoom in
-automatically.
+automatically. Always `rolling stop` when you're done. A recording also stops
+itself after 30 min (`--max SECONDS` for longer), after 10 min with nothing
+happening (`--idle-stop`), or when the disk nears full, so check
+`rolling status --json` if you're unsure whether one is still running. Only
+one records at a time.

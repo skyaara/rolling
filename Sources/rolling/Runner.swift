@@ -13,6 +13,18 @@ final class Capture {
   private let sampler: Sampler
   private(set) var start = 0.0
   let fps: Int
+  let limits: Limits
+  private let lock = NSLock()
+  private var stopped = false
+  private var reason: String?
+  private var journal: FileHandle?
+
+  /// Why the watchdog stopped the recording, if it did.
+  var stopReason: String? {
+    lock.lock()
+    defer { lock.unlock() }
+    return reason
+  }
 
   struct Options {
     var app: String
@@ -24,9 +36,13 @@ final class Capture {
     var mode = Recorder.Mode.window
     /// Listen for input the recorder didn't make.
     var listen = false
+    var limits = Limits()
+    /// The render options the recording keeps, also kept while it runs so
+    /// a recording that is cut off renders the same way.
+    var render: RenderOptions?
   }
 
-  private init(app: NSRunningApplication, window: SCWindow, dir: URL, tracker: WindowTracker, log: Log, recorder: Recorder, sampler: Sampler, fps: Int) {
+  private init(app: NSRunningApplication, window: SCWindow, dir: URL, tracker: WindowTracker, log: Log, recorder: Recorder, sampler: Sampler, fps: Int, limits: Limits) {
     self.log = log
     self.app = app
     self.window = window
@@ -35,10 +51,33 @@ final class Capture {
     self.recorder = recorder
     self.sampler = sampler
     self.fps = fps
+    self.limits = limits
   }
 
   static func begin(_ o: Options, into dir: URL) async throws -> Capture {
+    if Screen.isLocked { throw RollingError("the screen is locked, so nothing can be recorded; unlock it and run again") }
+    if let free = Disk.free(dir), free < Disk.toStart {
+      throw RollingError("only \(Disk.size(free)) is free on the disk for \(dir.path); a recording needs \(Disk.size(Disk.toStart)) to start. Free some space, or record elsewhere with --out")
+    }
+    let existed = FileManager.default.fileExists(atPath: dir.path)
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    do {
+      return try await begin(o, in: dir)
+    } catch {
+      // Leave nothing behind from a start that failed: the folder if this
+      // made it, else only the files this put in it.
+      if existed {
+        for name in ["master.mov", "clean.png", Pending.file, Pending.journal] {
+          try? FileManager.default.removeItem(at: dir.appendingPathComponent(name))
+        }
+      } else {
+        try? FileManager.default.removeItem(at: dir)
+      }
+      throw error
+    }
+  }
+
+  private static func begin(_ o: Options, in dir: URL) async throws -> Capture {
     let app = try await Apps.open(o.app)
     pause(0.3)
     var (window, content) = try await Apps.window(of: app, title: o.title)
@@ -59,15 +98,110 @@ final class Capture {
       url: dir.appendingPathComponent("master.mov"), fps: o.fps, codec: o.codec)
     let log = Log()
     let sampler = Sampler(log: log, window: tracker, pid: app.processIdentifier, listen: o.listen, followWindow: o.mode == .window)
-    let started = Capture(app: app, window: window, dir: dir, tracker: tracker, log: log, recorder: recorder, sampler: sampler, fps: o.fps)
+    let started = Capture(app: app, window: window, dir: dir, tracker: tracker, log: log, recorder: recorder, sampler: sampler, fps: o.fps, limits: o.limits)
     if let still = await recorder.still() { savePNG(still, to: dir.appendingPathComponent("clean.png")) }
     started.start = try await recorder.start()
     sampler.start()
+    let pending = Pending(
+      pid: getpid(), start: started.start, startedAt: Date(), app: app.localizedName ?? "", title: window.title ?? "",
+      width: Double(recorder.pixelWidth) / recorder.scale, height: Double(recorder.pixelHeight) / recorder.scale,
+      scale: recorder.scale, fps: o.fps, alpha: recorder.alpha, limits: o.limits, render: o.render)
+    try pending.save(dir)
+    let journal = dir.appendingPathComponent(Pending.journal)
+    FileManager.default.createFile(atPath: journal.path, contents: nil)
+    started.journal = try FileHandle(forWritingTo: journal)
     return started
+  }
+
+  /// Checks once a second whether the recording should stop by itself, and
+  /// writes the second's input out. `stop` gets the reason, once.
+  func watch(_ stop: @escaping @Sendable (String) -> Void) {
+    let thread = Thread { [self] in
+      var warned = false
+      var lockedSince: Double?
+      var missing = 0
+      // The continuous clock runs on while the Mac sleeps; the host clock
+      // (the capture's) stands still. Neither jumps when the time is set.
+      var continuous = clock_gettime_nsec_np(CLOCK_MONOTONIC)
+      var host = hostNow()
+      func fire(_ why: String) {
+        if requestStop(why) { stop(why) }
+      }
+      while true {
+        pause(1)
+        lock.lock()
+        let done = stopped
+        lock.unlock()
+        if done { return }
+        writeJournal()
+        let now = hostNow()
+        let elapsed = now - start
+        let nowContinuous = clock_gettime_nsec_np(CLOCK_MONOTONIC)
+        let slept = Double(nowContinuous - continuous) / 1e9 - (now - host) > 5
+        continuous = nowContinuous
+        host = now
+        if slept { fire("the Mac went to sleep") }
+        if let failure = recorder.failure { fire(failure) }
+        if elapsed >= limits.maxSeconds {
+          fire("it reached the \(Limits.minutes(limits.maxSeconds)) limit (--max sets another)")
+        } else if !warned, limits.maxSeconds >= 120, elapsed >= limits.maxSeconds - 60 {
+          warned = true
+          FileHandle.standardError.write(Data("rolling: the recording stops in 1 min, at its \(Limits.minutes(limits.maxSeconds)) limit\n".utf8))
+        }
+        if WindowTracker.bounds(tracker.id) == nil {
+          missing += 1
+          if missing >= 3 { fire("the window closed") }
+        } else {
+          missing = 0
+        }
+        if Screen.isLocked {
+          lockedSince = lockedSince ?? now
+          if let since = lockedSince, now - since >= limits.lockedSeconds { fire("the screen was locked") }
+        } else {
+          lockedSince = nil
+        }
+        if let idle = limits.idleSeconds, now - log.lastActivity >= idle {
+          fire("nothing happened in the window for \(Limits.minutes(idle)) (--idle-stop sets another)")
+        }
+        if let free = Disk.free(dir) {
+          let keep = Disk.reserve + Int64(Double(recorder.bytes) * Disk.renderShare)
+          if free < keep { fire("the disk is nearly full (\(Disk.size(free)) free), keeping room to render") }
+        }
+      }
+    }
+    thread.qualityOfService = .utility
+    thread.start()
+  }
+
+  /// Asks the recording to stop, for `why`. Only the first reason counts;
+  /// returns whether this was it. A script stops before its next step.
+  @discardableResult
+  func requestStop(_ why: String) -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    guard reason == nil else { return false }
+    reason = why
+    return true
+  }
+
+  private func markStopped() {
+    lock.lock()
+    stopped = true
+    lock.unlock()
+  }
+
+  private func writeJournal() {
+    let (cursor, events) = log.drain()
+    guard !cursor.isEmpty || !events.isEmpty, let journal else { return }
+    let line = JournalLine(cursor: cursor.map { [$0.t, $0.x, $0.y] }, events: events)
+    guard var data = try? JSONEncoder().encode(line) else { return }
+    data.append(0x0A)
+    try? journal.write(contentsOf: data)
   }
 
   /// Stops recording and writes `session.json` beside the master.
   func finish(render: RenderOptions?) async throws -> Session {
+    markStopped()
     sampler.stop()
     let duration = try await recorder.stop()
     mergeMarks()
@@ -78,6 +212,9 @@ final class Capture {
       scale: recorder.scale, fps: fps, duration: duration, alpha: recorder.alpha,
       cursor: cursor, events: events, render: render)
     try session.save(dir)
+    try? journal?.close()
+    try? FileManager.default.removeItem(at: dir.appendingPathComponent(Pending.file))
+    try? FileManager.default.removeItem(at: dir.appendingPathComponent(Pending.journal))
     let dropped = recorder.framesDropped > 0 ? ", \(recorder.framesDropped) dropped" : ""
     print(String(format: "recorded %.1fs, %d frames%@, %dx%d", duration, recorder.framesWritten, dropped, recorder.pixelWidth, recorder.pixelHeight))
     return session
@@ -110,6 +247,7 @@ final class Runner {
   func play() throws {
     pause(script.preroll ?? 0.8)
     for (i, step) in script.steps.enumerated() {
+      if let why = capture.stopReason { throw RollingError("stopped at step \(i + 1): \(why)") }
       do {
         try perform(step)
       } catch {

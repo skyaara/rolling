@@ -431,8 +431,16 @@ final class Renderer {
     guard reader.startReading() else { throw RollingError("can't read \(session.video): \(reader.error?.localizedDescription ?? "")") }
 
     let url = outputURL()
-    try? FileManager.default.removeItem(at: url)
-    let writer = try AVAssetWriter(outputURL: url, fileType: url.pathExtension == "mov" ? .mov : .mp4)
+    let expected = Int64(bitrate / 8 * duration)
+    if let free = Disk.free(url), free < expected + Disk.reserve {
+      throw RollingError("not enough space to render \(url.lastPathComponent): it needs about \(Disk.size(expected)) with \(Disk.size(Disk.reserve)) kept free, and \(Disk.size(free)) is free")
+    }
+    // Rendered beside the output and moved over it once finished, so a
+    // render that fails or is stopped leaves the last video as it was.
+    let partial = url.deletingLastPathComponent()
+      .appendingPathComponent(".\(url.deletingPathExtension().lastPathComponent).rendering.\(url.pathExtension)")
+    try? FileManager.default.removeItem(at: partial)
+    let writer = try AVAssetWriter(outputURL: partial, fileType: url.pathExtension == "mov" ? .mov : .mp4)
     let input = AVAssetWriterInput(mediaType: .video, outputSettings: outputSettings())
     input.expectsMediaDataInRealTime = false
     let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
@@ -453,52 +461,67 @@ final class Renderer {
     var timeline = Span.Cursor(spans)
     let began = Date()
     var lastReport = Date()
-
-    // Frames queued on the GPU and not yet handed to the encoder. While the
-    // GPU draws these, the CPU builds the next frame's recipe and the decoder
-    // and encoder run on their own hardware.
-    var inFlight: [(n: Int, buffer: CVPixelBuffer, task: CIRenderTask)] = []
-    let depth = 6
-    func finishOldest() throws {
-      let (n, buffer, task) = inFlight.removeFirst()
-      _ = try task.waitUntilCompleted()
-      while !input.isReadyForMoreMediaData { pause(0.001) }
-      if !adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(n), timescale: CMTimeScale(fps))) {
-        throw RollingError("writing frame \(n) failed: \(writer.error?.localizedDescription ?? "")")
+    do {
+      // Frames queued on the GPU and not yet handed to the encoder. While the
+      // GPU draws these, the CPU builds the next frame's recipe and the decoder
+      // and encoder run on their own hardware.
+      var inFlight: [(n: Int, buffer: CVPixelBuffer, task: CIRenderTask)] = []
+      let depth = 6
+      func finishOldest() throws {
+        let (n, buffer, task) = inFlight.removeFirst()
+        _ = try task.waitUntilCompleted()
+        while !input.isReadyForMoreMediaData { pause(0.001) }
+        if !adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(n), timescale: CMTimeScale(fps))) {
+          throw RollingError("writing frame \(n) failed: \(writer.error?.localizedDescription ?? "")")
+        }
       }
+
+      for n in 0..<count {
+        if n % 120 == 0, let free = Disk.free(partial), free < Disk.reserve / 2 {
+          throw RollingError("stopped rendering: the disk is nearly full (\(Disk.size(free)) free)")
+        }
+        let s = timeline.source(at: Double(n) * dt)
+        guard let pixels = frames.frame(at: s) else { continue }
+        camera.step(toward: view(at: s), dt: dt)
+        if let log = cameraLog {
+          let off = camera.offset(canvas: canvas)
+          log.write(Data(String(format: "%d %.5f %.2f %.2f\n", n, camera.zoom, off.x, off.y).utf8))
+        }
+        let frame = compose(CIImage(cvPixelBuffer: pixels), at: s, time: Double(n) * dt, camera: camera)
+
+        guard let pool = adaptor.pixelBufferPool else { throw RollingError("the writer has no buffers: \(writer.error?.localizedDescription ?? "")") }
+        var out: CVPixelBuffer?
+        CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out)
+        guard let out else { throw RollingError("out of frame buffers") }
+        let destination = CIRenderDestination(pixelBuffer: out)
+        destination.colorSpace = space
+        inFlight.append((n, out, try ctx.startTask(toRender: frame, from: canvas, to: destination, at: .zero)))
+        if inFlight.count >= depth { try finishOldest() }
+        if Date().timeIntervalSince(lastReport) > 0.25 {
+          lastReport = Date()
+          let done = Double(n) / Double(count)
+          if let progress { progress(done) } else { FileHandle.standardError.write(Data(String(format: "\rrendering %3.0f%%", done * 100).utf8)) }
+        }
+      }
+      while !inFlight.isEmpty { try finishOldest() }
+      input.markAsFinished()
+      let done = DispatchSemaphore(value: 0)
+      writer.finishWriting { done.signal() }
+      done.wait()
+      reader.cancelReading()
+      guard writer.status == .completed else { throw RollingError("finishing \(url.lastPathComponent) failed: \(writer.error?.localizedDescription ?? "")") }
+      if FileManager.default.fileExists(atPath: url.path) {
+        _ = try FileManager.default.replaceItemAt(url, withItemAt: partial)
+      } else {
+        try FileManager.default.moveItem(at: partial, to: url)
+      }
+    } catch {
+      if writer.status == .writing { writer.cancelWriting() }
+      reader.cancelReading()
+      try? FileManager.default.removeItem(at: partial)
+      if progress == nil { FileHandle.standardError.write(Data("\n".utf8)) }
+      throw error
     }
-
-    for n in 0..<count {
-      let s = timeline.source(at: Double(n) * dt)
-      guard let pixels = frames.frame(at: s) else { continue }
-      camera.step(toward: view(at: s), dt: dt)
-      if let log = cameraLog {
-        let off = camera.offset(canvas: canvas)
-        log.write(Data(String(format: "%d %.5f %.2f %.2f\n", n, camera.zoom, off.x, off.y).utf8))
-      }
-      let frame = compose(CIImage(cvPixelBuffer: pixels), at: s, time: Double(n) * dt, camera: camera)
-
-      guard let pool = adaptor.pixelBufferPool else { throw RollingError("the writer has no buffers: \(writer.error?.localizedDescription ?? "")") }
-      var out: CVPixelBuffer?
-      CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out)
-      guard let out else { throw RollingError("out of frame buffers") }
-      let destination = CIRenderDestination(pixelBuffer: out)
-      destination.colorSpace = space
-      inFlight.append((n, out, try ctx.startTask(toRender: frame, from: canvas, to: destination, at: .zero)))
-      if inFlight.count >= depth { try finishOldest() }
-      if Date().timeIntervalSince(lastReport) > 0.25 {
-        lastReport = Date()
-        let done = Double(n) / Double(count)
-        if let progress { progress(done) } else { FileHandle.standardError.write(Data(String(format: "\rrendering %3.0f%%", done * 100).utf8)) }
-      }
-    }
-    while !inFlight.isEmpty { try finishOldest() }
-    input.markAsFinished()
-    let done = DispatchSemaphore(value: 0)
-    writer.finishWriting { done.signal() }
-    done.wait()
-    reader.cancelReading()
-    guard writer.status == .completed else { throw RollingError("finishing \(url.lastPathComponent) failed: \(writer.error?.localizedDescription ?? "")") }
     progress?(1)
     let took = Date().timeIntervalSince(began)
     if progress == nil { FileHandle.standardError.write(Data("\r".utf8)) }
@@ -511,9 +534,11 @@ final class Renderer {
     return name.hasPrefix("/") ? URL(fileURLWithPath: name) : dir.appendingPathComponent(name)
   }
 
+  /// The final's average bits per second.
+  private var bitrate: Double { canvas.width * canvas.height * Double(fps) * (o.quality ?? 0.08) }
+
   private func outputSettings() -> [String: Any] {
     let h264 = o.codec == "h264"
-    let bitrate = canvas.width * canvas.height * Double(fps) * (o.quality ?? 0.08)
     var compression: [String: Any] = [
       AVVideoAverageBitRateKey: bitrate,
       AVVideoExpectedSourceFrameRateKey: fps,

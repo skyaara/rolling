@@ -93,6 +93,41 @@ Live recordings render with auto zoom on clicks and with pauses longer than
 happens. Only chords with ⌘/⌃/⌥ and named keys are logged, never plain typing,
 and only input to the recorded window counts.
 
+### Recordings stop by themselves
+
+A recording someone starts and forgets can't run on and fill the disk. A busy
+Retina window's master grows about 460 MB a minute (27 GB an hour), so every
+live recording stops by itself, keeps what it recorded, and renders it:
+
+| When | Default | Change it |
+|---|---|---|
+| It reaches its limit | 30 min, or `--for` when longer | `--max SECONDS` |
+| Nothing happens in the window: the cursor still, no clicks, scrolls or keys | 10 min | `--idle-stop SECONDS`, `0` never |
+| The screen stays locked | 30 s | |
+| The Mac goes to sleep | on waking | |
+| The window closes or the app quits | 3 s | |
+| The disk nears full | 1 GB free plus room to render it | |
+
+It warns a minute before its limit. Only one recording runs at a time; a
+second `record` or `run` is refused until `rolling stop`. Ctrl-C, `rolling
+stop` and closing the terminal all stop it the same way, keeping the
+recording. A recording needs 2 GB free to start, and won't start while the
+screen is locked, since nothing can be captured then.
+
+```sh
+rolling status            # recording or not, for how long, its size, when it stops; space free
+rolling status --json     # the same, for agents
+```
+
+If Rolling is killed or the Mac loses power mid-recording, the master keeps
+everything up to its last 5-second fragment, and the input is written out each
+second. `rolling recover` (or the next `rolling list`, `record`, or opening the
+app) puts such recordings back as normal ones.
+
+A render checks for room first (about 300 MB a minute at 4K60), stops if the
+disk fills while it runs, and writes beside the video, replacing it only when
+done: a render that fails or is stopped leaves the last video as it was.
+
 ## Where recordings go
 
 Each recording is a folder in the **save folder**, `~/Documents/Rolling`
@@ -326,6 +361,9 @@ the encoder doesn't band it.
 - `demo.mp4`: the render.
 - `clean.png`: the window just before recording, without macOS's sharing pill.
 - `marks.jsonl`: zooms and markers added live with `rolling mark`.
+- While recording only: `recording.json` (what's being recorded, for
+  `rolling status` and `rolling recover`) and `input.jsonl` (the input so far).
+  Both go once `session.json` is written.
 
 ## How it works
 

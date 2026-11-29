@@ -42,6 +42,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
   private(set) var framesWritten = 0
   private(set) var framesDropped = 0
   private var stopError: Error?
+  private var warnedSize = false
 
   init(window: SCWindow, display: SCDisplay?, app: SCRunningApplication?, mode: Mode, url: URL, fps: Int, codec: Codec) throws {
     let filter: SCContentFilter
@@ -77,6 +78,9 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
     config.capturesAudio = false
     try? FileManager.default.removeItem(at: url)
     writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+    // Written in fragments, so a recording cut off by a crash, a kill or a
+    // power cut keeps everything up to the last few seconds.
+    writer.movieFragmentInterval = CMTime(value: 5, timescale: 1)
     let settings = try Self.videoSettings(codec: codec, alpha: wantAlpha, width: pixelWidth, height: pixelHeight, fps: fps, writer: writer)
     let chosen = settings[AVVideoCodecKey] as? AVVideoCodecType
     alpha = wantAlpha && (chosen == .hevcWithAlpha || chosen == .proRes4444)
@@ -154,8 +158,25 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
     throw RollingError("no frame arrived from the window in 5 seconds; is it on screen and not minimized?")
   }
 
+  /// Why recording can't go on, when it can't: the window closed, the
+  /// capture stopped, or the file can't be written.
+  var failure: String? {
+    queue.sync {
+      if let stopError { return "the capture stopped: \(stopError.localizedDescription)" }
+      if writer.status == .failed { return "writing the master failed: \(writer.error?.localizedDescription ?? "unknown error")" }
+      return nil
+    }
+  }
+
+  /// Bytes written to the master so far.
+  var bytes: Int64 {
+    // Read fresh each time: a URL caches the size it first saw.
+    ((try? FileManager.default.attributesOfItem(atPath: writer.outputURL.path)[.size]) as? NSNumber)?.int64Value ?? 0
+  }
+
   /// Stops capturing, holds the last frame until now, and finishes the file.
-  /// Returns the master's duration in seconds.
+  /// Returns the master's duration in seconds. A capture that stopped by
+  /// itself (the window closed) still keeps what it recorded.
   func stop() async throws -> Double {
     let end = CMClockGetTime(CMClockGetHostTimeClock())
     try? await stream.stopCapture()
@@ -169,7 +190,9 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
     if writer.status != .completed {
       throw RollingError("writing the master failed: \(writer.error?.localizedDescription ?? "unknown error")")
     }
-    if let stopError { throw stopError }
+    if let stopError {
+      FileHandle.standardError.write(Data("rolling: the capture stopped early (\(stopError.localizedDescription)); keeping what was recorded\n".utf8))
+    }
     return CMTimeMaximum(end, last).seconds - first.seconds
   }
 
@@ -190,6 +213,10 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
     if lastTime.isValid && time <= lastTime { return }
     guard CVPixelBufferGetWidth(pixels) == pixelWidth, CVPixelBufferGetHeight(pixels) == pixelHeight else {
       framesDropped += 1
+      if !warnedSize {
+        warnedSize = true
+        FileHandle.standardError.write(Data("rolling: the window changed size; frames of the new size are skipped until it goes back to \(pixelWidth)x\(pixelHeight) pixels\n".utf8))
+      }
       return
     }
     if input.isReadyForMoreMediaData, adaptor.append(pixels, withPresentationTime: time) {
@@ -201,6 +228,6 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
   }
 
   func stream(_ stream: SCStream, didStopWithError error: Error) {
-    stopError = error
+    queue.async { self.stopError = error }
   }
 }

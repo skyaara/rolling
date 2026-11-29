@@ -61,13 +61,26 @@ struct Event: Codable {
 }
 
 /// Input and cursor positions as they happen, stamped on the host clock.
+/// What's new since the last `drain` can be written out as it goes, so a
+/// recording that is cut off can be pieced back together.
 final class Log: @unchecked Sendable {
   private let lock = NSLock()
   private var cursor: [CursorSample] = []
   private var events: [Event] = []
+  private var drainedCursor = 0
+  private var drainedEvents = 0
+  private var activity = hostNow()
+
+  /// When the cursor last moved or input last happened, on the host clock.
+  var lastActivity: Double {
+    lock.lock()
+    defer { lock.unlock() }
+    return activity
+  }
 
   func cursor(at t: Double, _ p: CGPoint) {
     lock.lock()
+    if let last = cursor.last, abs(last.x - p.x) > 0.5 || abs(last.y - p.y) > 0.5 { activity = t }
     cursor.append(CursorSample(t: t, x: p.x, y: p.y))
     lock.unlock()
   }
@@ -75,7 +88,19 @@ final class Log: @unchecked Sendable {
   func add(_ event: Event) {
     lock.lock()
     events.append(event)
+    activity = max(activity, event.t)
     lock.unlock()
+  }
+
+  /// Samples and events added since the last call.
+  func drain() -> ([CursorSample], [Event]) {
+    lock.lock()
+    defer { lock.unlock() }
+    let c = Array(cursor[drainedCursor...])
+    let e = Array(events[drainedEvents...])
+    drainedCursor = cursor.count
+    drainedEvents = events.count
+    return (c, e)
   }
 
   /// The log with times made relative to `start` and kept within the video.
