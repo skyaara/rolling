@@ -2,7 +2,7 @@
 // (https://llmstxt.org).
 import type { APIRoute } from 'astro'
 
-import { download, downloadFile, megabytes } from '../lib/sources.js'
+import { brewInstall, download, downloadFile, downloadZip, megabytes } from '../lib/sources.js'
 
 export const GET: APIRoute = ({ site }) => {
   const url = (path: string) => new URL(path, site).href
@@ -29,7 +29,7 @@ Rolling never redraws the app: it records real frames with ScreenCaptureKit and 
 
 ## Download
 
-- [Rolling-${download.version}.zip](${downloadFile}): Rolling.app ${download.version}, ${megabytes(download.bytes)}, signed with a Developer ID${download.notarized ? ' and notarized' : ', not yet notarized'}; SHA-256 ${download.sha256}
+- [Rolling-${download.version}.dmg](${downloadFile}): Rolling.app ${download.version}, ${megabytes(download.dmgBytes)}, signed with a Developer ID${download.notarized ? ' and notarized' : ', not yet notarized'}; SHA-256 ${download.dmgSha256}. Also as [a zip](${downloadZip}), or \`${brewInstall}\`
 - [Download page](${url('/download')}): installing it, putting \`rolling\` on the PATH, and the releases
 - [Appcast](${url('/appcast.xml')}): every release, as Sparkle reads it
 

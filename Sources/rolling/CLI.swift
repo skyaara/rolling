@@ -919,9 +919,22 @@ func check() {
   if !screen || !ax { print("Turn them on for the app running rolling (your terminal or agent host) in System Settings › Privacy & Security.") }
 }
 
+/// Run through a symlink (Homebrew's `binary`, or one made by hand), the
+/// binary wouldn't find the app around it: no version, no skill, no fonts.
+/// So it starts again from where the link points, with the same arguments.
+func reexecIfLinked() {
+  guard let path = Bundle.main.executablePath else { return }
+  let real = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+  guard real != path, real.contains(".app/Contents/MacOS/") else { return }
+  var argv: [UnsafeMutablePointer<CChar>?] = CommandLine.arguments.map { strdup($0) }
+  argv.append(nil)
+  execv(real, argv)
+}
+
 @main
 struct Main {
   static func main() async {
+    reexecIfLinked()
     _ = NSApplication.shared
     // Finder may pass a process serial number; nothing else comes from a Dock launch.
     let raw = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-psn_") }

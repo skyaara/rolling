@@ -6,17 +6,20 @@
 #  1. checks the tree is clean, VERSION (like 0.2.0) is new, and gh is signed in;
 #  2. builds Rolling.app at VERSION, signed with the Developer ID;
 #  3. notarizes it with Apple and staples the ticket;
-#  4. zips it as Rolling-VERSION.zip and signs the zip with Rolling's EdDSA
-#     key for Sparkle;
+#  4. zips it as Rolling-VERSION.zip, for Sparkle, and signs the zip with
+#     Rolling's EdDSA key; wraps it in Rolling-VERSION.dmg, for people
+#     (scripts/make-dmg.sh), and notarizes and staples that too;
 #  5. adds the release to site/src/data/releases.json (the site's
 #     /appcast.xml and list of releases) and download.json (its button);
 #  6. commits those, tags vVERSION and pushes both;
-#  7. publishes the GitHub release vVERSION with the zip, twice: as
-#     Rolling-VERSION.zip, which the appcast and the button link and which
-#     never changes, and as Rolling.zip, so
-#     github.com/OWNER/REPO/releases/latest/download/Rolling.zip is always
-#     the newest; then downloads it back and checks its SHA-256;
-#  8. builds and deploys the site, so the appcast only ever names a zip
+#  7. publishes the GitHub release vVERSION with the zip and the disk image,
+#     each twice: as Rolling-VERSION.zip/.dmg, which the appcast, the button
+#     and the cask link and which never change, and as Rolling.zip/.dmg, so
+#     github.com/OWNER/REPO/releases/latest/download/Rolling.dmg is always
+#     the newest; then downloads them back and checks their SHA-256;
+#  8. updates the Homebrew cask in the tap (scripts/cask.sh), so
+#     `brew install --cask skyaara/tap/rolling` installs this release;
+#  9. builds and deploys the site, so the appcast only ever names a zip
 #     that is already there.
 #
 # Needs: the Developer ID certificate; the notary profile in the keychain
@@ -26,7 +29,9 @@
 # generate_keys -x FILE, since without it no update can be signed); gh signed
 # in with access to the repository; and wrangler signed in
 # (ROLLING_WRANGLER_PROFILE, default aakash).
-# --install also puts the release in ~/Applications.
+# ROLLING_TAP names the tap repository (default skyaara/homebrew-tap).
+# --install also puts the release in ~/Applications; --no-cask leaves the
+# tap alone.
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -36,12 +41,14 @@ version=
 notes=
 install=false
 deploy=true
+cask=true
 while [ $# -gt 0 ]; do
   case "$1" in
     --notes) notes=$2; shift 2 ;;
     --notes-file) notes=$(cat "$2"); shift 2 ;;
     --install) install=true; shift ;;
     --no-deploy) deploy=false; shift ;;
+    --no-cask) cask=false; shift ;;
     -*) echo "release: unknown option $1" >&2; exit 64 ;;
     *) [ -z "$version" ] || { echo "release: one VERSION only" >&2; exit 64; }; version=$1; shift ;;
   esac
@@ -49,7 +56,7 @@ done
 version=${version#v}
 case "$version" in
   [0-9]*.[0-9]*.[0-9]*) ;;
-  *) echo "usage: scripts/release.sh VERSION [--notes TEXT | --notes-file FILE] [--install] [--no-deploy]" >&2; exit 64 ;;
+  *) echo "usage: scripts/release.sh VERSION [--notes TEXT | --notes-file FILE] [--install] [--no-deploy] [--no-cask]" >&2; exit 64 ;;
 esac
 if printf '%s' "$version" | grep -q '[^0-9.]'; then echo "release: VERSION is numbers and dots, like 0.2.0" >&2; exit 64; fi
 
@@ -92,16 +99,21 @@ case "$(codesign -dvv "$app" 2>&1 | sed -n 's/^Authority=//p' | head -1)" in
   *) echo "release: the build isn't signed with a Developer ID" >&2; exit 1 ;;
 esac
 
+# Sends FILE (a zip of the app, or the disk image) to Apple and waits.
+notarize() {
+  result=$(xcrun notarytool submit "$1" --keychain-profile "$profile" --wait 2>&1) || true
+  printf '%s\n' "$result" | grep -E '^ *status:' >&2 || true
+  if ! printf '%s\n' "$result" | grep -q 'status: Accepted'; then
+    id=$(printf '%s\n' "$result" | sed -n 's/^ *id: //p' | head -1)
+    [ -n "$id" ] && xcrun notarytool log "$id" --keychain-profile "$profile" >&2 || printf '%s\n' "$result" >&2
+    echo "release: Apple didn't accept $(basename "$1")" >&2
+    exit 1
+  fi
+}
+
 say "notarizing (a few minutes)"
 ditto -c -k --keepParent "$app" "$stage/notarize.zip"
-result=$(xcrun notarytool submit "$stage/notarize.zip" --keychain-profile "$profile" --wait 2>&1) || true
-printf '%s\n' "$result" | grep -E '^ *status:' >&2 || true
-if ! printf '%s\n' "$result" | grep -q 'status: Accepted'; then
-  id=$(printf '%s\n' "$result" | sed -n 's/^ *id: //p' | head -1)
-  [ -n "$id" ] && xcrun notarytool log "$id" --keychain-profile "$profile" >&2 || printf '%s\n' "$result" >&2
-  echo "release: Apple didn't accept it" >&2
-  exit 1
-fi
+notarize "$stage/notarize.zip"
 xcrun stapler staple "$app" >/dev/null
 spctl -a -t exec -vv "$app" 2>&1 | sed 's/^/  /' >&2
 
@@ -115,10 +127,22 @@ length=$(printf '%s' "$signature" | sed -n 's/.*length="\([0-9]*\)".*/\1/p')
 sha=$(shasum -a 256 "$zip" | cut -d' ' -f1)
 url=https://github.com/$repo/releases/download/v$version/Rolling-$version.zip
 
+say "making the disk image and notarizing it"
+dmg=$stage/out/Rolling-$version.dmg
+scripts/make-dmg.sh "$app" "$dmg" >/dev/null
+notarize "$dmg"
+xcrun stapler staple "$dmg" >/dev/null
+spctl -a -t open --context context:primary-signature "$dmg" || { echo "release: Gatekeeper refuses the disk image" >&2; exit 1; }
+cp "$dmg" "$stage/out/Rolling.dmg"
+dmg_sha=$(shasum -a 256 "$dmg" | cut -d' ' -f1)
+dmg_bytes=$(stat -f %z "$dmg")
+dmg_url=https://github.com/$repo/releases/download/v$version/Rolling-$version.dmg
+
 say "recording the release"
 ROLLING_RELEASE_VERSION=$version ROLLING_RELEASE_BUILD=$build ROLLING_RELEASE_ED=$ed \
   ROLLING_RELEASE_LENGTH=$length ROLLING_RELEASE_NOTES=$notes ROLLING_RELEASE_URL=$url \
-  ROLLING_RELEASE_SHA=$sha python3 - <<'PY'
+  ROLLING_RELEASE_SHA=$sha ROLLING_RELEASE_DMG=$dmg_url ROLLING_RELEASE_DMG_SHA=$dmg_sha \
+  ROLLING_RELEASE_DMG_BYTES=$dmg_bytes python3 - <<'PY'
 import datetime, json, os
 env = os.environ
 path = "site/src/data/releases.json"
@@ -137,10 +161,21 @@ releases.insert(0, {
     "bytes": int(env["ROLLING_RELEASE_LENGTH"]),
     "sha256": env["ROLLING_RELEASE_SHA"],
     "edSignature": env["ROLLING_RELEASE_ED"],
+    "dmg": env["ROLLING_RELEASE_DMG"],
+    "dmgBytes": int(env["ROLLING_RELEASE_DMG_BYTES"]),
+    "dmgSha256": env["ROLLING_RELEASE_DMG_SHA"],
     "notes": notes,
 })
 with open(path, "w") as f:
     json.dump(releases, f, indent=2)
+    f.write("\n")
+download.update({
+    "dmg": env["ROLLING_RELEASE_DMG"],
+    "dmgBytes": int(env["ROLLING_RELEASE_DMG_BYTES"]),
+    "dmgSha256": env["ROLLING_RELEASE_DMG_SHA"],
+})
+with open("site/src/data/download.json", "w") as f:
+    json.dump(download, f, indent=2)
     f.write("\n")
 PY
 
@@ -154,12 +189,19 @@ say "publishing the GitHub release"
 body=$stage/notes.md
 printf '%s' "$notes" | tr ';' '\n' | sed -e 's/^ *//' -e '/^$/d' -e 's/^/- /' > "$body"
 [ -s "$body" ] || echo "Rolling $version." > "$body"
-printf '\nmacOS %s or later, Apple silicon. Signed with a Developer ID and notarized.\nSHA-256 of Rolling-%s.zip: `%s`\n' \
-  "$(defaults read "$app/Contents/Info.plist" LSMinimumSystemVersion)" "$version" "$sha" >> "$body"
-gh release create "v$version" "$zip" "$stage/out/Rolling.zip" --repo "$repo" --title "Rolling $version" \
-  --notes-file "$body" --verify-tag --latest >/dev/null
+printf '\nOpen Rolling-%s.dmg and drag Rolling into Applications, or `brew install --cask skyaara/tap/rolling`.\nmacOS %s or later, Apple silicon. Signed with a Developer ID and notarized.\n\nSHA-256\n- Rolling-%s.dmg: `%s`\n- Rolling-%s.zip: `%s`\n' \
+  "$version" "$(defaults read "$app/Contents/Info.plist" LSMinimumSystemVersion)" "$version" "$dmg_sha" "$version" "$sha" >> "$body"
+gh release create "v$version" "$dmg" "$stage/out/Rolling.dmg" "$zip" "$stage/out/Rolling.zip" --repo "$repo" \
+  --title "Rolling $version" --notes-file "$body" --verify-tag --latest >/dev/null
 got=$(curl -fsSL "$url" | shasum -a 256 | cut -d' ' -f1)
 [ "$got" = "$sha" ] || { echo "release: $url doesn't match the zip ($got)" >&2; exit 1; }
+got=$(curl -fsSL "$dmg_url" | shasum -a 256 | cut -d' ' -f1)
+[ "$got" = "$dmg_sha" ] || { echo "release: $dmg_url doesn't match the disk image ($got)" >&2; exit 1; }
+
+if $cask; then
+  say "updating the Homebrew cask"
+  scripts/cask.sh "$version" "$dmg_sha" --publish >&2
+fi
 
 if $deploy; then
   say "building and deploying the site"

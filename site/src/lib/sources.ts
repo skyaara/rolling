@@ -56,14 +56,24 @@ export interface Release {
   bytes: number
   sha256: string
   edSignature: string
+  /** The disk image, on releases since the DMG came in (0.1.1). */
+  dmg?: string
+  dmgBytes?: number
+  dmgSha256?: string
   notes: string[]
 }
 
 /** Every release scripts/release.sh shipped, newest first: the appcast and the download page's list. */
 export const releases: Release[] = releaseList as Release[]
 
-/** The newest release's zip, on its GitHub release: a new release is a new URL. */
-export const downloadFile = download.file
+/** The newest release's disk image, on its GitHub release: a new release is a new URL. */
+export const downloadFile = download.dmg
+
+/** The same release as a zip, which Sparkle updates from. */
+export const downloadZip = download.file
+
+/** Installs Rolling with Homebrew, from the tap scripts/cask.sh keeps. */
+export const brewInstall = 'brew install --cask skyaara/tap/rolling'
 
 /** Every release, with its notes and zip, on GitHub. */
 export const releasesPage = download.file.replace(/\/download\/.*$/u, '')

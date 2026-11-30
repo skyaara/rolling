@@ -20,10 +20,14 @@ an agent writes or by an agent working live.
 
 ## Download
 
-The newest build is on the [releases page](https://github.com/skyaara/rolling/releases/latest)
-and at [rolling.aakashreddy.com/download](https://rolling.aakashreddy.com/download):
-macOS 15 or later, Apple silicon, signed and notarized. Once installed,
-Rolling updates itself.
+```sh
+brew install --cask skyaara/tap/rolling
+```
+
+Or download [Rolling.dmg](https://github.com/skyaara/rolling/releases/latest/download/Rolling.dmg)
+from the [releases page](https://github.com/skyaara/rolling/releases/latest), open it, and drag
+Rolling onto Applications. macOS 15 or later, Apple silicon, signed and notarized. Once
+installed, Rolling updates itself.
 
 ## Build
 
@@ -43,10 +47,13 @@ scripts/release.sh 0.2.0 --notes "First thing; second thing"
 ```
 
 Builds Rolling.app at that version, notarizes and staples it, zips it and
-signs the zip for Sparkle, adds it to `site/src/data/releases.json` (the
+signs the zip for Sparkle, wraps it in a notarized disk image
+(`scripts/make-dmg.sh`), adds it to `site/src/data/releases.json` (the
 site's `/appcast.xml` and its list of releases), commits, tags `v0.2.0` and
-pushes, publishes the GitHub release with the zip, checks it downloads
-intact, then deploys the site. Installed copies find it within a day,
+pushes, publishes the GitHub release with the disk image and the zip, checks
+they download intact, updates the cask in
+[skyaara/homebrew-tap](https://github.com/skyaara/homebrew-tap)
+(`scripts/cask.sh`), then deploys the site. Installed copies find it within a day,
 or at once with Rolling › Check for Updates…. The script's header lists
 what it needs: the Developer ID, the notary profile, Sparkle's private key
 in the login keychain (back it up), gh and wrangler.

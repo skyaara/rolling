@@ -8,6 +8,9 @@
     "bytes": 9622207,
     "sha256": "cb268cb144142c9ae3bb0b7316e497414e548e751c726d32c97e9f6d91179ba7",
     "edSignature": "vBUFdKdh+q888KaZStMC5kKuAdobW689v2RVp4Yl6BIZtXz3BJn1vT14NGrytgBpI/qn+kFkqwj9jvgmMKbPDg==",
+    "dmg": "https://github.com/skyaara/rolling/releases/download/v0.1.1/Rolling-0.1.1.dmg",
+    "dmgBytes": 10043261,
+    "dmgSha256": "63bc9f62329b18ca6fec1121fb76546a7ecbf3af6211ba4977d52c816a1b261d",
     "notes": [
       "Updates now show inside Rolling: a button in the header, what's new, download progress and install, with no system windows",
       "Check for Updates no longer stays greyed out"

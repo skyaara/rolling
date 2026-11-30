@@ -1,13 +1,23 @@
 ---
 import CodeBlock from '../../components/CodeBlock.astro'
 import BaseLayout from '../../layouts/BaseLayout.astro'
-import { download, downloadFile, megabytes, releases, releasesPage, repository, softwareApplication } from '../../lib/sources.js'
+import {
+  brewInstall,
+  download,
+  downloadFile,
+  downloadZip,
+  megabytes,
+  releases,
+  releasesPage,
+  repository,
+  softwareApplication,
+} from '../../lib/sources.js'
 import { sitePath } from '../../lib/paths.js'
 
-const size = megabytes(download.bytes)
+const size = megabytes(download.dmgBytes)
 
-const verify = `shasum -a 256 ~/Downloads/Rolling-${download.version}.zip
-# ${download.sha256}`
+const verify = `shasum -a 256 ~/Downloads/Rolling-${download.version}.dmg
+# ${download.dmgSha256}`
 
 const cli = `/Applications/Rolling.app/Contents/MacOS/rolling install-cli
 rolling help            # what it can do; rolling help scripts for the script format
@@ -20,7 +30,7 @@ const app = softwareApplication(Astro.site, downloadFile)
 
 <BaseLayout
   title="Download · Rolling"
-  description={`Download Rolling for Mac: the studio app and the rolling command-line tool in one ${size} zip, for macOS ${download.macos} or later.`}
+  description={`Download Rolling for Mac: the studio app and the rolling command-line tool in one ${size} disk image, for macOS ${download.macos} or later.`}
   current="download"
   structured={app}
 >
@@ -32,12 +42,14 @@ const app = softwareApplication(Astro.site, downloadFile)
     </p>
     <p class="get">
       <a class="tag" href={downloadFile}>Download Rolling</a>
-      <span class="dp-detail">{size} · build {download.version} · {download.date}</span>
+      <span class="dp-detail">{size} · build {download.version} · {download.date} · <a href={downloadZip}>zip</a></span>
     </p>
+    <p>Or with Homebrew:</p>
+    <CodeBlock code={brewInstall} label="Terminal" lang="bash" />
 
     <h2 id="install">Install</h2>
     <ol>
-      <li>Open the zip and drag <strong>Rolling.app</strong> into Applications.</li>
+      <li>Open the disk image and drag <strong>Rolling</strong> onto Applications. (Homebrew does this for you.)</li>
       <li>
         Open it. It is signed with a Developer ID{download.notarized ? ' and notarized' : ''}{
           download.notarized
@@ -70,8 +82,9 @@ const app = softwareApplication(Astro.site, downloadFile)
 
     <h2 id="cli">The command line</h2>
     <p>
-      The app’s binary is the full command-line tool. The welcome, or Settings, puts a
-      <code>rolling</code> command in <code>~/.local/bin</code> with one click; from a terminal it is:
+      The app’s binary is the full command-line tool. Homebrew puts a <code>rolling</code> command on
+      your path; otherwise the welcome, or Settings, puts one in <code>~/.local/bin</code> with one
+      click, and from a terminal it is:
     </p>
     <CodeBlock code={cli} label="Terminal" lang="bash" />
 
@@ -99,9 +112,12 @@ const app = softwareApplication(Astro.site, downloadFile)
                   <strong>{release.version}</strong>
                   <span class="dp-detail">
                     {day(release.date)} · macOS {release.macos}+ · {megabytes(release.bytes)} ·{' '}
-                    <a href={release.file}>
-                      zip
-                    </a>
+                    {release.dmg && (
+                      <>
+                        <a href={release.dmg}>dmg</a> ·{' '}
+                      </>
+                    )}
+                    <a href={release.file}>zip</a>
                   </span>
                 </p>
                 {release.notes.length > 0 && (
