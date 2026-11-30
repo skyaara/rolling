@@ -68,7 +68,6 @@ rolling stop                           # stops, renders, prints the file`
 >
   <div class="home">
     <section class="hero wrap">
-      <p class="eyebrow"><span class="rec-dot" data-live></span>Rolling · for Mac</p>
       <h1>Demos that roll themselves</h1>
       <div class="hero-foot">
         <p class="hero-lede">
@@ -108,7 +107,6 @@ rolling stop                           # stops, renders, prints the file`
 
     <section class="scene wrap">
       <header class="scene-head">
-        <p class="slate">Scene 01</p>
         <h2 id="how">How it fits together</h2>
         <div class="scene-copy">
           <p>
@@ -122,7 +120,6 @@ rolling stop                           # stops, renders, prints the file`
 
     <section class="scene wrap">
       <header class="scene-head">
-        <p class="slate">Scene 02</p>
         <h2 id="script">Hand an agent a script</h2>
         <div class="scene-copy">
           <p>
@@ -144,7 +141,6 @@ rolling stop                           # stops, renders, prints the file`
 
     <section class="scene wrap">
       <header class="scene-head">
-        <p class="slate">Scene 03</p>
         <h2 id="live">Or drive it live</h2>
         <div class="scene-copy">
           <p>
@@ -169,7 +165,6 @@ rolling stop                           # stops, renders, prints the file`
 
     <section class="scene wrap">
       <header class="scene-head">
-        <p class="slate">Scene 04</p>
         <h2 id="voice">A voice, and captions that keep up</h2>
         <div class="scene-copy">
           <p>
@@ -201,7 +196,6 @@ rolling stop                           # stops, renders, prints the file`
 
     <section class="scene wrap">
       <header class="scene-head">
-        <p class="slate">Scene 05</p>
         <h2 id="studio">The studio</h2>
         <div class="scene-copy">
           <p>
@@ -233,7 +227,6 @@ rolling stop                           # stops, renders, prints the file`
     <section class="finale wrap">
       <div class="finale-card clapper">
         <div>
-          <p class="slate">Scene 06 · Final cut</p>
           <h2 id="get">Get it</h2>
         </div>
         <div class="finale-copy">
@@ -278,7 +271,7 @@ rolling stop                           # stops, renders, prints the file`
 
   .hero h1 {
     max-width: 14ch;
-    margin: var(--space-5) 0 var(--space-8);
+    margin: 0 0 var(--space-8);
     color: var(--heading);
     font-size: clamp(2.5rem, 5.5vw, 4.5rem);
     font-weight: 600;
@@ -366,15 +359,11 @@ rolling stop                           # stops, renders, prints the file`
     border-top: 1px solid var(--rule);
   }
 
-  .scene-head .slate {
-    grid-column: 1;
-    padding-top: var(--space-3);
-  }
-
   .scene-head h2,
   .finale h2 {
     grid-column: 1;
     margin: 0;
+    padding-top: var(--space-3);
     color: var(--heading);
     font-size: clamp(1.75rem, 3.2vw, 2.5rem);
     font-weight: 500;
@@ -445,10 +434,6 @@ rolling stop                           # stops, renders, prints the file`
     grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
     gap: var(--space-8) var(--space-16);
     padding: calc(var(--space-16) + 18px) var(--space-16) var(--space-16);
-  }
-
-  .finale-card .slate {
-    margin-bottom: var(--space-3);
   }
 
   .finale-copy {
