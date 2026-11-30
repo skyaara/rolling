@@ -1,7 +1,7 @@
 ---
 import CodeBlock from '../../components/CodeBlock.astro'
 import BaseLayout from '../../layouts/BaseLayout.astro'
-import { download, downloadFile, megabytes, softwareApplication } from '../../lib/sources.js'
+import { download, downloadFile, megabytes, releases, softwareApplication } from '../../lib/sources.js'
 import { sitePath } from '../../lib/paths.js'
 
 const size = megabytes(download.bytes)
@@ -9,9 +9,11 @@ const size = megabytes(download.bytes)
 const verify = `shasum -a 256 ~/Downloads/Rolling.zip
 # ${download.sha256}`
 
-const cli = `sudo ln -s /Applications/Rolling.app/Contents/MacOS/rolling /usr/local/bin/rolling
-rolling check      # Screen Recording and Accessibility
-rolling voice get  # the voice models, about 240 MB, once`
+const cli = `/Applications/Rolling.app/Contents/MacOS/rolling install-cli
+rolling help            # what it can do; rolling help scripts for the script format
+rolling skill install   # the agent skill, for Claude Code and other agents`
+
+const day = (iso: string) => iso.slice(0, 10)
 
 const app = softwareApplication(Astro.site, sitePath(downloadFile))
 ---
@@ -57,14 +59,18 @@ const app = softwareApplication(Astro.site, sitePath(downloadFile))
       </li>
       <li>
         The first time you add narration, Rolling asks before downloading its voice models (about 240
-        MB). Nothing else is downloaded, and nothing is sent anywhere.
+        MB). Apart from those and its own updates, nothing is downloaded, and nothing is sent anywhere.
       </li>
     </ol>
+    <p>
+      Rolling checks for updates once a day and asks before installing one. Turn that off in
+      Settings, or choose <strong>Rolling → Check for Updates…</strong> any time.
+    </p>
 
     <h2 id="cli">The command line</h2>
     <p>
-      The app’s binary is the full command-line tool. Link it onto your path to script recordings from
-      a terminal or hand it to an agent.
+      The app’s binary is the full command-line tool. The welcome, or Settings, puts a
+      <code>rolling</code> command in <code>~/.local/bin</code> with one click; from a terminal it is:
     </p>
     <CodeBlock code={cli} label="Terminal" lang="bash" />
 
@@ -76,6 +82,36 @@ const app = softwareApplication(Astro.site, sitePath(downloadFile))
         href={sitePath('/docs/agents')}>Agents and safety</a
       > covers the guards that stop a recording on their own.
     </p>
+
+    {
+      releases.length > 0 && (
+        <>
+          <h2 id="releases">Releases</h2>
+          <ul class="releases">
+            {releases.map((release) => (
+              <li>
+                <p>
+                  <strong>{release.version}</strong>
+                  <span class="dp-detail">
+                    {day(release.date)} · macOS {release.macos}+ · {megabytes(release.bytes)} ·{' '}
+                    <a href={sitePath(release.file)} download>
+                      zip
+                    </a>
+                  </span>
+                </p>
+                {release.notes.length > 0 && (
+                  <ul>
+                    {release.notes.map((note) => (
+                      <li>{note}</li>
+                    ))}
+                  </ul>
+                )}
+              </li>
+            ))}
+          </ul>
+        </>
+      )
+    }
 
     <h2 id="verify">Check the download</h2>
     <CodeBlock code={verify} label="Terminal" lang="bash" />
@@ -97,6 +133,23 @@ const app = softwareApplication(Astro.site, sitePath(downloadFile))
     align-items: center;
     gap: var(--space-3) var(--space-6);
     margin: var(--space-8) 0 0;
+  }
+
+  .releases {
+    list-style: none;
+    padding: 0;
+  }
+
+  .releases > li + li {
+    margin-top: var(--space-6);
+  }
+
+  .releases p {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-3) var(--space-6);
+    margin: 0;
   }
 
   @media (max-width: 52rem) {

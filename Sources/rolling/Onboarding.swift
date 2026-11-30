@@ -4,7 +4,8 @@ import SwiftUI
 /// The first-run welcome, filling the window: a moving picture on the left
 /// for each step, the step itself on the right. What Rolling is, the two
 /// permissions it records with, the voice models narration needs (offered,
-/// never required), and where recordings are saved. Any step can be
+/// never required), the `rolling` command and agent skill (offered too), and
+/// where recordings are saved. Any step can be
 /// skipped; Rolling › Welcome… shows it again.
 struct Onboarding: View {
   @ObservedObject var model: StudioModel
@@ -12,15 +13,16 @@ struct Onboarding: View {
   @State private var folder = Library.folder
   @State private var screen = CGPreflightScreenCaptureAccess()
   @State private var accessibility = AX.isTrusted(prompt: false)
+  @ObservedObject private var setup = AgentSetup.shared
   private let poll = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
-  private let steps = 4
+  private let steps = 5
 
   var body: some View {
     HStack(spacing: 0) {
       ZStack {
         OnboardingArt(
           step: step, folderName: folder.lastPathComponent, screen: screen, accessibility: accessibility,
-          voices: model.voicesReady, voiceDownload: model.voiceDownload)
+          voices: model.voicesReady, voiceDownload: model.voiceDownload, cli: setup.cliReady, skill: setup.skill)
           .id(step)
           .transition(.opacity)
       }
@@ -63,6 +65,7 @@ struct Onboarding: View {
           case 0: welcome
           case 1: permissions
           case 2: voices
+          case 3: anywhere
           default: saveFolder
           }
         }
@@ -166,6 +169,26 @@ struct Onboarding: View {
     }
   }
 
+  private var anywhere: some View {
+    VStack(alignment: .leading, spacing: Kit.Space.l) {
+      title("Use it from anywhere")
+      paragraph("A `rolling` command for your terminal, and a skill that teaches agents to use it.")
+      VStack(spacing: 0) {
+        install("The rolling command", detail: setup.cliDetail, done: setup.cliReady) { setup.installCLI() }
+        KitRule()
+        install("Agent skill", detail: "For Claude Code and other agents.", done: setup.skill) { setup.installSkill() }
+      }
+      .background(Kit.Palette.background, ignoresSafeAreaEdges: [])
+      .overlay(Rectangle().strokeBorder(Kit.Palette.border, lineWidth: 1))
+      if let message = setup.message {
+        note(message)
+      } else {
+        note("Optional. Later: Settings, or `rolling install-cli` and `rolling skill install`.")
+      }
+    }
+    .onAppear { setup.refresh() }
+  }
+
   private var saveFolder: some View {
     VStack(alignment: .leading, spacing: Kit.Space.l) {
       title("Where recordings go")
@@ -245,6 +268,29 @@ struct Onboarding: View {
     .animation(.smooth, value: on)
   }
 
+  private func install(_ name: String, detail: String, done: Bool, action: @escaping () -> Void) -> some View {
+    HStack(spacing: Kit.Space.l) {
+      VStack(alignment: .leading, spacing: 2) {
+        Text(name).font(Kit.Font.strong).foregroundStyle(Kit.Palette.foreground)
+        Text(.init(detail)).font(Kit.Font.caption).foregroundStyle(Kit.Palette.subtle)
+      }
+      Spacer(minLength: Kit.Space.m)
+      if done {
+        HStack(spacing: Kit.Space.xs) {
+          Image(systemName: "checkmark").font(.system(size: 10, weight: .bold))
+          Text("Installed").font(Kit.Font.value)
+        }
+        .foregroundStyle(Kit.Palette.primary)
+        .transition(.scale.combined(with: .opacity))
+      } else {
+        Button("Install", action: action).buttonStyle(KitButtonStyle(kind: .outline))
+      }
+    }
+    .padding(.horizontal, Kit.Space.l)
+    .frame(minHeight: 58)
+    .animation(.smooth, value: done)
+  }
+
   private func choose() {
     let panel = NSOpenPanel()
     panel.canChooseDirectories = true
@@ -274,6 +320,8 @@ private struct OnboardingArt: View {
   let accessibility: Bool
   let voices: Bool
   let voiceDownload: Double?
+  let cli: Bool
+  let skill: Bool
   @State private var start = Date()
   @State private var lean = Lean()
 
@@ -325,6 +373,7 @@ private struct OnboardingArt: View {
           case 0: Art.pipeline(&ctx, iso, t)
           case 1: Art.connections(&ctx, iso, t, screen: screen, accessibility: accessibility)
           case 2: Art.voices(&ctx, iso, t, ready: voices, download: voiceDownload)
+          case 3: Art.anywhere(&ctx, iso, t, cli: cli, skill: skill)
           default: Art.library(&ctx, iso, t, name: folderName)
           }
         }
@@ -337,7 +386,7 @@ private struct OnboardingArt: View {
 
   /// The step's command, typed out, with a blinking caret.
   private func command(_ t: Double) -> some View {
-    let lines = ["rolling run demo.json", "rolling check", "rolling voice get", "rolling list"]
+    let lines = ["rolling run demo.json", "rolling check", "rolling voice get", "rolling skill install", "rolling list"]
     let line = lines[min(step, lines.count - 1)]
     let shown = max(0, min(line.count, Int((t - 0.6) * 20)))
     let caret = Int(t * 2) % 2 == 0 || shown < line.count
@@ -884,6 +933,49 @@ private enum Art {
       speechIcon(&face, r, t: t, live: ready)
     }
     links(.label)
+  }
+
+  /// Where the command and skill fit: the skill tells an agent how to use
+  /// Rolling, the agent types `rolling` in any terminal, and out comes the
+  /// demo. Each link turns solid (✓) once its piece is installed.
+  static func anywhere(_ ctx: inout GraphicsContext, _ iso: Iso, _ t: Double, cli: Bool, skill: Bool) {
+    let agent = CGPoint(x: -250, y: 0), video = CGPoint(x: 290, y: 0), guide = CGPoint(x: -250, y: -260)
+    func links(_ pass: Pass) {
+      link(
+        &ctx, iso, [CGPoint(x: -250, y: -205), CGPoint(x: -250, y: -52)], label: "how to use it", t: t, draw: reveal(t, 1.2, 0.6),
+        live: skill, side: 1, mark: skill, pass: pass, at: 0.3)
+      link(
+        &ctx, iso, [CGPoint(x: -182, y: 0), CGPoint(x: -62, y: 0)], label: "rolling", t: t, draw: reveal(t, 0.6, 0.6), live: cli,
+        mark: cli, pass: pass)
+      link(&ctx, iso, [CGPoint(x: 62, y: 0), CGPoint(x: 214, y: 0)], label: "render", t: t, draw: reveal(t, 1.0, 0.6), pass: pass)
+    }
+    links(.line)
+    block(&ctx, iso, "SKILL.md", at: guide, size: CGSize(width: 110, height: 80), draw: reveal(t, 0.9)) { face, r in
+      skillIcon(&face, r, t: t, ready: skill)
+    }
+    block(&ctx, iso, "Any terminal", at: agent, size: CGSize(width: 130, height: 90), draw: reveal(t, 0)) { face, r in
+      terminalIcon(&face, r, t: t)
+    }
+    engine(&ctx, iso, at: .zero, t: t, draw: reveal(t, 0.3))
+    block(&ctx, iso, "demo.mp4", at: video, size: CGSize(width: 150, height: 100), lift: 10 + sin(t * 1.1) * 4, draw: reveal(t, 0.8)) { face, r in
+      videoIcon(&face, r, t: t)
+    }
+    links(.label)
+  }
+
+  /// A page of numbered steps, written out line by line.
+  static func skillIcon(_ ctx: inout GraphicsContext, _ r: CGRect, t: Double, ready: Bool) {
+    let page = r.insetBy(dx: r.width * 0.2, dy: r.height * 0.14)
+    ctx.stroke(Path(roundedRect: page, cornerRadius: 3), with: .color(ink.opacity(0.5)), lineWidth: 1)
+    let widths = [0.7, 0.5, 0.62, 0.42]
+    for (i, w) in widths.enumerated() {
+      let y = page.minY + 10 + Double(i) * 10
+      let grow = clamp((t - 1.2 - Double(i) * 0.25) * 2)
+      var line = Path()
+      line.move(to: CGPoint(x: page.minX + 8, y: y))
+      line.addLine(to: CGPoint(x: page.minX + 8 + (page.width - 16) * w * grow, y: y))
+      ctx.stroke(line, with: .color(ink.opacity(ready ? 0.65 : 0.35)), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+    }
   }
 
   /// The voice models: three stacked layers, the top one breathing.

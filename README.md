@@ -21,15 +21,29 @@ an agent writes or by an agent working live.
 ## Build
 
 ```sh
-swift build -c release
-cp .build/release/rolling /usr/local/bin/   # optional
+scripts/make-app.sh                                          # Rolling.app in ~/Applications
+~/Applications/Rolling.app/Contents/MacOS/rolling install-cli  # `rolling` in ~/.local/bin
+rolling skill install                                        # the agent skill (optional)
 ```
 
-### As an app
+`swift build -c release` alone builds `.build/release/rolling`, which runs
+from there (it loads Sparkle.framework beside it).
+
+### Releases
 
 ```sh
-scripts/make-app.sh            # builds Rolling.app into ~/Applications
+scripts/release.sh 0.2.0 --notes "First thing; second thing"
 ```
+
+Builds Rolling.app at that version, notarizes and staples it, zips it for
+the site, signs the zip for Sparkle, adds it to `site/src/data/releases.json`
+(the site's `/appcast.xml` and its list of releases), deploys the site, then
+commits, tags `v0.2.0` and pushes. Installed copies find it within a day,
+or at once with Rolling › Check for Updates…. The script's header lists
+what it needs: the Developer ID, the notary profile, Sparkle's private key
+in the login keychain (back it up), and wrangler.
+
+### As an app
 
 Open it from Finder, Spotlight or the Dock (right-click its Dock icon ›
 Options › Keep in Dock). The first time, a welcome fills the window: what
@@ -37,7 +51,11 @@ Rolling does, the two permissions it records with, the voice models
 narration uses (offered, never required), and where recordings are saved. Then the studio opens on that save folder. Rolling › Welcome… shows the
 welcome again. The app's bundle id is `video.rolling.mac` (it was
 `com.skyaara.rolling`, so macOS asks for its permissions once more). The app's binary is also the full command line tool:
-`~/Applications/Rolling.app/Contents/MacOS/rolling run demo.json`.
+`~/Applications/Rolling.app/Contents/MacOS/rolling run demo.json`. The
+welcome's "Use it from anywhere" step, or Settings › Command line, installs
+it as `rolling` (a two-line script in `~/.local/bin`) and the agent skill. Run
+with nothing after it in a terminal, `rolling` prints an overview; `rolling
+help <topic>` has the rest.
 
 The script signs with your Developer ID Application certificate (or an Apple
 Development one, or `ROLLING_SIGN_IDENTITY`), with the hardened runtime and a

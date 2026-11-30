@@ -5,9 +5,9 @@ import { diagrams } from '../../data/diagrams.js'
 import DocsLayout from '../../layouts/DocsLayout.astro'
 import { sitePath } from '../../lib/paths.js'
 
-const build = `swift build -c release
-cp .build/release/rolling /usr/local/bin/   # optional: the command line tool
-scripts/make-app.sh                          # Rolling.app in ~/Applications`
+const build = `scripts/make-app.sh                                            # Rolling.app in ~/Applications
+~/Applications/Rolling.app/Contents/MacOS/rolling install-cli  # rolling in ~/.local/bin
+rolling help                                                   # what it can do`
 
 const check = `rolling check        # reports Screen Recording and Accessibility, and asks for them`
 

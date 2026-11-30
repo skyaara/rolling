@@ -52,6 +52,12 @@ let usage = """
         Lists the labelled elements in a window, with their positions, for writing scripts.
     rolling check
         Checks, and asks for, the Screen Recording and Accessibility permissions.
+    rolling studio [DIR]
+        Opens the studio window: pick a background and layout, preview, render.
+    rolling help [TOPIC]
+        A short overview, or one topic: scripts, commands, render, narration,
+        recordings, presets, shaders, agents, all.
+    rolling --version
 
     rolling render [DIR] --frame SECONDS [--output FILE.png] [render options]
         Renders one frame to a PNG, to check a look quickly.
@@ -129,8 +135,21 @@ let usage = """
     rolling shader folder [open]
         Prints (or shows in Finder) where shaders are saved.
 
-    rolling studio [DIR]
-        Opens the settings window: pick a background and layout, preview, render.
+  AGENTS (a `rolling` command on the PATH, and a skill that teaches agents to use it)
+    rolling install-cli [--dir DIR] [--force]
+        Puts a `rolling` command in ~/.local/bin (or DIR): a two-line script
+        that runs this app's binary. Run it again after moving the app.
+    rolling uninstall-cli [--dir DIR]
+        Takes that command away again.
+    rolling skill install [--claude] [--agents] [--dir DIR] [--force]
+        Installs the Rolling skill: into ~/.claude/skills/rolling (Claude Code)
+        and ~/.agents/skills/rolling (other agents), only the one named, or
+        into DIR/rolling.
+    rolling skill show
+        Prints the skill.
+    list, status, settings, preset list and shader list take --json. Errors
+    go to stderr and exit 1; a command or option it doesn't know exits 64.
+    Only one recording runs at a time: check `rolling status --json` first.
 
   RENDER OPTIONS
     --background PRESET|#rrggbb|#a,#b,#c|shader:NAME|wallpaper|/path/to/picture|none
@@ -906,13 +925,19 @@ struct Main {
     _ = NSApplication.shared
     // Finder may pass a process serial number; nothing else comes from a Dock launch.
     let raw = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-psn_") }
-    if raw.isEmpty, Bundle.main.bundleURL.pathExtension == "app" {
+    // Opened from Finder, the Dock or `open` (launchd starts it), it's the
+    // studio; typed in a terminal with nothing after it, it's the overview.
+    if raw.isEmpty, Bundle.main.bundleURL.pathExtension == "app", getppid() == 1 {
       await Recovery.recoverAll(in: Library.folder)
       await Studio.open(nil)
       exit(0)
     }
     let args = Args(Array(raw))
     Disk.ignoring = args.switches.contains("ignore-space")
+    if args.switches.contains("help") {
+      print(args.positional.first.flatMap { Help.topic($0) } ?? Help.overview)
+      exit(0)
+    }
     do {
       switch args.positional.first {
       case "run": try await runScript(args)
@@ -950,10 +975,21 @@ struct Main {
       case "elements": try await listElements(args)
       case "check": check()
       case "voice", "voices": try await voiceCommand(args)
+      case "help": Help.command(args)
+      case "version": print(Help.version)
+      case "install-cli": try Install.installCLICommand(args)
+      case "uninstall-cli": try Install.uninstallCLICommand(args)
+      case "skill", "skills": try Install.skillCommand(args)
+      case nil where args.switches.contains("version"): print(Help.version)
+      case nil:
+        print(Help.overview)
       default:
-        print(usage)
-        exit(args.positional.isEmpty || args.switches.contains("help") ? 0 : 64)
+        FileHandle.standardError.write(Data("rolling: no command \(args.positional[0]); `rolling help` lists them\n".utf8))
+        exit(64)
       }
+    } catch let error as UsageError {
+      FileHandle.standardError.write(Data("\(error)\n".utf8))
+      exit(64)
     } catch {
       FileHandle.standardError.write(Data("rolling: \(error)\n".utf8))
       exit(1)

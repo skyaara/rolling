@@ -6,6 +6,7 @@ import { resolve } from 'node:path'
 import process from 'node:process'
 
 import download from '../data/download.json'
+import releaseList from '../data/releases.json'
 
 const repo = resolve(process.cwd(), '..')
 const read = (path: string) => readFileSync(resolve(repo, path), 'utf8')
@@ -22,11 +23,11 @@ export function skill(): string {
   return read('skills/rolling/SKILL.md').trim()
 }
 
-/** `rolling help`: the usage text in CLI.swift, dedented. */
-export function usage(): string {
-  const source = read('Sources/rolling/CLI.swift')
-  const match = /let usage = """\n([\s\S]*?)\n\s*"""/u.exec(source)
-  if (!match?.[1]) throw new Error('CLI.swift no longer has `let usage = """…"""`')
+/** A Swift multi-line string `let NAME = """…"""` in a source file, dedented, its escapes undone. */
+function swiftString(file: string, name: string): string {
+  const source = read(file)
+  const match = new RegExp(`let ${name} = """\\n([\\s\\S]*?)\\n\\s*"""`, 'u').exec(source)
+  if (!match?.[1]) throw new Error(`${file} no longer has \`let ${name} = """…"""\``)
   const lines = match[1].split('\n')
   const indent = Math.min(
     ...lines.filter((line) => line.trim()).map((line) => line.length - line.trimStart().length),
@@ -34,10 +35,32 @@ export function usage(): string {
   return lines
     .map((line) => line.slice(indent))
     .join('\n')
+    .replace(/\\\\/gu, '\\')
     .trim()
 }
 
+/** `rolling help all`, less the script format: every command and render option, from CLI.swift. */
+export const usage = () => swiftString('Sources/rolling/CLI.swift', 'usage')
+
+/** `rolling help scripts`: the script format, from Help.swift. */
+export const scriptsHelp = () => swiftString('Sources/rolling/Help.swift', 'scripts')
+
 export { download }
+
+export interface Release {
+  version: string
+  build: string
+  date: string
+  macos: string
+  file: string
+  bytes: number
+  sha256: string
+  edSignature: string
+  notes: string[]
+}
+
+/** Every release scripts/release.sh shipped, newest first: the appcast and the download page's list. */
+export const releases: Release[] = releaseList as Release[]
 
 /**
  * The zip's address with its checksum on the end, so a new release is a new

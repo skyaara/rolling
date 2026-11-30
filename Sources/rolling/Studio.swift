@@ -19,6 +19,7 @@ enum Studio {
     Self.delegate = delegate
     app.delegate = delegate
     let model = StudioModel(start: dir)
+    Updates.shared.start()
     app.mainMenu = menu(model)
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 1360, height: 840),
@@ -65,6 +66,10 @@ enum Studio {
     let appItem = NSMenuItem()
     main.addItem(appItem)
     let appMenu = NSMenu()
+    if Updates.shared.available {
+      appMenu.addItem(actions.item("Check for Updates…", enabled: { Updates.shared.canCheck }) { Updates.shared.check() })
+      appMenu.addItem(.separator())
+    }
     appMenu.addItem(actions.item("Settings…", key: ",") { model.showingSettings.toggle() })
     appMenu.addItem(actions.item("Welcome…") { withAnimation(.smooth(duration: 0.45)) { model.onboarding = true } })
     appMenu.addItem(actions.item("Choose Save Folder…", key: "o", modifiers: [.command, .shift]) { model.chooseFolder() })

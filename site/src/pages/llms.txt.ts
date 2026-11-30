@@ -15,7 +15,7 @@ Rolling never redraws the app: it records real frames with ScreenCaptureKit and 
 ## For agents
 
 - [Agent skill](${url('/skill.md')}): how an agent should record a demo with Rolling, as a SKILL.md to install
-- [Command-line reference](${url('/cli.txt')}): \`rolling help\`, every command and render option
+- [Command-line reference](${url('/cli.txt')}): \`rolling help all\`, every command, render option and script step
 - [Everything in one file](${url('/llms-full.txt')}): the README, the skill and the command-line reference together
 
 ## Docs
@@ -30,7 +30,8 @@ Rolling never redraws the app: it records real frames with ScreenCaptureKit and 
 ## Download
 
 - [Rolling.zip](${url(downloadFile)}): Rolling.app ${download.version}, ${megabytes(download.bytes)}, signed with a Developer ID${download.notarized ? ' and notarized' : ', not yet notarized'}; SHA-256 ${download.sha256}
-- [Download page](${url('/download')}): installing it and opening it the first time
+- [Download page](${url('/download')}): installing it, putting \`rolling\` on the PATH, and the releases
+- [Appcast](${url('/appcast.xml')}): every release, as Sparkle reads it
 
 ## Optional
 

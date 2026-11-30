@@ -82,6 +82,8 @@ struct SettingsView: View {
       limits
       appearance
       folder
+      commandLine
+      updates
     }
     .onAppear { model.watch() }
     .onDisappear { model.unwatch() }
@@ -189,6 +191,54 @@ struct SettingsView: View {
           .buttonStyle(KitButtonStyle(kind: .outline, wide: true))
         Button("Show in Finder") { model.studio.revealFolder() }
           .buttonStyle(KitButtonStyle(kind: .outline, wide: true))
+      }
+    }
+  }
+
+  // MARK: Command line
+
+  @ObservedObject private var setup = AgentSetup.shared
+
+  private var commandLine: some View {
+    KitSection(title: "Command line") {
+      KitField(label: "rolling command") {
+        installed(setup.cliReady) { setup.installCLI() }
+      }
+      KitField(label: "Agent skill") {
+        installed(setup.skill) { setup.installSkill() }
+      }
+      KitNote(text: setup.message ?? "Run rolling help in a terminal to see what it can do.")
+        .fixedSize(horizontal: false, vertical: true)
+    }
+    .onAppear { setup.refresh() }
+  }
+
+  private func installed(_ done: Bool, install: @escaping () -> Void) -> some View {
+    Group {
+      if done {
+        Text("Installed").font(Kit.Font.value).foregroundStyle(Kit.Palette.primary)
+      } else {
+        Button("Install", action: install).buttonStyle(KitButtonStyle(kind: .outline))
+      }
+    }
+  }
+
+  // MARK: Updates
+
+  @ObservedObject private var updater = Updates.shared
+
+  private var updates: some View {
+    KitSection(title: "Updates") {
+      KitField(label: "Version") {
+        Text(Help.version).font(Kit.Font.value).foregroundStyle(Kit.Palette.mutedForeground)
+      }
+      if updater.available {
+        KitToggle(label: "Check automatically", isOn: Binding(get: { updater.automatic }, set: { updater.automatic = $0 }))
+        Button("Check for updates") { updater.check() }
+          .buttonStyle(KitButtonStyle(kind: .outline, wide: true))
+          .disabled(!updater.canCheck)
+      } else {
+        KitNote(text: "This build doesn't update itself.")
       }
     }
   }

@@ -4,8 +4,13 @@ import PackageDescription
 let package = Package(
   name: "rolling",
   platforms: [.macOS("15.0")],
+  dependencies: [
+    // In-app updates from the site's appcast, signed with Rolling's EdDSA key.
+    .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.6.0")
+  ],
   targets: [
-    .executableTarget(name: "rolling", dependencies: ["KokoroTTS"], path: "Sources/rolling"),
+    .executableTarget(
+      name: "rolling", dependencies: ["KokoroTTS", .product(name: "Sparkle", package: "Sparkle")], path: "Sources/rolling"),
     // Kokoro text to speech on Core ML (Neural Engine and GPU), vendored from
     // mattmireles/kokoro-coreml (Apache-2.0); see Vendor/KokoroCoreML/NOTICE.
     .target(name: "KokoroPipeline", path: "Vendor/KokoroCoreML/KokoroPipeline"),
