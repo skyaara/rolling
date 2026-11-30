@@ -1,5 +1,22 @@
 [
   {
+    "version": "0.1.2",
+    "build": "51",
+    "date": "2026-11-30T06:01:07+00:00",
+    "macos": "15.0",
+    "file": "https://github.com/skyaara/rolling/releases/download/v0.1.2/Rolling-0.1.2.zip",
+    "bytes": 9623127,
+    "sha256": "3a1fae00dcfd9324b7bd74e988ef99dc1868e18ed821de2605fc64879e3c7297",
+    "edSignature": "gxWlWUapPeytQ6D8LujPuwjW1pKIgnBhw00KYkJMFeyylMhuVymqfWfRFDu9X+ueQEuX91Ce9X5hdWrjfi2rBw==",
+    "dmg": "https://github.com/skyaara/rolling/releases/download/v0.1.2/Rolling-0.1.2.dmg",
+    "dmgBytes": 10044410,
+    "dmgSha256": "8f551f4bb21d340310ee157e5ab3f57df6867384fdbf77fd270188c92ea9803b",
+    "notes": [
+      "Install from a disk image, or with Homebrew: brew install --cask skyaara/tap/rolling",
+      "The rolling command works when linked from elsewhere, as Homebrew links it"
+    ]
+  },
+  {
     "version": "0.1.1",
     "build": "48",
     "date": "2026-11-30T03:54:09+00:00",
