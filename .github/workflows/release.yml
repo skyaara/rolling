@@ -1,0 +1,115 @@
+# Builds a release when a version tag (v1.2.3) is pushed: Rolling.app signed
+# with the Developer ID and notarized, the zip Sparkle updates from (signed
+# with Rolling's EdDSA key) and the disk image, each with a build provenance
+# attestation, left as a draft GitHub release. scripts/release.sh pushes the
+# tag, waits for this, checks the draft, then publishes it and updates the
+# appcast, the site and the Homebrew cask from the Mac.
+#
+# The job runs in the `release` environment: it waits for a maintainer's
+# approval, and only then can read the signing secrets, which live in that
+# environment alone (scripts/release-setup.sh puts them there).
+name: Release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: write # the draft release
+  id-token: write # signing the attestations
+  attestations: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build, sign and notarize
+    runs-on: xcode-27
+    environment: release
+    timeout-minutes: 60
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the build number is the count of commits
+          persist-credentials: false
+
+      - name: Read the version and notes from the tag
+        run: |
+          git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
+          [ "$(git cat-file -t "$TAG")" = tag ] || { echo "::error::$TAG must be an annotated tag (scripts/release.sh makes one)"; exit 1; }
+          echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
+          git tag -l --format='%(contents)' "$TAG" | sed '/^-----BEGIN/,$d' > "$RUNNER_TEMP/notes.txt"
+
+      - name: Get the Metal toolchain
+        run: |
+          xcrun metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
+          xcrun metal --version
+
+      - name: Load the signing keys
+        env:
+          DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
+          DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+          NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          umask 077
+          keychain="$RUNNER_TEMP/release.keychain-db"
+          password=$(openssl rand -base64 32)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          printf '%s' "$DEVELOPER_ID_P12" | base64 --decode > "$RUNNER_TEMP/developer-id.p12"
+          security import "$RUNNER_TEMP/developer-id.p12" -k "$keychain" -P "$DEVELOPER_ID_P12_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/developer-id.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          security find-identity -v -p codesigning "$keychain" | grep -q "Developer ID Application" || { echo "::error::no Developer ID Application identity in DEVELOPER_ID_P12"; exit 1; }
+          printf '%s\n' "$NOTARY_KEY" > "$RUNNER_TEMP/notary.p8"
+          printf '%s' "$SPARKLE_PRIVATE_KEY" > "$RUNNER_TEMP/sparkle.key"
+          echo "KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+
+      - name: Build, notarize and sign
+        env:
+          ROLLING_NOTARY_KEY_FILE: ${{ runner.temp }}/notary.p8
+          ROLLING_NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          ROLLING_NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+          ROLLING_SPARKLE_KEY_FILE: ${{ runner.temp }}/sparkle.key
+        run: scripts/release-build.sh "$VERSION" "$RUNNER_TEMP/out"
+
+      - name: Forget the keys
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/notary.p8" "$RUNNER_TEMP/sparkle.key" "$RUNNER_TEMP/developer-id.p12"
+          [ -z "${KEYCHAIN:-}" ] || security delete-keychain "$KEYCHAIN" || true
+
+      - name: Attest where the files came from
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            ${{ runner.temp }}/out/Rolling-*.dmg
+            ${{ runner.temp }}/out/Rolling-*.zip
+
+      - name: Draft the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          out="$RUNNER_TEMP/out"
+          body="$RUNNER_TEMP/body.md"
+          tr ';' '\n' < "$RUNNER_TEMP/notes.txt" | sed -e 's/^ *//' -e '/^$/d' -e 's/^/- /' > "$body"
+          [ -s "$body" ] || echo "Rolling $VERSION." > "$body"
+          dmg_sha=$(shasum -a 256 "$out/Rolling-$VERSION.dmg" | cut -d' ' -f1)
+          zip_sha=$(shasum -a 256 "$out/Rolling-$VERSION.zip" | cut -d' ' -f1)
+          macos=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["macos"])' "$out/release.json")
+          {
+            printf '\nOpen Rolling-%s.dmg and drag Rolling onto Applications, or `brew install --cask skyaara/tap/rolling`.\n' "$VERSION"
+            printf 'macOS %s or later, Apple silicon. Signed with a Developer ID and notarized; built from this tag by [this workflow run](%s).\n' \
+              "$macos" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            printf '\nSHA-256\n- Rolling-%s.dmg: `%s`\n- Rolling-%s.zip: `%s`\n' "$VERSION" "$dmg_sha" "$VERSION" "$zip_sha"
+            printf '\nCheck a download came from here: `gh attestation verify Rolling-%s.dmg --repo %s`\n' "$VERSION" "$GITHUB_REPOSITORY"
+          } >> "$body"
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "Rolling $VERSION" --notes-file "$body" \
+            "$out/Rolling-$VERSION.dmg" "$out/Rolling.dmg" "$out/Rolling-$VERSION.zip" "$out/Rolling.zip" "$out/release.json"

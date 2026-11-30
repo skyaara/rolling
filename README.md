@@ -46,17 +46,26 @@ from there (it loads Sparkle.framework beside it).
 scripts/release.sh 0.2.0 --notes "First thing; second thing"
 ```
 
-Builds Rolling.app at that version, notarizes and staples it, zips it and
-signs the zip for Sparkle, wraps it in a notarized disk image
-(`scripts/make-dmg.sh`), adds it to `site/src/data/releases.json` (the
-site's `/appcast.xml` and its list of releases), commits, tags `v0.2.0` and
-pushes, publishes the GitHub release with the disk image and the zip, checks
-they download intact, updates the cask in
-[skyaara/homebrew-tap](https://github.com/skyaara/homebrew-tap)
-(`scripts/cask.sh`), then deploys the site. Installed copies find it within a day,
-or at once with Rolling › Check for Updates…. The script's header lists
-what it needs: the Developer ID, the notary profile, Sparkle's private key
-in the login keychain (back it up), gh and wrangler.
+Tags `v0.2.0` with the notes and pushes the tag. GitHub Actions
+(`.github/workflows/release.yml`, on the Xcode runner) waits for your
+approval, then builds Rolling.app, notarizes it, signs the zip for Sparkle,
+makes the notarized disk image, attests where both came from and leaves them
+as a draft release. The script waits for that, checks the draft (checksums,
+provenance, the Sparkle signature, Gatekeeper), records it in
+`site/src/data/releases.json` (the site's `/appcast.xml`), publishes it,
+updates the cask in [skyaara/homebrew-tap](https://github.com/skyaara/homebrew-tap)
+and deploys the site. Installed copies find it within a day, or at once with
+Rolling › Check for Updates….
+
+Anyone can check a download was built here, from that tag:
+
+```sh
+gh attestation verify Rolling-0.2.0.dmg --repo skyaara/rolling
+```
+
+`scripts/release-setup.sh` sets up the workflow's keys once, in the
+repository's `release` environment. `scripts/release-build.sh` builds the
+same files on a Mac, if GitHub can't.
 
 ### As an app
 
