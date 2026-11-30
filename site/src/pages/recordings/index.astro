@@ -59,27 +59,38 @@ rolling render studio-tour --background shader:drift --auto-zoom --zoom-scale 1.
   description="Demo videos made with Rolling: live and scripted recordings of real Mac apps, narrated on the Mac, in wide, tall and square cuts."
   current="recordings"
 >
-  <article class="page prose">
+  <article class="page prose wrap">
     <h1>Recordings</h1>
     <p class="intro">
       Every film here is a real window recorded by Rolling, then narrated and rendered with the
       commands under it. Three of them are one Grapher recording rendered three ways. Press play to hear
       them, or download any of them.
     </p>
-    <ul class="dp-rows">
+    <nav class="filmstrip" aria-label="The recordings">
       {
-        films.map((film) => (
-          <li>
-            <a class="dp-link" href={`#${film.id}`}>
-              {film.heading}
-            </a>
-            <span class="dp-detail">
-              {film.width > film.height ? '16:9' : film.width === film.height ? '1:1' : '9:16'}
+        films.map((film, index) => (
+          <a class:list={['frame', { tall: film.height > film.width }]} href={`#${film.id}`}>
+            <span class="frame-cell">
+              <img
+                src={sitePath(`/films/${film.name}.jpg`)}
+                alt=""
+                width={film.width}
+                height={film.height}
+                loading="lazy"
+                decoding="async"
+              />
             </span>
-          </li>
+            <span class="frame-meta">
+              <span class="slate">
+                {String(index + 1).padStart(2, '0')} ·{' '}
+                {film.width > film.height ? '16:9' : film.width === film.height ? '1:1' : '9:16'}
+              </span>
+              <span>{film.heading}</span>
+            </span>
+          </a>
         ))
       }
-    </ul>
+    </nav>
 
     {
       films.map((film) => (
@@ -90,8 +101,8 @@ rolling render studio-tour --background shader:drift --auto-zoom --zoom-scale 1.
             <div>
               <p>{film.text}</p>
               <p class="recording-get">
-                <a class="dp-link" href={sitePath(`/films/${film.name}.mp4`)} download={`rolling-${film.id}.mp4`}>
-                  Download the video
+                <a class="button button-outline button-small" href={sitePath(`/films/${film.name}.mp4`)} download={`rolling-${film.id}.mp4`}>
+                  Download the video ↓
                 </a>
               </p>
             </div>
@@ -111,8 +122,90 @@ rolling render studio-tour --background shader:drift --auto-zoom --zoom-scale 1.
 </BaseLayout>
 
 <style>
-  .intro {
-    margin-top: var(--space-18);
+  /* The index: a strip of film, one poster a frame, sprocket holes along both edges. */
+  .filmstrip {
+    display: flex;
+    gap: 0;
+    max-width: none;
+    margin: var(--space-14) 0 0;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+
+  .filmstrip::-webkit-scrollbar {
+    display: none;
+  }
+
+  .frame {
+    display: grid;
+    flex: 16 1 0;
+    min-width: 12rem;
+    color: var(--heading);
+    text-decoration: none;
+  }
+
+  .frame.tall {
+    flex: 5.06 1 0;
+    min-width: 6rem;
+  }
+
+  .frame-cell {
+    position: relative;
+    display: block;
+    padding: 22px 5px;
+    background: var(--film-base);
+  }
+
+  /* Sprocket holes: rounded slots punched along the top and bottom edges. */
+  .frame-cell::before,
+  .frame-cell::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 8px;
+    background: repeating-linear-gradient(
+      to right,
+      transparent 0 5px,
+      var(--card) 5px 13px,
+      transparent 13px 18px
+    );
+  }
+
+  .frame-cell::before {
+    top: 7px;
+  }
+
+  .frame-cell::after {
+    bottom: 7px;
+  }
+
+  .frame-cell img {
+    display: block;
+    width: 100%;
+    height: 9.5rem;
+    object-fit: cover;
+    opacity: 0.85;
+    transition: opacity var(--duration-hover) var(--ease-hover);
+  }
+
+  .frame:hover img {
+    opacity: 1;
+  }
+
+  .frame-meta {
+    display: grid;
+    gap: 0.35rem;
+    padding: var(--space-3) var(--space-3) 0 0;
+    font-size: 15px;
+    line-height: 20px;
+  }
+
+  .frame:hover .frame-meta > :last-child {
+    text-decoration: underline;
+    text-decoration-color: var(--rule-strong);
+    text-underline-offset: 0.2em;
   }
 
   .recording-body {
@@ -135,7 +228,7 @@ rolling render studio-tour --background shader:drift --auto-zoom --zoom-scale 1.
   }
 
   .recording-get {
-    margin-top: var(--space-3);
+    margin-top: var(--space-5);
   }
 
   /* A square film keeps to a column's width rather than the whole page. */
@@ -144,8 +237,12 @@ rolling render studio-tour --background shader:drift --auto-zoom --zoom-scale 1.
   }
 
   @media (max-width: 52rem) {
-    .intro {
-      margin-top: 4rem;
+    .frame {
+      min-width: 14rem;
+    }
+
+    .frame.tall {
+      min-width: 5rem;
     }
 
     .tall .recording-body {

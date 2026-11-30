@@ -75,12 +75,16 @@ const doodle: DoodleData = { ...explained.doodle, nodes: [...explained.doodle.no
     margin: var(--space-8) 0 var(--space-14);
   }
 
-  /* The drawing takes the card's full width so its labels stay readable. */
   .explainer :global(.explainer-art) {
-    margin: 0 calc(var(--space-6) - var(--gutter)) var(--space-6);
+    margin: 0 0 var(--space-8);
   }
 
+  /* The steps run across under the drawing, like a shot list. */
   .explainer-steps {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+    gap: 0 2rem;
+    max-width: none;
     margin: 0;
     padding: 0;
     list-style: none;
@@ -95,8 +99,8 @@ const doodle: DoodleData = { ...explained.doodle, nodes: [...explained.doodle.no
     padding: var(--space-5) 0 var(--space-5) var(--space-14);
     border-top: 1px solid var(--rule);
     counter-increment: step;
-    font-size: 18px;
-    line-height: 28px;
+    font-size: 16px;
+    line-height: 24px;
   }
 
   .explainer-steps li::before {
@@ -108,16 +112,12 @@ const doodle: DoodleData = { ...explained.doodle, nodes: [...explained.doodle.no
     place-items: center;
     width: 30px;
     height: 30px;
-    border: 2px solid var(--heading);
+    border: 1.5px solid var(--heading);
     border-radius: 50%;
     color: var(--heading);
     font-size: 16px;
     font-weight: 650;
     line-height: 1;
-  }
-
-  .explainer-steps li:last-child {
-    border-bottom: 1px solid var(--rule);
   }
 
   .explainer-steps strong {

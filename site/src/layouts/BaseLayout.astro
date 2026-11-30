@@ -1,11 +1,10 @@
 ---
 import { ClientRouter } from 'astro:transitions'
-import DeliPaper from '../components/DeliPaper.astro'
+import Logo from '../components/Logo.astro'
 import SiteHeader, { type Section } from '../components/SiteHeader.astro'
 import { repository, repositoryPublic } from '../data/site.js'
 import { sitePath } from '../lib/paths.js'
 import '../styles/tokens.css'
-import '../styles/deli-paper.css'
 import '../styles/global.css'
 
 interface Props {
@@ -38,7 +37,7 @@ const socialImageUrl = new URL(sitePath(socialImage), Astro.site)
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="description" content={description} />
-    <meta name="theme-color" content="#e7e6e2" />
+    <meta name="theme-color" content="#fcfcfb" />
     <meta property="og:video" content={new URL(sitePath('/films/hero.mp4'), Astro.site)} />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Rolling" />
@@ -64,21 +63,35 @@ const socialImageUrl = new URL(sitePath(socialImage), Astro.site)
   </head>
   <body>
     <a class="skip-link" href="#main-content">Skip to content</a>
-    <DeliPaper />
-    <div class="sheet">
-      {current ? <SiteHeader current={current} /> : <SiteHeader />}
-      <main id="main-content" transition:animate="fade"><slot /></main>
-      <footer class="site-footer" transition:persist="site-footer">
-        <p>
-          Rolling · made by <a href="https://www.aakashreddy.com" target="_blank" rel="noopener noreferrer"
-            >Aakash Reddy</a
-          > · on <a
-            href="https://design-system.aakashreddy.com"
-            target="_blank"
-            rel="noopener noreferrer">Deli Paper</a
-          >
-        </p>
-        <nav aria-label="Footer">
+    {current ? <SiteHeader current={current} /> : <SiteHeader />}
+    <main id="main-content" transition:animate="fade"><slot /></main>
+    <footer class="credits" transition:persist="site-footer">
+      <div class="wrap">
+        <div class="credits-head">
+          <a class="brand" href={sitePath('/')} aria-label="Rolling home"><Logo /></a>
+        </div>
+        <dl class="credits-list">
+          <div>
+            <dt>Made by</dt>
+            <dd>
+              <a href="https://www.aakashreddy.com" target="_blank" rel="noopener noreferrer"
+                >Aakash Reddy</a
+              >
+            </dd>
+          </div>
+          <div><dt>Voices</dt><dd>Kokoro, on the Neural Engine</dd></div>
+          <div><dt>Type</dt><dd>Manrope</dd></div>
+          <div>
+            <dt>Palette</dt>
+            <dd>
+              <a href="https://design-system.aakashreddy.com" target="_blank" rel="noopener noreferrer"
+                >Deli Paper</a
+              >
+            </dd>
+          </div>
+          <div><dt>License</dt><dd>MIT</dd></div>
+        </dl>
+        <nav class="credits-nav" aria-label="Footer">
           <a href={sitePath('/recordings')}>Recordings</a>
           <a href={sitePath('/controls')}>Controls</a>
           <a href={sitePath('/docs')}>Docs</a>
@@ -91,31 +104,12 @@ const socialImageUrl = new URL(sitePath(socialImage), Astro.site)
             >
           )}
         </nav>
-      </footer>
-    </div>
-    <script is:inline>
-      // Deli Paper's Marker without React: cover the stroke, then draw it in once it is in view.
-      ;(() => {
-        if (!('IntersectionObserver' in window)) return
-        const still = matchMedia('(prefers-reduced-motion: reduce)').matches
-        const observer = new IntersectionObserver((entries) => {
-          for (const entry of entries) {
-            if (!entry.isIntersecting) continue
-            entry.target.setAttribute('data-in', '')
-            observer.unobserve(entry.target)
-          }
-        })
-        if (still) return
-        document.querySelectorAll('.dp-marker:not([data-armed])').forEach((marker) => {
-          marker.setAttribute('data-armed', '')
-          requestAnimationFrame(() => observer.observe(marker))
-        })
-      })()
-    </script>
+      </div>
+    </footer>
     <script is:inline>
       ;(() => {
         const targets = document.querySelectorAll(
-          'main .prose > :not(h1), main .specs > div, main .families > li, main .bars > .bar',
+          'main .prose > :not(h1), main .specs > div, main .families > li, main .bars > .bar, main .scene-head, main .shotlist a',
         )
         if (!('IntersectionObserver' in window)) return
         const observer = new IntersectionObserver(
