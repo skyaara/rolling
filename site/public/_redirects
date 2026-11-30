@@ -1,0 +1,4 @@
+# Zips used to be served from the site; they live on GitHub releases now.
+/releases/Rolling.zip https://github.com/skyaara/rolling/releases/latest/download/Rolling.zip 302
+/releases/Rolling-0.1.0.zip https://github.com/skyaara/rolling/releases/download/v0.1.0/Rolling-0.1.0.zip 301
+/releases/Rolling-0.1.1.zip https://github.com/skyaara/rolling/releases/download/v0.1.1/Rolling-0.1.1.zip 301

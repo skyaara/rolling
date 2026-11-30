@@ -1,12 +1,12 @@
 ---
 import CodeBlock from '../../components/CodeBlock.astro'
 import BaseLayout from '../../layouts/BaseLayout.astro'
-import { download, downloadFile, megabytes, releases, softwareApplication } from '../../lib/sources.js'
+import { download, downloadFile, megabytes, releases, releasesPage, repository, softwareApplication } from '../../lib/sources.js'
 import { sitePath } from '../../lib/paths.js'
 
 const size = megabytes(download.bytes)
 
-const verify = `shasum -a 256 ~/Downloads/Rolling.zip
+const verify = `shasum -a 256 ~/Downloads/Rolling-${download.version}.zip
 # ${download.sha256}`
 
 const cli = `/Applications/Rolling.app/Contents/MacOS/rolling install-cli
@@ -15,7 +15,7 @@ rolling skill install   # the agent skill, for Claude Code and other agents`
 
 const day = (iso: string) => iso.slice(0, 10)
 
-const app = softwareApplication(Astro.site, sitePath(downloadFile))
+const app = softwareApplication(Astro.site, downloadFile)
 ---
 
 <BaseLayout
@@ -31,13 +31,13 @@ const app = softwareApplication(Astro.site, sitePath(downloadFile))
       binary. It needs macOS {download.macos} or later and a Mac with Apple silicon.
     </p>
     <p class="get">
-      <a class="tag" href={sitePath(downloadFile)} download>Download Rolling.zip</a>
+      <a class="tag" href={downloadFile}>Download Rolling</a>
       <span class="dp-detail">{size} · build {download.version} · {download.date}</span>
     </p>
 
     <h2 id="install">Install</h2>
     <ol>
-      <li>Open <code>Rolling.zip</code> and drag <strong>Rolling.app</strong> into Applications.</li>
+      <li>Open the zip and drag <strong>Rolling.app</strong> into Applications.</li>
       <li>
         Open it. It is signed with a Developer ID{download.notarized ? ' and notarized' : ''}{
           download.notarized
@@ -88,6 +88,10 @@ const app = softwareApplication(Astro.site, sitePath(downloadFile))
       releases.length > 0 && (
         <>
           <h2 id="releases">Releases</h2>
+          <p>
+            Each is a <a href={releasesPage}>GitHub release</a>, signed, notarized and never changed
+            once it's out.
+          </p>
           <ul class="releases">
             {releases.map((release) => (
               <li>
@@ -95,7 +99,7 @@ const app = softwareApplication(Astro.site, sitePath(downloadFile))
                   <strong>{release.version}</strong>
                   <span class="dp-detail">
                     {day(release.date)} · macOS {release.macos}+ · {megabytes(release.bytes)} ·{' '}
-                    <a href={sitePath(release.file)} download>
+                    <a href={release.file}>
                       zip
                     </a>
                   </span>
@@ -117,8 +121,9 @@ const app = softwareApplication(Astro.site, sitePath(downloadFile))
     <h2 id="verify">Check the download</h2>
     <CodeBlock code={verify} label="Terminal" lang="bash" />
     <p>
-      Prefer to build it yourself? <a href={sitePath('/docs')}>Getting started</a> has the steps. The
-      films on <a href={sitePath('/recordings')}>Recordings</a> can be downloaded too.
+      Rolling is open source under the MIT license: <a href={repository}>the code is on GitHub</a>, and
+      <a href={sitePath('/docs')}>Getting started</a> has the steps to build it yourself. The films on
+      <a href={sitePath('/recordings')}>Recordings</a> can be downloaded too.
     </p>
   </article>
 </BaseLayout>

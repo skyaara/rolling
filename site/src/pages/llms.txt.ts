@@ -29,7 +29,7 @@ Rolling never redraws the app: it records real frames with ScreenCaptureKit and 
 
 ## Download
 
-- [Rolling.zip](${url(downloadFile)}): Rolling.app ${download.version}, ${megabytes(download.bytes)}, signed with a Developer ID${download.notarized ? ' and notarized' : ', not yet notarized'}; SHA-256 ${download.sha256}
+- [Rolling-${download.version}.zip](${downloadFile}): Rolling.app ${download.version}, ${megabytes(download.bytes)}, signed with a Developer ID${download.notarized ? ' and notarized' : ', not yet notarized'}; SHA-256 ${download.sha256}
 - [Download page](${url('/download')}): installing it, putting \`rolling\` on the PATH, and the releases
 - [Appcast](${url('/appcast.xml')}): every release, as Sparkle reads it
 

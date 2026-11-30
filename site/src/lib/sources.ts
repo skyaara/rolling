@@ -62,11 +62,14 @@ export interface Release {
 /** Every release scripts/release.sh shipped, newest first: the appcast and the download page's list. */
 export const releases: Release[] = releaseList as Release[]
 
-/**
- * The zip's address with its checksum on the end, so a new release is a new
- * URL and no cache can hand out the one before it.
- */
-export const downloadFile = `${download.file}?v=${download.sha256.slice(0, 12)}`
+/** The newest release's zip, on its GitHub release: a new release is a new URL. */
+export const downloadFile = download.file
+
+/** Every release, with its notes and zip, on GitHub. */
+export const releasesPage = download.file.replace(/\/download\/.*$/u, '')
+
+/** The repository. */
+export const repository = releasesPage.replace(/\/releases$/u, '')
 
 export const megabytes = (bytes: number) => `${(bytes / 1_000_000).toFixed(1)} MB`
 

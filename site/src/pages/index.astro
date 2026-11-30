@@ -55,7 +55,7 @@ rolling stop                           # stops, renders, prints the file`
   title="Rolling · demos that roll themselves"
   description="Record any Mac app's real window and get a polished demo video with zooms, a smooth cursor, narration and captions, driven by you, a script, or an agent."
   current="home"
-  structured={softwareApplication(Astro.site, sitePath(downloadFile))}
+  structured={softwareApplication(Astro.site, downloadFile)}
 >
   <div class="home prose">
     <section class="home-hero">
@@ -174,7 +174,7 @@ rolling stop                           # stops, renders, prints the file`
       > what breaks.
     </p>
     <p class="home-actions">
-      <a class="tag" href={sitePath(downloadFile)} download>Download Rolling.zip</a>
+      <a class="tag" href={downloadFile}>Download Rolling</a>
       <span class="dp-detail"
         >{megabytes(download.bytes)} · {
           download.notarized ? 'signed and notarized by Apple' : 'signed with a Developer ID'

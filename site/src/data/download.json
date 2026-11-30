@@ -1,5 +1,5 @@
 {
-  "file": "/releases/Rolling.zip",
+  "file": "https://github.com/skyaara/rolling/releases/download/v0.1.1/Rolling-0.1.1.zip",
   "version": "0.1.1",
   "macos": "15.0",
   "bytes": 9622207,

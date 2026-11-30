@@ -18,6 +18,13 @@ an agent writes or by an agent working live.
 - **Re-renderable.** The master and `session.json` stay; render again with new
   options at any time.
 
+## Download
+
+The newest build is on the [releases page](https://github.com/skyaara/rolling/releases/latest)
+and at [rolling.aakashreddy.com/download](https://rolling.aakashreddy.com/download):
+macOS 15 or later, Apple silicon, signed and notarized. Once installed,
+Rolling updates itself.
+
 ## Build
 
 ```sh
@@ -35,13 +42,14 @@ from there (it loads Sparkle.framework beside it).
 scripts/release.sh 0.2.0 --notes "First thing; second thing"
 ```
 
-Builds Rolling.app at that version, notarizes and staples it, zips it for
-the site, signs the zip for Sparkle, adds it to `site/src/data/releases.json`
-(the site's `/appcast.xml` and its list of releases), deploys the site, then
-commits, tags `v0.2.0` and pushes. Installed copies find it within a day,
+Builds Rolling.app at that version, notarizes and staples it, zips it and
+signs the zip for Sparkle, adds it to `site/src/data/releases.json` (the
+site's `/appcast.xml` and its list of releases), commits, tags `v0.2.0` and
+pushes, publishes the GitHub release with the zip, checks it downloads
+intact, then deploys the site. Installed copies find it within a day,
 or at once with Rolling › Check for Updates…. The script's header lists
 what it needs: the Developer ID, the notary profile, Sparkle's private key
-in the login keychain (back it up), and wrangler.
+in the login keychain (back it up), gh and wrangler.
 
 ### As an app
 
@@ -558,3 +566,9 @@ status built on them. The window has no separate title bar: its top bars run
 to the edge, with the traffic lights centred in the sidebar's.
 
 ![The studio](docs/studio.jpg)
+
+## License
+
+MIT; see [LICENSE](LICENSE). The Kokoro speech code in `Vendor/KokoroCoreML`
+is Apache-2.0 (its `LICENSE` and `NOTICE` are beside it), and the fonts in
+`Resources/Fonts` are SIL OFL.

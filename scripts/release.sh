@@ -1,25 +1,31 @@
 #!/bin/sh
 # Ships a release of Rolling, start to finish:
 #   scripts/release.sh VERSION [--notes "one line; another" | --notes-file FILE]
-#                              [--install] [--no-deploy] [--no-push]
+#                              [--install] [--no-deploy]
 #
-#  1. checks the tree is clean and VERSION (like 0.2.0) is new;
+#  1. checks the tree is clean, VERSION (like 0.2.0) is new, and gh is signed in;
 #  2. builds Rolling.app at VERSION, signed with the Developer ID;
 #  3. notarizes it with Apple and staples the ticket;
-#  4. zips it for the site: releases/Rolling.zip (the download button) and
-#     releases/Rolling-VERSION.zip (what Sparkle fetches), never replaced;
-#  5. signs the zip with Rolling's EdDSA key for Sparkle;
-#  6. adds the release to site/src/data/releases.json, which the site turns
-#     into /appcast.xml and the download page's list of releases;
-#  7. builds and deploys the site;
-#  8. commits the release's data, tags it vVERSION and pushes both.
+#  4. zips it as Rolling-VERSION.zip and signs the zip with Rolling's EdDSA
+#     key for Sparkle;
+#  5. adds the release to site/src/data/releases.json (the site's
+#     /appcast.xml and list of releases) and download.json (its button);
+#  6. commits those, tags vVERSION and pushes both;
+#  7. publishes the GitHub release vVERSION with the zip, twice: as
+#     Rolling-VERSION.zip, which the appcast and the button link and which
+#     never changes, and as Rolling.zip, so
+#     github.com/OWNER/REPO/releases/latest/download/Rolling.zip is always
+#     the newest; then downloads it back and checks its SHA-256;
+#  8. builds and deploys the site, so the appcast only ever names a zip
+#     that is already there.
 #
 # Needs: the Developer ID certificate; the notary profile in the keychain
 # (xcrun notarytool store-credentials rolling; ROLLING_NOTARY_PROFILE names
 # another); Sparkle's private key in the login keychain (made once with
 # .build/artifacts/sparkle/Sparkle/bin/generate_keys; back it up with
-# generate_keys -x FILE, since without it no update can be signed); and
-# wrangler signed in (ROLLING_WRANGLER_PROFILE, default aakash).
+# generate_keys -x FILE, since without it no update can be signed); gh signed
+# in with access to the repository; and wrangler signed in
+# (ROLLING_WRANGLER_PROFILE, default aakash).
 # --install also puts the release in ~/Applications.
 set -eu
 
@@ -30,14 +36,12 @@ version=
 notes=
 install=false
 deploy=true
-push=true
 while [ $# -gt 0 ]; do
   case "$1" in
     --notes) notes=$2; shift 2 ;;
     --notes-file) notes=$(cat "$2"); shift 2 ;;
     --install) install=true; shift ;;
     --no-deploy) deploy=false; shift ;;
-    --no-push) push=false; shift ;;
     -*) echo "release: unknown option $1" >&2; exit 64 ;;
     *) [ -z "$version" ] || { echo "release: one VERSION only" >&2; exit 64; }; version=$1; shift ;;
   esac
@@ -45,7 +49,7 @@ done
 version=${version#v}
 case "$version" in
   [0-9]*.[0-9]*.[0-9]*) ;;
-  *) echo "usage: scripts/release.sh VERSION [--notes TEXT | --notes-file FILE] [--install] [--no-deploy] [--no-push]" >&2; exit 64 ;;
+  *) echo "usage: scripts/release.sh VERSION [--notes TEXT | --notes-file FILE] [--install] [--no-deploy]" >&2; exit 64 ;;
 esac
 if printf '%s' "$version" | grep -q '[^0-9.]'; then echo "release: VERSION is numbers and dots, like 0.2.0" >&2; exit 64; fi
 
@@ -65,6 +69,9 @@ if grep -q "\"version\": \"$version\"" site/src/data/releases.json 2>/dev/null; 
   echo "release: $version is already in site/src/data/releases.json" >&2
   exit 1
 fi
+repo=$(git remote get-url origin | sed -E 's#(git@github.com:|https://github.com/)##; s#\.git$##')
+gh release view "v$version" --repo "$repo" >/dev/null 2>&1 && { echo "release: GitHub already has v$version" >&2; exit 1; }
+gh auth status >/dev/null 2>&1 || { echo "release: gh isn't signed in (gh auth login)" >&2; exit 1; }
 profile=${ROLLING_NOTARY_PROFILE:-rolling}
 sign_update=$root/.build/artifacts/sparkle/Sparkle/bin/sign_update
 xcrun notarytool history --keychain-profile "$profile" >/dev/null 2>&1 || {
@@ -88,7 +95,7 @@ esac
 say "notarizing (a few minutes)"
 ditto -c -k --keepParent "$app" "$stage/notarize.zip"
 result=$(xcrun notarytool submit "$stage/notarize.zip" --keychain-profile "$profile" --wait 2>&1) || true
-printf '%s\n' "$result" | grep -E '^ *(id|status):' >&2 || true
+printf '%s\n' "$result" | grep -E '^ *status:' >&2 || true
 if ! printf '%s\n' "$result" | grep -q 'status: Accepted'; then
   id=$(printf '%s\n' "$result" | sed -n 's/^ *id: //p' | head -1)
   [ -n "$id" ] && xcrun notarytool log "$id" --keychain-profile "$profile" >&2 || printf '%s\n' "$result" >&2
@@ -99,36 +106,36 @@ xcrun stapler staple "$app" >/dev/null
 spctl -a -t exec -vv "$app" 2>&1 | sed 's/^/  /' >&2
 
 say "packaging"
-scripts/package-download.sh "$app" >/dev/null
-versioned=site/public/releases/Rolling-$version.zip
-cp site/public/releases/Rolling.zip "$versioned"
-signature=$("$sign_update" "$versioned")
+zip=$(scripts/package-download.sh "$app" "$stage/out")
+cp "$zip" "$stage/out/Rolling.zip"
+signature=$("$sign_update" "$zip")
 ed=$(printf '%s' "$signature" | sed -n 's/.*sparkle:edSignature="\([^"]*\)".*/\1/p')
 length=$(printf '%s' "$signature" | sed -n 's/.*length="\([0-9]*\)".*/\1/p')
 [ -n "$ed" ] && [ -n "$length" ] || { echo "release: sign_update gave no signature: $signature" >&2; exit 1; }
+sha=$(shasum -a 256 "$zip" | cut -d' ' -f1)
+url=https://github.com/$repo/releases/download/v$version/Rolling-$version.zip
 
 say "recording the release"
 ROLLING_RELEASE_VERSION=$version ROLLING_RELEASE_BUILD=$build ROLLING_RELEASE_ED=$ed \
-  ROLLING_RELEASE_LENGTH=$length ROLLING_RELEASE_NOTES=$notes python3 - <<'PY'
-import datetime, hashlib, json, os
+  ROLLING_RELEASE_LENGTH=$length ROLLING_RELEASE_NOTES=$notes ROLLING_RELEASE_URL=$url \
+  ROLLING_RELEASE_SHA=$sha python3 - <<'PY'
+import datetime, json, os
 env = os.environ
-version = env["ROLLING_RELEASE_VERSION"]
 path = "site/src/data/releases.json"
 try:
     releases = json.load(open(path))
 except FileNotFoundError:
     releases = []
 download = json.load(open("site/src/data/download.json"))
-zip_path = f"site/public/releases/Rolling-{version}.zip"
 notes = [n.strip() for n in env.get("ROLLING_RELEASE_NOTES", "").replace("\n", ";").split(";") if n.strip()]
 releases.insert(0, {
-    "version": version,
+    "version": env["ROLLING_RELEASE_VERSION"],
     "build": env["ROLLING_RELEASE_BUILD"],
     "date": datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat(),
     "macos": download["macos"],
-    "file": f"/releases/Rolling-{version}.zip",
+    "file": env["ROLLING_RELEASE_URL"],
     "bytes": int(env["ROLLING_RELEASE_LENGTH"]),
-    "sha256": hashlib.sha256(open(zip_path, "rb").read()).hexdigest(),
+    "sha256": env["ROLLING_RELEASE_SHA"],
     "edSignature": env["ROLLING_RELEASE_ED"],
     "notes": notes,
 })
@@ -136,6 +143,23 @@ with open(path, "w") as f:
     json.dump(releases, f, indent=2)
     f.write("\n")
 PY
+
+say "committing and tagging v$version"
+git add site/src/data/download.json site/src/data/releases.json
+git commit -q -m "Release $version"
+git tag -a "v$version" -m "Rolling $version"
+git push -q origin HEAD "v$version"
+
+say "publishing the GitHub release"
+body=$stage/notes.md
+printf '%s' "$notes" | tr ';' '\n' | sed -e 's/^ *//' -e '/^$/d' -e 's/^/- /' > "$body"
+[ -s "$body" ] || echo "Rolling $version." > "$body"
+printf '\nmacOS %s or later, Apple silicon. Signed with a Developer ID and notarized.\nSHA-256 of Rolling-%s.zip: `%s`\n' \
+  "$(defaults read "$app/Contents/Info.plist" LSMinimumSystemVersion)" "$version" "$sha" >> "$body"
+gh release create "v$version" "$zip" "$stage/out/Rolling.zip" --repo "$repo" --title "Rolling $version" \
+  --notes-file "$body" --verify-tag --latest >/dev/null
+got=$(curl -fsSL "$url" | shasum -a 256 | cut -d' ' -f1)
+[ "$got" = "$sha" ] || { echo "release: $url doesn't match the zip ($got)" >&2; exit 1; }
 
 if $deploy; then
   say "building and deploying the site"
@@ -145,14 +169,6 @@ if $deploy; then
     --profile "${ROLLING_WRANGLER_PROFILE:-aakash}") >&2
 fi
 
-say "committing v$version"
-git add site/src/data/download.json site/src/data/releases.json
-git commit -q -m "Release $version"
-git tag -a "v$version" -m "Rolling $version"
-if $push; then
-  git push -q origin HEAD "v$version"
-fi
-
 if $install; then
   say "installing into ~/Applications"
   rm -rf "$HOME/Applications/Rolling.app"
@@ -160,4 +176,4 @@ if $install; then
 fi
 
 say "released $version (build $build)"
-echo "https://rolling.aakashreddy.com/download"
+echo "https://github.com/$repo/releases/tag/v$version"
