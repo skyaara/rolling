@@ -24,8 +24,7 @@ cask "rolling" do
   version "$version"
   sha256 "$sha"
 
-  url "https://github.com/$repo/releases/download/v#{version}/Rolling-#{version}.dmg",
-      verified: "github.com/$repo/"
+  url "https://github.com/$repo/releases/download/v#{version}/Rolling-#{version}.dmg"
   name "Rolling"
   desc "Record any app's window as a polished demo video"
   homepage "https://rolling.aakashreddy.com/"
@@ -37,7 +36,7 @@ cask "rolling" do
 
   auto_updates true
   depends_on arch: :arm64
-  depends_on macos: ">= :sequoia"
+  depends_on macos: :sequoia
 
   app "Rolling.app"
   binary "#{appdir}/Rolling.app/Contents/MacOS/rolling"
