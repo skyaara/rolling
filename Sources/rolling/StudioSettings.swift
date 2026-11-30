@@ -234,9 +234,18 @@ struct SettingsView: View {
       }
       if updater.available {
         KitToggle(label: "Check automatically", isOn: Binding(get: { updater.automatic }, set: { updater.automatic = $0 }))
-        Button("Check for updates") { updater.check() }
-          .buttonStyle(KitButtonStyle(kind: .outline, wide: true))
-          .disabled(!updater.canCheck)
+        if let release = updater.waiting {
+          KitStatus(text: "Rolling \(release.version) is ready to install", tone: .quiet)
+          Button("Show update") { updater.panel = true }
+            .buttonStyle(KitButtonStyle(kind: .primary, wide: true))
+        } else {
+          if let checked = updater.lastChecked {
+            KitNote(text: "Last checked \(checked.formatted(.relative(presentation: .named)))")
+          }
+          Button("Check for updates") { updater.check() }
+            .buttonStyle(KitButtonStyle(kind: .outline, wide: true))
+            .disabled(!updater.canCheck)
+        }
       } else {
         KitNote(text: "This build doesn't update itself.")
       }

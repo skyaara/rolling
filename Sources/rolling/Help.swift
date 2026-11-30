@@ -14,6 +14,11 @@ enum Help {
     return build.map { $0 == short ? short : "\(short) (\($0))" } ?? short
   }
 
+  /// Just the version people see, like 0.2.0.
+  static var shortVersion: String {
+    Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
+  }
+
   static var overview: String {
     """
     rolling \(version): record any Mac app's real window as a polished demo video,

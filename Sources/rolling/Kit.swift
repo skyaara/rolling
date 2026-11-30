@@ -782,12 +782,24 @@ struct KitStatus: View {
 
 /// A flat bar.
 struct KitProgress: View {
-  let value: Double
+  /// How far, 0 to 1; nil for "working, no telling how long": a short
+  /// segment that slides across.
+  let value: Double?
   var body: some View {
     GeometryReader { geo in
       ZStack(alignment: .leading) {
         Rectangle().fill(Kit.Palette.borderStrong)
-        Rectangle().fill(Kit.Palette.primary).frame(width: max(2, geo.size.width * CGFloat(min(1, max(0, value)))))
+        if let value {
+          Rectangle().fill(Kit.Palette.primary).frame(width: max(2, geo.size.width * CGFloat(min(1, max(0, value)))))
+        } else {
+          TimelineView(.animation) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.4) / 1.4
+            let width = geo.size.width * 0.28
+            Rectangle().fill(Kit.Palette.primary).frame(width: width)
+              .offset(x: (geo.size.width + width) * t - width)
+          }
+          .clipped()
+        }
       }
     }
     .frame(height: 2)

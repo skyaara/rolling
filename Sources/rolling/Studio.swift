@@ -67,7 +67,7 @@ enum Studio {
     main.addItem(appItem)
     let appMenu = NSMenu()
     if Updates.shared.available {
-      appMenu.addItem(actions.item("Check for Updates…", enabled: { Updates.shared.canCheck }) { Updates.shared.check() })
+      appMenu.addItem(actions.item("Check for Updates…", enabled: { Updates.shared.actionable }) { Updates.shared.check() })
       appMenu.addItem(.separator())
     }
     appMenu.addItem(actions.item("Settings…", key: ",") { model.showingSettings.toggle() })
@@ -970,6 +970,7 @@ final class StudioModel: ObservableObject {
 
 struct StudioView: View {
   @ObservedObject var model: StudioModel
+  @ObservedObject private var updates = Updates.shared
   /// The side columns' widths, as last dragged.
   @AppStorage("studio.sidebarWidth") private var sidebarWidth = Double(Kit.Size.sidebar)
   @AppStorage("studio.panelWidth") private var panelWidth = Double(Kit.Size.panel)
@@ -994,7 +995,11 @@ struct StudioView: View {
         KitDialog(request: request) { model.dialog = nil }
       }
     }
+    .overlay {
+      if updates.panel, !model.onboarding { UpdatePanel().transition(.opacity) }
+    }
     .animation(.smooth(duration: 0.22), value: model.dialog?.id)
+    .animation(.smooth(duration: 0.22), value: updates.panel)
     .ignoresSafeArea()
     .preferredColorScheme(.dark)
     .tint(Kit.Palette.primary)
@@ -1132,6 +1137,7 @@ struct StageHeader: View {
           Color.clear.frame(width: 0, height: 0)
         }
       }
+      UpdatePill().fixedSize()
       actions.fixedSize()
     }
     .padding(.leading, Kit.Space.xl)
