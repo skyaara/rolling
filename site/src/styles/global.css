@@ -241,7 +241,7 @@ video {
   font-size: 15px;
 }
 
-/* Header: one bar over the page. */
+/* Header: one bar across the full width, the nav centred between the brand and the actions. */
 .masthead {
   position: sticky;
   top: 0;
@@ -254,10 +254,15 @@ video {
 
 .masthead-bar {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
   gap: 2.5rem;
   height: var(--header-h);
+  padding-inline: var(--gutter);
+}
+
+.brand {
+  justify-self: start;
 }
 
 .brand {
@@ -279,6 +284,7 @@ video {
 .primary-nav {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 1.75rem;
   min-width: 0;
 }
@@ -316,6 +322,7 @@ video {
 .masthead-end {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 1.25rem;
 }
 
@@ -832,9 +839,10 @@ video {
   .primary-nav {
     grid-column: 1 / -1;
     grid-row: 2;
+    justify-content: safe center;
     gap: 1.5rem;
     margin-inline: calc(-1 * var(--gutter));
-    padding-inline: calc(var(--gutter) + 0.8rem) var(--gutter);
+    padding-inline: var(--gutter);
     overflow-x: auto;
     scrollbar-width: none;
     border-top: 1px solid var(--rule);
