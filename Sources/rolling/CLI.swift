@@ -172,7 +172,8 @@ let usage = """
     --zoom-scale S          how far auto zoom goes in (1.8)
     --cut-idle SECONDS      shorten pauses longer than this (0 keeps them)
     --cursor-scale S        cursor size (1.25)
-    --no-cursor  --no-clicks  --no-keys  --no-shadow  --no-smooth-cursor  --no-hide-indicator  --no-title-bar
+    --clicks                a ring where each click lands (off by default)
+    --no-cursor  --no-keys  --no-shadow  --no-smooth-cursor  --no-hide-indicator  --no-title-bar
     --no-captions           leave the narration's captions out (.srt and .vtt are still written)
     --no-narration          leave the narration's audio out
     --caption-font NAME     system, rounded, serif, mono, or an installed family

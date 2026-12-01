@@ -231,6 +231,8 @@ final class Renderer {
   private lazy var captionStyle = CaptionStyle(o)
 
   private let cursorArt = Overlays.cursor()
+  /// Each extra cursor's arrow, in its own colour.
+  private let extraArt = Overlays.extraColors.map { Overlays.cursor(fill: $0) }
   private let ring = Overlays.ring()
   private var pills: [String: CIImage] = [:]
   private var background: CIImage??
@@ -1087,7 +1089,9 @@ final class Renderer {
   private func overlays(at s: Double) -> CIImage {
     var layer = CIImage(color: .clear).cropped(to: canvas)
     let pointPixels = session.scale * k
-    if o.clicks ?? true {
+    // Click rings are off unless asked for: the cursor pressing in shows a
+    // click well enough.
+    if o.clicks ?? false {
       for click in clicks where s >= click.t && s < click.t + 0.55 {
         guard let x = click.x, let y = click.y else { continue }
         let u = (s - click.t) / 0.55
@@ -1105,12 +1109,13 @@ final class Renderer {
     }
     if o.cursor ?? true {
       // Extra cursors fade in where they start and out where they end.
-      for extra in extraCursors {
+      for (i, extra) in extraCursors.enumerated() {
         guard let span = extra.shown.first(where: { s >= $0.lowerBound - 0.01 && s <= $0.upperBound + 0.3 }),
           let p = extra.path.position(at: min(s, span.upperBound))
         else { continue }
         let alpha = min(1, (s - span.lowerBound) / 0.2, (span.upperBound + 0.3 - s) / 0.3)
-        layer = cursor(at: p, s: s, alpha: max(0, alpha), only: true).composited(over: layer)
+        let art = extraArt[i % extraArt.count]
+        layer = cursor(at: p, s: s, alpha: max(0, alpha), only: true, art: art).composited(over: layer)
       }
       if let p = cursorPath.position(at: s) {
         layer = cursor(at: p, s: s, alpha: 1, only: !extraCursors.isEmpty).composited(over: layer)
@@ -1122,7 +1127,8 @@ final class Renderer {
   /// The cursor drawn at `p` (window points) at master time `s`, pressing
   /// in as it clicks; `only` its own clicks, those near it, when there are
   /// several cursors.
-  private func cursor(at p: CGPoint, s: Double, alpha: Double, only near: Bool) -> CIImage {
+  private func cursor(at p: CGPoint, s: Double, alpha: Double, only near: Bool, art: Overlays.Cursor? = nil) -> CIImage {
+    let cursorArt = art ?? self.cursorArt
     let empty = CIImage(color: .clear).cropped(to: canvas)
     guard p.x >= -2, p.y >= -2, p.x <= session.width + 2, p.y <= session.height + 2, alpha > 0 else { return empty }
     let pointPixels = session.scale * k

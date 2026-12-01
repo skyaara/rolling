@@ -20,8 +20,17 @@ enum Overlays {
     let unit: Double
   }
 
-  /// A macOS-style arrow: black, white edge, soft shadow.
-  static func cursor() -> Cursor {
+  /// The colours extra cursors are drawn in, one each in turn, so several
+  /// cursors in one video can be told apart: blue, coral, green, amber.
+  static let extraColors: [CGColor] = [
+    CGColor(srgbRed: 0.18, green: 0.48, blue: 0.96, alpha: 1),
+    CGColor(srgbRed: 0.94, green: 0.35, blue: 0.24, alpha: 1),
+    CGColor(srgbRed: 0.09, green: 0.64, blue: 0.47, alpha: 1),
+    CGColor(srgbRed: 0.85, green: 0.6, blue: 0.12, alpha: 1),
+  ]
+
+  /// A macOS-style arrow: black (or `fill`), white edge, soft shadow.
+  static func cursor(fill: CGColor = CGColor(gray: 0.02, alpha: 1)) -> Cursor {
     let unit = 10.0
     let margin = 24.0
     let points: [(Double, Double)] = [(0, 0), (0, 17.2), (4.3, 13.3), (7.1, 19.6), (9.7, 18.5), (7.0, 12.4), (12.5, 12.4)]
@@ -43,7 +52,7 @@ enum Overlays {
     ctx.strokePath()
     ctx.restoreGState()
     ctx.addPath(path)
-    ctx.setFillColor(CGColor(gray: 0.02, alpha: 1))
+    ctx.setFillColor(fill)
     ctx.fillPath()
     let image = CIImage(cgImage: ctx.makeImage()!)
     return Cursor(image: image, hotspot: CGPoint(x: margin, y: Double(height) - margin), unit: unit)

@@ -135,8 +135,9 @@ enum Help {
       key, wait or mark (no scroll, drag, zoom or say). Typing and keys go straight
       to each list's app; clicks take turns with the real mouse, a moment each,
       and bring their app forward. Some apps (Terminal) only take keys in front,
-      so give the typing to one list and clicks to the others. The first list's
-      cursor carries on as the video's cursor afterwards.
+      so give the typing to one list and clicks to the others. Each extra
+      cursor is drawn in its own colour; the first list's carries on as the
+      video's cursor afterwards.
 
       {"together": [
         [{"in": "Grapher", "type": "y=sin(3x)cos(x)\n"}],

@@ -1399,7 +1399,7 @@ struct InspectorPanel: View {
         KitValueSlider(label: "Cursor size", value: model.value(\.cursorScale, 1.25), range: 0.6...2.5, format: "%.2f×", reset: 1.25)
         KitToggle(label: "Smooth cursor", isOn: model.value(\.smoothCursor, true))
       }
-      KitToggle(label: "Click rings", isOn: model.value(\.clicks, true))
+      KitToggle(label: "Click rings", isOn: model.value(\.clicks, false))
       KitToggle(label: "Key chords", isOn: model.value(\.keys, true))
       KitToggle(label: "Hide sharing pill", isOn: model.value(\.hideIndicator, true))
     }

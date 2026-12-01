@@ -13,8 +13,8 @@ an agent writes or by an agent working live.
   timestamps, and the input log on the same host clock, so clicks line up with
   the picture to the frame.
 - **Looks made by hand.** The render adds a background, a soft shadow, a
-  spring-driven zoom camera, a drawn cursor that glides instead of jumping,
-  click rings, and ⌘K-style key pills, and cuts idle pauses.
+  spring-driven zoom camera, a drawn cursor that glides instead of jumping
+  and presses in as it clicks, and ⌘K-style key pills, and cuts idle pauses.
 - **Re-renderable.** The master and `session.json` stay; render again with new
   options at any time.
 
@@ -199,7 +199,8 @@ front: give the typing to one list and clicks to the others. Inside
 `together`, steps can `pause`, `move`, `click` (and double and right),
 `type`, `key`, `wait` and `marker`; scrolls, drags, zooms and narration need
 the one real mouse or the camera and run outside it. The first list's cursor
-is the video's cursor, before and after; the others fade in where it was and
+is the video's cursor, before and after, in black; the others, each in its
+own colour (blue, coral, green, amber), fade in where it was and
 out when their list ends, kept in `session.json` as `cursors`.
 [`examples/grapher-together.json`](examples/grapher-together.json) draws a
 curve in Grapher while a second cursor works out 7 × 6 in Calculator, and
@@ -587,7 +588,8 @@ Set them in a script's `render`, or on `rolling render <dir>` to redo a video:
 | zoomScale | `--zoom-scale 1.8` | |
 | cutIdle | `--cut-idle 1.5` | 1.5 live, 0 for scripts |
 | cursor, cursorScale | `--no-cursor`, `--cursor-scale 1.25` | |
-| clicks, keys | `--no-clicks`, `--no-keys` | on |
+| clicks | `--clicks` | off: a ring where each click lands |
+| keys | `--no-keys` | on |
 | smoothCursor | `--no-smooth-cursor` | on |
 | hideIndicator | `--no-hide-indicator` | on: covers the purple pill macOS puts over a recorded window's buttons with a still taken just before recording |
 | titleBar | `--no-title-bar` | on: off trims the window's title bar, pill and all. Its height is measured as it records; older recordings go by where the pill sits. A full-screen window has none to trim |
