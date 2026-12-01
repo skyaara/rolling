@@ -33,10 +33,14 @@ const steps: Row[] = [
   ['{"wait": T, "timeout": 10}', 'waits for an element to appear'],
   ['{"marker": "chapter 2"}', 'names a moment'],
   ['{"say": "Text", "voice": "af_heart", "overlap": false}', 'narrates, with captions; waits until it has been said unless overlap is set'],
+  ['{"in": "Safari", ...}', 'with several apps: this step and the ones after it act in Safari'],
+  ['{"together": [[...], [...]]}', 'runs the lists at once, each with its own cursor'],
 ]
 
 const top: Row[] = [
   ['app', 'name or bundle id'],
+  ['apps', 'several apps recorded together, in place of app'],
+  ['layout, gap', 'row, column, grid or free; 32 points between windows'],
   ['window', 'part of its title'],
   ['size, position', 'points, centred on screen unless placed'],
   ['fps, codec', '60; hevc or prores'],
@@ -46,6 +50,22 @@ const top: Row[] = [
   ['voice, narrationTail', 'the narration voice; 0.35 s after each line'],
   ['render', 'any render option, or a preset'],
 ]
+
+const apps = `{
+  "apps": ["Terminal", "Safari"],
+  "size": [1600, 900],
+  "steps": [
+    { "in": "Terminal", "type": "npm run dev\\n" },
+    { "pause": 2 },
+    { "in": "Safari", "key": "cmd+r" },
+    { "pause": 1.5 }
+  ]
+}`
+
+const together = `{ "together": [
+  [{ "in": "Terminal", "type": "make test\\n" }],
+  [{ "in": "Calculator", "click": "7" }, { "click": "Multiply" }, { "click": "Equals" }]
+] }`
 
 const live = `rolling record --app Safari --size 1440x900 &   # starts recording the window
 # … drive the app: computer use, a person, anything …
@@ -88,6 +108,35 @@ rolling track demo --clear                                          # take them 
   <dl class="specs">
     {top.map(([key, value]) => <div><dt><code>{key}</code></dt><dd>{value}</dd></div>)}
   </dl>
+
+  <h2 id="apps">Several apps at once</h2>
+  <p>
+    Put <code>apps</code> in place of <code>app</code> to record a command in one app and what it
+    does in another, live, in the same frame. Rolling places the windows side by side (a row for two
+    or three, a grid from four), records the part of the screen that holds them all, and gives each
+    window its own corners and shadow. Windows that keep their own size are laid out again as they
+    came out. <code>{'{"in": "Safari"}'}</code> on a step moves the steps after it to that app.
+  </p>
+  <CodeBlock code={apps} label="dev-server.json" lang="json" />
+  <p>
+    Only the Space in front is drawn, so every window has to be on it while recording.
+    <code>rolling record --apps Terminal,Safari</code> does the same live.
+  </p>
+
+  <h2 id="together">Steps at the same time</h2>
+  <p>
+    <code>together</code> runs lists of steps at once, each with a cursor of its own drawn in the
+    video. Inside, steps can pause, move, click, type, press a key, wait or mark. Typing and keys go
+    straight to each list's app; clicks take turns with the real mouse, a moment each.
+  </p>
+  <CodeBlock code={together} label="together.json" lang="json" />
+
+  <h2 id="border">While it records</h2>
+  <p>
+    A thin border in the accent colour runs round the screen being recorded, with Rolling's logo at
+    the top, so it's plain that the screen is taken: hands off while a script drives it. It's a
+    window of Rolling's own, which no recording includes, so it never shows in the video.
+  </p>
 
   <h2 id="live">Live</h2>
   <p>

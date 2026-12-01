@@ -45,6 +45,9 @@ export const usage = () => swiftString('Sources/rolling/CLI.swift', 'usage')
 /** `rolling help scripts`: the script format, from Help.swift. */
 export const scriptsHelp = () => swiftString('Sources/rolling/Help.swift', 'scripts')
 
+/** `rolling help apps`: several apps in one video, and steps at the same time. */
+export const appsHelp = () => swiftString('Sources/rolling/Help.swift', 'apps')
+
 export { download }
 
 export interface Release {
