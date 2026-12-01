@@ -67,7 +67,7 @@ rolling stop                           # stops, renders, prints the file`
   structured={softwareApplication(Astro.site, downloadFile)}
 >
   <div class="home">
-    <section class="hero wrap">
+    <section class="hero">
       <h1>Demos that roll themselves</h1>
       <div class="hero-foot">
         <p class="hero-lede">
@@ -83,7 +83,7 @@ rolling stop                           # stops, renders, prints the file`
       </div>
     </section>
 
-    <div class="wrap hero-film">
+    <div class="hero-film">
       <Film
         name="hero"
         title="Grapher, recorded and narrated by Rolling"
@@ -264,14 +264,15 @@ rolling stop                           # stops, renders, prints the file`
     line-height: 28px;
   }
 
-  /* Hero: a big slate, the lede beside the actions. */
+  /* Hero: centred across the full width, the film edge to edge under it. */
   .hero {
-    padding-top: clamp(3.5rem, 9vw, 7.5rem);
+    padding: clamp(3.5rem, 9vw, 7.5rem) var(--gutter) 0;
+    text-align: center;
   }
 
   .hero h1 {
-    max-width: 14ch;
-    margin: 0 0 var(--space-8);
+    max-width: 16ch;
+    margin: 0 auto var(--space-8);
     color: var(--heading);
     font-size: clamp(2.5rem, 5.5vw, 4.5rem);
     font-weight: 600;
@@ -282,13 +283,12 @@ rolling stop                           # stops, renders, prints the file`
 
   .hero-foot {
     display: grid;
-    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
-    gap: var(--space-8) var(--space-16);
-    align-items: end;
+    justify-items: center;
+    gap: var(--space-8);
   }
 
   .hero-lede {
-    max-width: 38rem;
+    max-width: 42rem;
     margin: 0;
     font-size: 20px;
     line-height: 32px;
@@ -307,15 +307,22 @@ rolling stop                           # stops, renders, prints the file`
   }
 
   .hero .actions {
-    justify-content: flex-end;
+    justify-content: center;
   }
 
   .hero-film {
-    margin-top: var(--space-16);
+    width: min(100%, calc(120rem + 2 * var(--gutter)));
+    margin: var(--space-16) auto 0;
+    padding-inline: var(--gutter);
   }
 
   .hero-film :global(.film) {
     margin: 0;
+  }
+
+  .hero-film :global(figcaption) {
+    margin-inline: auto;
+    text-align: center;
   }
 
   /* Shot list: the page's scenes, numbered, across one row. */
@@ -457,16 +464,11 @@ rolling stop                           # stops, renders, prints the file`
       margin-bottom: var(--space-8);
     }
 
-    .hero-foot,
     .scene-head,
     .split,
     .finale-card,
     .pair {
       grid-template-columns: minmax(0, 1fr);
-    }
-
-    .hero .actions {
-      justify-content: flex-start;
     }
 
     .hero-lede {
