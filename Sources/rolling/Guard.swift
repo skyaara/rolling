@@ -36,6 +36,28 @@ enum Disk {
   }
 
   static func size(_ bytes: Int64) -> String { Library.size(bytes) }
+
+  /// Keeps an eye on the space free where `url` is, from a thread of its
+  /// own, for a loop that can't spare the time to ask.
+  final class Watch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var found: Int64?
+    private var running = true
+
+    init(_ url: URL, floor: Int64, every seconds: Double = 1) {
+      Thread.detachNewThread { [self] in
+        while lock.withLock({ running }) {
+          if let free = Disk.free(url), free < floor { lock.withLock { found = free } }
+          Thread.sleep(forTimeInterval: seconds)
+        }
+      }
+    }
+
+    /// The space free, once it fell below the floor.
+    var low: Int64? { lock.withLock { found } }
+
+    func stop() { lock.withLock { running = false } }
+  }
 }
 
 enum Screen {

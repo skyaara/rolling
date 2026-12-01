@@ -360,14 +360,14 @@ final class Renderer {
           blur: o.backgroundBlur ?? 0, dim: o.backgroundDim ?? 0, context: ctx)
       }
       let key = "bg|\(o.background ?? "")|\(canvas.size)|\(o.backgroundAngle ?? 135)|\(o.backgroundBlur ?? 0)|\(o.backgroundDim ?? 0)"
-      background = .some(cache.map { $0.picture(key, draw) } ?? draw())
+      background = .some(cache.map { $0.picture(key, { resident(draw()) }) } ?? resident(draw()))
     }
     if shadow == nil {
       if none || !(o.shadow ?? true) {
         shadow = .some(nil)
       } else {
         let key = "shadow|\(canvas.size)|\(placed.extent)|\(o.radius ?? -1)|\(o.shadowOpacity ?? 0.62)|\(o.shadowSize ?? 0.022)"
-        shadow = .some(cache.map { $0.picture(key) { makeShadow(placed) } } ?? makeShadow(placed))
+        shadow = .some(cache.map { $0.picture(key) { resident(makeShadow(placed)) } } ?? resident(makeShadow(placed)))
       }
     }
 
@@ -642,6 +642,12 @@ final class Renderer {
     guard writer.startWriting() else { throw RollingError("can't write \(url.lastPathComponent): \(writer.error?.localizedDescription ?? "")") }
     writer.startSession(atSourceTime: .zero)
 
+    // Asked for once: asking each frame waits on a lock the encoder holds.
+    guard let pool = adaptor.pixelBufferPool else { throw RollingError("the writer has no buffers: \(writer.error?.localizedDescription ?? "")") }
+    // Asking macOS how much space is free takes a good part of a frame's
+    // time, so it's asked off to the side, about once a second.
+    let room = Disk.Watch(partial, floor: Disk.ignoring ? Disk.emergency : keepFree / 2)
+    defer { room.stop() }
     var frames = FrameSource(output: output)
     var camera = Camera(canvas: canvas)
     let total = duration
@@ -651,14 +657,19 @@ final class Renderer {
     let began = Date()
     var lastReport = Date()
     do {
-      // Frames queued on the GPU and not yet handed to the encoder. While the
-      // GPU draws these, the CPU builds the next frame's recipe and the decoder
-      // and encoder run on their own hardware.
-      var inFlight: [(n: Int, buffer: CVPixelBuffer, task: CIRenderTask)] = []
+      // Frames being drawn and not yet handed to the encoder. Each goes to
+      // Core Image on a thread of its own: handing one over takes a few
+      // milliseconds, half of them waiting for the GPU to take it, so several
+      // at once keep the GPU fed while this thread builds the next frame's
+      // recipe, and the decoder and encoder run on their own hardware.
+      var inFlight: [Submission] = []
       let depth = 6
+      let workers = DispatchQueue(label: "rolling.render", qos: .userInitiated, attributes: .concurrent)
       func finishOldest() throws {
-        let (n, buffer, task) = inFlight.removeFirst()
-        _ = try task.waitUntilCompleted()
+        let oldest = inFlight.removeFirst()
+        let (n, buffer) = (oldest.n, oldest.buffer)
+        oldest.done.wait()
+        if let error = oldest.error { throw error }
         while !input.isReadyForMoreMediaData { pause(0.001) }
         if !adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(n), timescale: CMTimeScale(fps))) {
           throw RollingError("writing frame \(n) failed: \(writer.error?.localizedDescription ?? "")")
@@ -666,7 +677,7 @@ final class Renderer {
       }
 
       for n in 0..<count {
-        if n % 120 == 0, let free = Disk.free(partial), free < (Disk.ignoring ? Disk.emergency : keepFree / 2) {
+        if let free = room.low {
           throw RollingError("stopped rendering: the disk is nearly full (\(Disk.size(free)) free)")
         }
         let s = timeline.source(at: Double(n) * dt)
@@ -678,13 +689,21 @@ final class Renderer {
         }
         let frame = compose(CIImage(cvPixelBuffer: pixels), at: s, time: Double(n) * dt, camera: camera)
 
-        guard let pool = adaptor.pixelBufferPool else { throw RollingError("the writer has no buffers: \(writer.error?.localizedDescription ?? "")") }
         var out: CVPixelBuffer?
         CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out)
         guard let out else { throw RollingError("out of frame buffers") }
-        let destination = CIRenderDestination(pixelBuffer: out)
-        destination.colorSpace = space
-        inFlight.append((n, out, try ctx.startTask(toRender: frame, from: canvas, to: destination, at: .zero)))
+        let submission = Submission(n: n, buffer: out)
+        inFlight.append(submission)
+        workers.async { [ctx, canvas, space] in
+          let destination = CIRenderDestination(pixelBuffer: out)
+          destination.colorSpace = space
+          do {
+            _ = try ctx.startTask(toRender: frame, from: canvas, to: destination, at: .zero).waitUntilCompleted()
+          } catch {
+            submission.error = error
+          }
+          submission.done.signal()
+        }
         if inFlight.count >= depth { try finishOldest() }
         if Date().timeIntervalSince(lastReport) > 0.25 {
           lastReport = Date()
@@ -973,6 +992,30 @@ final class Renderer {
     while run < n, data[((n - 1 - run) * n + run) * 4 + 3] < 128 { run += 1 }
     guard run > 0, run < n else { return nil }
     return Double(run) * 2.squareRoot() / (2.squareRoot() - 1)
+  }
+
+  /// `image` drawn once into GPU memory, for a layer that is the same every
+  /// frame. A picture made on the CPU is otherwise copied up to the GPU
+  /// again for every frame it's in: at 4K, tens of megabytes a frame.
+  private func resident(_ image: CIImage?) -> CIImage? {
+    guard let image else { return nil }
+    let area = image.extent.intersection(canvas).integral
+    guard !area.isEmpty, !area.isInfinite else { return image }
+    var buffer: CVPixelBuffer?
+    CVPixelBufferCreate(nil, Int(area.width), Int(area.height), kCVPixelFormatType_32BGRA, [
+      kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any],
+      kCVPixelBufferMetalCompatibilityKey as String: true,
+    ] as CFDictionary, &buffer)
+    guard let buffer else { return image }
+    let destination = CIRenderDestination(pixelBuffer: buffer)
+    destination.colorSpace = space
+    // Premultiplied, as Core Image works, so soft edges stay soft.
+    destination.alphaMode = .premultiplied
+    let moved = image.transformed(by: CGAffineTransform(translationX: -area.minX, y: -area.minY))
+    guard (try? ctx.startTask(toRender: moved, from: CGRect(origin: .zero, size: area.size), to: destination, at: .zero).waitUntilCompleted()) != nil
+    else { return image }
+    return CIImage(cvPixelBuffer: buffer, options: [.colorSpace: space])
+      .transformed(by: CGAffineTransform(translationX: area.minX, y: area.minY))
   }
 
   private func makeShadow(_ placed: CIImage) -> CIImage? {
@@ -1617,6 +1660,19 @@ struct CursorPath {
     }
     for g in glides { times += stride(from: g.start, through: g.end, by: 0.1).map { $0 } }
     return times
+  }
+}
+
+/// A frame handed to Core Image, signalled once it's drawn.
+final class Submission: @unchecked Sendable {
+  let n: Int
+  let buffer: CVPixelBuffer
+  let done = DispatchSemaphore(value: 0)
+  var error: Error?
+
+  init(n: Int, buffer: CVPixelBuffer) {
+    self.n = n
+    self.buffer = buffer
   }
 }
 
