@@ -30,8 +30,14 @@ struct Session: Codable {
   /// showing (full screen). Missing in older recordings.
   var titleBar: Double?
   var cursor: [CursorSample]
+  /// More cursors, from steps run `together`: each its own path, shown only
+  /// while it has samples (gaps of more than a moment hide it). The first
+  /// together track uses `cursor`.
+  var cursors: [[CursorSample]]?
   var events: [Event]
   var render: RenderOptions?
+  /// Where each app's window was, when several were recorded together.
+  var windows: [SessionWindow]?
 
   /// The master pixels a render shows: all of it, less the title bar when
   /// `options` leave it out and its height is known.
@@ -49,6 +55,30 @@ struct Session: Codable {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
     try encoder.encode(self).write(to: dir.appendingPathComponent("session.json"))
+  }
+}
+
+/// One app's window in a recording of several, in master points from its
+/// top-left, where it was when recording started.
+struct SessionWindow: Codable {
+  var app: String
+  var title: String
+  var x: Double
+  var y: Double
+  var width: Double
+  var height: Double
+  /// Where it went when it moved or changed size while recording:
+  /// `[t, x, y, width, height]`, seconds and master points.
+  var moves: [[Double]]?
+
+  /// Its frame at master time `t`, in master points from the top-left.
+  func frame(at t: Double) -> CGRect {
+    var f = [x, y, width, height]
+    for m in moves ?? [] where m.count == 5 {
+      if m[0] > t { break }
+      f = Array(m[1...])
+    }
+    return CGRect(x: f[0], y: f[1], width: f[2], height: f[3])
   }
 }
 
@@ -92,6 +122,11 @@ struct Event: Codable {
 final class Log: @unchecked Sendable {
   private let lock = NSLock()
   private var cursor: [CursorSample] = []
+  /// The extra cursors of steps run together, by track (1 and up).
+  private var extras: [Int: [CursorSample]] = [:]
+  /// Set while steps run together: the cursor is then where the first
+  /// track's is, not where the real mouse is (it jumps between them).
+  private var drawn = false
   private var events: [Event] = []
   private var drainedCursor = 0
   private var drainedEvents = 0
@@ -109,6 +144,37 @@ final class Log: @unchecked Sendable {
     if let last = cursor.last, abs(last.x - p.x) > 0.5 || abs(last.y - p.y) > 0.5 { activity = t }
     cursor.append(CursorSample(t: t, x: p.x, y: p.y))
     lock.unlock()
+  }
+
+  /// Where the real mouse is, unless the cursor is being drawn for steps
+  /// run together.
+  func sampled(at t: Double, _ p: CGPoint) {
+    lock.lock()
+    let skip = drawn
+    lock.unlock()
+    if !skip { cursor(at: t, p) }
+  }
+
+  /// Whether the cursor is drawn by steps run together rather than sampled.
+  func drawCursor(_ on: Bool) {
+    lock.lock()
+    drawn = on
+    lock.unlock()
+  }
+
+  /// Where extra cursor `track` (1 and up) is.
+  func extra(_ track: Int, at t: Double, _ p: CGPoint) {
+    lock.lock()
+    extras[track, default: []].append(CursorSample(t: t, x: p.x, y: p.y))
+    activity = t
+    lock.unlock()
+  }
+
+  /// The extra cursors, in order, timed from `start`.
+  func extraCursors(from start: Double) -> [[CursorSample]] {
+    lock.lock()
+    defer { lock.unlock() }
+    return extras.keys.sorted().map { k in extras[k]!.map { CursorSample(t: max(0, $0.t - start), x: $0.x, y: $0.y) } }
   }
 
   func add(_ event: Event) {

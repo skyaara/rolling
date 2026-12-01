@@ -34,6 +34,7 @@ enum Help {
 
     HELP: rolling help <topic>
       scripts      the script format: steps, targets, narration (start here)
+      apps         several apps in one video, and steps at the same time
       commands     run, record, stop, status, settings and the rest
       render       every render option: background, shape, camera, captions
       narration    voices, say lines, captions, sync checks
@@ -66,7 +67,7 @@ enum Help {
       }
 
     TOP LEVEL
-      app             name or bundle id (required)
+      app             name or bundle id; apps for several at once (rolling help apps)
       window          part of the window's title, when the app has several
       size [w, h]     window size in points, centred on screen; position [x, y]
       capture         window (default) or app, which also shows menus and popovers
@@ -109,6 +110,43 @@ enum Help {
       (rolling render NAME --frame 3 --output f.png), fix the script, run again.
     """
 
+  static let apps = """
+    SEVERAL APPS AT ONCE
+      "apps": ["Terminal", "Safari"] in place of "app" records them together, live:
+      a command in one and what it does in the other, in the same frame. Their
+      windows are placed side by side, and the region of the screen holding them
+      all is recorded; each window keeps its own corners and shadow.
+      apps            names, or {"app", "window", "size", "position", "name"}
+      layout          row (default for 2-3), column, grid (default for 4+: rows and
+                      columns, as square as they go), or free (where they are, or at
+                      position). Windows that keep their own size (Calculator, a wide
+                      Activity Monitor) are laid out again as they came out.
+      gap 32          points between them; size [w, h] is the whole row, column or grid
+      {"in": "Safari"} on a step: it and the steps after it act there (the first
+                      app until one says). Labels are looked up in that app, x/y
+                      are its window's points, and type and key bring it to the front.
+      All the windows must be on the Space in front: only that one is drawn.
+
+    STEPS AT THE SAME TIME
+      {"together": [[steps], [steps], ...]} runs the lists at once, each with a
+      cursor of its own drawn in the video: Terminal typing while another cursor
+      clicks in Calculator. Each list acts in the app its steps' "in" names (the
+      current one until then). Inside, steps can pause, move, click, type, press a
+      key, wait or mark (no scroll, drag, zoom or say). Typing and keys go straight
+      to each list's app, in front or not (most apps take them; some only in
+      front); clicks take turns with the real mouse, a moment each. The first
+      list's cursor carries on as the video's cursor afterwards.
+
+      {"together": [
+        [{"in": "Terminal", "type": "make test\n"}],
+        [{"in": "Calculator", "click": "7"}, {"click": "Multiply"}, {"click": {"text": "6", "role": "button"}}]
+      ]}
+
+      {"apps": ["Terminal", "Safari"], "size": [1600, 900],
+       "steps": [{"in": "Terminal", "type": "npm run dev\n"}, {"pause": 2},
+                 {"in": "Safari", "key": "cmd+r"}, {"pause": 1.5}]}
+    """
+
   /// The `usage` sections, by the first word of their heading.
   private static func sections() -> [(name: String, text: String)] {
     var out: [(String, String)] = []
@@ -132,13 +170,14 @@ enum Help {
     return out
   }
 
-  static let topics = ["scripts", "commands", "render", "narration", "recordings", "presets", "shaders", "agents", "all"]
+  static let topics = ["scripts", "apps", "commands", "render", "narration", "recordings", "presets", "shaders", "agents", "all"]
 
   /// The text for a topic, or nil when there's no such topic.
   static func topic(_ name: String) -> String? {
     let parts = Dictionary(sections().map { ($0.name, $0.text) }, uniquingKeysWith: { a, _ in a })
     switch name.lowercased() {
     case "scripts", "script": return scripts
+    case "apps", "multi", "together", "layout": return apps
     case "commands", "command", "record", "run": return parts["USAGE"]
     case "render", "options", "looks": return parts["RENDER"]
     case "narration", "voice", "voices", "captions": return parts["NARRATION"]
@@ -146,7 +185,7 @@ enum Help {
     case "presets", "preset": return parts["PRESETS"]
     case "shaders", "shader": return parts["SHADERS"]
     case "agents", "agent", "skill", "install-cli", "path": return parts["AGENTS"]
-    case "all": return [usage, scripts].joined(separator: "\n\n")
+    case "all": return [usage, scripts, apps].joined(separator: "\n\n")
     default: return nil
     }
   }

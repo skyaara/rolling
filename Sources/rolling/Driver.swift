@@ -19,14 +19,25 @@ final class Driver {
 
   // MARK: Mouse
 
+  /// One real input at a time: steps run together take turns with the one
+  /// mouse and keyboard, each turn a moment long.
+  static let input = NSLock()
+
   /// Glides to `target` along a gentle arc, slowing into it.
   func move(to target: CGPoint, duration: Double? = nil) {
-    let start = position
+    glide(from: position, to: target, duration: duration) { p in
+      post(buttonDown ? .leftMouseDragged : .mouseMoved, at: p)
+    }
+  }
+
+  /// The same glide as `move`, from `start`, handing each point to `step`
+  /// rather than moving the real mouse: for a cursor that is only drawn.
+  func glide(from start: CGPoint, to target: CGPoint, duration: Double? = nil, _ step: (CGPoint) -> Void) {
     let dx = target.x - start.x
     let dy = target.y - start.y
     let distance = (dx * dx + dy * dy).squareRoot()
     guard distance > 0.5 else {
-      post(.mouseMoved, at: target)
+      step(target)
       return
     }
     let time = (duration ?? min(1.0, max(0.28, 0.22 + distance / 1500))) / speed
@@ -41,7 +52,7 @@ final class Driver {
       let p = CGPoint(
         x: a * a * start.x + 2 * a * u * control.x + u * u * target.x,
         y: a * a * start.y + 2 * a * u * control.y + u * u * target.y)
-      post(buttonDown ? .leftMouseDragged : .mouseMoved, at: p)
+      step(p)
       let due = begin + time * Double(i) / Double(steps)
       pause(due - hostNow())
     }
@@ -55,6 +66,17 @@ final class Driver {
       post(up, at: point, button: button, clicks: n)
       if n < count { pause(0.09) }
     }
+  }
+
+  /// Takes the real mouse to `point` and clicks there, in one turn: for a
+  /// drawn cursor that has just glided there. The jump doesn't show, as the
+  /// real cursor isn't recorded.
+  func jumpClick(at point: CGPoint, button: CGMouseButton = .left, count: Int = 1) {
+    Self.input.lock()
+    defer { Self.input.unlock() }
+    post(.mouseMoved, at: point)
+    pause(0.02)
+    click(at: point, button: button, count: count)
   }
 
   func drag(to target: CGPoint, duration: Double?) {
@@ -108,15 +130,16 @@ final class Driver {
 
   // MARK: Keyboard
 
-  /// Types `text` at about `cps` characters a second, a little unevenly.
-  func type(_ text: String, cps: Double) {
+  /// Types `text` at about `cps` characters a second, a little unevenly;
+  /// into the app `pid` when given, whether or not it is in front.
+  func type(_ text: String, cps: Double, to pid: pid_t? = nil) {
     for ch in text {
       if ch == "\n" {
-        tap(key: Keys.code["return"]!, flags: [])
+        tap(key: Keys.code["return"]!, flags: [], to: pid)
       } else if let (code, shift) = Keys.character(ch) {
-        tap(key: code, flags: shift ? .maskShift : [])
+        tap(key: code, flags: shift ? .maskShift : [], to: pid)
       } else {
-        unicode(String(ch))
+        unicode(String(ch), to: pid)
       }
       var gap = 1 / max(1, cps * speed)
       gap *= 0.65 + 0.7 * rng.next()
@@ -126,29 +149,40 @@ final class Driver {
   }
 
   /// Presses a key chord like `cmd+shift+k` and returns how it reads, `⌘⇧K`.
+  /// Into the app `pid` when given, whether or not it is in front.
   @discardableResult
-  func key(_ chord: String) throws -> String {
+  func key(_ chord: String, to pid: pid_t? = nil) throws -> String {
     let (code, flags, label) = try Keys.parse(chord)
-    tap(key: code, flags: flags)
+    tap(key: code, flags: flags, to: pid)
     return label
   }
 
-  private func tap(key: CGKeyCode, flags: CGEventFlags) {
+  /// A key pressed and let go; sent to the app `pid` rather than whichever
+  /// is in front, when given. Each press is one turn with the keyboard.
+  private func tap(key: CGKeyCode, flags: CGEventFlags, to pid: pid_t? = nil) {
+    Self.input.lock()
+    defer { Self.input.unlock() }
     for down in [true, false] {
       guard let e = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: down) else { continue }
       e.flags = flags
-      e.post(tap: .cghidEventTap)
+      send(e, to: pid)
       if down { pause(0.02 + 0.02 * rng.next()) }
     }
   }
 
-  private func unicode(_ s: String) {
+  private func unicode(_ s: String, to pid: pid_t? = nil) {
+    Self.input.lock()
+    defer { Self.input.unlock() }
     let units = Array(s.utf16)
     for down in [true, false] {
       guard let e = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down) else { continue }
       e.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
-      e.post(tap: .cghidEventTap)
+      send(e, to: pid)
     }
+  }
+
+  private func send(_ e: CGEvent, to pid: pid_t?) {
+    if let pid { e.postToPid(pid) } else { e.post(tap: .cghidEventTap) }
   }
 }
 

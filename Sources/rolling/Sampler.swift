@@ -9,15 +9,16 @@ final class Sampler: @unchecked Sendable {
   private let window: WindowTracker
   private let listen: Bool
   private let followWindow: Bool
-  private let pid: pid_t
+  /// The apps recorded: keys typed into any of them count.
+  private let pids: Set<pid_t>
   private let lock = NSLock()
   private var running = false
   private var tapLoop: CFRunLoop?
   private var lastScroll = 0.0
 
-  init(log: Log, window: WindowTracker, pid: pid_t, listen: Bool, followWindow: Bool) {
+  init(log: Log, window: WindowTracker, pids: Set<pid_t>, listen: Bool, followWindow: Bool) {
     self.log = log
-    self.pid = pid
+    self.pids = pids
     self.window = window
     self.listen = listen
     self.followWindow = followWindow
@@ -59,7 +60,7 @@ final class Sampler: @unchecked Sendable {
       if followWindow, n % 6 == 0 { window.refresh() }
       n += 1
       let now = hostNow()
-      if let p = CGEvent(source: nil)?.location { log.cursor(at: now, window.local(p)) }
+      if let p = CGEvent(source: nil)?.location { log.sampled(at: now, window.local(p)) }
       next += period
       let wait = next - hostNow()
       if wait > 0 { pause(wait) } else { next = hostNow() }
@@ -97,10 +98,10 @@ final class Sampler: @unchecked Sendable {
     let now = hostNow()
     let p = window.local(event.location)
     let size = window.frame.size
-    // Only what happens to the recorded window: a click elsewhere on screen
-    // or a chord typed into another app is none of the video's business.
+    // Only what happens to the recorded window (or region): a click elsewhere
+    // on screen or a chord typed into another app is none of the video's business.
     if type == .keyDown {
-      guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return }
+      guard let front = NSWorkspace.shared.frontmostApplication?.processIdentifier, pids.contains(front) else { return }
     } else if p.x < 0 || p.y < 0 || p.x > size.width || p.y > size.height {
       return
     }

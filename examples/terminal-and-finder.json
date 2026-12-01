@@ -1,0 +1,13 @@
+{
+  "apps": ["Terminal", { "app": "Finder", "window": "Desktop" }],
+  "size": [1500, 820],
+  "render": { "background": "grape" },
+  "steps": [
+    { "in": "Terminal", "type": "mkdir ~/Desktop/Made-in-Terminal\n" },
+    { "pause": 1.2 },
+    { "in": "Finder", "zoom": { "at": "Made-in-Terminal", "scale": 1.8, "duration": 2.4 } },
+    { "pause": 2.6 },
+    { "in": "Terminal", "type": "rmdir ~/Desktop/Made-in-Terminal\n" },
+    { "pause": 1.5 }
+  ]
+}

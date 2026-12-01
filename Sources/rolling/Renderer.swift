@@ -219,6 +219,8 @@ final class Renderer {
   private var corner: Double?
 
   private let cursorPath: CursorPath
+  /// The extra cursors of steps run together, each with when it shows.
+  private let extraCursors: [(path: CursorPath, shown: [ClosedRange<Double>])]
   private let zooms: [Segment]
   private let spans: [Span]
   private let clicks: [Event]
@@ -233,7 +235,9 @@ final class Renderer {
   private var pills: [String: CIImage] = [:]
   private var background: CIImage??
   private var shadow: CIImage??
-  private var patch: CIImage??
+  private var patch: Pill??
+  /// The pills found so far, by window, while `patch` is still being looked for.
+  private var pillsSeen: [Int: Pill] = [:]
   /// The zooms, planned as views once the window's place is known.
   private var shots: [Shot] = []
   /// The camera at each output frame, for frames played in any order.
@@ -257,6 +261,19 @@ final class Renderer {
     short = min(size.width, size.height)
 
     cursorPath = CursorPath(session.cursor, events: session.events, smooth: options.smoothCursor ?? true)
+    extraCursors = (session.cursors ?? []).map { samples in
+      // Shown while it has samples: a gap of more than a moment is a pause
+      // between steps run together.
+      var shown: [ClosedRange<Double>] = []
+      for sample in samples.sorted(by: { $0.t < $1.t }) {
+        if let last = shown.last, sample.t - last.upperBound <= 0.25 {
+          shown[shown.count - 1] = last.lowerBound...sample.t
+        } else {
+          shown.append(sample.t...sample.t)
+        }
+      }
+      return (CursorPath(samples, events: [], smooth: false), shown)
+    }
     clicks = session.events.filter { $0.kind == .click || $0.kind == .rightClick }
     keyEvents = session.events.filter { $0.kind == .key && $0.text != nil }
     lines = Caption.lines(session.events)
@@ -298,17 +315,19 @@ final class Renderer {
   /// through `camera`.
   private func compose(_ captured: CIImage, at s: Double, time t: Double, camera: Camera) -> CIImage {
     var window = captured
+    var cover: Pill?
     if patch == nil {
-      // The pill can fade in after the first frame; look until it shows.
+      // The pill can fade in after the first frame, and each window's in
+      // its own time; look until they all show.
       if !(o.hideIndicator ?? true) {
         patch = .some(nil)
-      } else if let found = indicatorPatch(firstFrame: window) {
-        patch = .some(found.patch)
-      } else if s > 2 {
-        patch = .some(nil)
+      } else {
+        pillsSeen.merge(indicatorPatches(window)) { old, _ in old }
+        let found = Self.combine(pillsSeen)
+        if pillsSeen.count == (session.windows?.count ?? 1) || s > 2 { patch = .some(found) } else { cover = found }
       }
     }
-    if let p = patch ?? nil { window = p.composited(over: window) }
+    if let p = patch ?? cover { window = covered(window, with: p, at: s) }
     if trim > 0 { window = window.cropped(to: CGRect(origin: .zero, size: shown)) }
     // A window's own rounded corners went with its title bar: round the cut
     // edge to match.
@@ -451,7 +470,7 @@ final class Renderer {
       patch = .some(nil)
     } else {
       let find = { self.findPill(asset, track) }
-      patch = .some((cache.map { $0.patch(find) } ?? find())?.patch)
+      patch = .some(cache.map { $0.patch(find) } ?? find())
     }
     let still = cache.map { $0.clean(loadClean) } ?? loadClean()
     if let still { _ = compose(still, at: 0, time: 0, camera: Camera(canvas: canvas)) }
@@ -517,14 +536,43 @@ final class Renderer {
     let generator = AVAssetImageGenerator(asset: asset)
     generator.requestedTimeToleranceBefore = .zero
     generator.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 600)
-    // The pill can fade in after the first frame.
+    // The pill can fade in after the first frame, and each window's in its
+    // own time.
+    var found: [Int: Pill] = [:]
     for s in stride(from: 0.0, through: 2.0, by: 0.25) {
       let time = CMTimeAdd(track.timeRange.start, CMTime(seconds: s, preferredTimescale: 600))
-      if let cg = try? generator.copyCGImage(at: time, actualTime: nil), let found = indicatorPatch(firstFrame: CIImage(cgImage: cg)) {
-        return found
-      }
+      guard let cg = try? generator.copyCGImage(at: time, actualTime: nil) else { continue }
+      found.merge(indicatorPatches(CIImage(cgImage: cg))) { old, _ in old }
+      if found.count == (session.windows?.count ?? 1) { break }
     }
-    return nil
+    return Self.combine(found)
+  }
+
+  /// Pills found in several windows as one patch; its top and bottom are
+  /// the first window's.
+  private static func combine(_ pills: [Int: Pill]) -> Pill? {
+    let sorted = pills.sorted { $0.key < $1.key }.map(\.value)
+    guard let first = sorted.first else { return nil }
+    let patch = sorted.dropFirst().reduce(first.patch) { $1.patch.composited(over: $0) }
+    var pill = Pill(patch: patch, top: first.top, bottom: first.bottom)
+    if pills.count > 1 || pills.keys.first != 0 { pill.parts = pills.mapValues(\.patch) }
+    return pill
+  }
+
+  /// `window` with `pill` over macOS's pill. With several windows, each
+  /// window's cover goes where that window's top-left corner is at `s`, as
+  /// the pill goes with it when it moves or changes size.
+  private func covered(_ window: CIImage, with pill: Pill, at s: Double) -> CIImage {
+    guard let parts = pill.parts, let windows = session.windows else { return pill.patch.composited(over: window) }
+    var out = window
+    for (i, part) in parts where i < windows.count {
+      let w = windows[i]
+      let f = w.frame(at: s)
+      // Core Image counts up from the bottom.
+      let moved = part.transformed(by: CGAffineTransform(translationX: (f.minX - w.x) * session.scale, y: -(f.minY - w.y) * session.scale))
+      out = moved.cropped(to: window.extent).composited(over: out)
+    }
+    return out
   }
 
   private func loadClean() -> CIImage? {
@@ -932,20 +980,44 @@ final class Renderer {
     return CIImage(cgImage: cg).transformed(by: CGAffineTransform(translationX: area.minX, y: area.minY))
   }
 
-  /// The pill macOS draws over a shared window's buttons, found by where a
-  /// frame differs from the clean still in the window's top-left corner:
-  /// the first band of rows that differ, from the top. The window's content
-  /// below the title bar may change too (an animation, a video); a row that
-  /// matches between them ends the band, so that never counts as the pill.
-  private func indicatorPatch(firstFrame: CIImage) -> Pill? {
+  /// The pill macOS draws over a shared window's buttons, found in `frame`;
+  /// over each window's when several apps were recorded together, by its
+  /// place in `session.windows` (0 for the one window).
+  private func indicatorPatches(_ frame: CIImage) -> [Int: Pill] {
     guard let source = CGImageSourceCreateWithURL(dir.appendingPathComponent("clean.png") as CFURL, nil),
       let cg = CGImageSourceCreateImageAtIndex(source, 0, nil)
-    else { return nil }
+    else { return [:] }
     let clean = CIImage(cgImage: cg)
-    guard clean.extent.size == firstFrame.extent.size else { return nil }
-    let w = Int(min(firstFrame.extent.width, 220 * session.scale))
-    let h = Int(min(firstFrame.extent.height, 64 * session.scale))
-    let region = CGRect(x: 0, y: firstFrame.extent.height - Double(h), width: Double(w), height: Double(h))
+    guard clean.extent.size == frame.extent.size else { return [:] }
+    guard let windows = session.windows else {
+      return indicatorPatch(firstFrame: frame, clean: clean, corner: .zero, size: frame.extent.size).map { [0: $0] } ?? [:]
+    }
+    var out: [Int: Pill] = [:]
+    for (i, w) in windows.enumerated() {
+      out[i] = indicatorPatch(
+        firstFrame: frame, clean: clean, corner: CGPoint(x: w.x * session.scale, y: w.y * session.scale),
+        size: CGSize(width: w.width * session.scale, height: w.height * session.scale))
+    }
+    return out
+  }
+
+  /// The pill in the window whose top-left corner is at `corner` (master
+  /// pixels from the top-left), found by where a frame differs from the
+  /// clean still in that corner: the first band of rows that differ, from
+  /// the top. The window's content below the title bar may change too (an
+  /// animation, a video); a row that matches between them ends the band, so
+  /// that never counts as the pill.
+  private func indicatorPatch(firstFrame: CIImage, clean: CIImage, corner: CGPoint, size: CGSize) -> Pill? {
+    // The pill sits over the traffic lights. With several windows, only
+    // that far: a toolbar beside it (Finder's glass one) changes too, and
+    // would make what changed too big to be the pill.
+    let reach = session.windows == nil ? 220.0 : 120
+    let w = Int(min(size.width, firstFrame.extent.width - corner.x, reach * session.scale))
+    let h = Int(min(size.height, firstFrame.extent.height - corner.y, 64 * session.scale))
+    guard w > 0, h > 0 else { return nil }
+    // Core Image counts up from the bottom.
+    let edge = firstFrame.extent.height - corner.y
+    let region = CGRect(x: corner.x, y: edge - Double(h), width: Double(w), height: Double(h))
     func pixels(_ image: CIImage) -> [UInt8] {
       var data = [UInt8](repeating: 0, count: w * h * 4)
       ctx.render(image, toBitmap: &data, rowBytes: w * 4, bounds: region, format: .RGBA8, colorSpace: space)
@@ -955,31 +1027,51 @@ final class Renderer {
     let b = pixels(clean)
     // Bitmap rows run top-down.
     var minX = w, maxX = -1, top = -1, bottom = -1
-    for y in 0..<h {
-      var changed = false
+    // With several windows, from a little below the window's top edge: what
+    // shows past its rounded corners there can change, and the pill never
+    // reaches the edge.
+    let skip = session.windows == nil ? 0 : min(h, Int(3 * session.scale))
+    // With several windows, a row counts once a few pixels in it changed: a
+    // stray one at a window's edge isn't the pill, whose rows change by dozens.
+    let enough = session.windows == nil ? 1 : 4
+    for y in skip..<h {
+      var count = 0, lo = w, hi = -1
       for x in 0..<w {
         let i = (y * w + x) * 4
+        // Past a window's rounded corner: whatever shows there isn't the pill.
+        if a[i + 3] < 200 || b[i + 3] < 200 { continue }
         let d = max(abs(Int(a[i]) - Int(b[i])), abs(Int(a[i + 1]) - Int(b[i + 1])), abs(Int(a[i + 2]) - Int(b[i + 2])))
         if d > 14 {
-          changed = true
-          minX = min(minX, x)
-          maxX = max(maxX, x)
+          count += 1
+          lo = min(lo, x)
+          hi = max(hi, x)
         }
       }
-      if changed {
+      if count >= enough {
         if top < 0 { top = y }
         bottom = y
+        minX = min(minX, lo)
+        maxX = max(maxX, hi)
       } else if top >= 0 {
-        break
+        // With several windows, a band that starts well clear of the window's
+        // left edge is a toolbar button that changed, not the pill over the
+        // traffic lights: look on below it.
+        guard session.windows != nil, Double(minX) > 40 * session.scale else { break }
+        minX = w
+        maxX = -1
+        top = -1
+        bottom = -1
       }
     }
     guard top >= 0 else { return nil }
     // The pill's soft edge fades below any threshold; take a little extra.
     let margin = 7 * session.scale
     let box = CGRect(
-      x: Double(minX) - margin, y: firstFrame.extent.height - Double(bottom + 1) - margin,
+      x: corner.x + Double(minX) - margin, y: edge - Double(bottom + 1) - margin,
       width: Double(maxX - minX + 1) + margin * 2, height: Double(bottom - top + 1) + margin * 2
     ).intersection(firstFrame.extent)
+      // Only over this window: past its edge is another's, or the background.
+      .intersection(CGRect(x: corner.x, y: edge - size.height, width: size.width, height: size.height))
     // Too large to be the pill: something else changed; leave the frame be.
     guard box.width < 160 * session.scale, box.height < 48 * session.scale else { return nil }
     return Pill(patch: clean.cropped(to: box), top: Double(top), bottom: Double(bottom + 1))
@@ -1011,20 +1103,47 @@ final class Renderer {
         layer = image.composited(over: layer)
       }
     }
-    if o.cursor ?? true, let p = cursorPath.position(at: s), p.x >= -2, p.y >= -2, p.x <= session.width + 2, p.y <= session.height + 2 {
-      var press = 0.0
-      for click in clicks where s > click.t - 0.03 && s < click.t + 0.2 {
-        press = max(press, sin(.pi * (s - click.t + 0.03) / 0.23))
+    if o.cursor ?? true {
+      // Extra cursors fade in where they start and out where they end.
+      for extra in extraCursors {
+        guard let span = extra.shown.first(where: { s >= $0.lowerBound - 0.01 && s <= $0.upperBound + 0.3 }),
+          let p = extra.path.position(at: min(s, span.upperBound))
+        else { continue }
+        let alpha = min(1, (s - span.lowerBound) / 0.2, (span.upperBound + 0.3 - s) / 0.3)
+        layer = cursor(at: p, s: s, alpha: max(0, alpha), only: true).composited(over: layer)
       }
-      // The arrow is 19.6 units; the system cursor about 21 points tall.
-      let size = (o.cursorScale ?? 1.25) * 21 / 19.6 * pointPixels / cursorArt.unit * (1 - 0.14 * press)
-      let c = canvasPoint(p.x, p.y)
-      let image = cursorArt.image.transformed(by: CGAffineTransform(translationX: -cursorArt.hotspot.x, y: -cursorArt.hotspot.y)
-        .concatenating(CGAffineTransform(scaleX: size, y: size))
-        .concatenating(CGAffineTransform(translationX: c.x, y: c.y)))
-      layer = image.composited(over: layer)
+      if let p = cursorPath.position(at: s) {
+        layer = cursor(at: p, s: s, alpha: 1, only: !extraCursors.isEmpty).composited(over: layer)
+      }
     }
     return layer
+  }
+
+  /// The cursor drawn at `p` (window points) at master time `s`, pressing
+  /// in as it clicks; `only` its own clicks, those near it, when there are
+  /// several cursors.
+  private func cursor(at p: CGPoint, s: Double, alpha: Double, only near: Bool) -> CIImage {
+    let empty = CIImage(color: .clear).cropped(to: canvas)
+    guard p.x >= -2, p.y >= -2, p.x <= session.width + 2, p.y <= session.height + 2, alpha > 0 else { return empty }
+    let pointPixels = session.scale * k
+    var press = 0.0
+    for click in clicks where s > click.t - 0.03 && s < click.t + 0.2 {
+      if near, let x = click.x, let y = click.y, hypot(x - p.x, y - p.y) > 40 { continue }
+      press = max(press, sin(.pi * (s - click.t + 0.03) / 0.23))
+    }
+    // The arrow is 19.6 units; the system cursor about 21 points tall.
+    let size = (o.cursorScale ?? 1.25) * 21 / 19.6 * pointPixels / cursorArt.unit * (1 - 0.14 * press)
+    let c = canvasPoint(p.x, p.y)
+    var image = cursorArt.image.transformed(by: CGAffineTransform(translationX: -cursorArt.hotspot.x, y: -cursorArt.hotspot.y)
+      .concatenating(CGAffineTransform(scaleX: size, y: size))
+      .concatenating(CGAffineTransform(translationX: c.x, y: c.y)))
+    if alpha < 1 {
+      image = image.applyingFilter("CIColorMatrix", parameters: [
+        "inputRVector": CIVector(x: alpha, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: alpha, z: 0, w: 0),
+        "inputBVector": CIVector(x: 0, y: 0, z: alpha, w: 0), "inputAVector": CIVector(x: 0, y: 0, z: 0, w: alpha),
+      ])
+    }
+    return image
   }
 
   private func keyPill(at s: Double) -> CIImage? {
@@ -1221,6 +1340,9 @@ struct Camera {
 /// window's top.
 struct Pill {
   var patch: CIImage
+  /// Each window's cover, by its place in `Session.windows`, when several
+  /// apps were recorded together: `patch` is them all where they started.
+  var parts: [Int: CIImage]? = nil
   var top: Double
   var bottom: Double
 }

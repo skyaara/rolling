@@ -1,0 +1,30 @@
+{
+  "apps": [
+    "Terminal",
+    { "app": "Finder", "window": "Desktop" },
+    "Dictionary",
+    "Calculator",
+    "Activity Monitor"
+  ],
+  "gap": 24,
+  "render": { "background": "grape" },
+  "steps": [
+    { "in": "Terminal", "type": "mkdir ~/Desktop/Made-in-Terminal\n" },
+    { "pause": 0.8 },
+    { "type": "yes > /dev/null & sleep 4; kill $!\n" },
+    { "in": "Calculator", "click": { "text": "All Clear", "role": "button" } },
+    { "click": { "text": "1", "role": "button" } },
+    { "click": { "text": "2", "role": "button" } },
+    { "click": "Multiply" },
+    { "click": { "text": "3", "role": "button" } },
+    { "click": { "text": "4", "role": "button" } },
+    { "click": "Equals" },
+    { "in": "Dictionary", "click": "Search" },
+    { "type": "serendipity\n", "cps": 12 },
+    { "pause": 1 },
+    { "in": "Finder", "zoom": { "at": "Made-in-Terminal", "scale": 1.8, "duration": 2.2 } },
+    { "pause": 2.4 },
+    { "in": "Terminal", "type": "rmdir ~/Desktop/Made-in-Terminal\n" },
+    { "pause": 1.5 }
+  ]
+}

@@ -1,15 +1,50 @@
 import AppKit
 import ScreenCaptureKit
 
-/// A window being recorded: the master file, the input log beside it, and
-/// the window they are measured against.
-final class Capture {
+/// One app's window in a recording: what steps act in.
+final class Member {
+  /// What a step's `in` calls it.
+  let name: String
   let app: NSRunningApplication
   let window: SCWindow
+  /// Where its window is now; for a recording of one window, the same
+  /// tracker input is measured against.
+  let tracker: WindowTracker
+
+  init(name: String, app: NSRunningApplication, window: SCWindow, tracker: WindowTracker) {
+    self.name = name
+    self.app = app
+    self.window = window
+    self.tracker = tracker
+  }
+
+  /// Whether a step's `in` means this one: its name, its app's name or
+  /// bundle id.
+  func answers(to name: String) -> Bool {
+    let lower = name.lowercased()
+    return [self.name, app.localizedName, app.bundleIdentifier].contains { $0?.lowercased() == lower }
+  }
+}
+
+/// A window being recorded, or several apps' windows together: the master
+/// file, the input log beside it, and the region they are measured against.
+final class Capture {
+  /// The first app recorded, and its window.
+  let app: NSRunningApplication
+  let window: SCWindow
+  /// Every app recorded, in the order given; one unless recording several.
+  let members: [Member]
   let dir: URL
+  /// What the master shows, in global points: input is logged relative to
+  /// it. Follows the window when recording one window; else fixed.
   let tracker: WindowTracker
   /// The window's title bar, in points; see `Session.titleBar`.
   var titleBar: Double?
+  /// Where each app's window was in the master, when recording several.
+  var layout: [SessionWindow]?
+  /// Each window's frame whenever it changed while recording: host time
+  /// and global points, by member.
+  private var moves: [[(t: Double, frame: CGRect)]] = []
   let log: Log
   private let recorder: Recorder
   private let sampler: Sampler
@@ -33,6 +68,11 @@ final class Capture {
     var title: String?
     var size: CGSize?
     var origin: CGPoint?
+    /// Several apps, recorded together in one region; `app`, `title` and
+    /// `origin` are then unused, and `size` is the whole row or column.
+    var apps: [AppSpec]?
+    var layout = Layout.row
+    var gap = 32.0
     var fps = 60
     var codec = Recorder.Codec.hevc
     var mode = Recorder.Mode.window
@@ -44,10 +84,14 @@ final class Capture {
     var render: RenderOptions?
   }
 
-  private init(app: NSRunningApplication, window: SCWindow, dir: URL, tracker: WindowTracker, log: Log, recorder: Recorder, sampler: Sampler, fps: Int, limits: Limits) {
+  /// The apps recorded, for messages: "Terminal + Safari".
+  var name: String { members.map { $0.app.localizedName ?? $0.name }.joined(separator: " + ") }
+
+  private init(members: [Member], dir: URL, tracker: WindowTracker, log: Log, recorder: Recorder, sampler: Sampler, fps: Int, limits: Limits) {
     self.log = log
-    self.app = app
-    self.window = window
+    self.members = members
+    app = members[0].app
+    window = members[0].window
     self.dir = dir
     self.tracker = tracker
     self.recorder = recorder
@@ -82,6 +126,7 @@ final class Capture {
   }
 
   private static func begin(_ o: Options, in dir: URL) async throws -> Capture {
+    if let apps = o.apps, apps.count > 1 { return try await beginMany(o, apps: apps, in: dir) }
     let app = try await Apps.open(o.app)
     pause(0.3)
     var (window, content) = try await Apps.window(of: app, title: o.title)
@@ -99,21 +144,194 @@ final class Capture {
     let display = content.displays.first { $0.frame.contains(center) } ?? content.displays.first
     let tracker = WindowTracker(id: window.windowID, frame: window.frame)
     let recorder = try Recorder(
-      window: window, display: display, app: window.owningApplication, mode: o.mode,
+      window: window, display: display, apps: window.owningApplication.map { [$0] } ?? [], mode: o.mode == .apps ? .app : o.mode,
       url: dir.appendingPathComponent("master.mov"), fps: o.fps, codec: o.codec)
     let log = Log()
-    let sampler = Sampler(log: log, window: tracker, pid: app.processIdentifier, listen: o.listen, followWindow: o.mode == .window)
-    let started = Capture(app: app, window: window, dir: dir, tracker: tracker, log: log, recorder: recorder, sampler: sampler, fps: o.fps, limits: o.limits)
+    let sampler = Sampler(log: log, window: tracker, pids: [app.processIdentifier], listen: o.listen, followWindow: o.mode == .window)
+    let member = Member(name: o.apps?.first?.name ?? o.app, app: app, window: window, tracker: tracker)
+    let started = Capture(members: [member], dir: dir, tracker: tracker, log: log, recorder: recorder, sampler: sampler, fps: o.fps, limits: o.limits)
     // Measured before recording: while it records, macOS draws its pill
     // over the buttons this goes by.
     started.titleBar = ax.flatMap(AX.titleBar)
+    let capture = try await started.roll(render: o.render)
+    await capture.outline(display, mode: o.mode)
+    return capture
+  }
+
+  /// Several apps at once: opens each, places their windows (in a row, a
+  /// column, or where they are), and records the region of the screen that
+  /// holds them all, so what one does shows in the others live.
+  private static func beginMany(_ o: Options, apps specs: [AppSpec], in dir: URL) async throws -> Capture {
+    var opened: [NSRunningApplication] = []
+    for spec in specs { opened.append(try await Apps.open(spec.app)) }
+    pause(0.3)
+    var windows: [SCWindow] = []
+    for (spec, app) in zip(specs, opened) {
+      do {
+        windows.append(try await Apps.window(of: app, title: spec.window).0)
+      } catch {
+        // Only the Space in front is drawn, so all of them have to be on it.
+        throw RollingError("\(error); every app's window has to be on the Space in front, so move it to this one (or open one here)")
+      }
+    }
+    for i in windows.indices {
+      if let j = windows.indices.first(where: { $0 < i && windows[$0].windowID == windows[i].windowID }) {
+        throw RollingError("\(specs[j].app) and \(specs[i].app) are the same window; give each a window title to tell them apart")
+      }
+    }
+
+    // Place them, then look again for where they ended up: an app can keep
+    // its own size (Calculator does).
+    let targets = Apps.arrange(windows.map(\.frame), specs: specs, layout: o.layout, stage: o.size, gap: o.gap)
+    for (i, target) in targets.enumerated() {
+      guard let target else { continue }
+      Apps.place(windows[i], pid: opened[i].processIdentifier, size: target.size, origin: target.origin)
+    }
+    pause(0.4)
+    var content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+    windows = windows.map { w in content.windows.first { $0.windowID == w.windowID } ?? w }
+    // An app can keep its own size: Calculator stays small, Activity Monitor
+    // won't go narrow. Lay them out again as they came out, first making
+    // room in a line too wide for the screen by narrowing the windows in it
+    // that do give way.
+    let flow = specs.indices.filter { specs[$0].origin == nil }
+    if o.layout != .free, flow.count > 1, let visible = Apps.visibleFrame(around: CGPoint(x: windows[0].frame.midX, y: windows[0].frame.midY)) {
+      var narrowed = false
+      for line in Apps.lines(flow.count, layout: o.layout) where line.count > 1 {
+        let members = line.map { flow[$0] }
+        let width = members.reduce(0) { $0 + windows[$1].frame.width } + o.gap * Double(members.count - 1)
+        let excess = width - visible.width
+        // The ones that took the size they were given can give way.
+        let giving = members.filter { i in targets[i].map { abs($0.width - windows[i].frame.width) < 2 } ?? false }
+        let room = giving.reduce(0) { $0 + windows[$1].frame.width }
+        guard excess > 0, room > 0 else { continue }
+        for i in giving {
+          let f = windows[i].frame
+          // Not past a usable width: a line still too wide overlaps instead.
+          let size = CGSize(width: max(320, (f.width - excess * f.width / room).rounded(.down)), height: f.height)
+          Apps.place(windows[i], pid: opened[i].processIdentifier, size: size, origin: f.origin)
+          narrowed = true
+        }
+      }
+      if narrowed {
+        pause(0.3)
+        content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+        windows = windows.map { w in content.windows.first { $0.windowID == w.windowID } ?? w }
+      }
+      let packed = Apps.pack(flow.map { windows[$0].frame.size }, layout: o.layout, gap: o.gap, in: visible)
+      var moved = false
+      for (k, i) in flow.enumerated() where abs(packed[k].minX - windows[i].frame.minX) + abs(packed[k].minY - windows[i].frame.minY) > 1 {
+        Apps.place(windows[i], pid: opened[i].processIdentifier, size: nil, origin: packed[k].origin)
+        moved = true
+      }
+      if moved {
+        pause(0.3)
+        content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+        windows = windows.map { w in content.windows.first { $0.windowID == w.windowID } ?? w }
+      }
+    }
+    // The first app ends up in front, where typing goes until a step says.
+    for (window, app) in zip(windows, opened).reversed() {
+      if let ax = AX.window(app.processIdentifier, near: window.frame) { AX.raise(ax, pid: app.processIdentifier) }
+      app.activate(options: [])
+      pause(0.15)
+    }
+    pause(0.25)
+
+    var region = windows.dropFirst().reduce(windows[0].frame) { $0.union($1.frame) }.integral
+    let center = CGPoint(x: region.midX, y: region.midY)
+    guard let display = content.displays.first(where: { $0.frame.contains(center) }) ?? content.displays.first else {
+      throw RollingError("no display to record on")
+    }
+    region = region.intersection(display.frame)
+    if region.width < 80 || region.height < 60 { throw RollingError("the windows aren't on one display; move them onto the same one") }
+    var seen = Set<pid_t>()
+    let owners = windows.compactMap(\.owningApplication).filter { seen.insert($0.processID).inserted }
+
+    // Only the windows chosen, of those apps: their other windows open now
+    // stay out, though menus, popovers and sheets they open later show.
+    // Finder's desktop icons are its windows too, below every other.
+    let chosen = Set(windows.map(\.windowID))
+    let everything = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+    let others = everything.windows.filter { w in
+      w.windowLayer <= 0 && !chosen.contains(w.windowID) && owners.contains { $0.processID == w.owningApplication?.processID }
+    }
+    let tracker = WindowTracker(id: windows[0].windowID, frame: region)
+    let recorder = try Recorder(
+      window: windows[0], display: display, apps: owners, region: region, except: others, mode: .apps,
+      url: dir.appendingPathComponent("master.mov"), fps: o.fps, codec: o.codec)
+    let log = Log()
+    let sampler = Sampler(log: log, window: tracker, pids: Set(opened.map(\.processIdentifier)), listen: o.listen, followWindow: false)
+    let members = specs.indices.map { i in
+      Member(name: specs[i].name ?? specs[i].app, app: opened[i], window: windows[i], tracker: WindowTracker(id: windows[i].windowID, frame: windows[i].frame))
+    }
+    let started = Capture(members: members, dir: dir, tracker: tracker, log: log, recorder: recorder, sampler: sampler, fps: o.fps, limits: o.limits)
+    // Title bars in different places: nothing to trim.
+    started.titleBar = 0
+    started.layout = members.map { m in
+      SessionWindow(
+        app: m.app.localizedName ?? m.name, title: m.window.title ?? "",
+        x: m.window.frame.minX - region.minX, y: m.window.frame.minY - region.minY, width: m.window.frame.width, height: m.window.frame.height)
+    }
+    do {
+      let capture = try await started.roll(render: o.render)
+      capture.followWindows()
+      await capture.outline(display, mode: .apps)
+      return capture
+    } catch let error as RollingError where error.description.hasPrefix("no frame arrived") {
+      throw RollingError("no frame arrived from the windows in 5 seconds; they have to stay on the Space in front while recording (another Space or a full-screen app in front shows none of them)")
+    }
+  }
+
+  /// Borders the screen being recorded so it's plain it's taken: hands off
+  /// while a script plays. Not when Rolling records itself as an app, whose
+  /// windows that recording would include.
+  private func outline(_ display: SCDisplay?, mode: Recorder.Mode) async {
+    guard let display else { return }
+    if mode != .window, members.contains(where: { $0.app.processIdentifier == getpid() }) { return }
+    await MainActor.run { Outline.show(display: display.displayID) }
+  }
+
+  /// Notes each window's frame 20 times a second while recording several,
+  /// so the render can follow a window that moves or changes size (its
+  /// pill cover goes with it).
+  private func followWindows() {
+    moves = members.map { _ in [] }
+    let thread = Thread { [self] in
+      var last = members.map(\.window.frame)
+      while true {
+        lock.lock()
+        let done = stopped
+        lock.unlock()
+        if done { return }
+        let now = hostNow()
+        for (i, m) in members.enumerated() {
+          m.tracker.refresh()
+          let f = m.tracker.frame
+          guard abs(f.minX - last[i].minX) + abs(f.minY - last[i].minY) + abs(f.width - last[i].width) + abs(f.height - last[i].height) > 0.5 else { continue }
+          last[i] = f
+          lock.lock()
+          moves[i].append((now, f))
+          lock.unlock()
+        }
+        pause(0.05)
+      }
+    }
+    thread.qualityOfService = .utility
+    thread.start()
+  }
+
+  /// Takes the clean still, starts recording and listening, and writes what
+  /// a recording cut off needs to be put back together.
+  private func roll(render: RenderOptions?) async throws -> Capture {
+    let started = self
     if let still = await recorder.still() { savePNG(still, to: dir.appendingPathComponent("clean.png")) }
     started.start = try await recorder.start()
     sampler.start()
     let pending = Pending(
-      pid: getpid(), start: started.start, startedAt: Date(), app: app.localizedName ?? "", title: window.title ?? "",
+      pid: getpid(), start: started.start, startedAt: Date(), app: name, title: members.count == 1 ? window.title ?? "" : "",
       width: Double(recorder.pixelWidth) / recorder.scale, height: Double(recorder.pixelHeight) / recorder.scale,
-      scale: recorder.scale, fps: o.fps, alpha: recorder.alpha, limits: o.limits, render: o.render, titleBar: started.titleBar)
+      scale: recorder.scale, fps: fps, alpha: recorder.alpha, limits: limits, render: render, titleBar: started.titleBar)
     try pending.save(dir)
     let journal = dir.appendingPathComponent(Pending.journal)
     FileManager.default.createFile(atPath: journal.path, contents: nil)
@@ -127,7 +345,7 @@ final class Capture {
     let thread = Thread { [self] in
       var warned = false
       var lockedSince: Double?
-      var missing = 0
+      var missing = [Int](repeating: 0, count: members.count)
       var lastFrames = -1
       // The continuous clock runs on while the Mac sleeps; the host clock
       // (the capture's) stands still. Neither jumps when the time is set.
@@ -164,19 +382,24 @@ final class Capture {
         // from ScreenCaptureKit's list. Either way it takes three seconds
         // running before the recording stops for it.
         let frames = recorder.frames
-        let closed: Bool
-        switch WindowTracker.state(tracker.id) {
-        case .open: closed = false
-        case .hidden: closed = true
-        case .missing: closed = frames == lastFrames && Self.listed(tracker.id) == false
-        }
-        if app.isTerminated || (kill(app.processIdentifier, 0) != 0 && errno == ESRCH) {
-          fire("the app quit")
-        } else if closed {
-          missing += 1
-          if missing >= 3 { fire("the window closed") }
-        } else {
-          missing = 0
+        for (i, member) in members.enumerated() {
+          let app = member.app
+          let id = member.window.windowID
+          let which = members.count == 1 ? "the" : "\(app.localizedName ?? member.name)'s"
+          let closed: Bool
+          switch WindowTracker.state(id) {
+          case .open: closed = false
+          case .hidden: closed = true
+          case .missing: closed = frames == lastFrames && Self.listed(id) == false
+          }
+          if app.isTerminated || (kill(app.processIdentifier, 0) != 0 && errno == ESRCH) {
+            fire(members.count == 1 ? "the app quit" : "\(app.localizedName ?? member.name) quit")
+          } else if closed {
+            missing[i] += 1
+            if missing[i] >= 3 { fire("\(which) window closed") }
+          } else {
+            missing[i] = 0
+          }
         }
         lastFrames = frames
         if Screen.isLocked {
@@ -242,15 +465,32 @@ final class Capture {
   /// Stops recording and writes `session.json` beside the master.
   func finish(render: RenderOptions?) async throws -> Session {
     markStopped()
+    await MainActor.run { Outline.hide() }
     sampler.stop()
     let duration = try await recorder.stop()
     mergeMarks()
     let (cursor, events) = log.relative(to: start, duration: duration)
-    let session = Session(
-      app: app.localizedName ?? "", title: window.title ?? "",
+    var session = Session(
+      app: name, title: members.count == 1 ? window.title ?? "" : "",
       width: Double(recorder.pixelWidth) / recorder.scale, height: Double(recorder.pixelHeight) / recorder.scale,
       scale: recorder.scale, fps: fps, duration: duration, alpha: recorder.alpha, titleBar: titleBar,
       cursor: cursor, events: events, render: render)
+    let extras = log.extraCursors(from: start).filter { !$0.isEmpty }
+    if !extras.isEmpty { session.cursors = extras }
+    let moved = lock.withLock { moves }
+    let region = tracker.frame
+    session.windows = layout.map { windows in
+      windows.enumerated().map { i, w in
+        var w = w
+        let list = i < moved.count ? moved[i] : []
+        if !list.isEmpty {
+          w.moves = list.map { m in
+            [max(0, m.t - start), m.frame.minX - region.minX, m.frame.minY - region.minY, m.frame.width, m.frame.height]
+          }
+        }
+        return w
+      }
+    }
     try session.save(dir)
     try? journal?.close()
     try? FileManager.default.removeItem(at: dir.appendingPathComponent(Pending.file))
@@ -281,6 +521,9 @@ final class Runner {
   private let speech: [Int: Speech]
   /// When the narration now being said ends, on the host clock.
   private var speakingUntil = 0.0
+  /// The app steps act in now: the first, until a step's `in` says.
+  private var current = 0
+  private var member: Member { capture.members[current] }
 
   init(script: Script, capture: Capture, speech: [Int: Speech] = [:]) {
     self.script = script
@@ -336,11 +579,18 @@ final class Runner {
 
   private func perform(_ step: Step, index: Int) throws {
     let log = capture.log
+    if let tracks = step.together {
+      if let name = step.in { current = try memberIndex(name) }
+      try together(tracks)
+      return
+    }
+    if let name = step.in { try use(name) }
     if let seconds = step.pause { pause(seconds) }
     if let target = step.move { driver.move(to: try point(target), duration: step.duration) }
     if let target = step.click { try click(target, button: .left, count: 1, duration: step.duration) }
     if let target = step.doubleClick { try click(target, button: .left, count: 2, duration: step.duration) }
     if let target = step.rightClick { try click(target, button: .right, count: 1, duration: step.duration) }
+    if step.type != nil || step.key != nil { focus() }
     if let text = step.type {
       log.add(Event(t: hostNow(), kind: .type, text: nil))
       driver.type(text, cps: step.cps ?? 14)
@@ -396,6 +646,162 @@ final class Runner {
     }
   }
 
+  /// Makes the app called `name` the one steps act in, and brings it to
+  /// the front.
+  private func use(_ name: String) throws {
+    current = try memberIndex(name)
+    focus()
+  }
+
+  private func memberIndex(_ name: String) throws -> Int {
+    guard let i = capture.members.firstIndex(where: { $0.answers(to: name) }) else {
+      let names = capture.members.map { "\"\($0.name)\"" }.joined(separator: ", ")
+      throw RollingError("no app called \"\(name)\" is recorded; in takes one of \(names)")
+    }
+    return i
+  }
+
+  // MARK: Steps run together
+
+  /// Where a drawn cursor is, in global points; read by the thread that
+  /// logs it while its track moves it.
+  private final class DrawnCursor: @unchecked Sendable {
+    private let lock = NSLock()
+    private var p: CGPoint
+    private var over = false
+    init(_ p: CGPoint) { self.p = p }
+    var point: CGPoint {
+      get { lock.withLock { p } }
+      set { lock.withLock { p = newValue } }
+    }
+    /// Its track has run all its steps: an extra cursor then fades out.
+    var done: Bool {
+      get { lock.withLock { over } }
+      set { lock.withLock { over = newValue } }
+    }
+  }
+
+  /// Runs each list of steps at once, on its own thread with its own drawn
+  /// cursor. Glides only move the drawn cursor; a click takes the real mouse
+  /// there for a moment, in turn with the others; typing and keys go
+  /// straight to each track's app, in front or not. The first track's
+  /// cursor is the recording's cursor; the others are extra cursors.
+  private func together(_ tracks: [[Step]]) throws {
+    guard !tracks.isEmpty else { return }
+    let log = capture.log
+    let start = driver.position
+    let cursors = tracks.map { _ in DrawnCursor(start) }
+    let running = Box(true)
+    let lock = NSLock()
+    log.drawCursor(true)
+    // Every cursor where it is, 120 times a second.
+    let logger = Thread { [capture] in
+      while lock.withLock({ running.value }) {
+        let t = hostNow()
+        for (i, c) in cursors.enumerated() where i == 0 || !c.done {
+          let p = capture.tracker.local(c.point)
+          if i == 0 { log.cursor(at: t, p) } else { log.extra(i, at: t, p) }
+        }
+        pause(1.0 / 120)
+      }
+    }
+    logger.qualityOfService = .userInteractive
+    logger.start()
+
+    let group = DispatchGroup()
+    var failures: [Int: Error] = [:]
+    var ended: [Int: Int] = [:]
+    for (n, steps) in tracks.enumerated() {
+      group.enter()
+      let thread = Thread { [self] in
+        defer { group.leave() }
+        // Each track its own rhythm, the same every run.
+        let hand = Driver(seed: (script.seed ?? 1) &+ UInt64(n + 1) &* 7919, speed: script.speed ?? 1)
+        var app = current
+        do {
+          for (k, step) in steps.enumerated() {
+            if let why = capture.stopReason { throw RollingError("stopped: \(why)") }
+            do {
+              if let name = step.in { app = try memberIndex(name) }
+              try perform(step, track: hand, cursor: cursors[n], in: capture.members[app])
+            } catch {
+              throw RollingError("step \(k + 1): \(error)")
+            }
+          }
+        } catch {
+          lock.withLock { failures[n] = error }
+        }
+        lock.withLock { ended[n] = app }
+        cursors[n].done = true
+      }
+      thread.qualityOfService = .userInteractive
+      thread.start()
+    }
+    group.wait()
+    lock.withLock { running.value = false }
+    // The real mouse goes where the first track's cursor ended, and is the
+    // recording's cursor again from there.
+    let end = cursors[0].point
+    Self.input.lock()
+    driver.move(to: end, duration: 0.01)
+    Self.input.unlock()
+    pause(1.0 / 60)
+    log.drawCursor(false)
+    current = ended[0] ?? current
+    if let (n, error) = failures.sorted(by: { $0.key < $1.key }).first {
+      throw RollingError("together list \(n + 1) \(error)")
+    }
+  }
+
+  private static var input: NSLock { Driver.input }
+
+  /// One step of a track run together: `hand` paces it, `cursor` is its
+  /// drawn cursor, and it acts in `app`.
+  private func perform(_ step: Step, track hand: Driver, cursor: DrawnCursor, in app: Member) throws {
+    let log = capture.log
+    let pid = app.app.processIdentifier
+    if let seconds = step.pause { pause(seconds) }
+    func glide(to target: Target) throws -> CGPoint {
+      let p = try point(target, in: app, cursor: cursor.point)
+      hand.glide(from: cursor.point, to: p, duration: step.duration) { cursor.point = $0 }
+      return p
+    }
+    if let target = step.move { _ = try glide(to: target) }
+    for (target, button, count) in [(step.click, CGMouseButton.left, 1), (step.doubleClick, .left, 2), (step.rightClick, .right, 1)] {
+      guard let target else { continue }
+      let p = try glide(to: target)
+      pause(0.08)
+      let local = capture.tracker.local(p)
+      log.add(Event(t: hostNow(), kind: button == .right ? .rightClick : .click, x: local.x, y: local.y))
+      hand.jumpClick(at: p, button: button, count: count)
+    }
+    if let text = step.type {
+      log.add(Event(t: hostNow(), kind: .type, text: nil))
+      hand.type(text, cps: step.cps ?? 14, to: pid)
+    }
+    if let chord = step.key {
+      let t = hostNow()
+      let label = try hand.key(chord, to: pid)
+      log.add(Event(t: t, kind: .key, text: label))
+    }
+    if let target = step.wait { _ = try point(target, timeout: step.timeout ?? 10, in: app, cursor: cursor.point) }
+    if let name = step.marker { log.add(Event(t: hostNow(), kind: .marker, text: name)) }
+  }
+
+  /// Brings the app steps act in to the front, so typing and keys go to it.
+  /// A click needs no help: it brings forward whatever it lands on.
+  private func focus() {
+    guard capture.members.count > 1 else { return }
+    let app = member.app
+    guard NSWorkspace.shared.frontmostApplication?.processIdentifier != app.processIdentifier else { return }
+    member.tracker.refresh()
+    if let ax = AX.window(app.processIdentifier, near: member.tracker.frame) { AX.raise(ax, pid: app.processIdentifier) }
+    app.activate(options: [])
+    let deadline = hostNow() + 1
+    while NSWorkspace.shared.frontmostApplication?.processIdentifier != app.processIdentifier, hostNow() < deadline { pause(0.03) }
+    pause(0.1)
+  }
+
   private func click(_ target: Target, button: CGMouseButton, count: Int, duration: Double?) throws {
     let p = try point(target)
     driver.move(to: p, duration: duration)
@@ -407,26 +813,33 @@ final class Runner {
 
   /// Where `target` is on screen, in global points, waiting up to `timeout`
   /// for an element to appear.
-  private func point(_ target: Target, timeout: Double = 3) throws -> CGPoint {
-    if target.cursor == true { return driver.position }
+  /// In `app` (the one steps act in by default); `cursor` is where a drawn
+  /// cursor is, for steps run together.
+  private func point(_ target: Target, timeout: Double = 3, in app: Member? = nil, cursor: CGPoint? = nil) throws -> CGPoint {
+    let member = app ?? self.member
+    if target.cursor == true { return cursor ?? driver.position }
     let offset = CGPoint(x: target.dx ?? 0, y: target.dy ?? 0)
+    // With several apps, x and y are points in the window steps act in, and
+    // the region recorded stays put while that window may not.
+    let tracker = member.tracker
+    if capture.members.count > 1 { tracker.refresh() }
     if target.text == nil, target.role == nil, target.id == nil {
       guard let x = target.x, let y = target.y else { throw RollingError("a target needs a label, role, id or x and y") }
-      return capture.tracker.global(CGPoint(x: x + offset.x, y: y + offset.y))
+      return tracker.global(CGPoint(x: x + offset.x, y: y + offset.y))
     }
     let query = AX.Query(text: target.text, role: target.role, id: target.id, index: target.index ?? 0)
-    let pid = capture.app.processIdentifier
+    let pid = member.app.processIdentifier
     let deadline = hostNow() + timeout
     repeat {
-      let window = AX.window(pid, near: capture.tracker.frame)
+      let window = AX.window(pid, near: tracker.frame)
       // The window first; then the whole app, for menus, sheets and popovers.
-      let found = window.flatMap { AX.find(query, in: $0, within: capture.tracker.frame) } ?? AX.find(query, in: AX.app(pid), within: nil)
+      let found = window.flatMap { AX.find(query, in: $0, within: tracker.frame) } ?? AX.find(query, in: AX.app(pid), within: nil)
       if let found, let frame = AX.frame(found) {
         return CGPoint(x: frame.midX + offset.x, y: frame.midY + offset.y)
       }
       pause(0.15)
     } while hostNow() < deadline
-    throw RollingError("nothing matching \(query.label) is on screen")
+    throw RollingError("nothing matching \(query.label) is on screen\(capture.members.count > 1 ? " in \(member.name)" : "")")
   }
 }
 

@@ -10,6 +10,12 @@ let usage = """
     rolling record --app NAME [--window TITLE] [--size WxH] [--for SECONDS] [--out DIR | --name NAME]
                    [--fps N] [--codec hevc|prores] [--capture window|app] [--no-render]
                    [--max SECONDS] [--idle-stop SECONDS]
+    rolling record --apps A,B[,C...] [--layout row|column|grid|free] [--gap POINTS] [--size WxH] [...]
+        Records several apps together, live: their windows placed side by
+        side (row, for two or three), one above the other (column), in rows
+        and columns (grid, for four or more) or where they are (free),
+        and the region of the screen holding them all recorded at once. They
+        must all be on the Space in front. --size is the whole row, column or grid.
         Records while you or another agent drive the app. Stops after --for,
         on Ctrl-C, on `rolling stop`, or by itself (see `rolling settings`;
         --max SECONDS and --idle-stop SECONDS override it once): at its
@@ -189,7 +195,7 @@ struct Args {
 
   init(_ raw: [String]) {
     let valued: Set<String> = [
-      "out", "app", "window", "size", "for", "fps", "codec", "capture", "scale", "x", "y", "background",
+      "out", "app", "apps", "layout", "gap", "window", "size", "for", "fps", "codec", "capture", "scale", "x", "y", "background",
       "padding", "zoom-scale", "cut-idle", "cursor-scale", "quality", "output", "dir", "aspect",
       "background-angle", "background-blur", "background-dim", "radius", "shadow-opacity", "shadow-size", "frame",
       "preset", "from", "base", "name", "folder", "time", "png", "max", "idle-stop", "at", "box", "voice", "speed", "pace", "stills",
@@ -580,12 +586,14 @@ func runScript(_ args: Args) async throws {
     guard max > 0 else { throw RollingError("--max needs a positive number of seconds") }
     limits.maxSeconds = max
   }
+  let first = script.members[0]
   let options = Capture.Options(
-    app: script.app, title: script.window,
-    size: script.size.flatMap { $0.count == 2 ? CGSize(width: $0[0], height: $0[1]) : nil },
-    origin: script.position.flatMap { $0.count == 2 ? CGPoint(x: $0[0], y: $0[1]) : nil },
+    app: first.app, title: first.window,
+    size: script.size.flatMap { $0.count == 2 ? CGSize(width: $0[0], height: $0[1]) : nil } ?? first.cgSize,
+    origin: first.origin, apps: script.members,
+    layout: script.layout.flatMap(Layout.init) ?? .standard(for: script.members.count), gap: script.gap ?? 32,
     fps: script.fps ?? 60, codec: Recorder.Codec(rawValue: script.codec ?? "hevc") ?? .hevc,
-    mode: Recorder.Mode(rawValue: script.capture ?? "window") ?? .window, listen: false, limits: limits, render: saved)
+    mode: try captureMode(script.capture), listen: false, limits: limits, render: saved)
   // Speech is made first, so the recording never waits on it.
   let speech = try await Runner.narrate(script)
   let life = try Lifecycle(dir: dir)
@@ -596,7 +604,7 @@ func runScript(_ args: Args) async throws {
   // Ctrl-C, `rolling stop` or a limit stop the script before its next step.
   Task.detached { capture.requestStop(await signal.wait()) }
   capture.watch { why in FileHandle.standardError.write(Data("rolling: stopping: \(why)\n".utf8)) }
-  print("recording \(capture.app.localizedName ?? script.app) “\(capture.window.title ?? "")” into \(dir.path)")
+  print("recording \(describe(capture)) into \(dir.path)")
   var failure: Error?
   do {
     try Runner(script: script, capture: capture, speech: speech).play()
@@ -613,18 +621,23 @@ func runScript(_ args: Args) async throws {
 }
 
 func record(_ args: Args) async throws {
-  guard let app = args.flags["app"] else { throw RollingError("record needs --app") }
+  // --apps "Terminal,Safari" records several together.
+  let apps = (args.flags["apps"] ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+  guard let app = args.flags["app"] ?? apps.first else { throw RollingError("record needs --app, or --apps A,B") }
+  if args.flags["app"] != nil, !apps.isEmpty { throw RollingError("record takes --app or --apps, not both; list them all in --apps") }
+  guard let layout = args.flags["layout"].map(Layout.init) ?? .standard(for: apps.count) else { throw RollingError("--layout is row, column, grid or free") }
   try requirePermissions(input: false)
   let limits = try limits(args)
   await Recovery.recoverAll(in: Library.folder)
-  let dir = try outputDir(args, name: app)
+  let dir = try outputDir(args, name: apps.count > 1 ? apps.joined(separator: " + ") : app)
   // Someone else drove it, so cut their pauses and zoom on what they did.
   // A preset given here stays with the recording, for later renders.
   let defaults = RenderOptions(autoZoom: true, cutIdle: 1.5, preset: try args.renderOptions().preset)
   let options = Capture.Options(
     app: app, title: args.flags["window"], size: try args.size("size"), origin: nil,
+    apps: apps.count > 1 ? apps.map { AppSpec(app: $0) } : nil, layout: layout, gap: try args.double("gap") ?? 32,
     fps: Int(try args.double("fps") ?? 60), codec: Recorder.Codec(rawValue: args.flags["codec"] ?? "hevc") ?? .hevc,
-    mode: Recorder.Mode(rawValue: args.flags["capture"] ?? "window") ?? .window, listen: true, limits: limits, render: defaults)
+    mode: try captureMode(args.flags["capture"]), listen: true, limits: limits, render: defaults)
   let life = try Lifecycle(dir: dir)
   defer { life.end() }
   // Taken before starting, so a stop asked for while the app opens counts.
@@ -636,7 +649,7 @@ func record(_ args: Args) async throws {
     DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { signal.fire("stopped") }
   }
   let idle = limits.idleSeconds.map { ", or after \(Limits.minutes($0)) with nothing happening" } ?? ""
-  print("recording \(capture.app.localizedName ?? app) “\(capture.window.title ?? "")” into \(dir.path); stop with `rolling stop` or Ctrl-C (it stops by itself at \(Limits.minutes(limits.maxSeconds))\(idle))")
+  print("recording \(describe(capture)) into \(dir.path); stop with `rolling stop` or Ctrl-C (it stops by itself at \(Limits.minutes(limits.maxSeconds))\(idle))")
   let why = await signal.wait()
   if why != "stopped" { FileHandle.standardError.write(Data("rolling: stopping: \(why)\n".utf8)) }
   try life.move(to: .stopping, reason: why)
@@ -644,11 +657,25 @@ func record(_ args: Args) async throws {
   try finish(dir, args: args, life: life)
 }
 
+/// `window` (default) or `app`; several apps always record a shared region.
+private func captureMode(_ name: String?) throws -> Recorder.Mode {
+  guard let name else { return .window }
+  guard let mode = Recorder.Mode(rawValue: name), mode != .apps else { throw RollingError("capture is window or app, not \(name)") }
+  return mode
+}
+
+/// What a recording is of, for messages: an app and its window's title, or
+/// several apps.
+private func describe(_ capture: Capture) -> String {
+  if capture.members.count > 1 { return capture.name + " together" }
+  return "\(capture.app.localizedName ?? capture.members[0].name) “\(capture.window.title ?? "")”"
+}
+
 /// `starting` to `recording`, or to `failed` when the capture can't start.
 private func begin(_ options: Capture.Options, dir: URL, life: Lifecycle) async throws -> Capture {
   do {
     let capture = try await Capture.begin(options, into: dir)
-    try life.move(to: .recording, app: capture.app.localizedName)
+    try life.move(to: .recording, app: capture.name)
     return capture
   } catch {
     life.fail(error)

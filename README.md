@@ -131,6 +131,78 @@ rolling mark zoom --scale 2 --for 3              # optional: zoom on the cursor 
 rolling stop                                     # stops, renders, prints the file
 ```
 
+### Several apps at once
+
+A command in one app and what it does in another, live in the same frame:
+
+```json
+{
+  "apps": ["Terminal", "Safari"],
+  "size": [1600, 900],
+  "steps": [
+    { "in": "Terminal", "type": "npm run dev\n" },
+    { "pause": 2 },
+    { "in": "Safari", "key": "cmd+r" },
+    { "pause": 1.5 }
+  ]
+}
+```
+
+```sh
+rolling record --apps Terminal,Safari --layout row --size 1600x900
+rolling record --apps Terminal,Finder,Dictionary,Calculator,"Activity Monitor"   # a grid
+```
+
+Rolling places the windows side by side (`layout` `row`, the default for
+two or three), one above the other (`column`), in rows and columns as square
+as they go (`grid`, the default for four or more: five go three over two),
+or leaves them where they are (`free`; an app's own `position` places it).
+They share `size` (the screen, for a grid), `gap` points apart (32), centred
+on the screen. An app that keeps its own size (Calculator stays small,
+Activity Monitor won't go narrow) is allowed for: the windows are laid out
+again as they came out, a line too wide for the screen narrows the windows in
+it that give way (to 320 points at the least), and overlaps if it still
+doesn't fit. [`examples/five-apps.json`](examples/five-apps.json) records
+five at once. It then records the region of the screen that
+holds them all, with ScreenCaptureKit's display capture limited to those
+apps: everything else there is left see-through, so each window keeps its own
+corners and gets its own shadow, and menus and popovers show. Each entry in
+`apps` is a name or `{"app", "window", "size", "position", "name"}`.
+
+A step's `in` names the app it and the steps after it act in (the first until
+one says): labels are looked up there, `x`/`y` are points in its window, and
+`type` and `key` bring it to the front first. Only the Space in front is
+drawn, so every window must be on it; a window on another Space is an error.
+`session.json` keeps where each window was, under `windows`, and where it
+went if it moved or changed size while recording (`moves`), so the cover over
+macOS's sharing pill follows it.
+
+### Steps at the same time
+
+`together` runs several lists of steps at once, each with a cursor of its
+own drawn in the video:
+
+```json
+{ "together": [
+  [{ "in": "Terminal", "type": "for i in 1 2 3 4; do echo step $i; sleep 0.6; done\n" }],
+  [{ "in": "Calculator", "click": "7" }, { "click": "Multiply" }, { "click": { "text": "6", "role": "button" } }, { "click": "Equals" }],
+  [{ "in": "Dictionary", "click": "Search" }, { "type": "together\n" }]
+] }
+```
+
+macOS has one mouse and one keyboard focus, so it's done the way the video
+can't tell apart: the real cursor isn't recorded, so each list's cursor
+glides only in the render, and a click takes the real mouse there for a
+moment, in turn with the others. Typing and keys are sent straight to each
+list's app (`CGEvent.postToPid`), whether it is in front or not; most apps
+take them, though one that only reads keys while in front won't. Inside
+`together`, steps can `pause`, `move`, `click` (and double and right),
+`type`, `key`, `wait` and `marker`; scrolls, drags, zooms and narration need
+the one real mouse or the camera and run outside it. The first list's cursor
+is the video's cursor, before and after; the others fade in where it was and
+out when their list ends, kept in `session.json` as `cursors`.
+[`examples/together.json`](examples/together.json) runs three at once.
+
 ### Following something that moves
 
 A tracking zoom follows a thing as it moves: a ball, a card being dragged, a
@@ -247,6 +319,11 @@ rolling settings set max-length 60     # minutes; also idle-stop 0, lock-stop of
 rolling settings reset
 ```
 
+While it records, a thin border in the accent colour runs round the screen,
+with Rolling's logo at the top, so it's plain the screen is taken: hands off
+while a script drives. It's Rolling's own window, which no recording includes,
+so it never shows in the video.
+
 It warns a minute before its limit. Only one recording runs at a time (a lock
 the system lets go of if Rolling dies); a second `record` or `run` is refused
 until `rolling stop`. Ctrl-C, `rolling stop`, Settings' Stop recording button
@@ -326,7 +403,8 @@ the command line as they happen.
 Top level: `app` (name or bundle id), `window` (part of its title), `size`
 `[w, h]` points (centred on screen), `position` `[x, y]`, `fps` (60), `codec`
 `hevc|prores`, `capture` `window|app` (`app` also shows menus and popovers,
-from a fixed region), `preroll` (0.8 s), `postroll` (1.2 s), `seed`, `speed`
+from a fixed region), `apps`, `layout` `row|column|free` and `gap` (several
+apps at once, above), `preroll` (0.8 s), `postroll` (1.2 s), `seed`, `speed`
 (1 = human pace), `voice` (narration voice for `say` steps), `narrationTail`
 (seconds after each line before the next step, 0.35), `render`
 (options below), `steps`.

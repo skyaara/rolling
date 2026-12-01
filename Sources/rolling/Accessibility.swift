@@ -350,20 +350,146 @@ enum Apps {
   static func place(_ window: SCWindow, pid: pid_t, size: CGSize?, origin: CGPoint?) {
     guard size != nil || origin != nil, let ax = AX.window(pid, near: window.frame) else { return }
     var target = origin
-    if target == nil, let size {
-      let screens = NSScreen.screens
-      let primaryHeight = screens.first?.frame.height ?? 0
-      // NSScreen frames have a bottom-left origin; windows a top-left one.
-      let screen = screens.first { s in
-        let top = primaryHeight - s.frame.maxY
-        return CGRect(x: s.frame.minX, y: top, width: s.frame.width, height: s.frame.height).contains(CGPoint(x: window.frame.midX, y: window.frame.midY))
-      } ?? NSScreen.main
-      if let visible = screen?.visibleFrame {
-        let top = primaryHeight - visible.maxY
-        target = CGPoint(x: (visible.midX - size.width / 2).rounded(), y: (top + (visible.height - size.height) / 2).rounded())
-      }
+    if target == nil, let size, let visible = visibleFrame(around: CGPoint(x: window.frame.midX, y: window.frame.midY)) {
+      target = CGPoint(x: (visible.midX - size.width / 2).rounded(), y: (visible.midY - size.height / 2).rounded())
     }
     AX.setFrame(ax, origin: target, size: size)
     AX.setFrame(ax, origin: nil, size: size)
+  }
+
+  /// The part of the screen under `point` that windows can use (less the
+  /// menu bar and Dock), in global points from the top-left.
+  static func visibleFrame(around point: CGPoint) -> CGRect? {
+    let screens = NSScreen.screens
+    let primaryHeight = screens.first?.frame.height ?? 0
+    // NSScreen frames have a bottom-left origin; windows a top-left one.
+    func flipped(_ r: CGRect) -> CGRect { CGRect(x: r.minX, y: primaryHeight - r.maxY, width: r.width, height: r.height) }
+    let screen = screens.first { flipped($0.frame).contains(point) } ?? NSScreen.main
+    return screen.map { flipped($0.visibleFrame) }
+  }
+
+  /// Which windows (by place among `count`) share each line of `layout`:
+  /// all in one for a row, one each for a column, the grid's rows.
+  static func lines(_ count: Int, layout: Layout) -> [[Int]] {
+    switch layout {
+    case .row, .free: return [Array(0..<count)]
+    case .column: return (0..<count).map { [$0] }
+    case .grid:
+      let columns = Int(Double(count).squareRoot().rounded(.up))
+      return stride(from: 0, to: count, by: max(1, columns)).map { Array($0..<min(count, $0 + columns)) }
+    }
+  }
+
+  /// Windows of `sizes`, as they really came out, laid out again: each line
+  /// of `layout` centred across the screen with its windows' tops lined up,
+  /// `gap` apart, the lines stacked and centred down it. A line too wide for
+  /// the screen closes up, its windows overlapping, rather than run off it.
+  static func pack(_ sizes: [CGSize], layout: Layout, gap: Double, in visible: CGRect) -> [CGRect] {
+    let lines = lines(sizes.count, layout: layout)
+    let heights = lines.map { line in line.map { sizes[$0].height }.max() ?? 0 }
+    let total = heights.reduce(0, +) + gap * Double(max(0, lines.count - 1))
+    var out = [CGRect](repeating: .zero, count: sizes.count)
+    var y = visible.minY + max(0, ((visible.height - total) / 2).rounded())
+    for (line, height) in zip(lines, heights) {
+      let windows = line.reduce(0) { $0 + sizes[$1].width }
+      let spacing = line.count > 1 ? min(gap, (visible.width - windows) / Double(line.count - 1)) : 0
+      let width = windows + spacing * Double(line.count - 1)
+      var x = visible.minX + ((visible.width - width) / 2).rounded()
+      for i in line {
+        out[i] = CGRect(origin: CGPoint(x: x.rounded(), y: y), size: sizes[i])
+        x += sizes[i].width + spacing
+      }
+      y += height + gap
+    }
+    return out
+  }
+
+  /// `count` cells in rows and columns, as square as they go (more columns
+  /// than rows), filling `stage` (or `visible`), `gap` apart and centred in
+  /// `visible`; a short last row is centred under the others.
+  static func grid(_ count: Int, stage: CGSize?, gap: Double, in visible: CGRect) -> [CGRect] {
+    guard count > 0 else { return [] }
+    let columns = Int(Double(count).squareRoot().rounded(.up))
+    let rows = (count + columns - 1) / columns
+    var area = stage ?? visible.size
+    // Shrunk to fit the screen, keeping its shape.
+    let fit = min(1, visible.width / area.width, visible.height / area.height)
+    area = CGSize(width: (area.width * fit).rounded(.down), height: (area.height * fit).rounded(.down))
+    let cell = CGSize(
+      width: ((area.width - gap * Double(columns - 1)) / Double(columns)).rounded(.down),
+      height: ((area.height - gap * Double(rows - 1)) / Double(rows)).rounded(.down))
+    let left = visible.minX + ((visible.width - area.width) / 2).rounded()
+    let top = visible.minY + ((visible.height - area.height) / 2).rounded()
+    return (0..<count).map { n in
+      let row = n / columns, column = n % columns
+      let inRow = min(columns, count - row * columns)
+      let indent = Double(columns - inRow) * (cell.width + gap) / 2
+      return CGRect(
+        x: (left + indent + Double(column) * (cell.width + gap)).rounded(), y: top + Double(row) * (cell.height + gap),
+        width: cell.width, height: cell.height)
+    }
+  }
+
+  /// Where to put several windows, now at `frames`, to record them
+  /// together; nil leaves one where it is. In a row or column they share
+  /// `stage` (or keep their sizes), `gap` apart, centred on the first one's
+  /// screen and shrunk to fit it. A window with a `position` stays out of
+  /// the row and goes there; `free` moves only those.
+  static func arrange(_ frames: [CGRect], specs: [AppSpec], layout: Layout, stage: CGSize?, gap: Double) -> [CGRect?] {
+    var out: [CGRect?] = specs.indices.map { i in
+      specs[i].origin.map { CGRect(origin: $0, size: specs[i].cgSize ?? frames[i].size) }
+    }
+    if layout == .free {
+      for i in specs.indices where out[i] == nil {
+        if let size = specs[i].cgSize { out[i] = CGRect(origin: frames[i].origin, size: size) }
+      }
+      return out
+    }
+    let flow = specs.indices.filter { specs[$0].origin == nil }
+    guard !flow.isEmpty, let first = frames.first,
+      let visible = visibleFrame(around: CGPoint(x: first.midX, y: first.midY))
+    else { return out }
+    if layout == .grid {
+      for (k, frame) in grid(flow.count, stage: stage, gap: gap, in: visible).enumerated() {
+        let i = flow[k]
+        // A window of its own size keeps it, at the top-left of its cell.
+        out[i] = specs[i].cgSize.map { CGRect(origin: frame.origin, size: $0) } ?? frame
+      }
+      return out
+    }
+    let row = layout == .row
+    let gaps = gap * Double(flow.count - 1)
+    // Along the row (or down the column), and across it.
+    func along(_ s: CGSize) -> Double { row ? s.width : s.height }
+    func across(_ s: CGSize) -> Double { row ? s.height : s.width }
+    func size(along a: Double, across c: Double) -> CGSize { row ? CGSize(width: a, height: c) : CGSize(width: c, height: a) }
+
+    // Windows without a size of their own share what's left of the stage.
+    let fixed = flow.compactMap { specs[$0].cgSize }
+    let sharing = flow.count - fixed.count
+    var sizes: [CGSize] = flow.map { i in
+      if let own = specs[i].cgSize { return own }
+      guard let stage else { return frames[i].size }
+      let left = along(stage) - gaps - fixed.reduce(0) { $0 + along($1) }
+      return size(along: max(200, left / Double(max(1, sharing))), across: across(stage))
+    }
+    // Shrunk to fit the screen, gaps and all.
+    let total = sizes.reduce(0) { $0 + along($1) } + gaps
+    let deep = sizes.map(across).max() ?? 0
+    let fit = min(1, (along(visible.size) - gaps) / max(1, total - gaps), across(visible.size) / max(1, deep))
+    if fit < 1 { sizes = sizes.map { CGSize(width: ($0.width * fit).rounded(.down), height: ($0.height * fit).rounded(.down)) } }
+
+    let length = sizes.reduce(0) { $0 + along($1) } + gaps
+    let depth = sizes.map(across).max() ?? 0
+    var cursor = (row ? visible.minX : visible.minY) + ((along(visible.size) - length) / 2).rounded()
+    let start = (row ? visible.minY : visible.minX) + ((across(visible.size) - depth) / 2).rounded()
+    for (k, i) in flow.enumerated() {
+      let s = sizes[k]
+      // A row lines up their tops; a column centres them.
+      let side = row ? start : start + ((depth - across(s)) / 2).rounded()
+      out[i] = CGRect(origin: row ? CGPoint(x: cursor, y: side) : CGPoint(x: side, y: cursor), size: s)
+      cursor += along(s) + gap
+    }
+    return out
   }
 }

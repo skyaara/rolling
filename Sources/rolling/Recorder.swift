@@ -21,6 +21,11 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
     /// Every window of the app inside the window's frame, so menus, popovers
     /// and sheets show; a fixed region of the display.
     case app
+    /// Every window of several apps inside a fixed region of the display
+    /// that holds all of theirs, live together. Whatever else is on the
+    /// screen there is left see-through, so each window keeps its own
+    /// corners and gets its own shadow when rendered.
+    case apps
   }
 
   let pixelWidth: Int
@@ -44,27 +49,34 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
   private var stopError: Error?
   private var warnedSize = false
 
-  init(window: SCWindow, display: SCDisplay?, app: SCRunningApplication?, mode: Mode, url: URL, fps: Int, codec: Codec) throws {
+  /// Records `window`; in `.app` and `.apps` modes, every window of `apps`
+  /// inside `region` (global points, the window's frame by default) of
+  /// `display`.
+  /// `except` leaves out windows of `apps` all the same: other windows of
+  /// an app whose one window is recorded.
+  init(window: SCWindow, display: SCDisplay?, apps: [SCRunningApplication], region: CGRect? = nil, except: [SCWindow] = [], mode: Mode, url: URL, fps: Int, codec: Codec) throws {
     let filter: SCContentFilter
     let config = SCStreamConfiguration()
+    let area = region ?? window.frame
     switch mode {
     case .window:
       filter = SCContentFilter(desktopIndependentWindow: window)
       if #available(macOS 14.2, *) { config.includeChildWindows = true }
       config.ignoreShadowsSingleWindow = true
-    case .app:
-      guard let display, let app else { throw RollingError("app capture needs the window's display and app") }
-      filter = SCContentFilter(display: display, including: [app], exceptingWindows: [])
-      let f = window.frame
-      config.sourceRect = CGRect(x: f.minX - display.frame.minX, y: f.minY - display.frame.minY, width: f.width, height: f.height)
+    case .app, .apps:
+      guard let display, !apps.isEmpty else { throw RollingError("app capture needs the window's display and app") }
+      filter = SCContentFilter(display: display, including: apps, exceptingWindows: except)
+      config.sourceRect = CGRect(x: area.minX - display.frame.minX, y: area.minY - display.frame.minY, width: area.width, height: area.height)
+      // The renderer draws its own shadow under each window.
+      if mode == .apps { config.ignoreShadowsDisplay = true }
     }
     let pointScale = Double(filter.pointPixelScale)
     scale = pointScale
-    let size = mode == .window ? filter.contentRect.size : window.frame.size
+    let size = mode == .window ? filter.contentRect.size : area.size
     pixelWidth = Self.even(Double(size.width) * pointScale)
     pixelHeight = Self.even(Double(size.height) * pointScale)
     self.fps = fps
-    let wantAlpha = mode == .window
+    let wantAlpha = mode != .app
 
     config.width = pixelWidth
     config.height = pixelHeight

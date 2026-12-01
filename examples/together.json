@@ -1,0 +1,28 @@
+{
+  "apps": ["Terminal", "Calculator", "Dictionary"],
+  "render": { "background": "grape" },
+  "steps": [
+    { "in": "Terminal", "move": { "x": 240, "y": 300 } },
+    { "pause": 0.4 },
+    {
+      "together": [
+        [
+          { "in": "Terminal", "type": "for i in 1 2 3 4; do echo step $i; sleep 0.6; done\n", "cps": 18 }
+        ],
+        [
+          { "in": "Calculator", "click": { "text": "All Clear", "role": "button" } },
+          { "click": { "text": "7", "role": "button" } },
+          { "click": "Multiply" },
+          { "click": { "text": "6", "role": "button" } },
+          { "click": "Equals" }
+        ],
+        [
+          { "in": "Dictionary", "click": "Search" },
+          { "key": "cmd+a" },
+          { "type": "together\n", "cps": 10 }
+        ]
+      ]
+    },
+    { "pause": 2 }
+  ]
+}

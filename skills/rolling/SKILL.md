@@ -20,5 +20,8 @@ description: Record a polished demo video of any Mac app's real window, driven b
 
 To drive the app yourself instead: `rolling record --app <App>`, act, `rolling stop`.
 
-`rolling help scripts` has every step and target; `rolling help render` every look;
-`rolling help` the rest. Only one recording runs at a time (`rolling status --json`).
+Several apps in one video (a command in Terminal, its effect in a browser), or steps
+running at once with their own cursors: read `rolling help apps` first.
+
+Before writing a script, read `rolling help scripts` for every step and target;
+`rolling help render` has every look, `rolling help` the rest. Only one recording runs at a time (`rolling status --json`).

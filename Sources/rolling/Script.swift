@@ -2,10 +2,22 @@ import Foundation
 
 /// A demo as an agent writes it: which window, then what to do in it.
 struct Script: Codable {
-  var app: String
+  /// The app recorded; or `apps`, for several at once.
+  var app: String?
+  /// Several apps recorded together, side by side in one shared region of
+  /// the screen: names, or `{"app", "window", "size", "position", "name"}`.
+  /// Steps say which one they act in with `in`.
+  var apps: [AppSpec]?
+  /// How `apps` are placed: `row` (the default for two or three), `column`,
+  /// `grid` (the default for four or more), or `free` (where they are, or at
+  /// each one's `position`).
+  var layout: String?
+  /// Points between windows placed in a row or column (32).
+  var gap: Double?
   /// Part of the window's title, when the app has several.
   var window: String?
   /// Window size in points, `[width, height]`; it is centred on its screen.
+  /// With `apps`, the size of the whole row or column, shared between them.
   var size: [Double]?
   /// Window origin in points, `[x, y]` from the top-left of the main display.
   var position: [Double]?
@@ -29,11 +41,30 @@ struct Script: Codable {
   var steps: [Step]
 
   static func load(_ url: URL) throws -> Script {
+    let script: Script
     do {
-      return try JSONDecoder().decode(Script.self, from: Data(contentsOf: url))
+      script = try JSONDecoder().decode(Script.self, from: Data(contentsOf: url))
     } catch let error as DecodingError {
       throw RollingError("\(url.lastPathComponent): \(describe(error))")
     }
+    if script.app == nil, (script.apps ?? []).isEmpty { throw RollingError("\(url.lastPathComponent): needs an app, or apps") }
+    if script.app != nil, script.apps != nil { throw RollingError("\(url.lastPathComponent): has both app and apps; list them all in apps") }
+    if let layout = script.layout, Layout(rawValue: layout) == nil { throw RollingError("\(url.lastPathComponent): layout is row, column, grid or free, not \(layout)") }
+    // Steps run together are checked now, before anything is recorded.
+    for (i, step) in script.steps.enumerated() {
+      do {
+        try step.checkTogether()
+      } catch {
+        throw RollingError("\(url.lastPathComponent): step \(i + 1): \(error)")
+      }
+    }
+    return script
+  }
+
+  /// The apps recorded, one or several.
+  var members: [AppSpec] {
+    if let apps, !apps.isEmpty { return apps }
+    return [AppSpec(app: app ?? "", window: window, size: size, position: position)]
   }
 
   private static func describe(_ error: DecodingError) -> String {
@@ -49,8 +80,89 @@ struct Script: Codable {
   }
 }
 
+/// One of several apps recorded together. A bare string is the app's name.
+struct AppSpec: Codable {
+  /// Name or bundle id.
+  var app: String
+  /// Part of the window's title, when the app has several.
+  var window: String?
+  /// Window size in points; else its share of the script's `size`.
+  var size: [Double]?
+  /// Window origin in points from the top-left of the main display; it then
+  /// stays out of the layout.
+  var position: [Double]?
+  /// What steps call it in `in`, when the same app is listed twice; the
+  /// app's name otherwise.
+  var name: String?
+
+  init(app: String, window: String? = nil, size: [Double]? = nil, position: [Double]? = nil, name: String? = nil) {
+    self.app = app
+    self.window = window
+    self.size = size
+    self.position = position
+    self.name = name
+  }
+
+  enum CodingKeys: String, CodingKey { case app, window, size, position, name }
+
+  init(from decoder: Decoder) throws {
+    if let s = try? decoder.singleValueContainer().decode(String.self) {
+      app = s
+      return
+    }
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    app = try c.decode(String.self, forKey: .app)
+    window = try c.decodeIfPresent(String.self, forKey: .window)
+    size = try c.decodeIfPresent([Double].self, forKey: .size)
+    position = try c.decodeIfPresent([Double].self, forKey: .position)
+    name = try c.decodeIfPresent(String.self, forKey: .name)
+  }
+
+  var cgSize: CGSize? { size.flatMap { $0.count == 2 ? CGSize(width: $0[0], height: $0[1]) : nil } }
+  var origin: CGPoint? { position.flatMap { $0.count == 2 ? CGPoint(x: $0[0], y: $0[1]) : nil } }
+}
+
+/// How several apps' windows are placed for a recording.
+enum Layout: String {
+  /// Side by side, left to right, centred on the screen.
+  case row
+  /// One above the other, top to bottom.
+  case column
+  /// In rows and columns, as square as they go: 4 in two rows of two, 5 or
+  /// 6 in two rows of three. Each gets a cell of `size` (or the screen).
+  case grid
+  /// Where they are, or at each one's `position`.
+  case free
+
+  /// `row` for two or three apps, `grid` for more.
+  static func standard(for count: Int) -> Layout { count >= 4 ? .grid : .row }
+}
+
+extension Step {
+  /// Whether `together` holds what can run alongside other steps.
+  func checkTogether() throws {
+    guard let tracks = together else { return }
+    guard tracks.count >= 2 else { throw RollingError("together needs two lists of steps or more, [[...], [...]]") }
+    for (n, steps) in tracks.enumerated() {
+      guard !steps.isEmpty else { throw RollingError("together list \(n + 1) is empty") }
+      for (k, step) in steps.enumerated() {
+        let unsupported: [(Bool, String)] = [
+          (step.scroll != nil, "scroll"), (step.drag != nil, "drag"), (step.zoom != nil, "zoom"), (step.zoomOut != nil, "zoomOut"),
+          (step.say != nil, "say"), (step.together != nil, "together"),
+        ]
+        if let bad = unsupported.first(where: { $0.0 }) {
+          throw RollingError("together list \(n + 1) step \(k + 1): \(bad.1) can't run alongside other steps; inside together, steps can pause, move, click, type, press a key, wait or mark")
+        }
+      }
+    }
+  }
+}
+
 /// One thing to do. Exactly one of its actions is set.
 struct Step: Codable {
+  /// Which of the script's `apps` this step and the ones after it act in:
+  /// its `name`, else its app's name. The first app until a step says.
+  var `in`: String?
   /// Waits this many seconds.
   var pause: Double?
   var move: Target?
@@ -85,7 +197,13 @@ struct Step: Codable {
   var overlap: Bool?
   /// How long a move, drag or scroll takes, in seconds.
   var duration: Double?
+  /// Runs these lists of steps at the same time, each with a cursor of its
+  /// own: one in Terminal typing while another clicks in Safari. Each list
+  /// acts in the app its steps' `in` names (the current one until then).
+  /// Steps inside can pause, move, click, type, press a key, wait or mark.
+  var together: [[Step]]?
 }
+
 
 /// A point in the window: an element found by its label, role or
 /// identifier, or `x`/`y` in window points from its top-left. `"cursor"`
