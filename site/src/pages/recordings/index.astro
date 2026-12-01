@@ -18,6 +18,26 @@ rolling render grapher --background shader:waves --auto-zoom --zoom-scale 1.6 \\
   --caption-plate-opacity 0`,
   },
   {
+    id: 'live-coding',
+    name: 'live-coding',
+    heading: 'Zed and Safari, live',
+    width: 1600,
+    height: 900,
+    text: 'Two apps in one take. A cursor edits a stylesheet in Zed and saves, and a dithered globe in Safari changes as each save lands: its colour, the size of its dither, how fast it spins. Rolling places both windows side by side, records them together, and renders each with its own shadow over a plain stone background. Kokoro’s Heart voice narrates.',
+    code: `rolling run live-coding.json --out live-coding   # "apps": ["Zed", "Safari"]
+rolling render live-coding --background "#e9e7e2,#d9d6cf" --cut-idle 2.5`,
+  },
+  {
+    id: 'together',
+    name: 'together',
+    heading: 'Two cursors at once',
+    width: 1600,
+    height: 900,
+    text: 'One together step runs two lists of steps at the same time, each with a cursor of its own. One types an equation into Grapher while the other works out 7 × 6 in Calculator. Typing goes straight to Grapher; the clicks take turns with the real mouse.',
+    code: `rolling run grapher-together.json --out together   # a "together" step, two lists
+rolling render together --background "#e9e7e2,#d9d6cf" --cut-idle 2.5`,
+  },
+  {
     id: 'studio',
     name: 'studio',
     heading: 'The studio, in one take',
@@ -63,7 +83,7 @@ rolling render studio-tour --background shader:drift --auto-zoom --zoom-scale 1.
     <h1>Recordings</h1>
     <p class="intro">
       Every film here is a real window recorded by Rolling, then narrated and rendered with the
-      commands under it. Three of them are one Grapher recording rendered three ways. Press play to hear
+      commands under it. Two record several apps at once, and three are one Grapher recording rendered three ways. Press play to hear
       them, or download any of them.
     </p>
     <nav class="filmstrip" aria-label="The recordings">

@@ -296,4 +296,119 @@ const studio: Explained = {
   ],
 }
 
-export const diagrams = { pipeline, narration, phases, studio } as const
+const apps: Explained = {
+  doodle: {
+    width: 960,
+    height: 420,
+    seed: 23,
+    flow: true,
+    title:
+      'Several apps, an editor and a browser, are placed side by side. Saving in the editor changes the page in the browser. Rolling records the one region of the screen holding them all, live, and renders a video where each window keeps its own corners and shadow.',
+    zones: [
+      { x: 8, y: 8, w: 420, h: 404, label: 'your apps, side by side' },
+      { x: 448, y: 8, w: 240, h: 404, label: 'one take' },
+      { x: 708, y: 8, w: 244, h: 404, label: 'the video' },
+    ],
+    nodes: [
+      { id: 'editor', x: 28, y: 64, w: 180, h: 150, label: 'Zed', detail: 'style.css', shape: 'window', icon: 'script' },
+      { id: 'browser', x: 228, y: 64, w: 180, h: 150, label: 'Safari', detail: 'the page', shape: 'window', icon: 'play' },
+      { id: 'layout', x: 28, y: 262, w: 380, h: 110, label: 'row, column or grid', detail: 'placed for you, sized to fit', icon: 'shapes' },
+      {
+        id: 'region',
+        x: 468,
+        y: 110,
+        w: 200,
+        h: 200,
+        label: 'Rolling',
+        detail: 'one region\nevery window\nat the same time',
+        shape: 'window',
+        fill: 'yellow',
+      },
+      { id: 'film', x: 728, y: 110, w: 204, h: 200, label: 'demo.mp4', detail: 'each window keeps\nits corners\nand shadow', fill: 'red', icon: 'film' },
+    ],
+    edges: [
+      { from: 'editor', to: 'browser', carries: 'command', label: 'save' },
+      { from: 'browser', to: 'region' },
+      { from: 'layout', to: 'region', dashed: true },
+      { from: 'region', to: 'film' },
+    ],
+  },
+  steps: [
+    {
+      nodes: ['editor', 'browser'],
+      title: 'Name the apps',
+      text: 'A script lists apps in place of app. A step that says "in" acts in that app: Rolling finds its labels there and brings it to the front to type.',
+    },
+    {
+      nodes: ['layout'],
+      title: 'Placed for you',
+      text: 'The windows go in a row, a column, or a grid from four apps up, and are laid out again around any that keep their own size.',
+    },
+    {
+      nodes: ['region'],
+      title: 'Recorded together',
+      text: 'One region of the screen holds them all, so what one app does shows in the others in the same frame. They have to be on the Space in front.',
+    },
+    {
+      nodes: ['film'],
+      title: 'Rendered as windows',
+      text: 'Each window keeps its own corners and shadow over the background, and the recording indicator is painted out of every one.',
+    },
+  ],
+}
+
+const together: Explained = {
+  doodle: {
+    width: 960,
+    height: 380,
+    seed: 31,
+    flow: true,
+    title:
+      'A together step holds two lists of steps. Rolling starts them at the same time, each with a cursor of its own: one types an equation into Grapher while the other clicks through a sum in Calculator. The video draws both cursors.',
+    zones: [
+      { x: 8, y: 8, w: 300, h: 364, label: 'one together step' },
+      { x: 328, y: 8, w: 300, h: 364, label: 'at the same time' },
+      { x: 648, y: 8, w: 304, h: 364, label: 'the video' },
+    ],
+    nodes: [
+      { id: 'one', x: 28, y: 70, w: 260, h: 110, label: 'list 1', detail: 'types in Grapher', icon: 'list' },
+      { id: 'two', x: 28, y: 210, w: 260, h: 110, label: 'list 2', detail: 'clicks in Calculator', icon: 'list' },
+      {
+        id: 'run',
+        x: 348,
+        y: 80,
+        w: 260,
+        h: 230,
+        label: 'Rolling',
+        detail: 'starts them at once\nkeys straight to the app\nclicks take turns',
+        shape: 'window',
+        fill: 'yellow',
+      },
+      { id: 'cursors', x: 668, y: 80, w: 264, h: 230, label: 'two cursors', detail: 'each drawn\nwhere its list is', fill: 'blue', icon: 'cursor' },
+    ],
+    edges: [
+      { from: 'one', to: 'run', carries: 'command' },
+      { from: 'two', to: 'run', carries: 'command' },
+      { from: 'run', to: 'cursors' },
+    ],
+  },
+  steps: [
+    {
+      nodes: ['one', 'two'],
+      title: 'Lists of steps',
+      text: 'Each list can pause, move, click, type, press a key, wait or mark, in the app its first step names.',
+    },
+    {
+      nodes: ['run'],
+      title: 'Run at once',
+      text: 'Typing goes straight to its list’s app. Clicks share the one real mouse, a moment each, and bring their app forward, so give the typing to one list.',
+    },
+    {
+      nodes: ['cursors'],
+      title: 'A cursor each',
+      text: 'The video draws every list’s cursor gliding and clicking on its own. The first one carries on afterwards.',
+    },
+  ],
+}
+
+export const diagrams = { pipeline, narration, phases, studio, apps, together } as const
