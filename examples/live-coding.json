@@ -1,0 +1,29 @@
+{
+  "apps": [
+    { "app": "Zed", "window": "style.css", "size": [660, 780] },
+    { "app": "Safari", "window": "Rolling", "size": [800, 780] }
+  ],
+  "gap": 28,
+  "voice": "af_heart",
+  "render": { "background": "#e9e7e2,#d9d6cf", "cutIdle": 2.5 },
+  "steps": [
+    { "in": "Zed", "move": { "x": 360, "y": 360 } },
+    { "say": "A stylesheet on the left. The shader it drives on the right.", "overlap": true },
+    { "pause": 3.6 },
+    { "doubleClick": { "x": 196, "y": 156 } },
+    { "type": "190", "cps": 8 },
+    { "key": "cmd+s" },
+    { "say": "Change the colour, and save.", "overlap": true },
+    { "pause": 2.6 },
+    { "doubleClick": { "x": 212, "y": 185 } },
+    { "type": "6", "cps": 8 },
+    { "key": "cmd+s" },
+    { "say": "Make the dither coarser.", "overlap": true },
+    { "pause": 2.6 },
+    { "doubleClick": { "x": 201, "y": 214 } },
+    { "type": "8", "cps": 8 },
+    { "key": "cmd+s" },
+    { "say": "Spin it faster. Two apps, one take, recorded live by Rolling.", "overlap": true },
+    { "pause": 5 }
+  ]
+}

@@ -116,6 +116,8 @@ final class Driver {
 
   private func post(_ type: CGEventType, at point: CGPoint, button: CGMouseButton = .left, clicks: Int = 1) {
     guard let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: button) else { return }
+    // No modifier rides along on a plain click.
+    e.flags = []
     if type != .mouseMoved { e.setIntegerValueField(.mouseEventClickState, value: Int64(clicks)) }
     e.post(tap: .cghidEventTap)
   }
@@ -162,12 +164,40 @@ final class Driver {
   private func tap(key: CGKeyCode, flags: CGEventFlags, to pid: pid_t? = nil) {
     Self.input.lock()
     defer { Self.input.unlock() }
+    // Modifiers go down before the key and up after it, each its own
+    // event, as on a keyboard: apps that follow modifiers by those events
+    // (Zed, other GPU-drawn apps) would otherwise think ⌘ is still held,
+    // and take the next click as a ⌘-click.
+    let held = Self.modifiers.filter { flags.contains($0.flag) }
+    var now: CGEventFlags = []
+    for m in held {
+      now.insert(m.flag)
+      modifier(m.code, down: true, flags: now, to: pid)
+    }
     for down in [true, false] {
       guard let e = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: down) else { continue }
       e.flags = flags
       send(e, to: pid)
       if down { pause(0.02 + 0.02 * rng.next()) }
     }
+    for m in held.reversed() {
+      now.remove(m.flag)
+      modifier(m.code, down: false, flags: now, to: pid)
+    }
+  }
+
+  private static let modifiers: [(flag: CGEventFlags, code: CGKeyCode)] = [
+    (.maskControl, 59), (.maskAlternate, 58), (.maskShift, 56), (.maskCommand, 55),
+  ]
+
+  /// A modifier key going down or up: a flags-changed event with what's
+  /// still held.
+  private func modifier(_ code: CGKeyCode, down: Bool, flags: CGEventFlags, to pid: pid_t?) {
+    guard let e = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { return }
+    e.type = .flagsChanged
+    e.flags = flags
+    send(e, to: pid)
+    pause(0.01)
   }
 
   private func unicode(_ s: String, to pid: pid_t? = nil) {

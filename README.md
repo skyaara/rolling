@@ -184,9 +184,8 @@ own drawn in the video:
 
 ```json
 { "together": [
-  [{ "in": "Terminal", "type": "for i in 1 2 3 4; do echo step $i; sleep 0.6; done\n" }],
-  [{ "in": "Calculator", "click": "7" }, { "click": "Multiply" }, { "click": { "text": "6", "role": "button" } }, { "click": "Equals" }],
-  [{ "in": "Dictionary", "click": "Search" }, { "type": "together\n" }]
+  [{ "in": "Grapher", "type": "y=sin(3x)cos(x)\n" }],
+  [{ "in": "Calculator", "click": "7" }, { "click": "Multiply" }, { "click": { "text": "6", "role": "button" } }, { "click": "Equals" }]
 ] }
 ```
 
@@ -194,14 +193,18 @@ macOS has one mouse and one keyboard focus, so it's done the way the video
 can't tell apart: the real cursor isn't recorded, so each list's cursor
 glides only in the render, and a click takes the real mouse there for a
 moment, in turn with the others. Typing and keys are sent straight to each
-list's app (`CGEvent.postToPid`), whether it is in front or not; most apps
-take them, though one that only reads keys while in front won't. Inside
+list's app (`CGEvent.postToPid`), whether it is in front or not, but a click
+brings its app forward, and some apps (Terminal) only read keys while in
+front: give the typing to one list and clicks to the others. Inside
 `together`, steps can `pause`, `move`, `click` (and double and right),
 `type`, `key`, `wait` and `marker`; scrolls, drags, zooms and narration need
 the one real mouse or the camera and run outside it. The first list's cursor
 is the video's cursor, before and after; the others fade in where it was and
 out when their list ends, kept in `session.json` as `cursors`.
-[`examples/together.json`](examples/together.json) runs three at once.
+[`examples/grapher-together.json`](examples/grapher-together.json) draws a
+curve in Grapher while a second cursor works out 7 × 6 in Calculator, and
+[`examples/live-coding.json`](examples/live-coding.json) edits a stylesheet
+in Zed while Safari shows the page change.
 
 ### Following something that moves
 

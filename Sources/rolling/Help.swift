@@ -133,12 +133,13 @@ enum Help {
       clicks in Calculator. Each list acts in the app its steps' "in" names (the
       current one until then). Inside, steps can pause, move, click, type, press a
       key, wait or mark (no scroll, drag, zoom or say). Typing and keys go straight
-      to each list's app, in front or not (most apps take them; some only in
-      front); clicks take turns with the real mouse, a moment each. The first
-      list's cursor carries on as the video's cursor afterwards.
+      to each list's app; clicks take turns with the real mouse, a moment each,
+      and bring their app forward. Some apps (Terminal) only take keys in front,
+      so give the typing to one list and clicks to the others. The first list's
+      cursor carries on as the video's cursor afterwards.
 
       {"together": [
-        [{"in": "Terminal", "type": "make test\n"}],
+        [{"in": "Grapher", "type": "y=sin(3x)cos(x)\n"}],
         [{"in": "Calculator", "click": "7"}, {"click": "Multiply"}, {"click": {"text": "6", "role": "button"}}]
       ]}
 
