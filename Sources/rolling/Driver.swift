@@ -23,20 +23,21 @@ final class Driver {
   /// mouse and keyboard, each turn a moment long.
   static let input = NSLock()
 
-  /// Glides to `target` along a gentle arc, slowing into it.
-  func move(to target: CGPoint, duration: Double? = nil) {
-    glide(from: position, to: target, duration: duration) { p in
+  /// Glides to `target` along a gentle arc, eased by `curve`: by default a
+  /// person's reach, with no sudden start or stop.
+  func move(to target: CGPoint, duration: Double? = nil, curve: Curve = .natural) {
+    glide(from: position, to: target, duration: duration, curve: curve) { p in
       post(buttonDown ? .leftMouseDragged : .mouseMoved, at: p)
     }
   }
 
   /// The same glide as `move`, from `start`, handing each point to `step`
   /// rather than moving the real mouse: for a cursor that is only drawn.
-  func glide(from start: CGPoint, to target: CGPoint, duration: Double? = nil, _ step: (CGPoint) -> Void) {
+  func glide(from start: CGPoint, to target: CGPoint, duration: Double? = nil, curve: Curve = .natural, _ step: (CGPoint) -> Void) {
     let dx = target.x - start.x
     let dy = target.y - start.y
     let distance = (dx * dx + dy * dy).squareRoot()
-    guard distance > 0.5 else {
+    guard distance > 0.5, curve != .cut else {
       step(target)
       return
     }
@@ -47,7 +48,7 @@ final class Driver {
     let steps = max(2, Int(time * 120))
     let begin = hostNow()
     for i in 1...steps {
-      let u = ease(Double(i) / Double(steps))
+      let u = curve(Double(i) / Double(steps))
       let a = 1 - u
       let p = CGPoint(
         x: a * a * start.x + 2 * a * u * control.x + u * u * target.x,
@@ -79,12 +80,12 @@ final class Driver {
     click(at: point, button: button, count: count)
   }
 
-  func drag(to target: CGPoint, duration: Double?) {
+  func drag(to target: CGPoint, duration: Double?, curve: Curve = .natural) {
     let start = position
     post(.leftMouseDown, at: start)
     buttonDown = true
     pause(0.12)
-    move(to: target, duration: duration)
+    move(to: target, duration: duration, curve: curve)
     pause(0.08)
     post(.leftMouseUp, at: target)
     buttonDown = false
@@ -92,13 +93,13 @@ final class Driver {
 
   /// Scrolls by `dy` points (positive is down) and `dx` (positive is right),
   /// spread over `duration` like a trackpad flick.
-  func scroll(dx: Double, dy: Double, duration: Double) {
+  func scroll(dx: Double, dy: Double, duration: Double, curve: Curve = .easeOut) {
     let steps = max(4, Int(duration / speed * 60))
     var sentX = 0.0
     var sentY = 0.0
     let begin = hostNow()
     for i in 1...steps {
-      let u = easeOut(Double(i) / Double(steps))
+      let u = curve(Double(i) / Double(steps))
       let wantX = dx * u
       let wantY = dy * u
       let stepX = Int32((wantX - sentX).rounded())
@@ -122,13 +123,6 @@ final class Driver {
     e.post(tap: .cghidEventTap)
   }
 
-  /// The minimum-jerk profile, the shape of a person's reach: no sudden
-  /// start or stop, fastest halfway.
-  private func ease(_ u: Double) -> Double {
-    u * u * u * (10 - 15 * u + 6 * u * u)
-  }
-
-  private func easeOut(_ u: Double) -> Double { 1 - pow(1 - min(1, max(0, u)), 3) }
 
   // MARK: Keyboard
 

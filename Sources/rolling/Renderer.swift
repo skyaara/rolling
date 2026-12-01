@@ -41,6 +41,13 @@ struct RenderOptions: Codable, Equatable {
   /// Zooms in on every burst of clicks.
   var autoZoom: Bool?
   var zoomScale: Double?
+  /// How long the camera takes to move to a zoom and back, in seconds (0.35).
+  var zoomTime: Double?
+  /// How the camera's moves ease: `snap` (default), `smooth`, `ease-in`,
+  /// `ease-out`, `linear`, `natural`, `spring` or `cut`.
+  var zoomCurve: String?
+  /// How long a zoom on clicks stays in after the last click (2.2 s).
+  var zoomHold: Double?
   /// Shortens any stretch longer than this many seconds with no input to a
   /// beat; 0 keeps every pause.
   var cutIdle: Double?
@@ -95,7 +102,7 @@ struct RenderOptions: Codable, Equatable {
     fill(\.width); fill(\.height); fill(\.aspect); fill(\.background); fill(\.backgroundAngle)
     fill(\.backgroundBlur); fill(\.backgroundDim); fill(\.padding); fill(\.radius); fill(\.shadow)
     fill(\.shadowOpacity); fill(\.shadowSize); fill(\.cursor); fill(\.cursorScale); fill(\.clicks)
-    fill(\.keys); fill(\.autoZoom); fill(\.zoomScale); fill(\.cutIdle); fill(\.smoothCursor)
+    fill(\.keys); fill(\.autoZoom); fill(\.zoomScale); fill(\.zoomTime); fill(\.zoomCurve); fill(\.zoomHold); fill(\.cutIdle); fill(\.smoothCursor)
     fill(\.hideIndicator); fill(\.titleBar); fill(\.captions); fill(\.narration);
     fill(\.captionFont); fill(\.captionWeight); fill(\.captionSize); fill(\.captionColor); fill(\.captionHighlight)
     fill(\.captionUpcoming); fill(\.captionPlate); fill(\.captionPlateOpacity); fill(\.captionPosition); fill(\.fps); fill(\.codec); fill(\.quality); fill(\.output); fill(\.preset)
@@ -222,6 +229,8 @@ final class Renderer {
   /// The extra cursors of steps run together, each with when it shows.
   private let extraCursors: [(path: CursorPath, shown: [ClosedRange<Double>])]
   private let zooms: [Segment]
+  /// How the camera moves, unless a zoom says otherwise.
+  private let motion: Motion
   private let spans: [Span]
   private let clicks: [Event]
   private let keyEvents: [Event]
@@ -279,7 +288,10 @@ final class Renderer {
     clicks = session.events.filter { $0.kind == .click || $0.kind == .rightClick }
     keyEvents = session.events.filter { $0.kind == .key && $0.text != nil }
     lines = Caption.lines(session.events)
-    zooms = Segment.build(session: session, autoZoom: options.autoZoom ?? false, scale: options.zoomScale ?? 1.8)
+    motion = try Motion.of(options)
+    zooms = Segment.build(
+      session: session, autoZoom: options.autoZoom ?? false, scale: options.zoomScale ?? 1.8,
+      motion: motion, hold: max(0, options.zoomHold ?? 2.2))
     spans = Span.build(session: session, cursor: cursorPath, zooms: zooms, cutIdle: options.cutIdle ?? 0)
   }
 
@@ -1192,23 +1204,22 @@ final class Renderer {
 
   // MARK: Camera
 
-  /// Where the camera should be at master time `s`: inside a shot, its
-  /// view; otherwise the whole canvas.
-  private func view(at s: Double) -> CGRect {
-    guard let shot = shots.last(where: { $0.start <= s && s < $0.end }) else { return canvas }
+  /// Where the camera should be at master time `s`, and how it gets there:
+  /// inside a shot, its view with its motion; otherwise the whole canvas,
+  /// pulling out the way the last shot asked.
+  private func view(at s: Double) -> Camera.Aim {
+    guard let shot = shots.last(where: { $0.start <= s && s < $0.end }) else {
+      return Camera.Aim(view: canvas, motion: shots.last(where: { $0.end <= s })?.motion ?? motion)
+    }
     // The whole path is known, so aim where the thing will be by the time
     // the camera's springs catch up, rather than trailing behind it.
     // It stays inside the window where it can: following a thing to the
     // window's edge shouldn't fill the view with what's around the window.
-    if let path = shot.path, let p = Tracker.position(path, at: s + Self.lead) {
-      return frame([p], scale: shot.scale, within: windowRect)
+    if let path = shot.path, let p = Tracker.position(path, at: s + Camera.lag(shot.motion)) {
+      return Camera.Aim(view: frame([p], scale: shot.scale, within: windowRect), motion: shot.motion, moving: true)
     }
-    return shot.view
+    return Camera.Aim(view: shot.view, motion: shot.motion)
   }
-
-  /// How far the camera trails a thing moving steadily: each critically
-  /// damped spring lags a steady move by 2/ω, and there are two in a row.
-  private static let lead = 4 / Camera.omega
 
   /// Plans the zooms as shots. The whole recording is known before the
   /// first frame, so instead of chasing the cursor the camera frames what
@@ -1228,7 +1239,7 @@ final class Renderer {
         ).map { Tracker.Sample(t: $0.t, p: canvasPoint($0.p.x, $0.p.y)) }
         if path.count < 2 { FileHandle.standardError.write(Data("rolling: couldn't follow anything at \(Int(x)),\(Int(y)) at \(String(format: "%.1f", segment.start)) s; zooming there instead\n".utf8)) }
         let first = path.first?.p ?? canvasPoint(x, y)
-        shots.append(Shot(start: segment.start, end: segment.end, view: frame([first], scale: segment.scale), path: path.count > 1 ? path : nil, scale: segment.scale))
+        shots.append(Shot(start: segment.start, end: segment.end, view: frame([first], scale: segment.scale), path: path.count > 1 ? path : nil, scale: segment.scale, motion: segment.motion))
         continue
       }
       var points: [(t: Double, p: CGPoint)] = []
@@ -1249,14 +1260,14 @@ final class Renderer {
       var start = segment.start
       for point in points {
         if !group.isEmpty, fitZoom(group + [point.p]) < min(segment.scale, max(1.3, segment.scale * 0.6)) {
-          let cut = max(start + 0.4, point.t - 0.75)
-          shots.append(Shot(start: start, end: cut, view: frame(group, scale: segment.scale)))
+          let cut = max(start + 0.4, point.t - Segment.ahead(segment.motion))
+          shots.append(Shot(start: start, end: cut, view: frame(group, scale: segment.scale), motion: segment.motion))
           group = []
           start = cut
         }
         group.append(point.p)
       }
-      shots.append(Shot(start: start, end: segment.end, view: frame(group, scale: segment.scale)))
+      shots.append(Shot(start: start, end: segment.end, view: frame(group, scale: segment.scale), motion: segment.motion))
     }
     return shots
   }
@@ -1292,34 +1303,80 @@ final class Renderer {
 }
 
 /// The view: the part of the canvas on screen, as its centre and width
-/// (its height keeps the canvas's shape). It eases toward the planned view
-/// through two critically damped springs in a row, so every move starts
-/// from rest, builds smoothly and settles without overshoot. Springs like
-/// these only ever blend views they were given, so a view that fits inside
-/// the canvas stays inside on the way: no clamping, no kinks.
+/// (its height keeps the canvas's shape). Each move to a new planned view
+/// takes the motion's time along its curve, from wherever the camera is;
+/// a new view mid-move starts a fresh move from there. A `spring` motion,
+/// and a view that keeps moving (a tracking zoom), go through two
+/// critically damped springs in a row instead, which retarget smoothly and
+/// settle without overshoot. Either way the camera only blends views it was
+/// given, so a view that fits inside the canvas stays inside on the way: no
+/// clamping, no kinks.
 struct Camera {
+  /// Where to point, and how to get there.
+  struct Aim {
+    var view: CGRect
+    var motion: Motion
+    /// The view moves on its own, so follow it rather than tween to it.
+    var moving = false
+  }
+
   private let size: CGSize
+  private var view: SIMD3<Double>
+  private var velocity = SIMD3<Double>(0, 0, 0)
+  // The first spring, when following.
   private var lead: SIMD3<Double>
   private var leadVelocity = SIMD3<Double>(0, 0, 0)
-  private var view: SIMD3<Double>
-  private var viewVelocity = SIMD3<Double>(0, 0, 0)
-  /// How quickly each spring answers; with two in a row a move takes about
-  /// three quarters of a second.
-  static let omega = 8.0
+  // The move under way, when tweening.
+  private var from: SIMD3<Double>
+  private var to: SIMD3<Double>
+  private var move = Motion.standard
+  private var elapsed = Double.infinity
 
   init(canvas: CGRect) {
     size = canvas.size
-    lead = SIMD3(Double(canvas.midX), Double(canvas.midY), Double(canvas.width))
-    view = lead
+    view = SIMD3(Double(canvas.midX), Double(canvas.midY), Double(canvas.width))
+    lead = view
+    from = view
+    to = view
   }
 
   /// How far in: 1 shows the whole canvas.
   var zoom: Double { size.width / view.z }
 
-  mutating func step(toward target: CGRect, dt: Double) {
-    let goal = SIMD3(Double(target.midX), Double(target.midY), Double(target.width))
-    (lead, leadVelocity) = Self.spring(lead, leadVelocity, goal, dt: dt)
-    (view, viewVelocity) = Self.spring(view, viewVelocity, lead, dt: dt)
+  /// How quickly each spring answers so that two in a row take about the
+  /// motion's time to arrive.
+  static func omega(_ m: Motion) -> Double { 6 / max(0.05, m.seconds) }
+
+  /// How far the springs trail a thing moving steadily: each critically
+  /// damped spring lags a steady move by 2/ω, and there are two in a row.
+  static func lag(_ m: Motion) -> Double { 4 / omega(m) }
+
+  mutating func step(toward aim: Aim, dt: Double) {
+    let goal = SIMD3(Double(aim.view.midX), Double(aim.view.midY), Double(aim.view.width))
+    if aim.moving || aim.motion.curve == .spring {
+      let omega = Self.omega(aim.motion)
+      (lead, leadVelocity) = Self.spring(lead, leadVelocity, goal, omega: omega, dt: dt)
+      (view, velocity) = Self.spring(view, velocity, lead, omega: omega, dt: dt)
+      from = view
+      to = view
+      elapsed = .infinity
+      return
+    }
+    let gap = goal - to
+    if max(abs(gap.x), abs(gap.y), abs(gap.z)) > 0.5 {
+      from = view
+      to = goal
+      move = aim.motion
+      elapsed = 0
+    }
+    elapsed += dt
+    let length = move.length
+    let next = from + (to - from) * move.curve(length > 0 ? elapsed / length : 1)
+    velocity = dt > 0 ? (next - view) / dt : .zero
+    view = next
+    // Ready to hand over to the springs without a jolt.
+    lead = view
+    leadVelocity = velocity
   }
 
   /// The translation that brings the view's corner to the canvas's.
@@ -1333,7 +1390,7 @@ struct Camera {
     return CGPoint(x: -x0 * z, y: -y0 * z)
   }
 
-  private static func spring(_ x: SIMD3<Double>, _ v: SIMD3<Double>, _ target: SIMD3<Double>, dt: Double) -> (SIMD3<Double>, SIMD3<Double>) {
+  private static func spring(_ x: SIMD3<Double>, _ v: SIMD3<Double>, _ target: SIMD3<Double>, omega: Double, dt: Double) -> (SIMD3<Double>, SIMD3<Double>) {
     let y = x - target
     let e = exp(-omega * dt)
     let c = v + omega * y
@@ -1361,6 +1418,7 @@ struct Shot {
   var view: CGRect
   var path: [Tracker.Sample]? = nil
   var scale = 1.0
+  var motion = Motion.standard
 }
 
 /// A stretch of the camera pushed in.
@@ -1374,13 +1432,20 @@ struct Segment {
   /// Follows what is under `x`, `y` at the start as it moves.
   var track = false
   var box = 80.0
+  /// How the camera moves in, between its shots, and back out.
+  var motion = Motion.standard
 
-  static func build(session: Session, autoZoom: Bool, scale: Double) -> [Segment] {
+  /// How long before a click the camera sets off, to be in as it lands.
+  static func ahead(_ m: Motion) -> Double { m.length + 0.15 }
+
+  static func build(session: Session, autoZoom: Bool, scale: Double, motion: Motion = .standard, hold: Double = 2.2) -> [Segment] {
     var segments = session.events.filter { $0.kind == .zoom }.map { e in
       let track = e.track == true && e.x != nil && e.y != nil
+      // An unknown curve was refused when the zoom was written down.
+      let m = Motion(seconds: e.time ?? motion.seconds, curve: Curve(rawValue: e.curve ?? "") ?? motion.curve)
       return Segment(
         start: e.t, end: e.t + (e.duration ?? 2.5), scale: max(1, e.scale ?? scale), x: e.x, y: e.y,
-        follow: !track && (e.follow ?? (e.x == nil)), track: track, box: e.box ?? 80)
+        follow: !track && (e.follow ?? (e.x == nil)), track: track, box: e.box ?? 80, motion: m)
     }
     if autoZoom {
       var bursts: [Segment] = []
@@ -1388,7 +1453,8 @@ struct Segment {
         // Set off early enough to be in as the click lands; let it sit
         // long enough to read. Clicks close together share one zoom
         // rather than pumping out and back in between them.
-        let s = Segment(start: click.t - 0.8, end: click.t + 2.2, scale: scale, x: click.x, y: click.y, follow: true)
+        let s = Segment(
+          start: click.t - ahead(motion), end: click.t + hold, scale: scale, x: click.x, y: click.y, follow: true, motion: motion)
         if let last = bursts.last, s.start <= last.end + 1.8 {
           bursts[bursts.count - 1].end = s.end
         } else {

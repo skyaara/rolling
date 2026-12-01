@@ -103,6 +103,10 @@ struct Event: Codable {
   var track: Bool? = nil
   /// About the size of what a tracking zoom follows, in points (80).
   var box: Double? = nil
+  /// How long a zoom's camera moves take, and their curve (`Curve`); the
+  /// render's settings when unset.
+  var time: Double? = nil
+  var curve: String? = nil
   /// Narration (`say`): its audio, a file in the recording folder, which
   /// lasts `duration`; the voice; and when each word of `text` is said,
   /// in seconds from `t`.

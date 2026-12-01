@@ -13,7 +13,7 @@ an agent writes or by an agent working live.
   timestamps, and the input log on the same host clock, so clicks line up with
   the picture to the frame.
 - **Looks made by hand.** The render adds a background, a soft shadow, a
-  spring-driven zoom camera, a drawn cursor that glides instead of jumping
+  zoom camera that snaps to each click (or eases on any curve), a drawn cursor that glides instead of jumping
   and presses in as it clicks, and ⌘K-style key pills, and cuts idle pauses.
 - **Re-renderable.** The master and `session.json` stay; render again with new
   options at any time.
@@ -431,7 +431,22 @@ Each step does one thing:
 | `{"marker": "chapter 2"}` | names a moment |
 | `{"say": "Text", "voice": "af_heart", "pace": 1, "overlap": false}` | narrates, with captions; waits until said unless `overlap` |
 
-`duration` on a move, click, drag or scroll sets how long it takes.
+`duration` on a move, click, drag or scroll sets how long it takes, and
+`curve` how it eases. A zoom takes `time` and `curve` too, for the camera's
+moves in, from view to view and back out:
+`{"zoom": {"scale": 2, "duration": 3, "time": 0.6, "curve": "smooth"}}`.
+
+The curves, for anything timed:
+
+| Curve | Moves |
+| --- | --- |
+| `snap` | off at once, eased in to land; the camera's default |
+| `smooth` | eases out of the start and into the end |
+| `ease-in` / `ease-out` | starts slow / ends slow |
+| `linear` | evenly |
+| `natural` | a person's reach, fastest halfway; the cursor's default |
+| `spring` | two springs that settle without overshoot, as the camera used to |
+| `cut` | no move: there at once |
 
 A target `T` is an element found through Accessibility — `"Save"`,
 `{"text": "Save", "role": "button", "index": 0}`, `{"id": "saveButton"}` —
@@ -586,6 +601,9 @@ Set them in a script's `render`, or on `rolling render <dir>` to redo a video:
 | shadow, shadowOpacity, shadowSize | `--no-shadow`, `--shadow-opacity 0.62`, `--shadow-size 0.022` | |
 | autoZoom | `--auto-zoom` / `--no-auto-zoom` | on for live, off for scripts |
 | zoomScale | `--zoom-scale 1.8` | |
+| zoomTime | `--zoom-time 0.35` | seconds each camera move takes |
+| zoomCurve | `--zoom-curve snap` | how camera moves ease; see the curves above |
+| zoomHold | `--zoom-hold 2.2` | how long auto zoom stays in after a click |
 | cutIdle | `--cut-idle 1.5` | 1.5 live, 0 for scripts |
 | cursor, cursorScale | `--no-cursor`, `--cursor-scale 1.25` | |
 | clicks | `--clicks` | off: a ring where each click lands |
@@ -645,12 +663,15 @@ encoder runs speed first: a 4K60 export takes about 0.6 of the video's length.
 The camera plans its shots before drawing anything. Each zoom gathers the
 clicks it covers, and the clicks become steady shots: one view stays put while
 the clicks fit inside it, and the camera only moves when the next click falls
-outside. It moves between views (centre and width together) through two
-chained critically damped springs, so a move starts from rest, eases in and
-settles without a bump. A tracking zoom aims where the thing will be half a
-second on, which is how far the two springs trail a steady move, so the thing
-stays in the middle rather than the camera chasing it. It always stays inside the canvas, so it never stops
-hard at an edge.
+outside. It moves between views (centre and width together) in `zoomTime`
+along `zoomCurve`, 0.35 s of `snap` by default, setting off just early enough
+to be in as the click lands; a new view mid-move starts a fresh move from
+wherever the camera is. `spring` moves it through two chained critically
+damped springs instead, and so does a tracking zoom, which aims where the
+thing will be by the time the springs catch up, so the thing stays in the
+middle rather than the camera chasing it. The camera only blends views that
+fit the canvas, and the curves never overshoot, so it stays inside the canvas
+and never stops hard at an edge.
 
 The studio draws its stage itself: the player decodes the recording, cut to
 the finished timeline, and each decoded frame is composed by the current

@@ -41,11 +41,11 @@ let usage = """
     rolling recover [NAME]
         Puts back recordings cut off by a crash, a kill or a power cut, up to
         their last few seconds (all of them in the save folder, or NAME).
-    rolling mark zoom [--scale 2] [--for SECONDS] [--x X --y Y [--track [--box POINTS]]]
+    rolling mark zoom [--scale 2] [--for SECONDS] [--time 0.35] [--curve snap] [--x X --y Y [--track [--box POINTS]]]
     rolling mark marker NAME
         Marks the running recording: a zoom on the cursor (or X,Y) now, or a named marker.
         --track follows whatever is at X,Y as it moves.
-    rolling track NAME --at SECONDS --x X --y Y [--for 6] [--scale 2.2] [--box 80]
+    rolling track NAME --at SECONDS --x X --y Y [--for 6] [--scale 2.2] [--box 80] [--time 0.35]
     rolling track NAME --clear
         Adds a zoom to a recording that follows what is at X,Y (window points)
         at that moment as it moves (found in the video frame by frame), or
@@ -170,6 +170,10 @@ let usage = """
     --shadow-opacity F  --shadow-size F
     --auto-zoom / --no-auto-zoom   zoom in on bursts of clicks
     --zoom-scale S          how far auto zoom goes in (1.8)
+    --zoom-time SECONDS     how long the camera takes to move (0.35)
+    --zoom-curve C          how it eases: snap (default), smooth, ease-in,
+                            ease-out, linear, natural, spring, cut
+    --zoom-hold SECONDS     how long auto zoom stays in after a click (2.2)
     --cut-idle SECONDS      shorten pauses longer than this (0 keeps them)
     --cursor-scale S        cursor size (1.25)
     --clicks                a ring where each click lands (off by default)
@@ -197,7 +201,7 @@ struct Args {
   init(_ raw: [String]) {
     let valued: Set<String> = [
       "out", "app", "apps", "layout", "gap", "window", "size", "for", "fps", "codec", "capture", "scale", "x", "y", "background",
-      "padding", "zoom-scale", "cut-idle", "cursor-scale", "quality", "output", "dir", "aspect",
+      "padding", "zoom-scale", "zoom-time", "zoom-curve", "zoom-hold", "curve", "cut-idle", "cursor-scale", "quality", "output", "dir", "aspect",
       "background-angle", "background-blur", "background-dim", "radius", "shadow-opacity", "shadow-size", "frame",
       "preset", "from", "base", "name", "folder", "time", "png", "max", "idle-stop", "at", "box", "voice", "speed", "pace", "stills",
       "caption-font", "caption-weight", "caption-size", "caption-color", "caption-highlight", "caption-upcoming", "caption-plate",
@@ -264,6 +268,9 @@ struct Args {
     o.keys = toggle("keys")
     o.autoZoom = toggle("auto-zoom")
     o.zoomScale = try double("zoom-scale")
+    o.zoomTime = try double("zoom-time")
+    o.zoomCurve = try Curve.named(flags["zoom-curve"])?.rawValue
+    o.zoomHold = try double("zoom-hold")
     o.cutIdle = try double("cut-idle")
     o.smoothCursor = toggle("smooth-cursor")
     o.hideIndicator = toggle("hide-indicator")
@@ -864,7 +871,8 @@ func mark(_ args: Args) async throws {
     if track, x == nil || y == nil { throw RollingError("mark zoom --track needs --x and --y: the point on what to follow") }
     event = Event(
       t: hostNow(), kind: .zoom, x: x, y: y, scale: try args.double("scale") ?? 1.8, duration: try args.double("for") ?? 2.5,
-      follow: !track && x == nil, track: track ? true : nil, box: try args.double("box"))
+      follow: !track && x == nil, track: track ? true : nil, box: try args.double("box"), time: try args.double("time"),
+      curve: try Curve.named(args.flags["curve"])?.rawValue)
   case "marker":
     event = Event(t: hostNow(), kind: .marker, text: args.positional.dropFirst(2).first ?? "mark")
   case "say":
@@ -907,7 +915,9 @@ func trackZoom(_ args: Args) throws {
     throw RollingError("--x and --y have to be inside the window, 0,0 to \(Int(session.width)),\(Int(session.height))")
   }
   let length = min(try args.double("for") ?? 6, session.duration - at)
-  let zoom = Event(t: at, kind: .zoom, x: x, y: y, scale: try args.double("scale") ?? 2.2, duration: length, follow: false, track: true, box: try args.double("box"))
+  let zoom = Event(
+    t: at, kind: .zoom, x: x, y: y, scale: try args.double("scale") ?? 2.2, duration: length, follow: false, track: true,
+    box: try args.double("box"), time: try args.double("time"), curve: try Curve.named(args.flags["curve"])?.rawValue)
   session.events.append(zoom)
   session.events.sort { $0.t < $1.t }
   try session.save(dir)

@@ -1483,6 +1483,17 @@ struct InspectorPanel: View {
     KitSection(title: "Camera") {
       KitToggle(label: "Zoom in on clicks", isOn: model.value(\.autoZoom, false))
       KitValueSlider(label: "Zoom", value: model.value(\.zoomScale, 1.8), range: 1.2...3, format: "%.1f×", reset: 1.8)
+      if model.options.autoZoom ?? false {
+        KitValueSlider(
+          label: "Stay in", value: model.value(\.zoomHold, 2.2), range: 0.5...5, format: "%.1fs", reset: 2.2,
+          note: "after the last click")
+      }
+      KitValueSlider(label: "Move time", value: model.value(\.zoomTime, 0.35), range: 0.1...1.5, format: "%.2fs", reset: 0.35)
+      KitField(label: "Curve") {
+        KitDropdown(
+          selection: model.value(\.zoomCurve, "snap"),
+          options: Curve.allCases.map { ($0.rawValue, $0.rawValue.prefix(1).uppercased() + $0.rawValue.dropFirst()) })
+      }
       KitValueSlider(
         label: "Cut pauses over", value: model.value(\.cutIdle, 0), range: 0...5, format: "%.1fs", reset: 0,
         note: "0 keeps every pause")

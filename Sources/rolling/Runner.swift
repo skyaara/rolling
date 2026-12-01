@@ -586,10 +586,11 @@ final class Runner {
     }
     if let name = step.in { try use(name) }
     if let seconds = step.pause { pause(seconds) }
-    if let target = step.move { driver.move(to: try point(target), duration: step.duration) }
-    if let target = step.click { try click(target, button: .left, count: 1, duration: step.duration) }
-    if let target = step.doubleClick { try click(target, button: .left, count: 2, duration: step.duration) }
-    if let target = step.rightClick { try click(target, button: .right, count: 1, duration: step.duration) }
+    let curve = try Curve.named(step.curve)
+    if let target = step.move { driver.move(to: try point(target), duration: step.duration, curve: curve ?? .natural) }
+    if let target = step.click { try click(target, button: .left, count: 1, duration: step.duration, curve: curve) }
+    if let target = step.doubleClick { try click(target, button: .left, count: 2, duration: step.duration, curve: curve) }
+    if let target = step.rightClick { try click(target, button: .right, count: 1, duration: step.duration, curve: curve) }
     if step.type != nil || step.key != nil { focus() }
     if let text = step.type {
       log.add(Event(t: hostNow(), kind: .type, text: nil))
@@ -601,16 +602,16 @@ final class Runner {
       log.add(Event(t: t, kind: .key, text: label))
     }
     if let scroll = step.scroll {
-      if let at = scroll.at { driver.move(to: try point(at), duration: nil) }
+      if let at = scroll.at { driver.move(to: try point(at), duration: nil, curve: curve ?? .natural) }
       let p = capture.tracker.local(driver.position)
       log.add(Event(t: hostNow(), kind: .scroll, x: p.x, y: p.y))
-      driver.scroll(dx: scroll.dx ?? 0, dy: scroll.dy ?? 0, duration: step.duration ?? 0.7)
+      driver.scroll(dx: scroll.dx ?? 0, dy: scroll.dy ?? 0, duration: step.duration ?? 0.7, curve: curve ?? .easeOut)
     }
     if let drag = step.drag {
-      driver.move(to: try point(drag.from), duration: nil)
+      driver.move(to: try point(drag.from), duration: nil, curve: curve ?? .natural)
       let p = capture.tracker.local(driver.position)
       log.add(Event(t: hostNow(), kind: .click, x: p.x, y: p.y))
-      driver.drag(to: try point(drag.to), duration: step.duration)
+      driver.drag(to: try point(drag.to), duration: step.duration, curve: curve ?? .natural)
     }
     if let zoom = step.zoom {
       if var open = openZoom {
@@ -622,7 +623,8 @@ final class Runner {
       let event = Event(
         t: hostNow(), kind: .zoom, x: zoom.at == nil ? nil : at.x, y: zoom.at == nil ? nil : at.y,
         scale: zoom.scale ?? 1.8, duration: zoom.duration, follow: zoom.follow ?? (zoom.at == nil),
-        track: zoom.track == true && zoom.at != nil ? true : nil, box: zoom.box)
+        track: zoom.track == true && zoom.at != nil ? true : nil, box: zoom.box, time: zoom.time,
+        curve: try Curve.named(zoom.curve)?.rawValue)
       if zoom.duration == nil { openZoom = event } else { log.add(event) }
     }
     if step.zoomOut == true, var open = openZoom {
@@ -763,7 +765,7 @@ final class Runner {
     if let seconds = step.pause { pause(seconds) }
     func glide(to target: Target) throws -> CGPoint {
       let p = try point(target, in: app, cursor: cursor.point)
-      hand.glide(from: cursor.point, to: p, duration: step.duration) { cursor.point = $0 }
+      hand.glide(from: cursor.point, to: p, duration: step.duration, curve: try Curve.named(step.curve) ?? .natural) { cursor.point = $0 }
       return p
     }
     if let target = step.move { _ = try glide(to: target) }
@@ -802,9 +804,9 @@ final class Runner {
     pause(0.1)
   }
 
-  private func click(_ target: Target, button: CGMouseButton, count: Int, duration: Double?) throws {
+  private func click(_ target: Target, button: CGMouseButton, count: Int, duration: Double?, curve: Curve?) throws {
     let p = try point(target)
-    driver.move(to: p, duration: duration)
+    driver.move(to: p, duration: duration, curve: curve ?? .natural)
     pause(0.08)
     let local = capture.tracker.local(p)
     capture.log.add(Event(t: hostNow(), kind: button == .right ? .rightClick : .click, x: local.x, y: local.y))

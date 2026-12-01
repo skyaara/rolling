@@ -31,6 +31,7 @@ const steps: Row[] = [
   ['{"scroll": {"dy": 400, "at": T}}', 'scrolls smoothly; positive is down'],
   ['{"drag": {"from": T, "to": T}}', 'drags'],
   ['{"zoom": {"scale": 2, "at": T, "duration": 3}}', 'pushes the camera in; later steps keep running'],
+  ['{"zoom": {"duration": 3, "time": 0.6, "curve": "smooth"}}', 'the camera’s moves in, across and out take 0.6 s, eased by the curve'],
   ['{"zoom": {"at": T, "track": true, "duration": 6}}', 'follows whatever is at T as it moves'],
   ['{"zoomOut": true}', 'ends a zoom that has no duration'],
   ['{"wait": T, "timeout": 10}', 'waits for an element to appear'],
@@ -38,6 +39,16 @@ const steps: Row[] = [
   ['{"say": "Text", "voice": "af_heart", "overlap": false}', 'narrates, with captions; waits until it has been said unless overlap is set'],
   ['{"in": "Safari", ...}', 'with several apps: this step and the ones after it act in Safari'],
   ['{"together": [[...], [...]]}', 'runs the lists at once, each with its own cursor'],
+]
+
+const curves: Row[] = [
+  ['snap', 'off at once, eased in to land; the camera’s default'],
+  ['smooth', 'eases out of the start and into the end'],
+  ['ease-in, ease-out', 'starts slow; ends slow'],
+  ['linear', 'evenly'],
+  ['natural', 'a person’s reach, fastest halfway; the cursor’s default'],
+  ['spring', 'two springs that settle without overshoot'],
+  ['cut', 'no move: there at once'],
 ]
 
 const top: Row[] = [
@@ -107,6 +118,13 @@ rolling track demo --clear                                          # take them 
       <tbody>{steps.map(([step, does]) => <tr><td><code>{step}</code></td><td>{does}</td></tr>)}</tbody>
     </table>
   </div>
+  <p>
+    <code>duration</code> on a move, click, drag or scroll sets how long it takes, and
+    <code>curve</code> how it eases. The curves, for the camera and the cursor alike:
+  </p>
+  <dl class="specs">
+    {curves.map(([key, value]) => <div><dt><code>{key}</code></dt><dd>{value}</dd></div>)}
+  </dl>
   <p>The top of a script:</p>
   <dl class="specs">
     {top.map(([key, value]) => <div><dt><code>{key}</code></dt><dd>{value}</dd></div>)}

@@ -93,7 +93,12 @@ enum Help {
       {"say": "Text", "voice": "af_heart", "pace": 1, "overlap": false}
                                                      narrates with captions; waits until said
                                                      unless overlap is true
-      "duration" on a move, click, drag or scroll sets how long it takes.
+      "duration" on a move, click, drag or scroll sets how long it takes, and
+      "curve" how it eases. A zoom takes "time" (0.35 s) and "curve" for the
+      camera's moves in, across and out.
+      Curves: snap (the camera's default: off at once, eased in to land),
+      smooth, ease-in, ease-out, linear, natural (the cursor's default, a
+      person's reach), spring, cut (no move).
 
     TARGETS (T)
       "Save"                                  an element by its label

@@ -89,8 +89,11 @@ const blocks: Block[] = [
     title: 'Camera',
     note: 'Where the view goes, and what it leaves out.',
     rows: [
-      ['Zoom in on clicks', 'Gathers clicks into steady shots and springs between them', '--auto-zoom'],
+      ['Zoom in on clicks', 'Gathers clicks into steady shots and moves between them', '--auto-zoom'],
       ['Zoom', 'How close it goes', '--zoom-scale 1.8'],
+      ['Stay in', 'How long it holds after the last click', '--zoom-hold 2.2'],
+      ['Move time', 'How long each camera move takes', '--zoom-time 0.35'],
+      ['Curve', 'How moves ease: snap, smooth, ease-in, ease-out, linear, natural, spring, cut', '--zoom-curve snap'],
       ['Cut pauses over', 'Cuts idle stretches longer than this to a beat', '--cut-idle 1.5'],
     ],
   },

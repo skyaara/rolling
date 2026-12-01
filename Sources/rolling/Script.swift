@@ -50,10 +50,15 @@ struct Script: Codable {
     if script.app == nil, (script.apps ?? []).isEmpty { throw RollingError("\(url.lastPathComponent): needs an app, or apps") }
     if script.app != nil, script.apps != nil { throw RollingError("\(url.lastPathComponent): has both app and apps; list them all in apps") }
     if let layout = script.layout, Layout(rawValue: layout) == nil { throw RollingError("\(url.lastPathComponent): layout is row, column, grid or free, not \(layout)") }
+    _ = try Curve.named(script.render?.zoomCurve)
     // Steps run together are checked now, before anything is recorded.
     for (i, step) in script.steps.enumerated() {
       do {
         try step.checkTogether()
+        for s in [step] + (step.together ?? []).flatMap({ $0 }) {
+          _ = try Curve.named(s.curve)
+          _ = try Curve.named(s.zoom?.curve)
+        }
       } catch {
         throw RollingError("\(url.lastPathComponent): step \(i + 1): \(error)")
       }
@@ -197,6 +202,10 @@ struct Step: Codable {
   var overlap: Bool?
   /// How long a move, drag or scroll takes, in seconds.
   var duration: Double?
+  /// How the cursor eases on its way for a move, click or drag, or a scroll
+  /// spreads out (`Curve`): `natural` for the cursor, `ease-out` for a
+  /// scroll by default.
+  var curve: String?
   /// Runs these lists of steps at the same time, each with a cursor of its
   /// own: one in Terminal typing while another clicks in Safari. Each list
   /// acts in the app its steps' `in` names (the current one until then).
@@ -269,4 +278,10 @@ struct Zoom: Codable {
   var track: Bool?
   /// About the size of what `track` follows, in points (80).
   var box: Double?
+  /// Seconds the camera takes to move in, between views and back out; the
+  /// render's `zoomTime` (0.35) by default.
+  var time: Double?
+  /// How those moves ease (`Curve`); the render's `zoomCurve` (`snap`) by
+  /// default.
+  var curve: String?
 }
