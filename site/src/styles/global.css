@@ -18,7 +18,7 @@
   --tally: var(--accent);
   --film-base: #111111;
 
-  --wide: 76rem;
+  --wide: 120rem;
   --gutter: clamp(1.25rem, 5vw, 3.5rem);
   --text-measure: 44rem;
   --header-h: 3.5rem;
