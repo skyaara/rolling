@@ -194,8 +194,10 @@ final class StudioModel: ObservableObject {
   private var building = false
   private var again = false
   private var liveTimeline: [Span] = []
-  /// Whether the player item carries the narration's audio.
-  private var liveNarration = true
+  /// Whether the player item carries the narration's audio, and the app's sound.
+  private var liveAudio = [true, false]
+  /// Whether the selected recording holds the app's sound.
+  @Published private(set) var recordedSound = false
   private var resumeAfterScrub = false
 
   /// The first-run welcome is showing.
@@ -487,14 +489,14 @@ final class StudioModel: ObservableObject {
     canvas = export
     let live = Self.playback(options, canvas: export)
     let knownTimeline = liveTimeline
-    let knownNarration = liveNarration
-    let narration = options.narration ?? true
+    let knownAudio = liveAudio
+    let wantsSound = options.sound ?? true
     work.async { [weak self] in
       let built = Result { () -> (Renderer, AVAsset?) in
         let renderer = try Renderer(session: session, dir: dir, options: live, cache: cache)
         try renderer.prepareLive()
-        // A new item when the cuts change, or the narration goes in or out.
-        let same = renderer.timeline == knownTimeline && narration == knownNarration
+        // A new item when the cuts change, or the narration or sound goes in or out.
+        let same = renderer.timeline == knownTimeline && [renderer.narrated, renderer.recordedSound && wantsSound] == knownAudio
         return (renderer, same ? nil : try renderer.liveAsset())
       }
       DispatchQueue.main.async {
@@ -516,10 +518,11 @@ final class StudioModel: ObservableObject {
 
   private func show(_ renderer: Renderer, asset: AVAsset?) {
     playhead.duration = renderer.duration
+    recordedSound = renderer.recordedSound
     if let asset {
       // A new timeline (pauses cut differently): a new item, same moment.
       liveTimeline = renderer.timeline
-      liveNarration = renderer.narrated
+      liveAudio = [renderer.narrated, renderer.sounded]
       playhead.time = min(playhead.time, renderer.duration)
       live.open(asset, renderer: renderer, at: playhead.time, playing: playhead.playing)
     } else {
@@ -1409,6 +1412,7 @@ struct InspectorPanel: View {
     KitSection(title: "Narration") {
       let lines = model.narrationLines
       KitToggle(label: "In the video", isOn: model.value(\.narration, true))
+      if model.recordedSound { KitToggle(label: "App sound", isOn: model.value(\.sound, true)) }
       KitField(label: "Voice") {
         KitDropdown(selection: $model.voice, options: Voice.names.map { ($0, Voice.label($0)) })
       }

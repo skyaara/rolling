@@ -126,6 +126,7 @@ rolling run examples/calculator.json  # → ~/Documents/Rolling/calculator-<time
 
 ```sh
 rolling record --app Safari --size 1440x900 &   # starts recording the window
+                                                 # (add --sound for what it plays)
 # … drive the app: computer use, a person, anything …
 rolling mark zoom --scale 2 --for 3              # optional: zoom on the cursor now
 rolling stop                                     # stops, renders, prints the file
@@ -297,6 +298,19 @@ by SHA-256. The first narration after a restart loads them in about a second;
 the very first, or after macOS clears its caches when the disk is nearly full,
 takes 20 s to a minute while Core ML compiles them for this Mac.
 
+### Sound
+
+`rolling record --sound` (or `run --sound`, or `"sound": true` in a script)
+records what the app plays along with its window: only that app's sound
+(every recorded app's, with `--apps` or `--capture app`), never other apps,
+notifications or Rolling's own. The render puts it in the video, cut where
+the frames are cut, with the narration mixed over it; `--no-sound` (or the
+studio's App sound switch) leaves it out. `--sound-from Spotify` (or
+`"soundFrom": ["Spotify"]`) records another app's sound instead, though its
+window isn't filmed: music from Spotify under a lyrics window, say. Idle cuts treat a stretch where the
+sound is heard as something happening, so a video playing with no one touching
+anything isn't cut away. Sound is off unless asked for.
+
 ### Recordings stop by themselves
 
 A recording someone starts and forgets can't run on and fill the disk. A busy
@@ -407,7 +421,8 @@ the command line as they happen.
 Top level: `app` (name or bundle id), `window` (part of its title), `size`
 `[w, h]` points (centred on screen), `position` `[x, y]`, `fps` (60), `codec`
 `hevc|prores`, `capture` `window|app` (`app` also shows menus and popovers,
-from a fixed region), `apps`, `layout` `row|column|free` and `gap` (several
+from a fixed region), `sound` (`true` records what the app plays into the
+video; off by default), `apps`, `layout` `row|column|free` and `gap` (several
 apps at once, above), `preroll` (0.8 s), `postroll` (1.2 s), `seed`, `speed`
 (1 = human pace), `voice` (narration voice for `say` steps), `narrationTail`
 (seconds after each line before the next step, 0.35), `render`
@@ -613,6 +628,7 @@ Set them in a script's `render`, or on `rolling render <dir>` to redo a video:
 | titleBar | `--no-title-bar` | on: off trims the window's title bar, pill and all. Its height is measured as it records; older recordings go by where the pill sits. A full-screen window has none to trim |
 | captions | `--no-captions` | on: burns in the narration's captions |
 | narration | `--no-narration` | on: mixes the narration's audio in |
+| sound | `--no-sound` | on: mixes the app's sound in, for a recording made with `--sound` |
 | captionFont | `--caption-font NAME` | `system`; also `rounded`, `serif`, `mono`, or an installed family |
 | captionWeight | `--caption-weight W` | `semibold`; `regular`, `medium`, `bold`, `heavy` |
 | captionSize | `--caption-size X` | 1 (3.6% of the short side), 0.5 to 2 |
@@ -633,7 +649,8 @@ the encoder doesn't band it.
 
 ## What's in a recording folder
 
-- `master.mov`: the window as captured, variable frame rate, every frame it drew.
+- `master.mov`: the window as captured, variable frame rate, every frame it drew;
+  with `--sound`, what the app played beside it, 48 kHz stereo PCM.
 - `session.json`: window size and scale, the cursor at 120 Hz, clicks, keys,
   zooms and markers, all in seconds from the first frame.
 - `demo.mp4`: the render.

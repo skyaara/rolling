@@ -5,10 +5,10 @@ let usage = """
   rolling: record real app windows as polished demo videos, driven by a script or an agent.
 
   USAGE
-    rolling run <script.json> [--out DIR | --name NAME] [--no-render]
+    rolling run <script.json> [--out DIR | --name NAME] [--sound] [--no-render]
         Plays a script against the app while recording, then renders demo.mp4.
     rolling record --app NAME [--window TITLE] [--size WxH] [--for SECONDS] [--out DIR | --name NAME]
-                   [--fps N] [--codec hevc|prores] [--capture window|app] [--no-render]
+                   [--fps N] [--codec hevc|prores] [--capture window|app] [--sound] [--sound-from APP] [--no-render]
                    [--max SECONDS] [--idle-stop SECONDS]
     rolling record --apps A,B[,C...] [--layout row|column|grid|free] [--gap POINTS] [--size WxH] [...]
         Records several apps together, live: their windows placed side by
@@ -22,6 +22,12 @@ let usage = """
         limit, with nothing happening, when the screen stays locked, the Mac
         sleeps, the window closes, or the disk nears full. What it recorded
         is kept and rendered.
+        --sound (also on run, or "sound": true in a script) records what the
+        app plays, never other apps or Rolling, into the video under any
+        narration; idle cuts keep the stretches where it's heard.
+        --sound-from APP[,APP] ("soundFrom" in a script) records what those
+        apps play instead, though their windows aren't filmed: music from
+        Spotify under a lyrics window.
         --ignore-space (also on run and render) skips the free-space checks;
         it still stops at 256 MB free so the Mac stays usable.
         A recording goes in the save folder as NAME (or the app's name and the
@@ -180,6 +186,7 @@ let usage = """
     --no-cursor  --no-keys  --no-shadow  --no-smooth-cursor  --no-hide-indicator  --no-title-bar
     --no-captions           leave the narration's captions out (.srt and .vtt are still written)
     --no-narration          leave the narration's audio out
+    --no-sound              leave the app's sound out (recorded with --sound)
     --caption-font NAME     system, rounded, serif, mono, or an installed family
     --caption-weight W      regular, medium, semibold (default), bold, heavy
     --caption-size X        times the default size, 0.5 to 2
@@ -205,7 +212,7 @@ struct Args {
       "background-angle", "background-blur", "background-dim", "radius", "shadow-opacity", "shadow-size", "frame",
       "preset", "from", "base", "name", "folder", "time", "png", "max", "idle-stop", "at", "box", "voice", "speed", "pace", "stills",
       "caption-font", "caption-weight", "caption-size", "caption-color", "caption-highlight", "caption-upcoming", "caption-plate",
-      "caption-plate-opacity", "caption-position",
+      "caption-plate-opacity", "caption-position", "sound-from",
     ]
     var i = 0
     while i < raw.count {
@@ -238,6 +245,12 @@ struct Args {
     let parts = v.lowercased().split(separator: "x").compactMap { Double($0) }
     guard parts.count == 2 else { throw RollingError("--\(name) needs WIDTHxHEIGHT, not \(v)") }
     return CGSize(width: parts[0], height: parts[1])
+  }
+
+  /// `--sound-from A,B`: the apps whose sound is recorded instead.
+  var soundFrom: [String]? {
+    let names = (flags["sound-from"] ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    return names.isEmpty ? nil : names
   }
 
   func toggle(_ name: String) -> Bool? {
@@ -277,6 +290,7 @@ struct Args {
     o.titleBar = toggle("title-bar")
     o.captions = toggle("captions")
     o.narration = toggle("narration")
+    o.sound = toggle("sound")
     o.captionFont = flags["caption-font"]
     o.captionWeight = flags["caption-weight"]
     o.captionSize = try double("caption-size")
@@ -601,7 +615,8 @@ func runScript(_ args: Args) async throws {
     origin: first.origin, apps: script.members,
     layout: script.layout.flatMap(Layout.init) ?? .standard(for: script.members.count), gap: script.gap ?? 32,
     fps: script.fps ?? 60, codec: Recorder.Codec(rawValue: script.codec ?? "hevc") ?? .hevc,
-    mode: try captureMode(script.capture), listen: false, limits: limits, render: saved)
+    mode: try captureMode(script.capture), sound: script.sound ?? args.switches.contains("sound"),
+    soundFrom: script.soundFrom ?? args.soundFrom, listen: false, limits: limits, render: saved)
   // Speech is made first, so the recording never waits on it.
   let speech = try await Runner.narrate(script)
   let life = try Lifecycle(dir: dir)
@@ -645,7 +660,8 @@ func record(_ args: Args) async throws {
     app: app, title: args.flags["window"], size: try args.size("size"), origin: nil,
     apps: apps.count > 1 ? apps.map { AppSpec(app: $0) } : nil, layout: layout, gap: try args.double("gap") ?? 32,
     fps: Int(try args.double("fps") ?? 60), codec: Recorder.Codec(rawValue: args.flags["codec"] ?? "hevc") ?? .hevc,
-    mode: try captureMode(args.flags["capture"]), listen: true, limits: limits, render: defaults)
+    mode: try captureMode(args.flags["capture"]), sound: args.switches.contains("sound"), soundFrom: args.soundFrom,
+    listen: true, limits: limits, render: defaults)
   let life = try Lifecycle(dir: dir)
   defer { life.end() }
   // Taken before starting, so a stop asked for while the app opens counts.

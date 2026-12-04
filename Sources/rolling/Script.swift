@@ -26,6 +26,12 @@ struct Script: Codable {
   var codec: String?
   /// `window` (default) or `app`, which also shows menus and popovers.
   var capture: String?
+  /// Records what the app plays (false): its sound goes in the video under
+  /// any narration.
+  var sound: Bool?
+  /// Records what these apps play instead, names or bundle ids: music
+  /// playing in one app under another app's window.
+  var soundFrom: [String]?
   /// Seconds recorded before the first step and after the last.
   var preroll: Double?
   var postroll: Double?

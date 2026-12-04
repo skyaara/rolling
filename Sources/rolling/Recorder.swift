@@ -37,15 +37,22 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
 
   private let queue = DispatchQueue(label: "rolling.capture", qos: .userInteractive)
   private var stream: SCStream!
+  /// Sound from a stream of its own, for several apps or apps not filmed.
+  private var soundStream: SCStream?
   private let filter: SCContentFilter
   private let config: SCStreamConfiguration
   private let writer: AVAssetWriter
   private let input: AVAssetWriterInput
   private let adaptor: AVAssetWriterInputPixelBufferAdaptor
+  /// The app's sound, when it is recorded: 48 kHz stereo PCM beside the frames.
+  private let audioInput: AVAssetWriterInput?
   private var firstTime: CMTime = .invalid
   private var lastTime: CMTime = .invalid
   private(set) var framesWritten = 0
   private(set) var framesDropped = 0
+  private(set) var soundDropped = 0
+  /// Host time of the last sound loud enough to hear.
+  private var lastHeard = -Double.infinity
   private var stopError: Error?
   private var warnedSize = false
 
@@ -53,8 +60,16 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
   /// inside `region` (global points, the window's frame by default) of
   /// `display`.
   /// `except` leaves out windows of `apps` all the same: other windows of
-  /// an app whose one window is recorded.
-  init(window: SCWindow, display: SCDisplay?, apps: [SCRunningApplication], region: CGRect? = nil, except: [SCWindow] = [], mode: Mode, url: URL, fps: Int, codec: Codec) throws {
+  /// an app whose one window is recorded. `sound` records what the app plays
+  /// too (what the apps play, in `.app` and `.apps` modes), never Rolling's
+  /// own; `soundFrom` records what those apps play instead.
+  init(
+    window: SCWindow, display: SCDisplay?, apps: [SCRunningApplication], region: CGRect? = nil, except: [SCWindow] = [], mode: Mode,
+    url: URL, fps: Int, codec: Codec, sound: Bool = false, soundFrom: [SCRunningApplication]? = nil
+  ) throws {
+    // Sound from a stream of its own: for several apps, as a filter that
+    // leaves windows out gives no sound at all, and for apps not filmed.
+    let separateSound = sound && (mode == .apps || soundFrom != nil)
     let filter: SCContentFilter
     let config = SCStreamConfiguration()
     let area = region ?? window.frame
@@ -80,14 +95,22 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
 
     config.width = pixelWidth
     config.height = pixelHeight
-    config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(fps))
+    // Up to twice the video's rate: capped at it exactly, a frame that comes
+    // a hair early is dropped and the next is a display refresh late, so the
+    // video repeats frames. With more, every video frame has a fresh one.
+    config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(fps * 2))
     config.pixelFormat = kCVPixelFormatType_32BGRA
     config.colorSpaceName = CGColorSpace.sRGB
     config.showsCursor = false
     config.queueDepth = 8
     config.scalesToFit = false
     config.captureResolution = .best
-    config.capturesAudio = false
+    config.capturesAudio = sound && !separateSound
+    if config.capturesAudio {
+      config.sampleRate = Int(Sound.rate)
+      config.channelCount = 2
+      config.excludesCurrentProcessAudio = true
+    }
     try? FileManager.default.removeItem(at: url)
     writer = try AVAssetWriter(outputURL: url, fileType: .mov)
     // Written in fragments, so a recording cut off by a crash, a kill or a
@@ -99,14 +122,50 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
     config.shouldBeOpaque = !alpha
     input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
     input.expectsMediaDataInRealTime = true
+    // Frame times kept to 1/60000 s, not QuickTime's 1/600: a frame rounded
+    // past a frame boundary would show a frame late in the render.
+    input.mediaTimeScale = 60000
+    writer.movieTimeScale = 60000
     adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: nil)
     guard writer.canAdd(input) else { throw RollingError("the writer refused the video settings") }
     writer.add(input)
+    if sound {
+      // Kept as PCM, so it is cut and mixed later to the sample, with no
+      // encoder priming to allow for.
+      let audio = AVAssetWriterInput(mediaType: .audio, outputSettings: [
+        AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: Sound.rate, AVNumberOfChannelsKey: 2,
+        AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsNonInterleaved: false, AVLinearPCMIsBigEndianKey: false,
+      ])
+      audio.expectsMediaDataInRealTime = true
+      guard writer.canAdd(audio) else { throw RollingError("the writer refused the sound settings") }
+      writer.add(audio)
+      audioInput = audio
+    } else {
+      audioInput = nil
+    }
     self.filter = filter
     self.config = config
     super.init()
     stream = SCStream(filter: filter, configuration: config, delegate: self)
     try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
+    if separateSound {
+      guard let display else { throw RollingError("recording another app's sound needs the window's display") }
+      let audio = SCStreamConfiguration()
+      audio.capturesAudio = true
+      audio.sampleRate = Int(Sound.rate)
+      audio.channelCount = 2
+      audio.excludesCurrentProcessAudio = true
+      // Its frames go unused: as few and as small as can be.
+      audio.width = 2
+      audio.height = 2
+      audio.minimumFrameInterval = CMTime(value: 1, timescale: 1)
+      let heard = soundFrom ?? apps
+      let separate = SCStream(filter: SCContentFilter(display: display, including: heard, exceptingWindows: []), configuration: audio, delegate: self)
+      try separate.addStreamOutput(self, type: .audio, sampleHandlerQueue: queue)
+      soundStream = separate
+    } else if sound {
+      try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: queue)
+    }
   }
 
   private static func even(_ value: Double) -> Int {
@@ -126,11 +185,14 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
       base[AVVideoCodecKey] = alpha ? AVVideoCodecType.proRes4444 : AVVideoCodecType.proRes422HQ
       return base
     case .hevc:
-      // A master is re-encoded later, so it gets far more bits than a final.
+      // A master is re-encoded later, so it gets far more bits than a final:
+      // 0.25 bits a pixel a second at the video's rate, so 0.125 a frame when
+      // frames come at the capture's cap of twice that, still well above a
+      // final's 0.08, without doubling the master's size.
       let bitrate = Double(width * height * fps) * 0.25
       var compression: [String: Any] = [
         AVVideoAverageBitRateKey: bitrate,
-        AVVideoExpectedSourceFrameRateKey: fps,
+        AVVideoExpectedSourceFrameRateKey: fps * 2,
         AVVideoMaxKeyFrameIntervalKey: fps * 2,
         // No B-frames: each frame goes out as soon as it is encoded.
         AVVideoAllowFrameReorderingKey: false,
@@ -162,6 +224,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
 
   func start() async throws -> Double {
     try await stream.startCapture()
+    try await soundStream?.startCapture()
     let deadline = hostNow() + 5
     while hostNow() < deadline {
       if let t = queue.sync(execute: { firstTime.isValid ? firstTime.seconds : nil }) { return t }
@@ -195,10 +258,12 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
   func stop() async throws -> Double {
     let end = CMClockGetTime(CMClockGetHostTimeClock())
     try? await stream.stopCapture()
+    try? await soundStream?.stopCapture()
     let (writer, input, first, last) = queue.sync { (self.writer, self.input, self.firstTime, self.lastTime) }
     guard first.isValid else { throw RollingError("nothing was recorded") }
     queue.sync {
       input.markAsFinished()
+      audioInput?.markAsFinished()
       writer.endSession(atSourceTime: CMTimeMaximum(end, last))
     }
     await writer.finishWriting()
@@ -212,6 +277,10 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
   }
 
   func stream(_ stream: SCStream, didOutputSampleBuffer buffer: CMSampleBuffer, of type: SCStreamOutputType) {
+    if type == .audio {
+      writeSound(buffer)
+      return
+    }
     guard type == .screen, buffer.isValid,
       let attachments = CMSampleBufferGetSampleAttachmentsArray(buffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
       let raw = attachments.first?[.status] as? Int,
@@ -242,7 +311,25 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
     }
   }
 
+  /// Sound goes in once the first frame has started the file; what came
+  /// before it is left out, as the frames before it are.
+  private func writeSound(_ buffer: CMSampleBuffer) {
+    guard let audioInput, buffer.isValid, writer.status == .writing, firstTime.isValid else { return }
+    let end = CMTimeAdd(CMSampleBufferGetPresentationTimeStamp(buffer), CMSampleBufferGetDuration(buffer))
+    guard end > firstTime else { return }
+    if Sound.level(of: buffer) > Sound.floor { lastHeard = CMSampleBufferGetPresentationTimeStamp(buffer).seconds }
+    if !(audioInput.isReadyForMoreMediaData && audioInput.append(buffer)) { soundDropped += 1 }
+  }
+
+  /// When sound was last heard, on the host clock; minus infinity before any.
+  var heardAt: Double { queue.sync { lastHeard } }
+
   func stream(_ stream: SCStream, didStopWithError error: Error) {
+    // Sound from another app can stop (it quit) while the window records on.
+    if stream === soundStream {
+      FileHandle.standardError.write(Data("rolling: the sound stopped recording (\(error.localizedDescription)); the rest is silent\n".utf8))
+      return
+    }
     queue.async { self.stopError = error }
   }
 }

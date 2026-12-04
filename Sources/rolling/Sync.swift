@@ -32,11 +32,11 @@ func syncCommand(_ args: Args) throws {
     problems.append(String(format: "the video lasts %.3f s; the timeline %.3f s", videoTrack.timeRange.duration.seconds, renderer.duration))
   }
   guard let heard = try Sync.decode(asset, rate: rate) else {
-    if renderer.narrated { throw RollingError("\(label) has no audio: render it again (narration is on)") }
-    print("\(label) has no audio (narration is off)")
+    if renderer.narrated || renderer.sounded { throw RollingError("\(label) has no audio: render it again") }
+    print("\(label) has no audio (narration and sound are off)")
     return
   }
-  if !renderer.narrated { problems.append("\(label) has audio though narration is off") }
+  if !renderer.narrated && !renderer.sounded { problems.append("\(label) has audio though narration and sound are off") }
   // ffmpeg, where it's installed, decodes as browsers and most players do:
   // by the file's own edit list, where AVFoundation may assume one.
   let other = preview ? nil : Sync.ffmpeg(video, rate: rate)

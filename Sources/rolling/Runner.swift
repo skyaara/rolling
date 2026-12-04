@@ -40,6 +40,8 @@ final class Capture {
   let tracker: WindowTracker
   /// The window's title bar, in points; see `Session.titleBar`.
   var titleBar: Double?
+  /// See `Session.buttons`.
+  var buttons: Bool?
   /// Where each app's window was in the master, when recording several.
   var layout: [SessionWindow]?
   /// Each window's frame whenever it changed while recording: host time
@@ -76,6 +78,10 @@ final class Capture {
     var fps = 60
     var codec = Recorder.Codec.hevc
     var mode = Recorder.Mode.window
+    /// Record the app's sound too.
+    var sound = false
+    /// Record these apps' sound instead (names or bundle ids); implies `sound`.
+    var soundFrom: [String]?
     /// Listen for input the recorder didn't make.
     var listen = false
     var limits = Limits.saved
@@ -145,7 +151,8 @@ final class Capture {
     let tracker = WindowTracker(id: window.windowID, frame: window.frame)
     let recorder = try Recorder(
       window: window, display: display, apps: window.owningApplication.map { [$0] } ?? [], mode: o.mode == .apps ? .app : o.mode,
-      url: dir.appendingPathComponent("master.mov"), fps: o.fps, codec: o.codec)
+      url: dir.appendingPathComponent("master.mov"), fps: o.fps, codec: o.codec, sound: o.sound || o.soundFrom != nil,
+      soundFrom: try await Sound.apps(named: o.soundFrom))
     let log = Log()
     let sampler = Sampler(log: log, window: tracker, pids: [app.processIdentifier], listen: o.listen, followWindow: o.mode == .window)
     let member = Member(name: o.apps?.first?.name ?? o.app, app: app, window: window, tracker: tracker)
@@ -153,6 +160,7 @@ final class Capture {
     // Measured before recording: while it records, macOS draws its pill
     // over the buttons this goes by.
     started.titleBar = ax.flatMap(AX.titleBar)
+    started.buttons = ax.map(AX.hasButtons)
     let capture = try await started.roll(render: o.render)
     await capture.outline(display, mode: o.mode)
     return capture
@@ -259,7 +267,8 @@ final class Capture {
     let tracker = WindowTracker(id: windows[0].windowID, frame: region)
     let recorder = try Recorder(
       window: windows[0], display: display, apps: owners, region: region, except: others, mode: .apps,
-      url: dir.appendingPathComponent("master.mov"), fps: o.fps, codec: o.codec)
+      url: dir.appendingPathComponent("master.mov"), fps: o.fps, codec: o.codec, sound: o.sound || o.soundFrom != nil,
+      soundFrom: try await Sound.apps(named: o.soundFrom))
     let log = Log()
     let sampler = Sampler(log: log, window: tracker, pids: Set(opened.map(\.processIdentifier)), listen: o.listen, followWindow: false)
     let members = specs.indices.map { i in
@@ -331,7 +340,8 @@ final class Capture {
     let pending = Pending(
       pid: getpid(), start: started.start, startedAt: Date(), app: name, title: members.count == 1 ? window.title ?? "" : "",
       width: Double(recorder.pixelWidth) / recorder.scale, height: Double(recorder.pixelHeight) / recorder.scale,
-      scale: recorder.scale, fps: fps, alpha: recorder.alpha, limits: limits, render: render, titleBar: started.titleBar)
+      scale: recorder.scale, fps: fps, alpha: recorder.alpha, limits: limits, render: render, titleBar: started.titleBar,
+      buttons: started.buttons)
     try pending.save(dir)
     let journal = dir.appendingPathComponent(Pending.journal)
     FileManager.default.createFile(atPath: journal.path, contents: nil)
@@ -408,7 +418,8 @@ final class Capture {
         } else {
           lockedSince = nil
         }
-        if let idle = limits.idleSeconds, now - log.lastActivity >= idle {
+        // Sound being heard counts as something happening.
+        if let idle = limits.idleSeconds, now - max(log.lastActivity, recorder.heardAt) >= idle {
           fire("nothing happened in the window for \(Limits.minutes(idle)) (--idle-stop sets another)")
         }
         if let free = Disk.free(dir) {
@@ -477,6 +488,8 @@ final class Capture {
       cursor: cursor, events: events, render: render)
     let extras = log.extraCursors(from: start).filter { !$0.isEmpty }
     if !extras.isEmpty { session.cursors = extras }
+    session.audible = Sound.audible(in: dir.appendingPathComponent("master.mov"))
+    session.buttons = buttons
     let moved = lock.withLock { moves }
     let region = tracker.frame
     session.windows = layout.map { windows in
@@ -496,6 +509,9 @@ final class Capture {
     try? FileManager.default.removeItem(at: dir.appendingPathComponent(Pending.file))
     try? FileManager.default.removeItem(at: dir.appendingPathComponent(Pending.journal))
     let dropped = recorder.framesDropped > 0 ? ", \(recorder.framesDropped) dropped" : ""
+    if recorder.soundDropped > 0 {
+      FileHandle.standardError.write(Data("rolling: \(recorder.soundDropped) moments of sound were dropped; the render has silence there\n".utf8))
+    }
     print(String(format: "recorded %.1fs, %d frames%@, %dx%d", duration, recorder.framesWritten, dropped, recorder.pixelWidth, recorder.pixelHeight))
     return session
   }

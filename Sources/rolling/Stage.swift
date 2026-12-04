@@ -52,8 +52,6 @@ final class LivePlayer: NSObject, MTKViewDelegate {
     }
   }
 
-  var hasItem: Bool { player.currentItem != nil }
-
   /// A new timeline: a new item, opened at `time`.
   func open(_ asset: AVAsset, renderer: Renderer, at time: Double, playing: Bool) {
     let output = AVPlayerItemVideoOutput(pixelBufferAttributes: [

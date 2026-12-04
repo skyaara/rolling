@@ -29,6 +29,10 @@ struct Session: Codable {
   /// The window's title bar, in points from its top; 0 when it had none
   /// showing (full screen). Missing in older recordings.
   var titleBar: Double?
+  /// false when the window had no buttons for macOS to put its sharing pill
+  /// over (a borderless panel): renders cover nothing. Missing in older
+  /// recordings and for several apps.
+  var buttons: Bool?
   var cursor: [CursorSample]
   /// More cursors, from steps run `together`: each its own path, shown only
   /// while it has samples (gaps of more than a moment hide it). The first
@@ -38,6 +42,9 @@ struct Session: Codable {
   var render: RenderOptions?
   /// Where each app's window was, when several were recorded together.
   var windows: [SessionWindow]?
+  /// When the app's sound was heard, as `[start, end]` in seconds, for a
+  /// recording made with `--sound`: idle cuts keep these.
+  var audible: [[Double]]?
 
   /// The master pixels a render shows: all of it, less the title bar when
   /// `options` leave it out and its height is known.
@@ -241,14 +248,6 @@ final class WindowTracker: @unchecked Sendable {
     return current
   }
 
-  /// Pins the origin input is measured from, for a capture of a fixed
-  /// screen region rather than one that follows the window.
-  func pin(_ frame: CGRect) {
-    lock.lock()
-    current = frame
-    lock.unlock()
-  }
-
   func refresh() {
     guard let r = Self.bounds(id) else { return }
     lock.lock()
@@ -307,8 +306,6 @@ struct Rng {
     state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
     return Double(state >> 11) / Double(UInt64(1) << 53)
   }
-  /// A value in `-1...1`.
-  mutating func signed() -> Double { next() * 2 - 1 }
 }
 
 struct RollingError: Error, CustomStringConvertible {

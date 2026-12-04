@@ -149,6 +149,8 @@ struct Pending: Codable {
   var limits: Limits
   var render: RenderOptions?
   var titleBar: Double?
+  /// See `Session.buttons`.
+  var buttons: Bool? = nil
 
   static let file = "recording.json"
   static let journal = "input.jsonl"
@@ -229,10 +231,12 @@ enum Recovery {
       }
     }
     let (cursor, events) = log.relative(to: pending.start, duration: duration)
-    let session = Session(
+    var session = Session(
       app: pending.app, title: pending.title, width: pending.width, height: pending.height, scale: pending.scale,
       fps: pending.fps, duration: duration, alpha: pending.alpha, titleBar: pending.titleBar, cursor: cursor, events: events,
       render: pending.render)
+    session.audible = Sound.audible(in: master)
+    session.buttons = pending.buttons
     try session.save(dir)
     try? FileManager.default.removeItem(at: dir.appendingPathComponent(Pending.file))
     try? FileManager.default.removeItem(at: dir.appendingPathComponent(Pending.journal))

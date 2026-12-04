@@ -420,11 +420,6 @@ private struct Iso {
   func wallX(_ y0: Double) -> CGAffineTransform {
     CGAffineTransform(a: Self.c * unit, b: Self.s * unit, c: 0, d: unit, tx: origin.x - y0 * Self.c * unit, ty: origin.y + y0 * Self.s * unit)
   }
-
-  /// The upright wall at x = `x0`, from (along y, down from z = 0).
-  func wallY(_ x0: Double) -> CGAffineTransform {
-    CGAffineTransform(a: -Self.c * unit, b: Self.s * unit, c: 0, d: unit, tx: origin.x + x0 * Self.c * unit, ty: origin.y + x0 * Self.s * unit)
-  }
 }
 
 /// Line drawings: white strokes on the dark stage, surfaces filled with the

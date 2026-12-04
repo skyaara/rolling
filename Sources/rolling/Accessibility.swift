@@ -129,6 +129,13 @@ enum AX {
     return (12...120).contains(bar) ? bar : nil
   }
 
+  /// Whether `window` has any of the close, minimize and zoom buttons.
+  static func hasButtons(_ window: AXUIElement) -> Bool {
+    [kAXCloseButtonAttribute, kAXMinimizeButtonAttribute, kAXZoomButtonAttribute].contains { name in
+      value(window, name).map { CFGetTypeID($0 as CFTypeRef) == AXUIElementGetTypeID() } ?? false
+    }
+  }
+
   static func window(_ pid: pid_t, near frame: CGRect) -> AXUIElement? {
     windows(pid).min { a, b in
       distance(Self.frame(a), frame) < distance(Self.frame(b), frame)
@@ -313,15 +320,21 @@ enum Apps {
   }
 
   /// The window to record: the one whose title contains `title`, else the
-  /// focused window, else the app's largest.
+  /// focused window, else the app's largest. An app with no ordinary window
+  /// but a floating panel (a lyrics bar, a HUD) has its panels to pick from.
   static func window(of app: NSRunningApplication, title: String?) async throws -> (SCWindow, SCShareableContent) {
     let pid = app.processIdentifier
     let deadline = hostNow() + 5
     while true {
       let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-      let candidates: [SCWindow] = content.windows.filter { (w: SCWindow) -> Bool in
-        guard w.owningApplication?.processID == pid, w.windowLayer == 0 else { return false }
-        return w.frame.width >= 80 && w.frame.height >= 60
+      let own = content.windows.filter { $0.owningApplication?.processID == pid }
+      var candidates: [SCWindow] = own.filter { (w: SCWindow) -> Bool in
+        w.windowLayer == 0 && w.frame.width >= 80 && w.frame.height >= 60
+      }
+      if candidates.isEmpty {
+        // Floating and status-level panels, under menus and the screen saver;
+        // taller than the menu bar, so never a menu-bar item's own strip.
+        candidates = own.filter { $0.windowLayer > 0 && $0.windowLayer < 100 && $0.frame.width >= 80 && $0.frame.height >= 44 }
       }
       var pick: SCWindow?
       if let title {
