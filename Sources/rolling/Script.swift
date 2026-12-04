@@ -26,6 +26,9 @@ struct Script: Codable {
   var codec: String?
   /// `window` (default) or `app`, which also shows menus and popovers.
   var capture: String?
+  /// Records the window on a hidden 2x display (false): text and lines drawn
+  /// at twice the pixels, though this Mac's screen is 1x.
+  var hidpi: Bool?
   /// Records what the app plays (false): its sound goes in the video under
   /// any narration.
   var sound: Bool?

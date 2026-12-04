@@ -307,7 +307,19 @@ notifications or Rolling's own. The render puts it in the video, cut where
 the frames are cut, with the narration mixed over it; `--no-sound` (or the
 studio's App sound switch) leaves it out. `--sound-from Spotify` (or
 `"soundFrom": ["Spotify"]`) records another app's sound instead, though its
-window isn't filmed: music from Spotify under a lyrics window, say. Idle cuts treat a stretch where the
+window isn't filmed: music from Spotify under a lyrics window, say.
+
+### Sharp on a 1x screen
+
+On a screen that isn't Retina, an app draws its window at one pixel a point,
+and a video of it is soft. `--hidpi` (on `record` and `run`, or `"hidpi": true`
+in a script) makes a hidden 2x display, just big enough, moves the window onto
+it so the app draws it at twice the pixels, records it there, and puts it back
+where it was. The display is macOS's own virtual display (`CGVirtualDisplay`,
+as Sidecar uses; not public API), kept by a helper process, so a recording that
+fails or is killed never leaves one behind. The window is out of sight while
+it records, so it suits scripts and apps that play by themselves rather than
+an app a person drives. One app's window at a time. Idle cuts treat a stretch where the
 sound is heard as something happening, so a video playing with no one touching
 anything isn't cut away. Sound is off unless asked for.
 
@@ -421,7 +433,7 @@ the command line as they happen.
 Top level: `app` (name or bundle id), `window` (part of its title), `size`
 `[w, h]` points (centred on screen), `position` `[x, y]`, `fps` (60), `codec`
 `hevc|prores`, `capture` `window|app` (`app` also shows menus and popovers,
-from a fixed region), `sound` (`true` records what the app plays into the
+from a fixed region), `hidpi` (`true` records on a hidden 2x display), `sound` (`true` records what the app plays into the
 video; off by default), `apps`, `layout` `row|column|free` and `gap` (several
 apps at once, above), `preroll` (0.8 s), `postroll` (1.2 s), `seed`, `speed`
 (1 = human pace), `voice` (narration voice for `say` steps), `narrationTail`

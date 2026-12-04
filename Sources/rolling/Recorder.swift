@@ -62,10 +62,11 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
   /// `except` leaves out windows of `apps` all the same: other windows of
   /// an app whose one window is recorded. `sound` records what the app plays
   /// too (what the apps play, in `.app` and `.apps` modes), never Rolling's
-  /// own; `soundFrom` records what those apps play instead.
+  /// own; `soundFrom` records what those apps play instead. `pixelScale`, pixels
+  /// per point, overrides what ScreenCaptureKit reports.
   init(
     window: SCWindow, display: SCDisplay?, apps: [SCRunningApplication], region: CGRect? = nil, except: [SCWindow] = [], mode: Mode,
-    url: URL, fps: Int, codec: Codec, sound: Bool = false, soundFrom: [SCRunningApplication]? = nil
+    url: URL, fps: Int, codec: Codec, sound: Bool = false, soundFrom: [SCRunningApplication]? = nil, pixelScale: Double? = nil
   ) throws {
     // Sound from a stream of its own: for several apps, as a filter that
     // leaves windows out gives no sound at all, and for apps not filmed.
@@ -85,7 +86,9 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
       // The renderer draws its own shadow under each window.
       if mode == .apps { config.ignoreShadowsDisplay = true }
     }
-    let pointScale = Double(filter.pointPixelScale)
+    // A display made while this runs may still look 1x from here; whoever
+    // made it knows better.
+    let pointScale = pixelScale ?? Double(filter.pointPixelScale)
     scale = pointScale
     let size = mode == .window ? filter.contentRect.size : area.size
     pixelWidth = Self.even(Double(size.width) * pointScale)

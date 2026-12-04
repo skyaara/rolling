@@ -73,6 +73,7 @@ enum Help {
       capture         window (default) or app, which also shows menus and popovers
       sound           true records what the app plays, into the video (off)
       soundFrom       ["Spotify"] records those apps' sound instead
+      hidpi           true records the window on a hidden 2x display: sharp on a 1x screen
       preroll 0.8     seconds recorded before the first step; postroll 1.2 after the last
       voice           the narration voice for say steps (rolling voice list)
       render          render options as JSON keys (rolling preset show NAME prints them)

@@ -42,6 +42,8 @@ final class Capture {
   var titleBar: Double?
   /// See `Session.buttons`.
   var buttons: Bool?
+  /// The window's trip to a hidden 2x display, undone when recording ends.
+  var onHiDPI: OnHiDPI?
   /// Where each app's window was in the master, when recording several.
   var layout: [SessionWindow]?
   /// Each window's frame whenever it changed while recording: host time
@@ -78,6 +80,8 @@ final class Capture {
     var fps = 60
     var codec = Recorder.Codec.hevc
     var mode = Recorder.Mode.window
+    /// Record the window on a hidden 2x display, so it draws at twice the pixels.
+    var hidpi = false
     /// Record the app's sound too.
     var sound = false
     /// Record these apps' sound instead (names or bundle ids); implies `sound`.
@@ -141,6 +145,28 @@ final class Capture {
       pause(0.4)
       (window, content) = try await Apps.window(of: app, title: o.title ?? window.title)
     }
+    // On a hidden 2x display the window draws at twice the pixels; it goes
+    // back where it was when the recording ends, or if starting fails.
+    let onHiDPI = o.hidpi ? try OnHiDPI(window: window, pid: app.processIdentifier) : nil
+    do {
+      if let onHiDPI {
+        pause(0.4)
+        (window, content) = try await Apps.window(of: app, title: o.title ?? window.title)
+        guard onHiDPI.holds(window) else { throw RollingError("the window wouldn't move onto the 2x display") }
+      }
+      let capture = try await begin(o, in: dir, app: app, window: window, content: content, scale: onHiDPI.map { _ in 2 })
+      capture.onHiDPI = onHiDPI
+      return capture
+    } catch {
+      onHiDPI?.undo()
+      throw error
+    }
+  }
+
+  /// One app's window, where it is now, at `scale` pixels a point when that's known.
+  private static func begin(
+    _ o: Options, in dir: URL, app: NSRunningApplication, window: SCWindow, content: SCShareableContent, scale: Double?
+  ) async throws -> Capture {
     let ax = AX.window(app.processIdentifier, near: window.frame)
     if let ax { AX.raise(ax, pid: app.processIdentifier) }
     app.activate(options: [.activateAllWindows])
@@ -152,7 +178,7 @@ final class Capture {
     let recorder = try Recorder(
       window: window, display: display, apps: window.owningApplication.map { [$0] } ?? [], mode: o.mode == .apps ? .app : o.mode,
       url: dir.appendingPathComponent("master.mov"), fps: o.fps, codec: o.codec, sound: o.sound || o.soundFrom != nil,
-      soundFrom: try await Sound.apps(named: o.soundFrom))
+      soundFrom: try await Sound.apps(named: o.soundFrom), pixelScale: scale)
     let log = Log()
     let sampler = Sampler(log: log, window: tracker, pids: [app.processIdentifier], listen: o.listen, followWindow: o.mode == .window)
     let member = Member(name: o.apps?.first?.name ?? o.app, app: app, window: window, tracker: tracker)
@@ -170,6 +196,7 @@ final class Capture {
   /// column, or where they are), and records the region of the screen that
   /// holds them all, so what one does shows in the others live.
   private static func beginMany(_ o: Options, apps specs: [AppSpec], in dir: URL) async throws -> Capture {
+    if o.hidpi { throw RollingError("--hidpi records one app's window; record several apps without it") }
     var opened: [NSRunningApplication] = []
     for spec in specs { opened.append(try await Apps.open(spec.app)) }
     pause(0.3)
@@ -475,6 +502,7 @@ final class Capture {
 
   /// Stops recording and writes `session.json` beside the master.
   func finish(render: RenderOptions?) async throws -> Session {
+    defer { onHiDPI?.undo() }
     markStopped()
     await MainActor.run { Outline.hide() }
     sampler.stop()

@@ -5,10 +5,10 @@ let usage = """
   rolling: record real app windows as polished demo videos, driven by a script or an agent.
 
   USAGE
-    rolling run <script.json> [--out DIR | --name NAME] [--sound] [--no-render]
+    rolling run <script.json> [--out DIR | --name NAME] [--hidpi] [--sound] [--no-render]
         Plays a script against the app while recording, then renders demo.mp4.
     rolling record --app NAME [--window TITLE] [--size WxH] [--for SECONDS] [--out DIR | --name NAME]
-                   [--fps N] [--codec hevc|prores] [--capture window|app] [--sound] [--sound-from APP] [--no-render]
+                   [--fps N] [--codec hevc|prores] [--capture window|app] [--hidpi] [--sound] [--sound-from APP] [--no-render]
                    [--max SECONDS] [--idle-stop SECONDS]
     rolling record --apps A,B[,C...] [--layout row|column|grid|free] [--gap POINTS] [--size WxH] [...]
         Records several apps together, live: their windows placed side by
@@ -28,6 +28,10 @@ let usage = """
         --sound-from APP[,APP] ("soundFrom" in a script) records what those
         apps play instead, though their windows aren't filmed: music from
         Spotify under a lyrics window.
+        --hidpi (also on run, or "hidpi": true in a script) records the window
+        on a hidden 2x display, so text and lines are drawn at twice the
+        pixels on a Mac whose screen is 1x. The window is out of sight while it
+        records and goes back after: for scripts, and apps that play by themselves.
         --ignore-space (also on run and render) skips the free-space checks;
         it still stops at 256 MB free so the Mac stays usable.
         A recording goes in the save folder as NAME (or the app's name and the
@@ -615,7 +619,8 @@ func runScript(_ args: Args) async throws {
     origin: first.origin, apps: script.members,
     layout: script.layout.flatMap(Layout.init) ?? .standard(for: script.members.count), gap: script.gap ?? 32,
     fps: script.fps ?? 60, codec: Recorder.Codec(rawValue: script.codec ?? "hevc") ?? .hevc,
-    mode: try captureMode(script.capture), sound: script.sound ?? args.switches.contains("sound"),
+    mode: try captureMode(script.capture), hidpi: script.hidpi ?? args.switches.contains("hidpi"),
+    sound: script.sound ?? args.switches.contains("sound"),
     soundFrom: script.soundFrom ?? args.soundFrom, listen: false, limits: limits, render: saved)
   // Speech is made first, so the recording never waits on it.
   let speech = try await Runner.narrate(script)
@@ -660,7 +665,8 @@ func record(_ args: Args) async throws {
     app: app, title: args.flags["window"], size: try args.size("size"), origin: nil,
     apps: apps.count > 1 ? apps.map { AppSpec(app: $0) } : nil, layout: layout, gap: try args.double("gap") ?? 32,
     fps: Int(try args.double("fps") ?? 60), codec: Recorder.Codec(rawValue: args.flags["codec"] ?? "hevc") ?? .hevc,
-    mode: try captureMode(args.flags["capture"]), sound: args.switches.contains("sound"), soundFrom: args.soundFrom,
+    mode: try captureMode(args.flags["capture"]), hidpi: args.switches.contains("hidpi"), sound: args.switches.contains("sound"),
+    soundFrom: args.soundFrom,
     listen: true, limits: limits, render: defaults)
   let life = try Lifecycle(dir: dir)
   defer { life.end() }
@@ -671,6 +677,9 @@ func record(_ args: Args) async throws {
   capture.watch { why in signal.fire(why) }
   if let seconds = try args.double("for") {
     DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { signal.fire("stopped") }
+  }
+  if options.hidpi {
+    FileHandle.standardError.write(Data("rolling: the window is on a hidden 2x display while it records, out of sight; it comes back when recording stops\n".utf8))
   }
   let idle = limits.idleSeconds.map { ", or after \(Limits.minutes($0)) with nothing happening" } ?? ""
   print("recording \(describe(capture)) into \(dir.path); stop with `rolling stop` or Ctrl-C (it stops by itself at \(Limits.minutes(limits.maxSeconds))\(idle))")
@@ -1008,6 +1017,8 @@ struct Main {
     do {
       switch args.positional.first {
       case "run": try await runScript(args)
+      // The helper that keeps a hidden 2x display for `--hidpi`.
+      case "_display": HiDPIDisplay.serve(args.positional.dropFirst().first)
       case "record": try await record(args)
       case "stop": try stop()
       case "status": try status(args)
