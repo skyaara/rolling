@@ -1,0 +1,17 @@
+# examples/calculator.json, as text: one step a line.
+app Calculator
+render background=grape keys
+
+click "All Clear" role=button
+click 1 role=button
+click 2 role=button
+zoom 1.7 duration=3.2
+click Multiply
+click 3 role=button
+click 4 role=button
+click Equals
+pause 1.2
+key cmd+c
+pause 0.6
+zoom 2.2 at="Edit field" duration=2
+pause 2.6

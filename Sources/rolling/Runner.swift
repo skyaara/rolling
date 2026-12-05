@@ -587,7 +587,7 @@ final class Runner {
       do {
         out[i] = try await Voice.say(step.say!, voice: step.voice ?? script.voice ?? Voice.standard, speed: step.pace ?? 1)
       } catch {
-        throw RollingError("step \(i + 1): \(error)")
+        throw RollingError("\(script.place(i)): \(error)")
       }
     }
     let said = out.values.reduce(0) { $0 + $1.duration }
@@ -605,11 +605,11 @@ final class Runner {
     }
     pause(script.preroll ?? 0.8)
     for (i, step) in script.steps.enumerated() {
-      if let why = capture.stopReason { throw RollingError("stopped at step \(i + 1): \(why)") }
+      if let why = capture.stopReason { throw RollingError("stopped at \(script.place(i)): \(why)") }
       do {
         try perform(step, index: i)
       } catch {
-        throw RollingError("step \(i + 1): \(error)")
+        throw RollingError("\(script.place(i)): \(error)")
       }
     }
     // Narration still being said (an overlapping last line) is let finish.
@@ -676,7 +676,7 @@ final class Runner {
       log.add(open)
       openZoom = nil
     }
-    if let target = step.wait { _ = try point(target, timeout: step.timeout ?? 10) }
+    try wait(step)
     if let name = step.marker { log.add(Event(t: hostNow(), kind: .marker, text: name)) }
     if let text = step.say, let said = speech[index] {
       // One voice at a time: a line waits for the one before it to end.
@@ -830,7 +830,7 @@ final class Runner {
       let label = try hand.key(chord, to: pid)
       log.add(Event(t: t, kind: .key, text: label))
     }
-    if let target = step.wait { _ = try point(target, timeout: step.timeout ?? 10, in: app, cursor: cursor.point) }
+    try wait(step, in: app, cursor: cursor.point)
     if let name = step.marker { log.add(Event(t: hostNow(), kind: .marker, text: name)) }
   }
 
@@ -873,19 +873,62 @@ final class Runner {
       guard let x = target.x, let y = target.y else { throw RollingError("a target needs a label, role, id or x and y") }
       return tracker.global(CGPoint(x: x + offset.x, y: y + offset.y))
     }
-    let query = AX.Query(text: target.text, role: target.role, id: target.id, index: target.index ?? 0)
-    let pid = member.app.processIdentifier
     let deadline = hostNow() + timeout
     repeat {
-      let window = AX.window(pid, near: tracker.frame)
-      // The window first; then the whole app, for menus, sheets and popovers.
-      let found = window.flatMap { AX.find(query, in: $0, within: tracker.frame) } ?? AX.find(query, in: AX.app(pid), within: nil)
-      if let found, let frame = AX.frame(found) {
+      if let found = element(target, in: member), let frame = AX.frame(found) {
         return CGPoint(x: frame.midX + offset.x, y: frame.midY + offset.y)
       }
       pause(0.15)
     } while hostNow() < deadline
-    throw RollingError("nothing matching \(query.label) is on screen\(capture.members.count > 1 ? " in \(member.name)" : "")")
+    throw RollingError("nothing matching \(Self.query(target).label) is on screen\(capture.members.count > 1 ? " in \(member.name)" : "")")
+  }
+
+  private static func query(_ target: Target) -> AX.Query {
+    AX.Query(text: target.text, role: target.role, id: target.id, index: target.index ?? 0)
+  }
+
+  /// What `target` names in `member`: in its window first, then anywhere in
+  /// the app, for menus, sheets and popovers.
+  private func element(_ target: Target, in member: Member) -> AXUIElement? {
+    let query = Self.query(target)
+    let pid = member.app.processIdentifier
+    let tracker = member.tracker
+    let window = AX.window(pid, near: tracker.frame)
+    return window.flatMap { AX.find(query, in: $0, within: tracker.frame) } ?? AX.find(query, in: AX.app(pid), within: nil)
+  }
+
+  /// A `wait` step: until what it names is on screen, or with `gone` until
+  /// it isn't, or with `value` until that element's value (or title) says so.
+  private func wait(_ step: Step, in app: Member? = nil, cursor: CGPoint? = nil) throws {
+    guard let target = step.wait else { return }
+    let timeout = step.timeout ?? 10
+    guard step.gone == true || step.value != nil else {
+      _ = try point(target, timeout: timeout, in: app, cursor: cursor)
+      return
+    }
+    let member = app ?? self.member
+    if capture.members.count > 1 { member.tracker.refresh() }
+    let want = step.value?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+    var seen: String?
+    var found = false
+    let deadline = hostNow() + timeout
+    repeat {
+      let element = element(target, in: member)
+      if step.gone == true {
+        if element == nil { return }
+      } else if let element {
+        found = true
+        let node = AX.node(element)
+        seen = node.value ?? node.title
+        if let seen, seen.lowercased().contains(want) { return }
+      }
+      pause(0.15)
+    } while hostNow() < deadline
+    let label = Self.query(target).label
+    let seconds = String(format: "%g", timeout)
+    if step.gone == true { throw RollingError("\(label) is still on screen after \(seconds) s") }
+    if !found { throw RollingError("nothing matching \(label) is on screen") }
+    throw RollingError("\(label) says \(seen.map { "\"\($0)\"" } ?? "nothing"), not \"\(step.value ?? "")\", after \(seconds) s")
   }
 }
 

@@ -25,6 +25,9 @@ To drive the app yourself instead: `rolling record --app <App>`, act, `rolling s
 Add `--sound` (or `"sound": true`) when the app's own audio belongs in the video;
 `--sound-from Spotify` takes another app's. On a 1x screen, `--hidpi` films the window at 2x.
 
+Don't guess at load times with long pauses: `{"wait": "Results"}` waits for something to
+appear, `"gone": true` for it to go away, `"value": "Done"` for a field to say Done.
+
 Several apps in one video (a command in Terminal, its effect in a browser), or steps
 running at once with their own cursors: read `rolling help apps` first.
 

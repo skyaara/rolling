@@ -27,6 +27,7 @@ enum Help {
       rolling check                   the two permissions it records with
       rolling elements --app NAME     what can be clicked in the app, by label
       rolling run demo.json           play a script, record it, render demo.mp4
+      ... | rolling run -             the same, a text script piped in (rolling help text)
       rolling record --app NAME       record while you or an agent drive it; rolling stop
       rolling render NAME [options]   render a recording again with a new look
       rolling list                    recordings, newest first (--json)
@@ -34,6 +35,7 @@ enum Help {
 
     HELP: rolling help <topic>
       scripts      the script format: steps, targets, narration (start here)
+      text         the same scripts as plain text, one step a line, to pipe in
       apps         several apps in one video, and steps at the same time
       commands     run, record, stop, status, settings and the rest
       render       every render option: background, shape, camera, captions
@@ -92,6 +94,8 @@ enum Help {
       {"zoom": {"at": T, "track": true, "duration": 6}}  follows what's at T as it moves
       {"zoomOut": true}                              ends a zoom that has no duration
       {"wait": T, "timeout": 10}                     waits for an element to appear
+      {"wait": T, "gone": true}                      waits until it's gone (a spinner, "Loading")
+      {"wait": T, "value": "Done"}                   waits until its value or title says Done
       {"marker": "chapter 2"}                        names a moment
       {"say": "Text", "voice": "af_heart", "pace": 1, "overlap": false}
                                                      narrates with captions; waits until said
@@ -113,9 +117,74 @@ enum Help {
       labels and positions. Apps without accessibility (games, canvases) need x/y.
 
     TIPS
-      Pause after anything that animates or loads. Use say steps with overlap to
+      Pause after anything that animates; wait for anything that loads (for it
+      to appear, be gone, or show a value) rather than guess. Use say steps with overlap to
       talk while things happen. Look at a frame of the result
       (rolling render NAME --frame 3 --output f.png), fix the script, run again.
+    """
+
+  static let text = """
+    TEXT SCRIPTS (rolling run demo.roll, or ... | rolling run -)
+      The same script as plain text, one step a line, so it's easy to write by
+      hand, print from a shell loop or another program, and pipe in. It becomes
+      the JSON a .json script holds: rolling run demo.roll --check prints it.
+
+      app Calculator
+      size 460x820
+      render background=grape autoZoom
+
+      say "Watch this calculator." overlap
+      click "All Clear"
+      click 1 role=button
+      zoom 1.7 duration=3
+      type "34\\n"
+      pause 1.5
+
+      { echo "app Calculator"; for n in 1 2 3; do echo "click $n role=button"; done; } | rolling run -
+
+    WORDS
+      A line is a command, then its values and name=value options. "..." holds
+      spaces and \\n, \\t escapes; '...' holds anything as written. Without quotes
+      the rest of the line is one text (say Hello there), and \\n still works.
+      # starts a comment (alone, or after a space). Names ignore case and
+      dashes: cut-idle, cutIdle. A line in braces is a step written as JSON.
+
+    SETUP (any of the top-level keys in rolling help scripts)
+      app Calculator                       one app; again for several:
+      app Zed window=style.css size=660x780   (name=, position= too)
+      apps Terminal Safari                 several, by name
+      size 1280x800   position 0,0   layout row   gap 28   voice af_heart
+      hidpi   sound   soundFrom Music, Spotify   preroll 0.8   seed 7   ...
+      render background=grape cut-idle=2.5 autoZoom   (rolling help render)
+
+    STEPS
+      pause 1.5                            (wait 1.5 too)
+      move T   click T   doubleclick T   rightclick T   wait T timeout=10
+      wait gone "Loading"                  until nothing matches it
+      wait "Status" value=Done             until its value or title says Done
+      type "hello\\n" cps=14                key cmd+shift+k
+      scroll 400 at=T   scroll dx=200      drag T T   (or from=T to=T)
+      zoom 2 at=T duration=3 follow track box=80 time=0.35 curve=snap
+      zoom out                             marker "chapter 2"
+      say "Text" overlap voice=af_heart pace=1.1   (overlap needs the text quoted)
+      in Safari                            this step and the ones after act in Safari
+      duration= and curve= on a move, click, drag or scroll; in=APP on any step.
+
+    TARGETS (T)
+      Save  or  "Save as"                  a label
+      "1" role=button index=0 id=saveButton dx=4 dy=-2   by role, which match, id
+      240 300  or  240,300  or  x=240 y=300    a point in window points
+      cursor                               wherever the mouse is
+      at=, from= and to= take "Label", 240,300 or cursor.
+
+    STEPS AT THE SAME TIME
+      together
+        in Terminal
+        type "npm run dev\\n"
+      and
+        in Safari
+        click Reload
+      end
     """
 
   static let apps = """
@@ -180,13 +249,14 @@ enum Help {
     return out
   }
 
-  static let topics = ["scripts", "apps", "commands", "render", "narration", "recordings", "presets", "shaders", "agents", "all"]
+  static let topics = ["scripts", "text", "apps", "commands", "render", "narration", "recordings", "presets", "shaders", "agents", "all"]
 
   /// The text for a topic, or nil when there's no such topic.
   static func topic(_ name: String) -> String? {
     let parts = Dictionary(sections().map { ($0.name, $0.text) }, uniquingKeysWith: { a, _ in a })
     switch name.lowercased() {
     case "scripts", "script": return scripts
+    case "text", "roll", "pipe", "stdin": return text
     case "apps", "multi", "together", "layout": return apps
     case "commands", "command", "record", "run": return parts["USAGE"]
     case "render", "options", "looks": return parts["RENDER"]
@@ -195,7 +265,7 @@ enum Help {
     case "presets", "preset": return parts["PRESETS"]
     case "shaders", "shader": return parts["SHADERS"]
     case "agents", "agent", "skill", "install-cli", "path": return parts["AGENTS"]
-    case "all": return [usage, scripts, apps].joined(separator: "\n\n")
+    case "all": return [usage, scripts, text, apps].joined(separator: "\n\n")
     default: return nil
     }
   }
