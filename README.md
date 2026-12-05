@@ -8,7 +8,8 @@ an agent writes or by an agent working live.
 - **Real frames.** ScreenCaptureKit records just the window at its full Retina
   resolution and up to 60 fps, straight into a hardware-encoded master (HEVC
   with the window's transparent corners, or ProRes 4444). Other windows on top
-  don't show; nothing is redrawn or faked.
+  don't show; nothing is redrawn or faked. `--sound` records what the app
+  plays, and `--hidpi` films a window on a 1x screen at 2x.
 - **Low latency.** No B-frames, frames written with ScreenCaptureKit's own
   timestamps, and the input log on the same host clock, so clicks line up with
   the picture to the frame.
@@ -121,6 +122,31 @@ rolling run examples/calculator.json  # → ~/Documents/Rolling/calculator-<time
   ]
 }
 ```
+
+The same script as plain text, one step a line (`examples/calculator.roll`),
+reads well and is easy to print from a shell loop or any program and pipe in:
+
+```sh
+rolling run demo.roll
+{ echo "app Calculator"; for n in 1 2 3; do echo "click $n role=button"; done; } | rolling run -
+rolling run demo.roll --check   # read it, print it as JSON, record nothing
+```
+
+```text
+app Calculator
+size 460x820
+render background=grape
+
+click "All Clear"
+click 1 role=button
+zoom 1.7 duration=3
+click Multiply
+type "34"
+key return
+pause 1.5
+```
+
+`rolling help text` has every step and option in this form.
 
 ### 2. Live (a person or another agent drives)
 
@@ -307,7 +333,9 @@ notifications or Rolling's own. The render puts it in the video, cut where
 the frames are cut, with the narration mixed over it; `--no-sound` (or the
 studio's App sound switch) leaves it out. `--sound-from Spotify` (or
 `"soundFrom": ["Spotify"]`) records another app's sound instead, though its
-window isn't filmed: music from Spotify under a lyrics window, say.
+window isn't filmed: music from Spotify under a lyrics window, say. Idle cuts
+treat a stretch where the sound is heard as something happening, so a video
+playing with no one touching anything isn't cut away. Sound is off unless asked for.
 
 ### Sharp on a 1x screen
 
@@ -319,9 +347,7 @@ where it was. The display is macOS's own virtual display (`CGVirtualDisplay`,
 as Sidecar uses; not public API), kept by a helper process, so a recording that
 fails or is killed never leaves one behind. The window is out of sight while
 it records, so it suits scripts and apps that play by themselves rather than
-an app a person drives. One app's window at a time. Idle cuts treat a stretch where the
-sound is heard as something happening, so a video playing with no one touching
-anything isn't cut away. Sound is off unless asked for.
+an app a person drives. One app's window at a time.
 
 ### Recordings stop by themselves
 
@@ -434,7 +460,7 @@ Top level: `app` (name or bundle id), `window` (part of its title), `size`
 `[w, h]` points (centred on screen), `position` `[x, y]`, `fps` (60), `codec`
 `hevc|prores`, `capture` `window|app` (`app` also shows menus and popovers,
 from a fixed region), `hidpi` (`true` records on a hidden 2x display), `sound` (`true` records what the app plays into the
-video; off by default), `apps`, `layout` `row|column|free` and `gap` (several
+video; off by default), `soundFrom` (`["Spotify"]`: other apps' sound instead), `apps`, `layout` `row|column|free` and `gap` (several
 apps at once, above), `preroll` (0.8 s), `postroll` (1.2 s), `seed`, `speed`
 (1 = human pace), `voice` (narration voice for `say` steps), `narrationTail`
 (seconds after each line before the next step, 0.35), `render`

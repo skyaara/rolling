@@ -13,12 +13,17 @@ description: Record a polished demo video of any Mac app's real window, driven b
     "steps": [{"say": "Watch this.", "overlap": true}, {"click": "All Clear"},
               {"type": "12*34"}, {"key": "return"}, {"pause": 1.5}]}
    ```
-4. `rolling run demo.json` records it and prints where `demo.mp4` went.
+   Or as text, one step a line, piped in (`rolling help text`):
+   `printf 'app Calculator\nclick "All Clear"\ntype "12*34"\nkey return\npause 1.5\n' | rolling run -`
+4. `rolling run demo.json` records it and prints where `demo.mp4` went (`--check` only reads it).
 5. Look before you hand it over: `rolling render NAME --frame 3 --output f.png`, then
    read the PNG. Fix the script and run again rather than explaining a bad take.
 6. A new look needs no new take: `rolling render NAME --background shader:waves --aspect 9:16`.
 
 To drive the app yourself instead: `rolling record --app <App>`, act, `rolling stop`.
+
+Add `--sound` (or `"sound": true`) when the app's own audio belongs in the video;
+`--sound-from Spotify` takes another app's. On a 1x screen, `--hidpi` films the window at 2x.
 
 Several apps in one video (a command in Terminal, its effect in a browser), or steps
 running at once with their own cursors: read `rolling help apps` first.

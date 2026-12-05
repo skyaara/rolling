@@ -41,6 +41,10 @@ const steps: Row[] = [
   ['{"together": [[...], [...]]}', 'runs the lists at once, each with its own cursor'],
 ]
 
+const sound = `rolling record --app Music --sound            # the window and what it plays
+rolling record --app LyricFloat --sound-from Spotify --hidpi   # lyrics, sharp, with the song
+rolling render NAME --no-sound                       # the same video, silent`
+
 const curves: Row[] = [
   ['snap', 'off at once, eased in to land; the camera’s default'],
   ['smooth', 'eases out of the start and into the end'],
@@ -59,6 +63,8 @@ const top: Row[] = [
   ['size, position', 'points, centred on screen unless placed'],
   ['fps, codec', '60; hevc or prores'],
   ['capture', 'window, or app to also show menus and popovers'],
+  ['sound, soundFrom', 'true records what the app plays; ["Spotify"] records another app’s instead'],
+  ['hidpi', 'true films the window on a hidden 2x display, sharp on a 1x screen'],
   ['preroll, postroll', '0.8 s and 1.2 s around the steps'],
   ['seed, speed', 'the same jitter every time; 1 is a human pace'],
   ['voice, narrationTail', 'the narration voice; 0.35 s after each line'],
@@ -174,6 +180,27 @@ rolling track demo --clear                                          # take them 
     typing.
   </p>
   <CodeBlock code={live} label="Terminal" lang="bash" />
+
+  <h2 id="sound">Sound</h2>
+  <p>
+    <code>--sound</code> on <code>record</code> or <code>run</code> (or <code>"sound": true</code>)
+    records what the app plays beside its window: only that app, never other apps, notifications or
+    Rolling itself. The render cuts it where the frames are cut and mixes narration over it, and idle
+    cuts keep the stretches where it is heard. <code>--sound-from Spotify</code> records another
+    app’s sound without filming it: music under a lyrics window, say. <code>--no-sound</code> on a
+    render leaves it out.
+  </p>
+  <CodeBlock code={sound} label="Terminal" lang="bash" />
+
+  <h2 id="hidpi">Sharp on a 1x screen</h2>
+  <p>
+    On a screen that isn’t Retina an app draws one pixel a point, and the video is soft.
+    <code>--hidpi</code> (or <code>"hidpi": true</code>) makes a hidden 2x display just big enough,
+    moves the window onto it so the app draws twice the pixels, records it there and puts it back.
+    It uses macOS’s virtual display, the one Sidecar uses, held by a helper process so a failed or
+    killed recording never leaves one behind. The window is out of sight while it records, so it
+    suits scripts and apps that play by themselves; one app’s window at a time.
+  </p>
 
   <h2 id="track">Following something that moves</h2>
   <p>

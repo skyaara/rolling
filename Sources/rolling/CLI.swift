@@ -5,8 +5,10 @@ let usage = """
   rolling: record real app windows as polished demo videos, driven by a script or an agent.
 
   USAGE
-    rolling run <script.json> [--out DIR | --name NAME] [--hidpi] [--sound] [--no-render]
+    rolling run <script.json|script.roll|-> [--out DIR | --name NAME] [--hidpi] [--sound] [--sound-from APP] [--no-render] [--check]
         Plays a script against the app while recording, then renders demo.mp4.
+        - (or nothing, with a script piped in) reads it from stdin; --check
+        only reads it and prints it as JSON, recording nothing.
     rolling record --app NAME [--window TITLE] [--size WxH] [--for SECONDS] [--out DIR | --name NAME]
                    [--fps N] [--codec hevc|prores] [--capture window|app] [--hidpi] [--sound] [--sound-from APP] [--no-render]
                    [--max SECONDS] [--idle-stop SECONDS]
@@ -595,12 +597,31 @@ func renderFrame(_ dir: URL, args: Args) throws {
 }
 
 func runScript(_ args: Args) async throws {
-  guard let path = args.positional.dropFirst().first else { throw RollingError("run needs a script") }
-  let url = URL(fileURLWithPath: path)
-  let script = try Script.load(url)
+  // `rolling run -`, or a script piped in with no file named, reads stdin.
+  let path = args.positional.dropFirst().first
+  let script: Script
+  let name: String
+  if path == nil || path == "-" {
+    guard path == "-" || isatty(STDIN_FILENO) == 0 else {
+      throw RollingError("run needs a script: rolling run demo.json, or pipe one in, printf 'app Calculator\\nclick \"All Clear\"\\n' | rolling run -")
+    }
+    script = try Script.parse(FileHandle.standardInput.readDataToEndOfFile(), name: "stdin")
+    name = script.members.map { $0.name ?? $0.app }.joined(separator: " + ")
+  } else {
+    let url = URL(fileURLWithPath: path!)
+    script = try Script.load(url)
+    name = url.deletingPathExtension().lastPathComponent
+  }
+  // --check reads the script and prints it as JSON, without recording.
+  if args.switches.contains("check") {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+    print(String(decoding: try encoder.encode(script), as: UTF8.self))
+    return
+  }
   try requirePermissions(input: true)
   await Recovery.recoverAll(in: Library.folder)
-  let dir = try outputDir(args, name: url.deletingPathExtension().lastPathComponent)
+  let dir = try outputDir(args, name: name)
   var saved = script.render ?? RenderOptions()
   // A preset given here stays with the recording, for later renders.
   if let preset = try args.renderOptions().preset { saved.preset = preset }
