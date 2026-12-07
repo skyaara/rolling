@@ -289,7 +289,9 @@ rather than show what's around the window. If it can't find anything at the
 point, it zooms there instead and says so.
 
 Live recordings render with auto zoom on clicks and with pauses longer than
-1.5 s cut to a beat, so an agent's thinking time disappears. Cursor jumps
+1.5 s cut to a beat, so an agent's thinking time disappears. A whole screen
+(`--capture display`) keeps its pauses: what plays there with no one touching
+it is what you recorded it for. Cursor jumps
 (computer use teleports the mouse) become glides that land just as the click
 happens. Only chords with ⌘/⌃/⌥ and named keys are logged, never plain typing,
 and only input to the recorded window counts.

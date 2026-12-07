@@ -16,7 +16,8 @@ let usage = """
         The whole screen: every window on it, the menu bar, the Dock and the
         desktop, whichever Space is in front. --display picks one (`rolling
         displays` numbers them; the main one, or the one --app is on, by
-        default). Turn on a Focus first: notifications show too.
+        default). Turn on a Focus first: notifications show too. Pauses are
+        kept: what plays on the screen with no one touching it stays in.
     rolling record --apps A,B[,C...] [--layout row|column|grid|free] [--gap POINTS] [--size WxH] [...]
         Records several apps together, live: their windows placed side by
         side (row, for two or three), one above the other (column), in rows
@@ -685,8 +686,10 @@ func record(_ args: Args) async throws {
   await Recovery.recoverAll(in: Library.folder)
   let dir = try outputDir(args, name: apps.count > 1 ? apps.joined(separator: " + ") : app.isEmpty ? "screen" : app)
   // Someone else drove it, so cut their pauses and zoom on what they did.
+  // Not on a whole screen: something there may be playing with no one
+  // touching it, a video or a build, and that is the point of recording it.
   // A preset given here stays with the recording, for later renders.
-  let defaults = RenderOptions(autoZoom: true, cutIdle: 1.5, preset: try args.renderOptions().preset)
+  let defaults = RenderOptions(autoZoom: true, cutIdle: mode == .display ? nil : 1.5, preset: try args.renderOptions().preset)
   let options = Capture.Options(
     app: app, title: args.flags["window"], size: try args.size("size"), origin: nil,
     apps: apps.count > 1 ? apps.map { AppSpec(app: $0) } : nil, layout: layout, gap: try args.double("gap") ?? 32,
@@ -1041,7 +1044,9 @@ struct Main {
     // Opened from Finder, the Dock or `open` (launchd starts it), it's the
     // studio; typed in a terminal with nothing after it, it's the overview.
     if raw.isEmpty, Bundle.main.bundleURL.pathExtension == "app", getppid() == 1 {
-      await Recovery.recoverAll(in: Library.folder)
+      // Not before the welcome: the save folder is in Documents by default,
+      // and opening it there makes macOS ask, which the welcome explains first.
+      if Library.config().onboarded == true { await Recovery.recoverAll(in: Library.folder) }
       await Studio.open(nil)
       exit(0)
     }

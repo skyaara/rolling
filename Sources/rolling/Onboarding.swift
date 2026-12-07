@@ -2,20 +2,27 @@ import AppKit
 import SwiftUI
 
 /// The first-run welcome, filling the window: a moving picture on the left
-/// for each step, the step itself on the right. What Rolling is, the two
-/// permissions it records with, the voice models narration needs (offered,
-/// never required), the `rolling` command and agent skill (offered too), and
-/// where recordings are saved. Any step can be
-/// skipped; Rolling › Welcome… shows it again.
+/// for each step, the step itself on the right. What Rolling is and the
+/// three ways to use it, the two permissions it records with, where
+/// recordings are saved (and why macOS asks about Documents), the `rolling`
+/// command and agent skill (offered), and the voices narration needs
+/// (offered, never required). Any step can be skipped; Rolling › Welcome…
+/// shows it again.
 struct Onboarding: View {
   @ObservedObject var model: StudioModel
   @State private var step = 0
   @State private var folder = Library.folder
+  /// Why the chosen folder couldn't be made, if it couldn't.
+  @State private var folderProblem: String?
   @State private var screen = CGPreflightScreenCaptureAccess()
   @State private var accessibility = AX.isTrusted(prompt: false)
   @ObservedObject private var setup = AgentSetup.shared
   private let poll = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
-  private let steps = 5
+
+  /// The steps, in order; the art on the left follows the same numbers.
+  enum Step: Int, CaseIterable { case welcome, permissions, folder, agents, voice }
+  private var steps: Int { Step.allCases.count }
+  private var current: Step { Step(rawValue: step) ?? .welcome }
 
   var body: some View {
     HStack(spacing: 0) {
@@ -29,12 +36,12 @@ struct Onboarding: View {
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .clipped()
       KitRule(vertical: true)
-      panel.frame(width: 440)
+      panel.frame(width: 470)
     }
     .background(Kit.Palette.background)
     .overlay(alignment: .top) { KitDragArea().frame(height: Kit.Size.bar) }
     .onReceive(poll) { _ in
-      guard step == 1 else { return }
+      guard current == .permissions else { return }
       screen = CGPreflightScreenCaptureAccess()
       accessibility = AX.isTrusted(prompt: false)
     }
@@ -44,11 +51,29 @@ struct Onboarding: View {
     withAnimation(.smooth(duration: 0.5)) { step = next }
   }
 
+  /// Onward. Leaving the folder step makes the folder, so that if macOS asks
+  /// about it, it asks now, right after the step said it would.
+  private func forward() {
+    if current == .folder {
+      do {
+        try Library.setFolder(folder)
+        folderProblem = nil
+      } catch {
+        withAnimation(.smooth) {
+          folderProblem = "Rolling can’t save there yet. Allow it in System Settings › Privacy & Security › Files & Folders, or choose another folder."
+        }
+        return
+      }
+    }
+    go(step + 1)
+  }
+
   // MARK: Panel
 
   private var panel: some View {
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: Kit.Space.m) {
+        Text("Step \(step + 1) of \(steps)").font(Kit.Font.caption).foregroundStyle(Kit.Palette.mutedForeground)
         Spacer()
         if step < steps - 1 {
           Button("Skip") { model.finishOnboarding(folder: folder) }
@@ -61,12 +86,12 @@ struct Onboarding: View {
       Spacer(minLength: Kit.Space.xl)
       ZStack(alignment: .topLeading) {
         Group {
-          switch step {
-          case 0: welcome
-          case 1: permissions
-          case 2: voices
-          case 3: anywhere
-          default: saveFolder
+          switch current {
+          case .welcome: welcome
+          case .permissions: permissions
+          case .folder: saveFolder
+          case .agents: agents
+          case .voice: voices
           }
         }
         .id(step)
@@ -89,11 +114,11 @@ struct Onboarding: View {
         }
         Spacer()
         if step < steps - 1 {
-          Button(step == 0 ? "Get started" : "Continue") { go(step + 1) }
+          Button(step == 0 ? "Get started" : "Continue") { forward() }
             .buttonStyle(KitButtonStyle(kind: .primary))
             .keyboardShortcut(.defaultAction)
         } else {
-          Button("Done") { model.finishOnboarding(folder: folder) }
+          Button("Start using Rolling") { model.finishOnboarding(folder: folder) }
             .buttonStyle(KitButtonStyle(kind: .primary))
             .keyboardShortcut(.defaultAction)
         }
@@ -109,39 +134,107 @@ struct Onboarding: View {
 
   private var welcome: some View {
     VStack(alignment: .leading, spacing: Kit.Space.l) {
-      title("Demos that roll themselves")
-      paragraph("Record an app's window; get a polished demo video.")
-      paragraph("Drive it yourself, or let an agent run `rolling`.")
+      title("Make demo videos of any Mac app")
+      paragraph(
+        "Rolling records an app’s real window, a few apps side by side, or your whole screen, and turns it into a finished video: zooms on clicks, a smooth cursor, narration and captions.")
+      card {
+        way("record.circle", "Record it yourself", "Press record, use the app, then stop.")
+        KitRule()
+        way("doc.text", "Play a script", "A short list of clicks and typing plays itself.")
+        KitRule()
+        way("terminal", "Hand it to an agent", "Claude Code or any agent runs `rolling` for you.")
+      }
     }
   }
 
   private var permissions: some View {
     VStack(alignment: .leading, spacing: Kit.Space.l) {
-      title("Let it see and press")
-      paragraph("Recording needs these two.")
-      VStack(spacing: 0) {
+      title("Turn on two permissions")
+      paragraph("macOS asks before any app records the screen or clicks in other apps. Rolling needs both to make a video.")
+      card {
         permission(
-          "Screen Recording", detail: "To capture the window.", on: screen, pane: "Privacy_ScreenCapture"
+          "Screen Recording", detail: "To record windows and screens.", on: screen, pane: "Privacy_ScreenCapture"
         ) { CGRequestScreenCaptureAccess() }
         KitRule()
         permission(
-          "Accessibility", detail: "To press buttons and show keys.", on: accessibility, pane: "Privacy_Accessibility"
+          "Accessibility", detail: "To click and type in apps, and show your shortcuts.", on: accessibility,
+          pane: "Privacy_Accessibility"
         ) { _ = AX.isTrusted(prompt: true) }
       }
+      note("After you turn on Screen Recording, macOS may ask you to quit and reopen Rolling. That’s expected.")
+      note("Running `rolling` from Terminal or an agent? macOS asks for that app too, the first time.")
+    }
+  }
+
+  private var saveFolder: some View {
+    VStack(alignment: .leading, spacing: Kit.Space.l) {
+      title("Choose where videos go")
+      paragraph("Each recording gets its own folder: the finished video, the raw recording, and what Rolling needs to render it again with a new look.")
+      HStack(spacing: Kit.Space.m) {
+        Image(systemName: "folder.fill").font(.system(size: 13)).foregroundStyle(Kit.Palette.primary)
+        Text((folder.path as NSString).abbreviatingWithTildeInPath)
+          .font(Kit.Font.value).foregroundStyle(Kit.Palette.foreground)
+          .lineLimit(1).truncationMode(.head)
+          .frame(maxWidth: .infinity, alignment: .leading)
+        Button("Choose…") { choose() }.buttonStyle(KitButtonStyle(kind: .outline))
+      }
+      .padding(.leading, Kit.Space.l)
+      .padding(.trailing, Kit.Space.s)
+      .frame(minHeight: 46)
       .background(Kit.Palette.background, ignoresSafeAreaEdges: [])
       .overlay(Rectangle().strokeBorder(Kit.Palette.border, lineWidth: 1))
-      note("Agents in a terminal need them for that terminal too.")
+      VStack(alignment: .leading, spacing: Kit.Space.s) {
+        if folder.standardizedFileURL != Library.defaultFolder.standardizedFileURL {
+          Button("Use ~/Documents/Rolling") {
+            withAnimation(.smooth) { folder = Library.defaultFolder; folderProblem = nil }
+          }
+          .buttonStyle(KitButtonStyle(kind: .outline))
+        }
+        if let former = model.formerFolder, former != folder.standardizedFileURL {
+          Button("Keep \((former.path as NSString).abbreviatingWithTildeInPath)") {
+            withAnimation(.smooth) { folder = former; folderProblem = nil }
+          }
+          .buttonStyle(KitButtonStyle(kind: .outline))
+          .help("Where your earlier recordings are")
+        }
+      }
+      if let folderProblem {
+        callout("exclamationmark.triangle", folderProblem)
+      } else if let place = Self.guardedPlace(folder) {
+        callout(
+          "lock",
+          "When you continue, macOS asks once whether Rolling can use your \(place) folder. Choose Allow, so Rolling can save your videos and list them.")
+      }
+      note("You can change it later with the folder button in the studio.")
     }
+  }
+
+  private var agents: some View {
+    VStack(alignment: .leading, spacing: Kit.Space.l) {
+      title("Let agents make videos")
+      paragraph("Install the `rolling` command and its skill, and Claude Code or any other agent can record, script and edit demos for you.")
+      card {
+        install("The rolling command", detail: setup.cliDetail, done: setup.cliReady) { setup.installCLI() }
+        KitRule()
+        install("Agent skill", detail: "Teaches agents how to use Rolling.", done: setup.skill) { setup.installSkill() }
+      }
+      if let message = setup.message {
+        note(message)
+      } else {
+        note("Optional. Later: Settings, or run `rolling install-cli` and `rolling skill install`.")
+      }
+    }
+    .onAppear { setup.refresh() }
   }
 
   private var voices: some View {
     VStack(alignment: .leading, spacing: Kit.Space.l) {
-      title("Give it a voice")
-      paragraph("Narration and captions, made on this Mac.")
+      title("Add a narrator")
+      paragraph("Rolling can read lines from your script aloud and caption each word as it’s said. The voices run on this Mac.")
       HStack(spacing: Kit.Space.l) {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 3) {
           Text("Voices").font(Kit.Font.strong).foregroundStyle(Kit.Palette.foreground)
-          Text("\(Voice.downloadSize), once").font(Kit.Font.caption).foregroundStyle(Kit.Palette.subtle)
+          Text("\(Voice.downloadSize), downloaded once").font(Kit.Font.caption).foregroundStyle(Kit.Palette.mutedForeground)
         }
         Spacer(minLength: Kit.Space.m)
         if model.voicesReady {
@@ -161,63 +254,11 @@ struct Onboarding: View {
         }
       }
       .padding(.horizontal, Kit.Space.l)
-      .frame(minHeight: 58)
+      .frame(minHeight: 60)
       .background(Kit.Palette.background, ignoresSafeAreaEdges: [])
       .overlay(Rectangle().strokeBorder(Kit.Palette.border, lineWidth: 1))
       .animation(.smooth, value: model.voicesReady)
-      note("Optional. Rolling also asks the first time you narrate.")
-    }
-  }
-
-  private var anywhere: some View {
-    VStack(alignment: .leading, spacing: Kit.Space.l) {
-      title("Use it from anywhere")
-      paragraph("A `rolling` command for your terminal, and a skill that teaches agents to use it.")
-      VStack(spacing: 0) {
-        install("The rolling command", detail: setup.cliDetail, done: setup.cliReady) { setup.installCLI() }
-        KitRule()
-        install("Agent skill", detail: "For Claude Code and other agents.", done: setup.skill) { setup.installSkill() }
-      }
-      .background(Kit.Palette.background, ignoresSafeAreaEdges: [])
-      .overlay(Rectangle().strokeBorder(Kit.Palette.border, lineWidth: 1))
-      if let message = setup.message {
-        note(message)
-      } else {
-        note("Optional. Later: Settings, or `rolling install-cli` and `rolling skill install`.")
-      }
-    }
-    .onAppear { setup.refresh() }
-  }
-
-  private var saveFolder: some View {
-    VStack(alignment: .leading, spacing: Kit.Space.l) {
-      title("Where recordings go")
-      paragraph("One folder per recording.")
-      HStack(spacing: Kit.Space.m) {
-        Image(systemName: "folder.fill").font(.system(size: 13)).foregroundStyle(Kit.Palette.primary)
-        Text((folder.path as NSString).abbreviatingWithTildeInPath)
-          .font(Kit.Font.value).foregroundStyle(Kit.Palette.foreground)
-          .lineLimit(1).truncationMode(.head)
-          .frame(maxWidth: .infinity, alignment: .leading)
-        Button("Choose…") { choose() }.buttonStyle(KitButtonStyle(kind: .outline))
-      }
-      .padding(.leading, Kit.Space.l)
-      .padding(.trailing, Kit.Space.s)
-      .frame(minHeight: 46)
-      .background(Kit.Palette.background, ignoresSafeAreaEdges: [])
-      .overlay(Rectangle().strokeBorder(Kit.Palette.border, lineWidth: 1))
-      VStack(alignment: .leading, spacing: Kit.Space.s) {
-        if folder.standardizedFileURL != Library.defaultFolder.standardizedFileURL {
-          Button("Use ~/Documents/Rolling") { withAnimation(.smooth) { folder = Library.defaultFolder } }
-            .buttonStyle(KitButtonStyle(kind: .outline))
-        }
-        if let former = model.formerFolder, former != folder.standardizedFileURL {
-          Button("Keep \((former.path as NSString).abbreviatingWithTildeInPath)") { withAnimation(.smooth) { folder = former } }
-            .buttonStyle(KitButtonStyle(kind: .outline))
-            .help("Where your earlier recordings are")
-        }
-      }
-      note("Change it later with the folder button.")
+      note("Optional. You can skip this; Rolling offers it again the first time a video needs a voice.")
     }
   }
 
@@ -230,20 +271,66 @@ struct Onboarding: View {
   }
 
   private func paragraph(_ text: String) -> some View {
-    Text(.init(text)).font(Kit.Font.sans(14)).foregroundStyle(Kit.Palette.mutedForeground)
-      .lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+    Text(.init(text)).font(Kit.Font.sans(15)).foregroundStyle(Kit.Palette.foreground.opacity(0.78))
+      .lineSpacing(4).fixedSize(horizontal: false, vertical: true)
   }
 
   private func note(_ text: String) -> some View {
-    Text(.init(text)).font(Kit.Font.caption).foregroundStyle(Kit.Palette.subtle)
-      .lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+    Text(.init(text)).font(Kit.Font.sans(12.5)).foregroundStyle(Kit.Palette.mutedForeground)
+      .lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+  }
+
+  /// A note worth stopping for, with an icon: what macOS is about to ask, or what went wrong.
+  private func callout(_ symbol: String, _ text: String) -> some View {
+    HStack(alignment: .firstTextBaseline, spacing: Kit.Space.s) {
+      Image(systemName: symbol).font(.system(size: 12, weight: .medium)).foregroundStyle(Kit.Palette.primary)
+      Text(.init(text)).font(Kit.Font.sans(13)).foregroundStyle(Kit.Palette.foreground.opacity(0.85))
+        .lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+    }
+    .padding(Kit.Space.m)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(Kit.Palette.background, ignoresSafeAreaEdges: [])
+    .overlay(Rectangle().strokeBorder(Kit.Palette.border, lineWidth: 1))
+  }
+
+  /// Rows in a bordered box.
+  private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+    VStack(spacing: 0, content: content)
+      .background(Kit.Palette.background, ignoresSafeAreaEdges: [])
+      .overlay(Rectangle().strokeBorder(Kit.Palette.border, lineWidth: 1))
+  }
+
+  /// One way to use Rolling, in the welcome.
+  private func way(_ symbol: String, _ name: String, _ detail: String) -> some View {
+    HStack(spacing: Kit.Space.l) {
+      Image(systemName: symbol).font(.system(size: 15)).foregroundStyle(Kit.Palette.primary).frame(width: 20)
+      VStack(alignment: .leading, spacing: 3) {
+        Text(name).font(Kit.Font.strong).foregroundStyle(Kit.Palette.foreground)
+        Text(.init(detail)).font(Kit.Font.caption).foregroundStyle(Kit.Palette.mutedForeground)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+      Spacer(minLength: 0)
+    }
+    .padding(.horizontal, Kit.Space.l)
+    .padding(.vertical, Kit.Space.m)
+  }
+
+  /// The folder macOS guards that `url` is in (Documents, Desktop or
+  /// Downloads), which it asks about before an app may use it.
+  static func guardedPlace(_ url: URL) -> String? {
+    let path = url.standardizedFileURL.path
+    let home = FileManager.default.homeDirectoryForCurrentUser.path
+    for place in ["Documents", "Desktop", "Downloads"] where path == "\(home)/\(place)" || path.hasPrefix("\(home)/\(place)/") {
+      return place
+    }
+    return nil
   }
 
   private func permission(_ name: String, detail: String, on: Bool, pane: String, ask: @escaping () -> Void) -> some View {
     HStack(spacing: Kit.Space.l) {
-      VStack(alignment: .leading, spacing: 2) {
+      VStack(alignment: .leading, spacing: 3) {
         Text(name).font(Kit.Font.strong).foregroundStyle(Kit.Palette.foreground)
-        Text(detail).font(Kit.Font.caption).foregroundStyle(Kit.Palette.subtle)
+        Text(detail).font(Kit.Font.caption).foregroundStyle(Kit.Palette.mutedForeground)
       }
       Spacer(minLength: Kit.Space.m)
       if on {
@@ -264,15 +351,15 @@ struct Onboarding: View {
       }
     }
     .padding(.horizontal, Kit.Space.l)
-    .frame(minHeight: 58)
+    .frame(minHeight: 60)
     .animation(.smooth, value: on)
   }
 
   private func install(_ name: String, detail: String, done: Bool, action: @escaping () -> Void) -> some View {
     HStack(spacing: Kit.Space.l) {
-      VStack(alignment: .leading, spacing: 2) {
+      VStack(alignment: .leading, spacing: 3) {
         Text(name).font(Kit.Font.strong).foregroundStyle(Kit.Palette.foreground)
-        Text(.init(detail)).font(Kit.Font.caption).foregroundStyle(Kit.Palette.subtle)
+        Text(.init(detail)).font(Kit.Font.caption).foregroundStyle(Kit.Palette.mutedForeground)
       }
       Spacer(minLength: Kit.Space.m)
       if done {
@@ -287,7 +374,7 @@ struct Onboarding: View {
       }
     }
     .padding(.horizontal, Kit.Space.l)
-    .frame(minHeight: 58)
+    .frame(minHeight: 60)
     .animation(.smooth, value: done)
   }
 
@@ -299,7 +386,10 @@ struct Onboarding: View {
     panel.prompt = "Use this folder"
     panel.message = "Choose where Rolling saves recordings"
     guard panel.runModal() == .OK, let url = panel.url?.standardizedFileURL else { return }
-    withAnimation(.smooth) { folder = Library.isRecording(url) ? url.deletingLastPathComponent() : url }
+    withAnimation(.smooth) {
+      folder = Library.isRecording(url) ? url.deletingLastPathComponent() : url
+      folderProblem = nil
+    }
   }
 }
 
@@ -369,12 +459,12 @@ private struct OnboardingArt: View {
           Art.backdrop(&ctx, size, timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3600), m)
           Art.grid(&ctx, iso, t)
           Art.motes(&ctx, iso, t)
-          switch step {
-          case 0: Art.pipeline(&ctx, iso, t)
-          case 1: Art.connections(&ctx, iso, t, screen: screen, accessibility: accessibility)
-          case 2: Art.voices(&ctx, iso, t, ready: voices, download: voiceDownload)
-          case 3: Art.anywhere(&ctx, iso, t, cli: cli, skill: skill)
-          default: Art.library(&ctx, iso, t, name: folderName)
+          switch Onboarding.Step(rawValue: step) ?? .welcome {
+          case .welcome: Art.pipeline(&ctx, iso, t)
+          case .permissions: Art.connections(&ctx, iso, t, screen: screen, accessibility: accessibility)
+          case .folder: Art.library(&ctx, iso, t, name: folderName)
+          case .agents: Art.anywhere(&ctx, iso, t, cli: cli, skill: skill)
+          case .voice: Art.voices(&ctx, iso, t, ready: voices, download: voiceDownload)
           }
         }
         command(t)
@@ -386,7 +476,7 @@ private struct OnboardingArt: View {
 
   /// The step's command, typed out, with a blinking caret.
   private func command(_ t: Double) -> some View {
-    let lines = ["rolling run demo.json", "rolling check", "rolling voice get", "rolling skill install", "rolling list"]
+    let lines = ["rolling record --app Safari", "rolling check", "rolling list", "rolling skill install", "rolling voice get"]
     let line = lines[min(step, lines.count - 1)]
     let shown = max(0, min(line.count, Int((t - 0.6) * 20)))
     let caret = Int(t * 2) % 2 == 0 || shown < line.count
@@ -854,7 +944,7 @@ private enum Art {
       link(&ctx, iso, [CGPoint(x: 62, y: 0), CGPoint(x: 150, y: 0)], label: "render", t: t, draw: reveal(t, 1.2, 0.6), pass: pass)
     }
     links(.line)
-    block(&ctx, iso, "Your app", at: app, size: CGSize(width: 150, height: 110), draw: reveal(t, 0)) { face, r in
+    block(&ctx, iso, "App or screen", at: app, size: CGSize(width: 150, height: 110), draw: reveal(t, 0)) { face, r in
       windowIcon(&face, r, t: t)
     }
     engine(&ctx, iso, at: .zero, t: t, draw: reveal(t, 0.35))

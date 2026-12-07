@@ -21,14 +21,15 @@ enum Help {
 
   static var overview: String {
     """
-    rolling \(version): record any Mac app's real window as a polished demo video,
-    driven by a script, by you, or by an agent.
+    rolling \(version): record any Mac app's real window, or the whole screen, as a
+    polished demo video, driven by a script, by you, or by an agent.
 
       rolling check                   the two permissions it records with
       rolling elements --app NAME     what can be clicked in the app, by label
       rolling run demo.json           play a script, record it, render demo.mp4
       ... | rolling run -             the same, a text script piped in (rolling help text)
       rolling record --app NAME       record while you or an agent drive it; rolling stop
+      rolling record --capture display  the whole screen instead of one window
       rolling render NAME [options]   render a recording again with a new look
       rolling list                    recordings, newest first (--json)
       rolling studio                  open the studio window

@@ -97,6 +97,16 @@ enum Install {
     return line.dropFirst("@@rolling-path@@".count).split(separator: ":").map(String.init)
   }
 
+  /// The first folder on `path` whose `rolling` runs this app: a link to
+  /// its binary, as Homebrew makes, or a shim Rolling wrote for it.
+  static func linkedCommand(path: [String]) -> String? {
+    path.first { dir in
+      let url = URL(tilde: dir).appendingPathComponent("rolling")
+      guard FileManager.default.isExecutableFile(atPath: url.path) else { return false }
+      return url.resolvingSymlinksInPath().path == binary.path || cliState(in: URL(tilde: dir)) == .current
+    }
+  }
+
   static func onPath(_ dir: URL, path: [String]) -> Bool {
     path.contains { URL(tilde: $0).standardizedFileURL.path == dir.standardizedFileURL.path }
   }
