@@ -19,7 +19,6 @@ enum Kit {
     static var primary: Color { KitHex.color(Appearance.accent) }
     static var primaryForeground: Color { Appearance.accentIsLight ? hex(0x1c1606) : hex(0xfafafa) }
     static let secondary = hex(0x18181b)  // zinc-900
-    static let muted = hex(0x18181b)
     static let mutedForeground = hex(0xa1a1aa)  // zinc-400
     static let accent = hex(0x27272a)  // zinc-800
     static let border = hex(0x27272a)

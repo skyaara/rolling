@@ -14,10 +14,7 @@ enum Outline {
   /// Shows the border around the display with this id, replacing any shown.
   static func show(display: CGDirectDisplayID) {
     hide()
-    let screen = NSScreen.screens.first {
-      ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == display
-    } ?? NSScreen.main
-    guard let screen else { return }
+    guard let screen = Displays.screen(display) ?? NSScreen.main else { return }
     let window = NSWindow(contentRect: screen.frame, styleMask: [.borderless], backing: .buffered, defer: false)
     window.isOpaque = false
     window.backgroundColor = .clear

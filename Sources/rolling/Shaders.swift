@@ -56,7 +56,7 @@ enum Shaders {
   /// A shader by name (saved, else a starter) or by a `.metal` file's path.
   static func find(_ nameOrPath: String) throws -> Entry {
     if nameOrPath.contains("/") || nameOrPath.hasSuffix(".metal") {
-      let url = URL(fileURLWithPath: (nameOrPath as NSString).expandingTildeInPath).standardizedFileURL
+      let url = URL(tilde: nameOrPath).standardizedFileURL
       guard let source = read(url) else { throw RollingError("can't read the shader \(url.path)") }
       return Entry(name: url.deletingPathExtension().lastPathComponent, url: url, source: source)
     }
@@ -225,10 +225,8 @@ enum Shaders {
 
   /// Says once per shader that it couldn't be used.
   static func warnOnce(_ name: String, _ message: String) {
-    lock.lock()
-    let first = warned.insert(name).inserted
-    lock.unlock()
-    if first { FileHandle.standardError.write(Data("rolling: \(message); using dark\n".utf8)) }
+    let first = lock.withLock { warned.insert(name).inserted }
+    if first { tell("rolling: \(message); using dark\n") }
   }
 
   private static let context: CIContext? = MTLCreateSystemDefaultDevice().map {

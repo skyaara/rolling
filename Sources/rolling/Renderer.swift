@@ -253,6 +253,12 @@ final class Renderer {
   private var patch: Pill??
   /// The pills found so far, by window, while `patch` is still being looked for.
   private var pillsSeen: [Int: Pill] = [:]
+  /// The clean still, decoded once: every frame of the first two seconds
+  /// is held against it, and decoding it takes longer than drawing a frame.
+  private lazy var clean: CIImage? = cache.map { $0.clean(loadClean) } ?? loadClean()
+  /// The corner of the clean still each window's pill is looked for in, as
+  /// pixels, by window.
+  private var cleanCorners: [Int: [UInt8]] = [:]
   /// The zooms, planned as views once the window's place is known.
   private var shots: [Shot] = []
   /// The camera at each output frame, for frames played in any order.
@@ -340,13 +346,14 @@ final class Renderer {
     var cover: Pill?
     if patch == nil {
       // The pill can fade in after the first frame, and each window's in
-      // its own time; look until they all show.
+      // its own time, growing as it comes: look for the first two seconds,
+      // keeping each window's biggest cover.
       if !coversPill {
         patch = .some(nil)
       } else {
-        pillsSeen.merge(indicatorPatches(window)) { old, _ in old }
+        pillsSeen.merge(indicatorPatches(window)) { Pill.bigger($0, $1) }
         let found = Self.combine(pillsSeen)
-        if pillsSeen.count == (session.windows?.count ?? 1) || s > 2 { patch = .some(found) } else { cover = found }
+        if s > 2 { patch = .some(found) } else { cover = found }
       }
     }
     if let p = patch ?? cover { window = covered(window, with: p, at: s) }
@@ -355,20 +362,17 @@ final class Renderer {
     // edge to match.
     if !none, o.radius != nil || !session.alpha || trim > 0 { window = rounded(window) }
     let placed = window.transformed(by: CGAffineTransform(a: k, b: 0, c: 0, d: k, tx: base.x, ty: base.y))
+    let draw = { [o, canvas, ctx] (time: Double) in
+      Backgrounds.image(
+        Backgrounds.kind(o.background), size: canvas.size, angle: o.backgroundAngle ?? 135,
+        blur: o.backgroundBlur ?? 0, dim: o.backgroundDim ?? 0, context: ctx, time: time)
+    }
     if moving {
       // A shader: drawn again at this moment of the finished video.
-      background = .some(
-        Backgrounds.image(
-          Backgrounds.kind(o.background), size: canvas.size, angle: o.backgroundAngle ?? 135,
-          blur: o.backgroundBlur ?? 0, dim: o.backgroundDim ?? 0, context: ctx, time: t))
+      background = .some(draw(t))
     } else if background == nil {
-      let draw = { [o, canvas, ctx] in
-        Backgrounds.image(
-          Backgrounds.kind(o.background), size: canvas.size, angle: o.backgroundAngle ?? 135,
-          blur: o.backgroundBlur ?? 0, dim: o.backgroundDim ?? 0, context: ctx)
-      }
       let key = "bg|\(o.background ?? "")|\(canvas.size)|\(o.backgroundAngle ?? 135)|\(o.backgroundBlur ?? 0)|\(o.backgroundDim ?? 0)"
-      background = .some(cache.map { $0.picture(key, { resident(draw()) }) } ?? resident(draw()))
+      background = .some(cache.map { $0.picture(key, { resident(draw(0)) }) } ?? resident(draw(0)))
     }
     if shadow == nil {
       if none || !(o.shadow ?? true) {
@@ -504,8 +508,7 @@ final class Renderer {
       let find = { self.findPill(asset, track) }
       patch = .some(cache.map { $0.patch(find) } ?? find())
     }
-    let still = cache.map { $0.clean(loadClean) } ?? loadClean()
-    if let still { _ = compose(still, at: 0, time: 0, camera: Camera(canvas: canvas)) }
+    if let clean { _ = compose(clean, at: 0, time: 0, camera: Camera(canvas: canvas)) }
   }
 
   /// The finished frame at `t` seconds, from `captured`, the master's frame
@@ -579,13 +582,13 @@ final class Renderer {
     generator.requestedTimeToleranceBefore = .zero
     generator.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 600)
     // The pill can fade in after the first frame, and each window's in its
-    // own time.
+    // own time. It grows as it comes in, so each window keeps the biggest
+    // cover found: one taken mid-way leaves a sliver of the pill showing.
     var found: [Int: Pill] = [:]
     for s in stride(from: 0.0, through: 2.0, by: 0.25) {
       let time = CMTimeAdd(track.timeRange.start, CMTime(seconds: s, preferredTimescale: 600))
       guard let cg = try? generator.copyCGImage(at: time, actualTime: nil) else { continue }
-      found.merge(indicatorPatches(CIImage(cgImage: cg))) { old, _ in old }
-      if found.count == (session.windows?.count ?? 1) { break }
+      found.merge(indicatorPatches(CIImage(cgImage: cg))) { Pill.bigger($0, $1) }
     }
     return Self.combine(found)
   }
@@ -637,8 +640,12 @@ final class Renderer {
     let reader = try AVAssetReader(asset: asset)
     // Frames stay in GPU memory from the decoder to the encoder: IOSurface
     // buffers Metal can read and write in place, never copied through the CPU.
+    // A master with no see-through corners (an app's region, a display) is
+    // read in the decoder's own format, and Core Image turns it to colours
+    // as it draws; asked for BGRA, the decoder converts every frame first.
+    // One with corners needs its alpha, which only BGRA carries here.
     let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
-      kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+      kCVPixelBufferPixelFormatTypeKey as String: session.alpha ? kCVPixelFormatType_32BGRA : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
       kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any],
       kCVPixelBufferMetalCompatibilityKey as String: true,
     ])
@@ -660,8 +667,11 @@ final class Renderer {
     let writer = try AVAssetWriter(outputURL: partial, fileType: url.pathExtension == "mov" ? .mov : .mp4)
     let input = AVAssetWriterInput(mediaType: .video, outputSettings: outputSettings())
     input.expectsMediaDataInRealTime = false
+    // Frames are drawn straight into the encoder's own format (4:2:0 video
+    // range). Handed BGRA, the encoder converts every frame itself, on the
+    // thread that hands it over: a third of a 4K render's time.
     let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
-      kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+      kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
       kCVPixelBufferWidthKey as String: Int(canvas.width), kCVPixelBufferHeightKey as String: Int(canvas.height),
       kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any],
       kCVPixelBufferMetalCompatibilityKey as String: true,
@@ -684,27 +694,19 @@ final class Renderer {
     var timeline = Span.Cursor(spans)
     let began = Date()
     var lastReport = Date()
+    // A frame goes through three stages, each on its own thread, so none
+    // waits on another: this thread decodes it and builds its recipe; Core
+    // Image draws it, up to `depth` at once (handing one over takes a few
+    // milliseconds, half of them waiting for the GPU to take it); and the
+    // writer hands the drawn frames to the encoder, in order.
+    let depth = 6
+    let slots = DispatchSemaphore(value: depth)
+    let workers = DispatchQueue(label: "rolling.render", qos: .userInitiated, attributes: .concurrent)
+    let writing = DispatchQueue(label: "rolling.write", qos: .userInitiated)
+    let failure = Failure()
     do {
-      // Frames being drawn and not yet handed to the encoder. Each goes to
-      // Core Image on a thread of its own: handing one over takes a few
-      // milliseconds, half of them waiting for the GPU to take it, so several
-      // at once keep the GPU fed while this thread builds the next frame's
-      // recipe, and the decoder and encoder run on their own hardware.
-      var inFlight: [Submission] = []
-      let depth = 6
-      let workers = DispatchQueue(label: "rolling.render", qos: .userInitiated, attributes: .concurrent)
-      func finishOldest() throws {
-        let oldest = inFlight.removeFirst()
-        let (n, buffer) = (oldest.n, oldest.buffer)
-        oldest.done.wait()
-        if let error = oldest.error { throw error }
-        while !input.isReadyForMoreMediaData { pause(0.001) }
-        if !adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(n), timescale: CMTimeScale(fps))) {
-          throw RollingError("writing frame \(n) failed: \(writer.error?.localizedDescription ?? "")")
-        }
-      }
-
       for n in 0..<count {
+        if let error = failure.first { throw error }
         if let free = room.low {
           throw RollingError("stopped rendering: the disk is nearly full (\(Disk.size(free)) free)")
         }
@@ -717,29 +719,46 @@ final class Renderer {
         }
         let frame = compose(CIImage(cvPixelBuffer: pixels), at: s, time: Double(n) * dt, camera: camera)
 
+        // No more than `depth` frames drawn and not yet written.
+        slots.wait()
         var out: CVPixelBuffer?
         CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out)
-        guard let out else { throw RollingError("out of frame buffers") }
-        let submission = Submission(n: n, buffer: out)
-        inFlight.append(submission)
+        guard let out else {
+          slots.signal()
+          throw RollingError("out of frame buffers")
+        }
+        // How Core Image turns its colours into the buffer's: as the file says.
+        CVBufferSetAttachment(out, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2, .shouldPropagate)
+        CVBufferSetAttachment(out, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2, .shouldPropagate)
+        CVBufferSetAttachment(out, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_709_2, .shouldPropagate)
+        let drawn = DispatchSemaphore(value: 0)
         workers.async { [ctx, canvas, space] in
           let destination = CIRenderDestination(pixelBuffer: out)
           destination.colorSpace = space
           do {
             _ = try ctx.startTask(toRender: frame, from: canvas, to: destination, at: .zero).waitUntilCompleted()
           } catch {
-            submission.error = error
+            failure.note(error)
           }
-          submission.done.signal()
+          drawn.signal()
         }
-        if inFlight.count >= depth { try finishOldest() }
+        writing.async { [fps] in
+          defer { slots.signal() }
+          drawn.wait()
+          guard failure.first == nil else { return }
+          while !input.isReadyForMoreMediaData { pause(0.001) }
+          if !adaptor.append(out, withPresentationTime: CMTime(value: CMTimeValue(n), timescale: CMTimeScale(fps))) {
+            failure.note(RollingError("writing frame \(n) failed: \(writer.error?.localizedDescription ?? "")"))
+          }
+        }
         if Date().timeIntervalSince(lastReport) > 0.25 {
           lastReport = Date()
           let done = Double(n) / Double(count)
-          if let progress { progress(done) } else { FileHandle.standardError.write(Data(String(format: "\rrendering %3.0f%%", done * 100).utf8)) }
+          if let progress { progress(done) } else { tell(String(format: "\rrendering %3.0f%%", done * 100)) }
         }
       }
-      while !inFlight.isEmpty { try finishOldest() }
+      writing.sync {}
+      if let error = failure.first { throw error }
       input.markAsFinished()
       let done = DispatchSemaphore(value: 0)
       writer.finishWriting { done.signal() }
@@ -752,10 +771,13 @@ final class Renderer {
         try FileManager.default.moveItem(at: partial, to: url)
       }
     } catch {
+      // Frames still on their way are let finish before the file goes.
+      failure.note(error)
+      writing.sync {}
       if writer.status == .writing { writer.cancelWriting() }
       reader.cancelReading()
       try? FileManager.default.removeItem(at: partial)
-      if progress == nil { FileHandle.standardError.write(Data("\n".utf8)) }
+      if progress == nil { tell("\n") }
       throw error
     }
     if sounded || (!lines.isEmpty && narrated) {
@@ -770,7 +792,7 @@ final class Renderer {
     }
     progress?(1)
     let took = Date().timeIntervalSince(began)
-    if progress == nil { FileHandle.standardError.write(Data("\r".utf8)) }
+    if progress == nil { tell("\r") }
     print(String(format: "rendered %@: %.1fs at %dx%d %dfps (cut %.1fs of idle) in %.1fs", url.path, total, Int(canvas.width), Int(canvas.height), fps, session.duration - total, took))
     return url
   }
@@ -841,10 +863,7 @@ final class Renderer {
   /// corner in the clean still: the run of see-through pixels along the
   /// diagonal is the radius times (√2 − 1).
   private func ownCorner() -> Double? {
-    guard let source = CGImageSourceCreateWithURL(dir.appendingPathComponent("clean.png") as CFURL, nil),
-      let cg = CGImageSourceCreateImageAtIndex(source, 0, nil)
-    else { return nil }
-    let image = CIImage(cgImage: cg)
+    guard let image = clean else { return nil }
     let n = Int(min(80 * session.scale, image.extent.width, image.extent.height))
     var data = [UInt8](repeating: 0, count: n * n * 4)
     ctx.render(image, toBitmap: &data, rowBytes: n * 4, bounds: CGRect(x: 0, y: 0, width: n, height: n), format: .RGBA8, colorSpace: space)
@@ -902,18 +921,14 @@ final class Renderer {
   /// over each window's when several apps were recorded together, by its
   /// place in `session.windows` (0 for the one window).
   private func indicatorPatches(_ frame: CIImage) -> [Int: Pill] {
-    guard let source = CGImageSourceCreateWithURL(dir.appendingPathComponent("clean.png") as CFURL, nil),
-      let cg = CGImageSourceCreateImageAtIndex(source, 0, nil)
-    else { return [:] }
-    let clean = CIImage(cgImage: cg)
-    guard clean.extent.size == frame.extent.size else { return [:] }
+    guard let clean, clean.extent.size == frame.extent.size else { return [:] }
     guard let windows = session.windows else {
-      return indicatorPatch(firstFrame: frame, clean: clean, corner: .zero, size: frame.extent.size).map { [0: $0] } ?? [:]
+      return indicatorPatch(firstFrame: frame, clean: clean, window: 0, corner: .zero, size: frame.extent.size).map { [0: $0] } ?? [:]
     }
     var out: [Int: Pill] = [:]
     for (i, w) in windows.enumerated() {
       out[i] = indicatorPatch(
-        firstFrame: frame, clean: clean, corner: CGPoint(x: w.x * session.scale, y: w.y * session.scale),
+        firstFrame: frame, clean: clean, window: i, corner: CGPoint(x: w.x * session.scale, y: w.y * session.scale),
         size: CGSize(width: w.width * session.scale, height: w.height * session.scale))
     }
     return out
@@ -925,7 +940,7 @@ final class Renderer {
   /// the top. The window's content below the title bar may change too (an
   /// animation, a video); a row that matches between them ends the band, so
   /// that never counts as the pill.
-  private func indicatorPatch(firstFrame: CIImage, clean: CIImage, corner: CGPoint, size: CGSize) -> Pill? {
+  private func indicatorPatch(firstFrame: CIImage, clean: CIImage, window: Int, corner: CGPoint, size: CGSize) -> Pill? {
     // The pill sits over the traffic lights. With several windows, only
     // that far: a toolbar beside it (Finder's glass one) changes too, and
     // would make what changed too big to be the pill.
@@ -942,7 +957,9 @@ final class Renderer {
       return data
     }
     let a = pixels(firstFrame)
-    let b = pixels(clean)
+    // The still never changes: its corner is read once, not for every frame.
+    let b = cleanCorners[window] ?? pixels(clean)
+    cleanCorners[window] = b
     // Bitmap rows run top-down.
     var minX = w, maxX = -1, top = -1, bottom = -1
     // With several windows, from a little below the window's top edge: what
@@ -1056,16 +1073,10 @@ final class Renderer {
     // The arrow is 19.6 units; the system cursor about 21 points tall.
     let size = (o.cursorScale ?? 1.25) * 21 / 19.6 * pointPixels / cursorArt.unit * (1 - 0.14 * press)
     let c = canvasPoint(p.x, p.y)
-    var image = cursorArt.image.transformed(by: CGAffineTransform(translationX: -cursorArt.hotspot.x, y: -cursorArt.hotspot.y)
+    let image = cursorArt.image.transformed(by: CGAffineTransform(translationX: -cursorArt.hotspot.x, y: -cursorArt.hotspot.y)
       .concatenating(CGAffineTransform(scaleX: size, y: size))
       .concatenating(CGAffineTransform(translationX: c.x, y: c.y)))
-    if alpha < 1 {
-      image = image.applyingFilter("CIColorMatrix", parameters: [
-        "inputRVector": CIVector(x: alpha, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: alpha, z: 0, w: 0),
-        "inputBVector": CIVector(x: 0, y: 0, z: alpha, w: 0), "inputAVector": CIVector(x: 0, y: 0, z: 0, w: alpha),
-      ])
-    }
-    return image
+    return image.faded(alpha)
   }
 
   private func keyPill(at s: Double) -> CIImage? {
@@ -1080,10 +1091,7 @@ final class Renderer {
     let x = (canvas.width - pill.extent.width) / 2
     let y = short * 0.055 - rise
     return pill
-      .applyingFilter("CIColorMatrix", parameters: [
-        "inputRVector": CIVector(x: alpha, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: alpha, z: 0, w: 0),
-        "inputBVector": CIVector(x: 0, y: 0, z: alpha, w: 0), "inputAVector": CIVector(x: 0, y: 0, z: 0, w: alpha),
-      ])
+      .faded(alpha)
       .transformed(by: CGAffineTransform(translationX: x.rounded(), y: y.rounded()))
   }
 
@@ -1099,10 +1107,7 @@ final class Renderer {
     let alpha = min(1, (s - line.shown.lowerBound) / 0.12, (line.shown.upperBound - s) / 0.15)
     let x = (canvas.width - art.extent.width) / 2
     return art
-      .applyingFilter("CIColorMatrix", parameters: [
-        "inputRVector": CIVector(x: alpha, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: alpha, z: 0, w: 0),
-        "inputBVector": CIVector(x: 0, y: 0, z: alpha, w: 0), "inputAVector": CIVector(x: 0, y: 0, z: 0, w: alpha),
-      ])
+      .faded(alpha)
       .transformed(by: CGAffineTransform(translationX: x.rounded(), y: (captionStyle.top ? canvas.height - short * 0.04 - art.extent.height : short * 0.04).rounded()))
   }
 
@@ -1141,7 +1146,7 @@ final class Renderer {
           master: dir.appendingPathComponent(session.video), scale: session.scale, start: segment.start, end: segment.end,
           at: CGPoint(x: x, y: y), box: segment.box
         ).map { Tracker.Sample(t: $0.t, p: canvasPoint($0.p.x, $0.p.y)) }
-        if path.count < 2 { FileHandle.standardError.write(Data("rolling: couldn't follow anything at \(Int(x)),\(Int(y)) at \(String(format: "%.1f", segment.start)) s; zooming there instead\n".utf8)) }
+        if path.count < 2 { tell("rolling: couldn't follow anything at \(Int(x)),\(Int(y)) at \(String(format: "%.1f", segment.start)) s; zooming there instead\n") }
         let first = path.first?.p ?? canvasPoint(x, y)
         shots.append(Shot(start: segment.start, end: segment.end, view: frame([first], scale: segment.scale), path: path.count > 1 ? path : nil, scale: segment.scale, motion: segment.motion))
         continue
@@ -1312,6 +1317,12 @@ struct Pill {
   var parts: [Int: CIImage]? = nil
   var top: Double
   var bottom: Double
+
+  /// Of two covers for the same window, the one over more of it: a pill
+  /// caught as it grows in is smaller than the one that stays.
+  static func bigger(_ a: Pill, _ b: Pill) -> Pill {
+    b.patch.extent.width * b.patch.extent.height > a.patch.extent.width * a.patch.extent.height ? b : a
+  }
 }
 
 /// A planned view, held from `start` to `end` in master time; or, for a
@@ -1528,16 +1539,27 @@ struct CursorPath {
   }
 }
 
-/// A frame handed to Core Image, signalled once it's drawn.
-final class Submission: @unchecked Sendable {
-  let n: Int
-  let buffer: CVPixelBuffer
-  let done = DispatchSemaphore(value: 0)
-  var error: Error?
+extension CIImage {
+  /// The image at `alpha` of its strength; colours go with it, as Core
+  /// Image keeps them premultiplied.
+  func faded(_ alpha: Double) -> CIImage {
+    guard alpha < 1 else { return self }
+    return applyingFilter("CIColorMatrix", parameters: [
+      "inputRVector": CIVector(x: alpha, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: alpha, z: 0, w: 0),
+      "inputBVector": CIVector(x: 0, y: 0, z: alpha, w: 0), "inputAVector": CIVector(x: 0, y: 0, z: 0, w: alpha),
+    ])
+  }
+}
 
-  init(n: Int, buffer: CVPixelBuffer) {
-    self.n = n
-    self.buffer = buffer
+/// The first thing to go wrong on any of a render's threads.
+final class Failure: @unchecked Sendable {
+  private let lock = NSLock()
+  private var error: Error?
+
+  var first: Error? { lock.withLock { error } }
+
+  func note(_ error: Error) {
+    lock.withLock { if self.error == nil { self.error = error } }
   }
 }
 

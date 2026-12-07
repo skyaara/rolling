@@ -274,7 +274,7 @@ enum ScriptText {
   private static let settingNames: [String: (String, Kind)] = {
     let all: [(String, Kind)] = [
       ("window", .string), ("size", .pair), ("position", .pair), ("layout", .string), ("gap", .number), ("fps", .int),
-      ("codec", .string), ("capture", .string), ("hidpi", .bool), ("sound", .bool), ("soundFrom", .list), ("preroll", .number),
+      ("codec", .string), ("capture", .string), ("display", .string), ("hidpi", .bool), ("sound", .bool), ("soundFrom", .list), ("preroll", .number),
       ("postroll", .number), ("seed", .int), ("speed", .number), ("voice", .string), ("narrationTail", .number),
     ]
     return Dictionary(uniqueKeysWithValues: all.map { (squash($0.0), $0) })

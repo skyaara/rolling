@@ -9,7 +9,8 @@ final class Sampler: @unchecked Sendable {
   private let window: WindowTracker
   private let listen: Bool
   private let followWindow: Bool
-  /// The apps recorded: keys typed into any of them count.
+  /// The apps recorded: keys typed into any of them count. Empty for a
+  /// whole display, where keys typed into any app do.
   private let pids: Set<pid_t>
   private let lock = NSLock()
   private var running = false
@@ -25,15 +26,11 @@ final class Sampler: @unchecked Sendable {
   }
 
   private var isRunning: Bool {
-    lock.lock()
-    defer { lock.unlock() }
-    return running
+    return lock.withLock { running }
   }
 
   func start() {
-    lock.lock()
-    running = true
-    lock.unlock()
+    lock.withLock { running = true }
     let sampler = Thread { [self] in sample() }
     sampler.qualityOfService = .userInteractive
     sampler.start()
@@ -79,7 +76,7 @@ final class Sampler: @unchecked Sendable {
           return Unmanaged.passUnretained(event)
         }, userInfo: me)
     else {
-      FileHandle.standardError.write(Data("rolling: can't listen for clicks (Accessibility is off); recording without click effects\n".utf8))
+      tell("rolling: can't listen for clicks (Accessibility is off); recording without click effects\n")
       return
     }
     let source = CFMachPortCreateRunLoopSource(nil, tap, 0)
@@ -101,7 +98,9 @@ final class Sampler: @unchecked Sendable {
     // Only what happens to the recorded window (or region): a click elsewhere
     // on screen or a chord typed into another app is none of the video's business.
     if type == .keyDown {
-      guard let front = NSWorkspace.shared.frontmostApplication?.processIdentifier, pids.contains(front) else { return }
+      if !pids.isEmpty {
+        guard let front = NSWorkspace.shared.frontmostApplication?.processIdentifier, pids.contains(front) else { return }
+      }
     } else if p.x < 0 || p.y < 0 || p.x > size.width || p.y > size.height {
       return
     }

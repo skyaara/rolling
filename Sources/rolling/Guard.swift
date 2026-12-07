@@ -1,7 +1,9 @@
 import AVFoundation
+import AppKit
 import CoreGraphics
 import Darwin
 import Foundation
+import ScreenCaptureKit
 
 /// Free space, and the floors Rolling keeps so a recording or a render never
 /// fills the disk.
@@ -67,6 +69,49 @@ enum Screen {
     guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
     let value = session["CGSSessionScreenIsLocked"]
     return (value as? Bool) == true || (value as? Int) == 1
+  }
+}
+
+/// The displays a recording can take whole (`--capture display`).
+enum Displays {
+  /// The screen with this display id.
+  static func screen(_ id: CGDirectDisplayID) -> NSScreen? {
+    NSScreen.screens.first { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == id }
+  }
+
+  /// What macOS calls the display: "Built-in Retina Display".
+  static func name(_ id: CGDirectDisplayID) -> String { screen(id)?.localizedName ?? "Display" }
+
+  /// The main display (the one with the menu bar) first, then left to
+  /// right: the order `rolling displays` numbers them in.
+  static func ordered(_ displays: [SCDisplay]) -> [SCDisplay] {
+    let main = CGMainDisplayID()
+    return displays.sorted { a, b in
+      if (a.displayID == main) != (b.displayID == main) { return a.displayID == main }
+      return (a.frame.minX, a.frame.minY) < (b.frame.minX, b.frame.minY)
+    }
+  }
+
+  /// The display `name` means: `main`, its number in `rolling displays`, or
+  /// part of its name. With none given, the one under `point`, else the
+  /// main one.
+  static func pick(_ name: String?, from displays: [SCDisplay], around point: CGPoint? = nil) throws -> SCDisplay {
+    let all = ordered(displays)
+    guard let main = all.first else { throw RollingError("no display to record") }
+    guard let name = name?.trimmingCharacters(in: .whitespaces).lowercased(), !name.isEmpty else {
+      return point.flatMap { p in all.first { $0.frame.contains(p) } } ?? main
+    }
+    if name == "main" { return main }
+    if let n = Int(name) {
+      guard all.indices.contains(n - 1) else {
+        throw RollingError("there is no display \(n); `rolling displays` lists \(all.count == 1 ? "the one there is" : "all \(all.count)")")
+      }
+      return all[n - 1]
+    }
+    guard let match = all.first(where: { Self.name($0.displayID).lowercased().contains(name) }) else {
+      throw RollingError("no display called \(name); `rolling displays` lists them")
+    }
+    return match
   }
 }
 
@@ -163,10 +208,7 @@ struct Pending: Codable {
   }
 
   func save(_ dir: URL) throws {
-    let encoder = JSONEncoder()
-    encoder.dateEncodingStrategy = .iso8601
-    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-    try encoder.encode(self).write(to: dir.appendingPathComponent(Self.file), options: .atomic)
+    try prettyJSON(self).write(to: dir.appendingPathComponent(Self.file), options: .atomic)
   }
 
   /// Whether the process that wrote this is still running.
@@ -248,9 +290,9 @@ enum Recovery {
     for dir in interrupted(in: folder) {
       do {
         let session = try await recover(dir)
-        FileHandle.standardError.write(Data("rolling: recovered \(dir.lastPathComponent), cut off after \(String(format: "%.0f", session.duration)) s\n".utf8))
+        tell("rolling: recovered \(dir.lastPathComponent), cut off after \(String(format: "%.0f", session.duration)) s\n")
       } catch {
-        FileHandle.standardError.write(Data("rolling: can't recover \(dir.lastPathComponent): \(error)\n".utf8))
+        tell("rolling: can't recover \(dir.lastPathComponent): \(error)\n")
       }
     }
   }

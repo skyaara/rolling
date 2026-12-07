@@ -10,8 +10,13 @@ let usage = """
         - (or nothing, with a script piped in) reads it from stdin; --check
         only reads it and prints it as JSON, recording nothing.
     rolling record --app NAME [--window TITLE] [--size WxH] [--for SECONDS] [--out DIR | --name NAME]
-                   [--fps N] [--codec hevc|prores] [--capture window|app] [--hidpi] [--sound] [--sound-from APP] [--no-render]
+                   [--fps N] [--codec hevc|prores] [--capture window|app|display] [--hidpi] [--sound] [--sound-from APP] [--no-render]
                    [--max SECONDS] [--idle-stop SECONDS]
+    rolling record --capture display [--display main|N|NAME] [--app NAME] [...]
+        The whole screen: every window on it, the menu bar, the Dock and the
+        desktop, whichever Space is in front. --display picks one (`rolling
+        displays` numbers them; the main one, or the one --app is on, by
+        default). Turn on a Focus first: notifications show too.
     rolling record --apps A,B[,C...] [--layout row|column|grid|free] [--gap POINTS] [--size WxH] [...]
         Records several apps together, live: their windows placed side by
         side (row, for two or three), one above the other (column), in rows
@@ -66,6 +71,8 @@ let usage = """
         Renders a recorded session again, with new options. The master is untouched.
     rolling windows
         Lists the windows that can be recorded.
+    rolling displays
+        Lists the displays, numbered as --display takes them.
     rolling elements --app NAME [--window TITLE]
         Lists the labelled elements in a window, with their positions, for writing scripts.
     rolling check
@@ -213,7 +220,7 @@ struct Args {
 
   init(_ raw: [String]) {
     let valued: Set<String> = [
-      "out", "app", "apps", "layout", "gap", "window", "size", "for", "fps", "codec", "capture", "scale", "x", "y", "background",
+      "out", "app", "apps", "layout", "gap", "window", "size", "for", "fps", "codec", "capture", "display", "scale", "x", "y", "background",
       "padding", "zoom-scale", "zoom-time", "zoom-curve", "zoom-hold", "curve", "cut-idle", "cursor-scale", "quality", "output", "dir", "aspect",
       "background-angle", "background-blur", "background-dim", "radius", "shadow-opacity", "shadow-size", "frame",
       "preset", "from", "base", "name", "folder", "time", "png", "max", "idle-stop", "at", "box", "voice", "speed", "pace", "stills",
@@ -358,7 +365,7 @@ func limits(_ args: Args) throws -> Limits {
 func outputDir(_ args: Args, name: String) throws -> URL {
   let dir: URL
   if let out = args.flags["out"] {
-    dir = URL(fileURLWithPath: (out as NSString).expandingTildeInPath)
+    dir = URL(tilde: out)
   } else if let given = args.flags["name"] {
     let clean = Library.cleanName(given)
     guard !clean.isEmpty else { throw RollingError("--name needs a name") }
@@ -379,13 +386,10 @@ func outputDir(_ args: Args, name: String) throws -> URL {
 // MARK: Recordings
 
 func listRecordings(_ args: Args) throws {
-  let folder = args.flags["folder"].map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) } ?? Library.folder
+  let folder = args.flags["folder"].map { URL(tilde: $0) } ?? Library.folder
   let items = Library.list(folder)
   if args.switches.contains("json") {
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-    encoder.dateEncodingStrategy = .iso8601
-    print(String(decoding: try encoder.encode(items), as: UTF8.self))
+    print(String(decoding: try prettyJSON(items), as: UTF8.self))
     return
   }
   print("\(folder.path)  (\(items.count) recording\(items.count == 1 ? "" : "s"))")
@@ -421,7 +425,7 @@ func folder(_ args: Args) throws {
     print(Library.folder.path)
   case "set":
     guard let path = args.positional.dropFirst(2).first else { throw RollingError("folder set takes a folder") }
-    try Library.setFolder(URL(fileURLWithPath: (path as NSString).expandingTildeInPath))
+    try Library.setFolder(URL(tilde: path))
     print(Library.folder.path)
   case "reset":
     var config = Library.config()
@@ -464,9 +468,7 @@ func preset(_ args: Args) throws {
     return name
   }
   func json(_ options: RenderOptions) throws -> String {
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-    return String(decoding: try encoder.encode(options), as: UTF8.self)
+    return String(decoding: try prettyJSON(options), as: UTF8.self)
   }
   func given() throws -> RenderOptions {
     var o = try args.renderOptions()
@@ -481,7 +483,7 @@ func preset(_ args: Args) throws {
         let options = try JSONSerialization.jsonObject(with: JSONEncoder().encode(entry.options))
         return ["name": entry.name, "builtIn": entry.builtIn, "options": options]
       }
-      print(String(decoding: try JSONSerialization.data(withJSONObject: list, options: [.prettyPrinted, .sortedKeys]), as: UTF8.self))
+      try printJSON(list)
     } else {
       for entry in all {
         let summary = try JSONSerialization.jsonObject(with: JSONEncoder().encode(entry.options)) as? [String: Any] ?? [:]
@@ -547,7 +549,7 @@ func shader(_ args: Args) throws {
       let list: [[String: Any]] = all.map {
         ["name": $0.name, "builtIn": $0.builtIn, "path": $0.url?.path ?? NSNull(), "summary": $0.summary, "background": "shader:\($0.name)"]
       }
-      print(String(decoding: try JSONSerialization.data(withJSONObject: list, options: [.prettyPrinted, .sortedKeys]), as: UTF8.self))
+      try printJSON(list)
     } else {
       for entry in all {
         print("\(entry.name.padding(toLength: 12, withPad: " ", startingAt: 0)) \(entry.builtIn ? "built in" : "saved   ")  \(entry.summary)")
@@ -566,7 +568,7 @@ func shader(_ args: Args) throws {
     print(String(format: "%@ compiles and draws a %d×%d frame in %.1f ms", entry.name, Int(size.width), Int(size.height), took * 1000))
     if let png = args.flags["png"] {
       let image = try Shaders.still(entry, size: size, time: try args.double("time") ?? 2)
-      let url = URL(fileURLWithPath: (png as NSString).expandingTildeInPath)
+      let url = URL(tilde: png)
       savePNG(image, to: url)
       print("saved a frame to \(url.path)")
     }
@@ -614,9 +616,7 @@ func runScript(_ args: Args) async throws {
   }
   // --check reads the script and prints it as JSON, without recording.
   if args.switches.contains("check") {
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-    print(String(decoding: try encoder.encode(script), as: UTF8.self))
+    print(String(decoding: try prettyJSON(script), as: UTF8.self))
     return
   }
   try requirePermissions(input: true)
@@ -640,7 +640,8 @@ func runScript(_ args: Args) async throws {
     origin: first.origin, apps: script.members,
     layout: script.layout.flatMap(Layout.init) ?? .standard(for: script.members.count), gap: script.gap ?? 32,
     fps: script.fps ?? 60, codec: Recorder.Codec(rawValue: script.codec ?? "hevc") ?? .hevc,
-    mode: try captureMode(script.capture), hidpi: script.hidpi ?? args.switches.contains("hidpi"),
+    mode: try captureMode(script.capture, display: script.display), display: script.display,
+    hidpi: script.hidpi ?? args.switches.contains("hidpi"),
     sound: script.sound ?? args.switches.contains("sound"),
     soundFrom: script.soundFrom ?? args.soundFrom, listen: false, limits: limits, render: saved)
   // Speech is made first, so the recording never waits on it.
@@ -652,7 +653,7 @@ func runScript(_ args: Args) async throws {
   let capture = try await begin(options, dir: dir, life: life)
   // Ctrl-C, `rolling stop` or a limit stop the script before its next step.
   Task.detached { capture.requestStop(await signal.wait()) }
-  capture.watch { why in FileHandle.standardError.write(Data("rolling: stopping: \(why)\n".utf8)) }
+  capture.watch { why in tell("rolling: stopping: \(why)\n") }
   print("recording \(describe(capture)) into \(dir.path)")
   var failure: Error?
   do {
@@ -672,13 +673,17 @@ func runScript(_ args: Args) async throws {
 func record(_ args: Args) async throws {
   // --apps "Terminal,Safari" records several together.
   let apps = (args.flags["apps"] ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-  guard let app = args.flags["app"] ?? apps.first else { throw RollingError("record needs --app, or --apps A,B") }
+  // A whole display needs no app: it's whatever is on the screen.
+  let mode = try captureMode(args.flags["capture"], display: args.flags["display"])
+  guard let app = args.flags["app"] ?? apps.first ?? (mode == .display ? "" : nil) else {
+    throw RollingError("record needs --app, or --apps A,B, or --capture display for the whole screen")
+  }
   if args.flags["app"] != nil, !apps.isEmpty { throw RollingError("record takes --app or --apps, not both; list them all in --apps") }
   guard let layout = args.flags["layout"].map(Layout.init) ?? .standard(for: apps.count) else { throw RollingError("--layout is row, column, grid or free") }
   try requirePermissions(input: false)
   let limits = try limits(args)
   await Recovery.recoverAll(in: Library.folder)
-  let dir = try outputDir(args, name: apps.count > 1 ? apps.joined(separator: " + ") : app)
+  let dir = try outputDir(args, name: apps.count > 1 ? apps.joined(separator: " + ") : app.isEmpty ? "screen" : app)
   // Someone else drove it, so cut their pauses and zoom on what they did.
   // A preset given here stays with the recording, for later renders.
   let defaults = RenderOptions(autoZoom: true, cutIdle: 1.5, preset: try args.renderOptions().preset)
@@ -686,7 +691,7 @@ func record(_ args: Args) async throws {
     app: app, title: args.flags["window"], size: try args.size("size"), origin: nil,
     apps: apps.count > 1 ? apps.map { AppSpec(app: $0) } : nil, layout: layout, gap: try args.double("gap") ?? 32,
     fps: Int(try args.double("fps") ?? 60), codec: Recorder.Codec(rawValue: args.flags["codec"] ?? "hevc") ?? .hevc,
-    mode: try captureMode(args.flags["capture"]), hidpi: args.switches.contains("hidpi"), sound: args.switches.contains("sound"),
+    mode: mode, display: args.flags["display"], hidpi: args.switches.contains("hidpi"), sound: args.switches.contains("sound"),
     soundFrom: args.soundFrom,
     listen: true, limits: limits, render: defaults)
   let life = try Lifecycle(dir: dir)
@@ -700,29 +705,32 @@ func record(_ args: Args) async throws {
     DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { signal.fire("stopped") }
   }
   if options.hidpi {
-    FileHandle.standardError.write(Data("rolling: the window is on a hidden 2x display while it records, out of sight; it comes back when recording stops\n".utf8))
+    tell("rolling: the window is on a hidden 2x display while it records, out of sight; it comes back when recording stops\n")
   }
   let idle = limits.idleSeconds.map { ", or after \(Limits.minutes($0)) with nothing happening" } ?? ""
   print("recording \(describe(capture)) into \(dir.path); stop with `rolling stop` or Ctrl-C (it stops by itself at \(Limits.minutes(limits.maxSeconds))\(idle))")
   let why = await signal.wait()
-  if why != "stopped" { FileHandle.standardError.write(Data("rolling: stopping: \(why)\n".utf8)) }
+  if why != "stopped" { tell("rolling: stopping: \(why)\n") }
   try life.move(to: .stopping, reason: why)
   try await save(capture, render: defaults, life: life)
   try finish(dir, args: args, life: life)
 }
 
-/// `window` (default) or `app`; several apps always record a shared region.
-private func captureMode(_ name: String?) throws -> Recorder.Mode {
-  guard let name else { return .window }
-  guard let mode = Recorder.Mode(rawValue: name), mode != .apps else { throw RollingError("capture is window or app, not \(name)") }
+/// `window` (default), `app` or `display`; several apps record a shared
+/// region unless it's `display`. Naming a display means `display`.
+private func captureMode(_ name: String?, display: String?) throws -> Recorder.Mode {
+  guard let name else { return display == nil ? .window : .display }
+  guard let mode = Recorder.Mode(rawValue: name), mode != .apps else { throw RollingError("capture is window, app or display, not \(name)") }
+  if display != nil, mode != .display { throw RollingError("--display goes with --capture display, not \(name)") }
   return mode
 }
 
-/// What a recording is of, for messages: an app and its window's title, or
-/// several apps.
+/// What a recording is of, for messages: an app and its window's title,
+/// several apps, or a display.
 private func describe(_ capture: Capture) -> String {
+  if let display = capture.display { return "all of \(display)" + (capture.members.isEmpty ? "" : " (\(capture.name))") }
   if capture.members.count > 1 { return capture.name + " together" }
-  return "\(capture.app.localizedName ?? capture.members[0].name) “\(capture.window.title ?? "")”"
+  return "\(capture.name) “\(capture.members[0].window.title ?? "")”"
 }
 
 /// `starting` to `recording`, or to `failed` when the capture can't start.
@@ -761,9 +769,9 @@ private func finish(_ dir: URL, args: Args, life: Lifecycle) throws {
     let session = try Session.load(dir)
     _ = try Renderer(session: session, dir: dir, options: layered(try args.renderOptions(), session: session)).run { done in
       life.progress(done)
-      FileHandle.standardError.write(Data(String(format: "\rrendering %3.0f%%", done * 100).utf8))
+      tell(String(format: "\rrendering %3.0f%%", done * 100))
     }
-    FileHandle.standardError.write(Data("\r".utf8))
+    tell("\r")
     try life.move(to: .done)
   } catch {
     life.fail(error)
@@ -776,7 +784,7 @@ func stop() throws {
   if last.phase.stoppable {
     kill(last.pid, SIGINT)
   } else {
-    FileHandle.standardError.write(Data("rolling: already \(last.phase.rawValue); waiting for it to finish\n".utf8))
+    tell("rolling: already \(last.phase.rawValue); waiting for it to finish\n")
   }
   // Saving is quick; the render after it runs about as long as the video.
   let deadline = Date().addingTimeInterval(4 * 3600)
@@ -785,7 +793,7 @@ func stop() throws {
     pause(0.1)
   }
   if last.phase == .failed { throw RollingError(last.error ?? "the recording failed") }
-  if let error = last.error { FileHandle.standardError.write(Data("rolling: the recording is saved, but its render failed: \(error)\n".utf8)) }
+  if let error = last.error { tell("rolling: the recording is saved, but its render failed: \(error)\n") }
   let video = URL(fileURLWithPath: last.dir).appendingPathComponent("demo.mp4")
   print(FileManager.default.fileExists(atPath: video.path) ? video.path : last.dir)
 }
@@ -822,7 +830,7 @@ func status(_ args: Args) throws {
   let interrupted = Recovery.interrupted(in: folder).map(\.lastPathComponent)
   out["interrupted"] = interrupted
   if args.switches.contains("json") {
-    print(String(decoding: try JSONSerialization.data(withJSONObject: out, options: [.prettyPrinted, .sortedKeys]), as: UTF8.self))
+    try printJSON(out)
     return
   }
   print(live?.line ?? "not recording")
@@ -868,7 +876,7 @@ func settings(_ args: Args) throws {
     let out: [String: Any] = [
       "maxLengthMinutes": settings.max, "idleStopMinutes": settings.idle, "lockStop": settings.locked, "keepFreeGB": settings.keepFree,
     ]
-    print(String(decoding: try JSONSerialization.data(withJSONObject: out, options: [.prettyPrinted, .sortedKeys]), as: UTF8.self))
+    try printJSON(out)
     return
   }
   print("max-length  \(Limits.minutes(settings.max * 60))   the longest a recording runs")
@@ -880,7 +888,7 @@ func settings(_ args: Args) throws {
 func recover(_ args: Args) async throws {
   if let name = args.positional.dropFirst().first {
     let byName = Library.folder.appendingPathComponent(name)
-    let dir = FileManager.default.fileExists(atPath: byName.path) ? byName : URL(fileURLWithPath: (name as NSString).expandingTildeInPath)
+    let dir = FileManager.default.fileExists(atPath: byName.path) ? byName : URL(tilde: name)
     let session = try await Recovery.recover(dir.standardizedFileURL)
     print(String(format: "recovered %@: %.1f s", dir.lastPathComponent, session.duration))
     return
@@ -979,6 +987,15 @@ func listWindows() async throws {
   }
 }
 
+/// `rolling displays`: the displays `--display` takes, numbered.
+func listDisplays() async throws {
+  try requirePermissions(input: false)
+  for (i, d) in Displays.ordered(try await SCShareableContent.current.displays).enumerated() {
+    let scale = Displays.screen(d.displayID)?.backingScaleFactor ?? 1
+    print("\(i + 1)  \(Displays.name(d.displayID))  \(d.width)x\(d.height) points at \(String(format: "%g", scale))x\(i == 0 ? "  (main)" : "")")
+  }
+}
+
 func listElements(_ args: Args) async throws {
   guard let name = args.flags["app"] ?? args.positional.dropFirst().first else { throw RollingError("elements needs --app") }
   // Reading the tree needs Accessibility only, not Screen Recording.
@@ -1019,7 +1036,6 @@ func reexecIfLinked() {
 struct Main {
   static func main() async {
     reexecIfLinked()
-    _ = NSApplication.shared
     // Finder may pass a process serial number; nothing else comes from a Dock launch.
     let raw = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-psn_") }
     // Opened from Finder, the Dock or `open` (launchd starts it), it's the
@@ -1030,6 +1046,13 @@ struct Main {
       exit(0)
     }
     let args = Args(Array(raw))
+    // AppKit's connection to the window server is most of a launch's time
+    // (a few hundred milliseconds), so only the commands that put something
+    // on screen, or look at what's there, make it. `status`, `list`, `mark`
+    // and the rest answer at once. (The studio and the 2x display's helper
+    // make their own.)
+    let onScreen: Set<String> = ["run", "record", "windows", "displays", "elements", "check"]
+    if let command = args.positional.first, onScreen.contains(command), !args.switches.contains("check") { _ = NSApplication.shared }
     Disk.ignoring = args.switches.contains("ignore-space")
     if args.switches.contains("help") {
       print(args.positional.first.flatMap { Help.topic($0) } ?? Help.overview)
@@ -1063,7 +1086,7 @@ struct Main {
       case "preset", "presets": try preset(args)
       case "shader", "shaders": try shader(args)
       case "list", "ls":
-        await Recovery.recoverAll(in: args.flags["folder"].map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) } ?? Library.folder)
+        await Recovery.recoverAll(in: args.flags["folder"].map { URL(tilde: $0) } ?? Library.folder)
         try listRecordings(args)
       case "rename", "mv": try renameRecording(args)
       case "delete", "rm": try deleteRecordings(args)
@@ -1071,6 +1094,7 @@ struct Main {
       case "studio":
         await Studio.open(args.positional.dropFirst().first.map { URL(fileURLWithPath: $0) })
       case "windows": try await listWindows()
+      case "displays": try await listDisplays()
       case "elements": try await listElements(args)
       case "check": check()
       case "voice", "voices": try await voiceCommand(args)
@@ -1083,14 +1107,14 @@ struct Main {
       case nil:
         print(Help.overview)
       default:
-        FileHandle.standardError.write(Data("rolling: no command \(args.positional[0]); `rolling help` lists them\n".utf8))
+        tell("rolling: no command \(args.positional[0]); `rolling help` lists them\n")
         exit(64)
       }
     } catch let error as UsageError {
-      FileHandle.standardError.write(Data("\(error)\n".utf8))
+      tell("\(error)\n")
       exit(64)
     } catch {
-      FileHandle.standardError.write(Data("rolling: \(error)\n".utf8))
+      tell("rolling: \(error)\n")
       exit(1)
     }
     exit(0)

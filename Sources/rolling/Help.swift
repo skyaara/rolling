@@ -72,7 +72,9 @@ enum Help {
       app             name or bundle id; apps for several at once (rolling help apps)
       window          part of the window's title, when the app has several
       size [w, h]     window size in points, centred on screen; position [x, y]
-      capture         window (default) or app, which also shows menus and popovers
+      capture         window (default); app, which also shows menus and popovers;
+                      or display, the whole screen the app is on (display 2 picks
+                      another: rolling displays numbers them)
       sound           true records what the app plays, into the video (off)
       soundFrom       ["Spotify"] records those apps' sound instead
       hidpi           true records the window on a hidden 2x display: sharp on a 1x screen
@@ -155,6 +157,7 @@ enum Help {
       apps Terminal Safari                 several, by name
       size 1280x800   position 0,0   layout row   gap 28   voice af_heart
       hidpi   sound   soundFrom Music, Spotify   preroll 0.8   seed 7   ...
+      capture display   display 2          the whole screen the app is on (or another)
       render background=grape cut-idle=2.5 autoZoom   (rolling help render)
 
     STEPS
@@ -276,7 +279,7 @@ enum Help {
       return
     }
     guard let text = topic(name) else {
-      FileHandle.standardError.write(Data("rolling: no help topic \(name); try \(topics.joined(separator: ", "))\n".utf8))
+      tell("rolling: no help topic \(name); try \(topics.joined(separator: ", "))\n")
       exit(64)
     }
     print(text)

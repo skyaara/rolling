@@ -9,7 +9,8 @@ an agent writes or by an agent working live.
   resolution and up to 60 fps, straight into a hardware-encoded master (HEVC
   with the window's transparent corners, or ProRes 4444). Other windows on top
   don't show; nothing is redrawn or faked. `--sound` records what the app
-  plays, and `--hidpi` films a window on a 1x screen at 2x.
+  plays, `--hidpi` films a window on a 1x screen at 2x, and `--capture display`
+  records a whole screen instead of one window.
 - **Low latency.** No B-frames, frames written with ScreenCaptureKit's own
   timestamps, and the input log on the same host clock, so clicks line up with
   the picture to the frame.
@@ -203,6 +204,35 @@ drawn, so every window must be on it; a window on another Space is an error.
 `session.json` keeps where each window was, under `windows`, and where it
 went if it moved or changed size while recording (`moves`), so the cover over
 macOS's sharing pill follows it.
+
+### The whole screen
+
+```sh
+rolling record --capture display                 # the main display, as you see it
+rolling record --capture display --display 2     # another one (`rolling displays` numbers them)
+rolling record --capture display --app Safari    # the display Safari is on, Safari in front
+```
+
+`--capture display` records all of one display rather than a window: every
+window on it, the menu bar, the Dock and the desktop, at the display's own
+resolution. It shows whichever Space is in front, so a full-screen app and
+the swipe between Spaces are in it; a Space that isn't in front can't be
+recorded. It needs no `--app`: without one it's the main display, and
+`--display main|N|NAME` picks another. In a script, `"capture": "display"`
+(text: `capture display`) records the screen the script's app is on while
+the steps act in that app as usual: labels are looked up in its window, and
+`x`/`y` are points in it.
+
+The render treats the screen as it does a window: on a background, with
+rounded corners and a shadow, the zoom camera following clicks.
+`--background none` gives the bare screen at its full size, and `--radius 0`
+keeps the corners square. Keys typed into any app show as key pills, and
+`--sound` records everything the Mac plays. Rolling's own border around the
+screen is left out of the video.
+
+Everything on that screen is in the video, notifications included: turn on a
+Focus first, and close what shouldn't be seen. A 4K or 5K display makes large
+masters; `--fps 30` halves them.
 
 ### Steps at the same time
 
@@ -458,8 +488,10 @@ the command line as they happen.
 
 Top level: `app` (name or bundle id), `window` (part of its title), `size`
 `[w, h]` points (centred on screen), `position` `[x, y]`, `fps` (60), `codec`
-`hevc|prores`, `capture` `window|app` (`app` also shows menus and popovers,
-from a fixed region), `hidpi` (`true` records on a hidden 2x display), `sound` (`true` records what the app plays into the
+`hevc|prores`, `capture` `window|app|display` (`app` also shows menus and popovers,
+from a fixed region; `display` records the whole screen the app is on, or the
+one `display` names: `main`, a number from `rolling displays`, or part of its
+name), `hidpi` (`true` records on a hidden 2x display), `sound` (`true` records what the app plays into the
 video; off by default), `soundFrom` (`["Spotify"]`: other apps' sound instead), `apps`, `layout` `row|column|free` and `gap` (several
 apps at once, above), `preroll` (0.8 s), `postroll` (1.2 s), `seed`, `speed`
 (1 = human pace), `voice` (narration voice for `say` steps), `narrationTail`

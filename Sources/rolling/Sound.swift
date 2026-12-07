@@ -119,7 +119,7 @@ struct Soundtrack {
     if sound { try addSound(into: &mix, rate: rate) }
     for said in session.events where narration && said.kind == .say {
       guard let clipURL = Self.clip(said, in: dir) else {
-        FileHandle.standardError.write(Data("rolling: narration “\(said.text ?? "")” has no audio file; left out\n".utf8))
+        tell("rolling: narration “\(said.text ?? "")” has no audio file; left out\n")
         continue
       }
       let file = try AVAudioFile(forReading: clipURL, commonFormat: .pcmFormatFloat32, interleaved: false)

@@ -34,14 +34,12 @@ enum Library {
 
   static func save(_ config: Config) throws {
     try FileManager.default.createDirectory(at: rollingHome, withIntermediateDirectories: true)
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-    try encoder.encode(config).write(to: url, options: .atomic)
+    try prettyJSON(config).write(to: url, options: .atomic)
   }
 
   /// The save folder.
   static var folder: URL {
-    config().folder.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) } ?? defaultFolder
+    config().folder.map { URL(tilde: $0) } ?? defaultFolder
   }
 
   /// Makes `dir` the save folder, creating it.
@@ -101,15 +99,22 @@ enum Library {
 
   /// The recordings directly inside `folder`, newest first.
   static func list(_ folder: URL = folder) -> [Item] {
-    let dirs = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-    return dirs.map(\.standardizedFileURL).filter(isRecording).compactMap(item).sorted { $0.created > $1.created }
+    let dirs = ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
+      .map(\.standardizedFileURL).filter(isRecording)
+    // Each one's session.json is read whole (a long recording's is a
+    // megabyte of cursor samples), so they're read side by side.
+    var items = [Item?](repeating: nil, count: dirs.count)
+    items.withUnsafeMutableBufferPointer { slots in
+      DispatchQueue.concurrentPerform(iterations: dirs.count) { i in slots[i] = item(dirs[i]) }
+    }
+    return items.compactMap { $0 }.sorted { $0.created > $1.created }
   }
 
   /// A recording by its name in the save folder, or by its path.
   static func find(_ nameOrPath: String, in folder: URL = folder) throws -> URL {
     let byName = folder.appendingPathComponent(nameOrPath).standardizedFileURL
     if !nameOrPath.contains("/"), isRecording(byName) { return byName }
-    let byPath = URL(fileURLWithPath: (nameOrPath as NSString).expandingTildeInPath).standardizedFileURL
+    let byPath = URL(tilde: nameOrPath).standardizedFileURL
     if isRecording(byPath) { return byPath }
     for candidate in [byName, byPath] where FileManager.default.fileExists(atPath: candidate.path) {
       throw RollingError("\(candidate.path) isn't a Rolling recording (it has no session.json), so Rolling leaves it alone")

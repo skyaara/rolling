@@ -21,6 +21,9 @@ description: Record a polished demo video of any Mac app's real window, driven b
 6. A new look needs no new take: `rolling render NAME --background shader:waves --aspect 9:16`.
 
 To drive the app yourself instead: `rolling record --app <App>`, act, `rolling stop`.
+For the whole screen rather than one window (several apps as someone works across them,
+a full-screen app, the Dock or menu bar): `rolling record --capture display`, or
+`capture display` in a script. Everything on that display is filmed, so say so first.
 
 Add `--sound` (or `"sound": true`) when the app's own audio belongs in the video;
 `--sound-from Spotify` takes another app's. On a 1x screen, `--hidpi` films the window at 2x.

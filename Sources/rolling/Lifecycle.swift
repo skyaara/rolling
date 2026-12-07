@@ -74,10 +74,7 @@ struct Current: Codable {
 
   func save() throws {
     try FileManager.default.createDirectory(at: Self.url.deletingLastPathComponent(), withIntermediateDirectories: true)
-    let encoder = JSONEncoder()
-    encoder.dateEncodingStrategy = .iso8601
-    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-    try encoder.encode(self).write(to: Self.url, options: .atomic)
+    try prettyJSON(self).write(to: Self.url, options: .atomic)
   }
 
   static func clear() { try? FileManager.default.removeItem(at: url) }
@@ -111,9 +108,7 @@ final class Lifecycle: @unchecked Sendable {
   deinit { close(lockFile) }
 
   var phase: Phase {
-    lock.lock()
-    defer { lock.unlock() }
-    return current.phase
+    return lock.withLock { current.phase }
   }
 
   /// Moves to `phase`, or throws if that isn't a move `Phase.next` allows.

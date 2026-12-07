@@ -66,7 +66,7 @@ enum Backgrounds {
     if let preset = presets.first(where: { $0.name == v.lowercased() }) { return .preset(preset) }
     if v.hasPrefix("#") { return .colors(v.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }) }
     let path = v.hasPrefix("image:") ? String(v.dropFirst(6)) : v
-    return .image(URL(fileURLWithPath: (path as NSString).expandingTildeInPath))
+    return .image(URL(tilde: path))
   }
 
   static func cgColor(_ hex: String) -> CGColor {
@@ -96,13 +96,13 @@ enum Backgrounds {
       image = gradient(hexes.isEmpty ? ["#111111"] : hexes, size: size, angle: angle)
     case .image(let url):
       guard let picture = CIImage(contentsOf: url) else {
-        FileHandle.standardError.write(Data("rolling: can't open background \(url.path); using dark\n".utf8))
+        tell("rolling: can't open background \(url.path); using dark\n")
         return Self.image(.preset(presets[0]), size: size, angle: angle, blur: 0, dim: 0, context: context)
       }
       image = fill(picture, size: size)
     case .wallpaper:
       guard let screen = NSScreen.main, let url = NSWorkspace.shared.desktopImageURL(for: screen), let picture = CIImage(contentsOf: url) else {
-        FileHandle.standardError.write(Data("rolling: can't read the desktop wallpaper; using dark\n".utf8))
+        tell("rolling: can't read the desktop wallpaper; using dark\n")
         return Self.image(.preset(presets[0]), size: size, angle: angle, blur: 0, dim: 0, context: context)
       }
       image = fill(picture, size: size)
@@ -249,8 +249,6 @@ enum Defaults {
     // A file name or path belongs to one render, not to every one.
     options.output = nil
     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-    try encoder.encode(options).write(to: url)
+    try prettyJSON(options).write(to: url)
   }
 }

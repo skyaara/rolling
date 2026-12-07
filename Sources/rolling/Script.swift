@@ -24,8 +24,12 @@ struct Script: Codable {
   var fps: Int?
   /// `hevc` (default) or `prores`.
   var codec: String?
-  /// `window` (default) or `app`, which also shows menus and popovers.
+  /// `window` (default), `app`, which also shows menus and popovers, or
+  /// `display`: the whole screen the app is on.
   var capture: String?
+  /// Which display `capture: display` records: `main`, its number in
+  /// `rolling displays`, or part of its name. Unset: the one the app is on.
+  var display: String?
   /// Records the window on a hidden 2x display (false): text and lines drawn
   /// at twice the pixels, though this Mac's screen is 1x.
   var hidpi: Bool?
@@ -52,7 +56,7 @@ struct Script: Codable {
   var lines: [Int]?
 
   enum CodingKeys: String, CodingKey {
-    case app, apps, layout, gap, window, size, position, fps, codec, capture, hidpi, sound, soundFrom, preroll, postroll, seed, speed, render, voice, narrationTail, steps
+    case app, apps, layout, gap, window, size, position, fps, codec, capture, display, hidpi, sound, soundFrom, preroll, postroll, seed, speed, render, voice, narrationTail, steps
   }
 
   /// Where step `i` is, for messages: its line in a text script, else its number.

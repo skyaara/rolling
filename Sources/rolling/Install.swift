@@ -98,7 +98,7 @@ enum Install {
   }
 
   static func onPath(_ dir: URL, path: [String]) -> Bool {
-    path.contains { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath).standardizedFileURL.path == dir.standardizedFileURL.path }
+    path.contains { URL(tilde: $0).standardizedFileURL.path == dir.standardizedFileURL.path }
   }
 
   /// Adds ~/.local/bin to the shell's startup file when no PATH has it, and
@@ -185,7 +185,7 @@ enum Install {
   // MARK: Commands
 
   static func installCLICommand(_ args: Args) throws {
-    let dir = args.flags["dir"].map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath, isDirectory: true) } ?? defaultBin
+    let dir = args.flags["dir"].map { URL(tilde: $0) } ?? defaultBin
     let url = try installCLI(in: dir, force: args.switches.contains("force"))
     print("installed \(url.path) -> \(binary.path)")
     let path = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init)
@@ -198,7 +198,7 @@ enum Install {
   }
 
   static func uninstallCLICommand(_ args: Args) throws {
-    let dir = args.flags["dir"].map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath, isDirectory: true) } ?? defaultBin
+    let dir = args.flags["dir"].map { URL(tilde: $0) } ?? defaultBin
     print(try uninstallCLI(in: dir) ? "removed \(dir.appendingPathComponent("rolling").path)" : "nothing to remove in \(dir.path)")
   }
 
@@ -210,7 +210,7 @@ enum Install {
       let force = args.switches.contains("force")
       var dirs: [URL] = []
       if let dir = args.flags["dir"] {
-        dirs = [URL(fileURLWithPath: (dir as NSString).expandingTildeInPath, isDirectory: true).appendingPathComponent("rolling")]
+        dirs = [URL(tilde: dir).appendingPathComponent("rolling")]
       } else {
         let claude = args.switches.contains("claude"), agents = args.switches.contains("agents")
         if claude || !agents { dirs.append(skillTargets[0].dir) }

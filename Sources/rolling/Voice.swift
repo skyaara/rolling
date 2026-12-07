@@ -16,7 +16,7 @@ enum Voice {
 
   static var folder: URL {
     if let custom = ProcessInfo.processInfo.environment["ROLLING_KOKORO"], !custom.isEmpty {
-      return URL(fileURLWithPath: (custom as NSString).expandingTildeInPath)
+      return URL(tilde: custom)
     }
     let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
       ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
@@ -157,10 +157,10 @@ enum Voice {
     guard !downloaded else { return }
     let refusal = RollingError("narration needs the voice models (about \(downloadSize), once): run `rolling voice get`")
     guard isatty(STDIN_FILENO) != 0, isatty(STDERR_FILENO) != 0 else { throw refusal }
-    FileHandle.standardError.write(Data("rolling: narration needs the voice models (about \(downloadSize), once). Download them now? [Y/n] ".utf8))
+    tell("rolling: narration needs the voice models (about \(downloadSize), once). Download them now? [Y/n] ")
     let answer = (readLine() ?? "n").trimmingCharacters(in: .whitespaces).lowercased()
     guard answer.isEmpty || answer == "y" || answer == "yes" else { throw refusal }
-    try await download { FileHandle.standardError.write(Data("rolling: \($0)\n".utf8)) }
+    try await download { tell("rolling: \($0)\n") }
   }
 
   /// The engine, loaded once per process and warmed on first use.
@@ -194,7 +194,7 @@ enum Voice {
         let log = ProcessInfo.processInfo.environment["ROLLING_VOICE_LOG"] != nil
         let began = Date()
         @Sendable func note(_ what: String) {
-          if log { FileHandle.standardError.write(Data(String(format: "voice: %6.2f s  %@\n", Date().timeIntervalSince(began), what).utf8)) }
+          if log { tell(String(format: "voice: %6.2f s  %@\n", Date().timeIntervalSince(began), what)) }
         }
         let tts = try await KokoroTTS.load(
           resources: .downloadedDirectory(root: root, compiledModelsDirectory: root.appendingPathComponent("compiled-v2")),
@@ -372,7 +372,7 @@ func voiceCommand(_ args: Args) async throws {
     print(String(format: "loaded in %.2f s; said %.2f s of speech in %.3f s (%.0f× real time)", loaded, speech.duration, took, speech.duration / took))
     for w in speech.words { print(String(format: "  %6.2f  %6.2f  %@", w.start, w.end, w.text)) }
     if let out = args.flags["out"] {
-      let url = URL(fileURLWithPath: (out as NSString).expandingTildeInPath)
+      let url = URL(tilde: out)
       try speech.write(to: url)
       print("wrote \(url.path)")
     }

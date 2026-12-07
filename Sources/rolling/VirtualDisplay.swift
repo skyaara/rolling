@@ -63,9 +63,7 @@ final class HiDPIDisplay {
     }
     _ = done.wait(timeout: .now() + 15)
     output.fileHandleForReading.readabilityHandler = nil
-    lock.lock()
-    let got = line
-    lock.unlock()
+    let got = lock.withLock { line }
     let parts = String(decoding: got, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ")
     guard parts.count == 5, parts[0] != "error", let id = UInt32(parts[0]),
       let x = Double(parts[1]), let y = Double(parts[2]), let w = Double(parts[3]), let h = Double(parts[4])

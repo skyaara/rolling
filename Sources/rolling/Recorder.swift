@@ -26,6 +26,10 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
     /// screen there is left see-through, so each window keeps its own
     /// corners and gets its own shadow when rendered.
     case apps
+    /// All of one display: every window on it, the menu bar, the Dock and
+    /// the desktop, as whoever sits at it sees it. Whichever Space is in
+    /// front shows, a full-screen app's too.
+    case display
   }
 
   let pixelWidth: Int
@@ -58,14 +62,16 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
 
   /// Records `window`; in `.app` and `.apps` modes, every window of `apps`
   /// inside `region` (global points, the window's frame by default) of
-  /// `display`.
+  /// `display`; in `.display` mode, all of `display` but `apps`' windows
+  /// (Rolling's own).
   /// `except` leaves out windows of `apps` all the same: other windows of
   /// an app whose one window is recorded. `sound` records what the app plays
-  /// too (what the apps play, in `.app` and `.apps` modes), never Rolling's
-  /// own; `soundFrom` records what those apps play instead. `pixelScale`, pixels
-  /// per point, overrides what ScreenCaptureKit reports.
+  /// too (what the apps play in `.app` and `.apps` modes, what the Mac plays
+  /// in `.display` mode), never Rolling's own; `soundFrom` records what those
+  /// apps play instead. `pixelScale`, pixels per point, overrides what
+  /// ScreenCaptureKit reports.
   init(
-    window: SCWindow, display: SCDisplay?, apps: [SCRunningApplication], region: CGRect? = nil, except: [SCWindow] = [], mode: Mode,
+    window: SCWindow?, display: SCDisplay?, apps: [SCRunningApplication], region: CGRect? = nil, except: [SCWindow] = [], mode: Mode,
     url: URL, fps: Int, codec: Codec, sound: Bool = false, soundFrom: [SCRunningApplication]? = nil, pixelScale: Double? = nil
   ) throws {
     // Sound from a stream of its own: for several apps, as a filter that
@@ -73,28 +79,37 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
     let separateSound = sound && (mode == .apps || soundFrom != nil)
     let filter: SCContentFilter
     let config = SCStreamConfiguration()
-    let area = region ?? window.frame
+    let size: CGSize
     switch mode {
     case .window:
+      guard let window else { throw RollingError("window capture needs a window") }
       filter = SCContentFilter(desktopIndependentWindow: window)
       if #available(macOS 14.2, *) { config.includeChildWindows = true }
       config.ignoreShadowsSingleWindow = true
+      size = filter.contentRect.size
     case .app, .apps:
-      guard let display, !apps.isEmpty else { throw RollingError("app capture needs the window's display and app") }
+      guard let display, !apps.isEmpty, let area = region ?? window?.frame else {
+        throw RollingError("app capture needs the window's display and app")
+      }
       filter = SCContentFilter(display: display, including: apps, exceptingWindows: except)
       config.sourceRect = CGRect(x: area.minX - display.frame.minX, y: area.minY - display.frame.minY, width: area.width, height: area.height)
       // The renderer draws its own shadow under each window.
       if mode == .apps { config.ignoreShadowsDisplay = true }
+      size = area.size
+    case .display:
+      guard let display else { throw RollingError("display capture needs a display") }
+      filter = SCContentFilter(display: display, excludingApplications: apps, exceptingWindows: [])
+      size = display.frame.size
     }
     // A display made while this runs may still look 1x from here; whoever
     // made it knows better.
     let pointScale = pixelScale ?? Double(filter.pointPixelScale)
     scale = pointScale
-    let size = mode == .window ? filter.contentRect.size : area.size
     pixelWidth = Self.even(Double(size.width) * pointScale)
     pixelHeight = Self.even(Double(size.height) * pointScale)
     self.fps = fps
-    let wantAlpha = mode != .app
+    // A window keeps its own corners; a rectangle of the screen has none.
+    let wantAlpha = mode == .window || mode == .apps
 
     config.width = pixelWidth
     config.height = pixelHeight
@@ -274,7 +289,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
       throw RollingError("writing the master failed: \(writer.error?.localizedDescription ?? "unknown error")")
     }
     if let stopError {
-      FileHandle.standardError.write(Data("rolling: the capture stopped early (\(stopError.localizedDescription)); keeping what was recorded\n".utf8))
+      tell("rolling: the capture stopped early (\(stopError.localizedDescription)); keeping what was recorded\n")
     }
     return CMTimeMaximum(end, last).seconds - first.seconds
   }
@@ -302,7 +317,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
       framesDropped += 1
       if !warnedSize {
         warnedSize = true
-        FileHandle.standardError.write(Data("rolling: the window changed size; frames of the new size are skipped until it goes back to \(pixelWidth)x\(pixelHeight) pixels\n".utf8))
+        tell("rolling: the window changed size; frames of the new size are skipped until it goes back to \(pixelWidth)x\(pixelHeight) pixels\n")
       }
       return
     }
@@ -330,7 +345,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
   func stream(_ stream: SCStream, didStopWithError error: Error) {
     // Sound from another app can stop (it quit) while the window records on.
     if stream === soundStream {
-      FileHandle.standardError.write(Data("rolling: the sound stopped recording (\(error.localizedDescription)); the rest is silent\n".utf8))
+      tell("rolling: the sound stopped recording (\(error.localizedDescription)); the rest is silent\n")
       return
     }
     queue.async { self.stopError = error }

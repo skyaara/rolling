@@ -97,9 +97,7 @@ enum Presets {
     options.output = nil
     options.preset = nil
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-    try encoder.encode(options).write(to: url(key), options: .atomic)
+    try prettyJSON(options).write(to: url(key), options: .atomic)
     return key
   }
 

@@ -26,14 +26,15 @@ final class Member {
   }
 }
 
-/// A window being recorded, or several apps' windows together: the master
-/// file, the input log beside it, and the region they are measured against.
+/// A window being recorded, several apps' windows together, or a whole
+/// display: the master file, the input log beside it, and the region they
+/// are measured against.
 final class Capture {
-  /// The first app recorded, and its window.
-  let app: NSRunningApplication
-  let window: SCWindow
-  /// Every app recorded, in the order given; one unless recording several.
+  /// Every app recorded, in the order given; one unless recording several,
+  /// and none for a display recorded with no app named.
   let members: [Member]
+  /// The display's name, when all of it is recorded.
+  let display: String?
   let dir: URL
   /// What the master shows, in global points: input is logged relative to
   /// it. Follows the window when recording one window; else fixed.
@@ -62,9 +63,7 @@ final class Capture {
 
   /// Why the watchdog stopped the recording, if it did.
   var stopReason: String? {
-    lock.lock()
-    defer { lock.unlock() }
-    return reason
+    return lock.withLock { reason }
   }
 
   struct Options {
@@ -80,6 +79,10 @@ final class Capture {
     var fps = 60
     var codec = Recorder.Codec.hevc
     var mode = Recorder.Mode.window
+    /// Which display `.display` records: `main`, its number in `rolling
+    /// displays`, or part of its name. Unset: the one the app's window is
+    /// on, or the main one.
+    var display: String?
     /// Record the window on a hidden 2x display, so it draws at twice the pixels.
     var hidpi = false
     /// Record the app's sound too.
@@ -94,14 +97,19 @@ final class Capture {
     var render: RenderOptions?
   }
 
-  /// The apps recorded, for messages: "Terminal + Safari".
-  var name: String { members.map { $0.app.localizedName ?? $0.name }.joined(separator: " + ") }
+  /// The apps recorded, for messages: "Terminal + Safari"; a display's
+  /// name when none was named.
+  var name: String { members.isEmpty ? display ?? "Display" : members.map { $0.app.localizedName ?? $0.name }.joined(separator: " + ") }
+  /// The one window's title; none for several apps or a display.
+  private var title: String { members.count == 1 && display == nil ? members[0].window.title ?? "" : "" }
 
-  private init(members: [Member], dir: URL, tracker: WindowTracker, log: Log, recorder: Recorder, sampler: Sampler, fps: Int, limits: Limits) {
+  private init(
+    members: [Member], display: String? = nil, dir: URL, tracker: WindowTracker, log: Log, recorder: Recorder, sampler: Sampler, fps: Int,
+    limits: Limits
+  ) {
     self.log = log
     self.members = members
-    app = members[0].app
-    window = members[0].window
+    self.display = display
     self.dir = dir
     self.tracker = tracker
     self.recorder = recorder
@@ -113,7 +121,7 @@ final class Capture {
   static func begin(_ o: Options, into dir: URL) async throws -> Capture {
     if Screen.isLocked { throw RollingError("the screen is locked, so nothing can be recorded; unlock it and run again") }
     if Disk.ignoring, let free = Disk.free(dir), free < o.limits.toStart {
-      FileHandle.standardError.write(Data("rolling: only \(Disk.size(free)) free; recording anyway (--ignore-space), stopping if it falls to \(Disk.size(Disk.emergency))\n".utf8))
+      tell("rolling: only \(Disk.size(free)) free; recording anyway (--ignore-space), stopping if it falls to \(Disk.size(Disk.emergency))\n")
     } else if let free = Disk.free(dir), free < o.limits.toStart {
       throw RollingError("only \(Disk.size(free)) is free on the disk for \(dir.path); a recording needs \(Disk.size(o.limits.toStart)) to start. Free some space, record elsewhere with --out, or keep less free in Settings")
     }
@@ -136,7 +144,11 @@ final class Capture {
   }
 
   private static func begin(_ o: Options, in dir: URL) async throws -> Capture {
+    if o.mode == .display, o.hidpi { throw RollingError("--hidpi records one app's window; record a display without it") }
     if let apps = o.apps, apps.count > 1 { return try await beginMany(o, apps: apps, in: dir) }
+    if o.mode == .display, o.app.isEmpty {
+      return try await whole(o, in: dir, members: [], displays: try await SCShareableContent.current.displays, around: nil)
+    }
     let app = try await Apps.open(o.app)
     pause(0.3)
     var (window, content) = try await Apps.window(of: app, title: o.title)
@@ -173,8 +185,12 @@ final class Capture {
     pause(0.25)
 
     let center = CGPoint(x: window.frame.midX, y: window.frame.midY)
-    let display = content.displays.first { $0.frame.contains(center) } ?? content.displays.first
     let tracker = WindowTracker(id: window.windowID, frame: window.frame)
+    if o.mode == .display {
+      let member = Member(name: o.apps?.first?.name ?? o.app, app: app, window: window, tracker: tracker)
+      return try await whole(o, in: dir, members: [member], displays: content.displays, around: center)
+    }
+    let display = content.displays.first { $0.frame.contains(center) } ?? content.displays.first
     let recorder = try Recorder(
       window: window, display: display, apps: window.owningApplication.map { [$0] } ?? [], mode: o.mode == .apps ? .app : o.mode,
       url: dir.appendingPathComponent("master.mov"), fps: o.fps, codec: o.codec, sound: o.sound || o.soundFrom != nil,
@@ -190,6 +206,47 @@ final class Capture {
     let capture = try await started.roll(render: o.render)
     await capture.outline(display, mode: o.mode)
     return capture
+  }
+
+  /// All of one display, with `members` the apps steps act in (none when
+  /// someone just records their screen): the one `o.display` names, else
+  /// the one under `point`, else the main one.
+  private static func whole(_ o: Options, in dir: URL, members: [Member], displays: [SCDisplay], around point: CGPoint?) async throws -> Capture {
+    let display = try Displays.pick(o.display, from: displays, around: point)
+    // The border around the screen is Rolling's own window, and a display
+    // is recorded with everything on it: so it goes up first, and Rolling's
+    // windows are then left out by name. If macOS won't list Rolling, there
+    // is no border. Nor when Rolling itself is what's being shown.
+    var me: SCRunningApplication?
+    if !members.contains(where: { $0.app.processIdentifier == getpid() }) {
+      await MainActor.run { Outline.show(display: display.displayID) }
+      for _ in 0..<10 where me == nil {
+        me = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true).applications.first { $0.processID == getpid() }
+        if me == nil { try? await Task.sleep(nanoseconds: 50_000_000) }
+      }
+      if me == nil { await MainActor.run { Outline.hide() } }
+    }
+    do {
+      let tracker = WindowTracker(id: kCGNullWindowID, frame: display.frame)
+      let recorder = try Recorder(
+        window: nil, display: display, apps: me.map { [$0] } ?? [], mode: .display,
+        url: dir.appendingPathComponent("master.mov"), fps: o.fps, codec: o.codec, sound: o.sound || o.soundFrom != nil,
+        soundFrom: try await Sound.apps(named: o.soundFrom))
+      let log = Log()
+      // Keys typed into any app count: the whole screen is the subject.
+      let sampler = Sampler(log: log, window: tracker, pids: [], listen: o.listen, followWindow: false)
+      let started = Capture(
+        members: members, display: Displays.name(display.displayID), dir: dir, tracker: tracker, log: log, recorder: recorder,
+        sampler: sampler, fps: o.fps, limits: o.limits)
+      // No title bar to trim, and no window's buttons for macOS to put its
+      // sharing pill over.
+      started.titleBar = 0
+      started.buttons = false
+      return try await started.roll(render: o.render)
+    } catch {
+      await MainActor.run { Outline.hide() }
+      throw error
+    }
   }
 
   /// Several apps at once: opens each, places their windows (in a row, a
@@ -222,9 +279,14 @@ final class Capture {
       guard let target else { continue }
       Apps.place(windows[i], pid: opened[i].processIdentifier, size: target.size, origin: target.origin)
     }
-    pause(0.4)
-    var content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-    windows = windows.map { w in content.windows.first { $0.windowID == w.windowID } ?? w }
+    /// Looks again for where the windows ended up, once they've had a moment.
+    func settled(after seconds: Double) async throws -> SCShareableContent {
+      pause(seconds)
+      let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+      windows = windows.map { w in content.windows.first { $0.windowID == w.windowID } ?? w }
+      return content
+    }
+    var content = try await settled(after: 0.4)
     // An app can keep its own size: Calculator stays small, Activity Monitor
     // won't go narrow. Lay them out again as they came out, first making
     // room in a line too wide for the screen by narrowing the windows in it
@@ -248,22 +310,14 @@ final class Capture {
           narrowed = true
         }
       }
-      if narrowed {
-        pause(0.3)
-        content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-        windows = windows.map { w in content.windows.first { $0.windowID == w.windowID } ?? w }
-      }
+      if narrowed { content = try await settled(after: 0.3) }
       let packed = Apps.pack(flow.map { windows[$0].frame.size }, layout: o.layout, gap: o.gap, in: visible)
       var moved = false
       for (k, i) in flow.enumerated() where abs(packed[k].minX - windows[i].frame.minX) + abs(packed[k].minY - windows[i].frame.minY) > 1 {
         Apps.place(windows[i], pid: opened[i].processIdentifier, size: nil, origin: packed[k].origin)
         moved = true
       }
-      if moved {
-        pause(0.3)
-        content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-        windows = windows.map { w in content.windows.first { $0.windowID == w.windowID } ?? w }
-      }
+      if moved { content = try await settled(after: 0.3) }
     }
     // The first app ends up in front, where typing goes until a step says.
     for (window, app) in zip(windows, opened).reversed() {
@@ -275,6 +329,10 @@ final class Capture {
 
     var region = windows.dropFirst().reduce(windows[0].frame) { $0.union($1.frame) }.integral
     let center = CGPoint(x: region.midX, y: region.midY)
+    let members = specs.indices.map { i in
+      Member(name: specs[i].name ?? specs[i].app, app: opened[i], window: windows[i], tracker: WindowTracker(id: windows[i].windowID, frame: windows[i].frame))
+    }
+    if o.mode == .display { return try await whole(o, in: dir, members: members, displays: content.displays, around: center) }
     guard let display = content.displays.first(where: { $0.frame.contains(center) }) ?? content.displays.first else {
       throw RollingError("no display to record on")
     }
@@ -298,9 +356,6 @@ final class Capture {
       soundFrom: try await Sound.apps(named: o.soundFrom))
     let log = Log()
     let sampler = Sampler(log: log, window: tracker, pids: Set(opened.map(\.processIdentifier)), listen: o.listen, followWindow: false)
-    let members = specs.indices.map { i in
-      Member(name: specs[i].name ?? specs[i].app, app: opened[i], window: windows[i], tracker: WindowTracker(id: windows[i].windowID, frame: windows[i].frame))
-    }
     let started = Capture(members: members, dir: dir, tracker: tracker, log: log, recorder: recorder, sampler: sampler, fps: o.fps, limits: o.limits)
     // Title bars in different places: nothing to trim.
     started.titleBar = 0
@@ -336,9 +391,7 @@ final class Capture {
     let thread = Thread { [self] in
       var last = members.map(\.window.frame)
       while true {
-        lock.lock()
-        let done = stopped
-        lock.unlock()
+        let done = lock.withLock { stopped }
         if done { return }
         let now = hostNow()
         for (i, m) in members.enumerated() {
@@ -346,9 +399,7 @@ final class Capture {
           let f = m.tracker.frame
           guard abs(f.minX - last[i].minX) + abs(f.minY - last[i].minY) + abs(f.width - last[i].width) + abs(f.height - last[i].height) > 0.5 else { continue }
           last[i] = f
-          lock.lock()
-          moves[i].append((now, f))
-          lock.unlock()
+          lock.withLock { moves[i].append((now, f)) }
         }
         pause(0.05)
       }
@@ -365,7 +416,7 @@ final class Capture {
     started.start = try await recorder.start()
     sampler.start()
     let pending = Pending(
-      pid: getpid(), start: started.start, startedAt: Date(), app: name, title: members.count == 1 ? window.title ?? "" : "",
+      pid: getpid(), start: started.start, startedAt: Date(), app: name, title: title,
       width: Double(recorder.pixelWidth) / recorder.scale, height: Double(recorder.pixelHeight) / recorder.scale,
       scale: recorder.scale, fps: fps, alpha: recorder.alpha, limits: limits, render: render, titleBar: started.titleBar,
       buttons: started.buttons)
@@ -393,9 +444,7 @@ final class Capture {
       }
       while true {
         pause(1)
-        lock.lock()
-        let done = stopped
-        lock.unlock()
+        let done = lock.withLock { stopped }
         if done { return }
         writeJournal()
         let now = hostNow()
@@ -410,7 +459,7 @@ final class Capture {
           fire("it reached the \(Limits.minutes(limits.maxSeconds)) limit (--max sets another)")
         } else if !warned, limits.maxSeconds >= 120, elapsed >= limits.maxSeconds - 60 {
           warned = true
-          FileHandle.standardError.write(Data("rolling: the recording stops in 1 min, at its \(Limits.minutes(limits.maxSeconds)) limit\n".utf8))
+          tell("rolling: the recording stops in 1 min, at its \(Limits.minutes(limits.maxSeconds)) limit\n")
         }
         // A closed window is either kept hidden by its app (off screen and
         // fully transparent; it can still send the odd frame) or gone. The
@@ -419,7 +468,8 @@ final class Capture {
         // from ScreenCaptureKit's list. Either way it takes three seconds
         // running before the recording stops for it.
         let frames = recorder.frames
-        for (i, member) in members.enumerated() {
+        // A display goes on being recorded whatever opens, closes or quits on it.
+        for (i, member) in members.enumerated() where display == nil {
           let app = member.app
           let id = member.window.windowID
           let which = members.count == 1 ? "the" : "\(app.localizedName ?? member.name)'s"
@@ -447,7 +497,7 @@ final class Capture {
         }
         // Sound being heard counts as something happening.
         if let idle = limits.idleSeconds, now - max(log.lastActivity, recorder.heardAt) >= idle {
-          fire("nothing happened in the window for \(Limits.minutes(idle)) (--idle-stop sets another)")
+          fire("nothing happened \(display == nil ? "in the window" : "on the screen") for \(Limits.minutes(idle)) (--idle-stop sets another)")
         }
         if let free = Disk.free(dir) {
           if Disk.ignoring {
@@ -486,9 +536,7 @@ final class Capture {
   }
 
   private func markStopped() {
-    lock.lock()
-    stopped = true
-    lock.unlock()
+    lock.withLock { stopped = true }
   }
 
   private func writeJournal() {
@@ -510,7 +558,7 @@ final class Capture {
     mergeMarks()
     let (cursor, events) = log.relative(to: start, duration: duration)
     var session = Session(
-      app: name, title: members.count == 1 ? window.title ?? "" : "",
+      app: name, title: title,
       width: Double(recorder.pixelWidth) / recorder.scale, height: Double(recorder.pixelHeight) / recorder.scale,
       scale: recorder.scale, fps: fps, duration: duration, alpha: recorder.alpha, titleBar: titleBar,
       cursor: cursor, events: events, render: render)
@@ -538,7 +586,7 @@ final class Capture {
     try? FileManager.default.removeItem(at: dir.appendingPathComponent(Pending.journal))
     let dropped = recorder.framesDropped > 0 ? ", \(recorder.framesDropped) dropped" : ""
     if recorder.soundDropped > 0 {
-      FileHandle.standardError.write(Data("rolling: \(recorder.soundDropped) moments of sound were dropped; the render has silence there\n".utf8))
+      tell("rolling: \(recorder.soundDropped) moments of sound were dropped; the render has silence there\n")
     }
     print(String(format: "recorded %.1fs, %d frames%@, %dx%d", duration, recorder.framesWritten, dropped, recorder.pixelWidth, recorder.pixelHeight))
     return session
@@ -837,7 +885,7 @@ final class Runner {
   /// Brings the app steps act in to the front, so typing and keys go to it.
   /// A click needs no help: it brings forward whatever it lands on.
   private func focus() {
-    guard capture.members.count > 1 else { return }
+    guard capture.members.count > 1 || capture.display != nil else { return }
     let app = member.app
     guard NSWorkspace.shared.frontmostApplication?.processIdentifier != app.processIdentifier else { return }
     member.tracker.refresh()
@@ -868,7 +916,7 @@ final class Runner {
     // With several apps, x and y are points in the window steps act in, and
     // the region recorded stays put while that window may not.
     let tracker = member.tracker
-    if capture.members.count > 1 { tracker.refresh() }
+    if tracker !== capture.tracker { tracker.refresh() }
     if target.text == nil, target.role == nil, target.id == nil {
       guard let x = target.x, let y = target.y else { throw RollingError("a target needs a label, role, id or x and y") }
       return tracker.global(CGPoint(x: x + offset.x, y: y + offset.y))
@@ -907,7 +955,7 @@ final class Runner {
       return
     }
     let member = app ?? self.member
-    if capture.members.count > 1 { member.tracker.refresh() }
+    if member.tracker !== capture.tracker { member.tracker.refresh() }
     let want = step.value?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
     var seen: String?
     var found = false

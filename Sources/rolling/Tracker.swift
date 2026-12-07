@@ -26,9 +26,7 @@ enum Tracker {
     }
     lock.unlock()
     let found = smooth(follow(master: master, scale: scale, start: start, end: end, at: point, box: box))
-    lock.lock()
-    cache[key] = found
-    lock.unlock()
+    lock.withLock { cache[key] = found }
     return found
   }
 

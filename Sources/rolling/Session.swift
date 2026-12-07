@@ -10,6 +10,29 @@ func pause(_ seconds: Double) {
   if seconds > 0 { Thread.sleep(forTimeInterval: seconds) }
 }
 
+/// Says `text` on stderr, where warnings and progress go, so stdout stays
+/// what was asked for.
+func tell(_ text: String) { FileHandle.standardError.write(Data(text.utf8)) }
+
+/// JSON as Rolling writes it everywhere: indented, keys in order, dates as
+/// ISO 8601.
+func prettyJSON<T: Encodable>(_ value: T) throws -> Data {
+  let encoder = JSONEncoder()
+  encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+  encoder.dateEncodingStrategy = .iso8601
+  return try encoder.encode(value)
+}
+
+/// Prints what `--json` asked for.
+func printJSON(_ object: Any) throws {
+  print(String(decoding: try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]), as: UTF8.self))
+}
+
+extension URL {
+  /// A path as someone types it: `~` is their home folder.
+  init(tilde path: String) { self.init(fileURLWithPath: (path as NSString).expandingTildeInPath) }
+}
+
 /// Everything a render needs besides the master video: what was recorded,
 /// where the cursor was, and what happened when. Times are seconds from the
 /// master's first frame; positions are window points from its top-left.
@@ -59,9 +82,7 @@ struct Session: Codable {
   }
 
   func save(_ dir: URL) throws {
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-    try encoder.encode(self).write(to: dir.appendingPathComponent("session.json"))
+    try prettyJSON(self).write(to: dir.appendingPathComponent("session.json"))
   }
 }
 
@@ -145,9 +166,7 @@ final class Log: @unchecked Sendable {
 
   /// When the cursor last moved or input last happened, on the host clock.
   var lastActivity: Double {
-    lock.lock()
-    defer { lock.unlock() }
-    return activity
+    return lock.withLock { activity }
   }
 
   func cursor(at t: Double, _ p: CGPoint) {
@@ -160,17 +179,13 @@ final class Log: @unchecked Sendable {
   /// Where the real mouse is, unless the cursor is being drawn for steps
   /// run together.
   func sampled(at t: Double, _ p: CGPoint) {
-    lock.lock()
-    let skip = drawn
-    lock.unlock()
+    let skip = lock.withLock { drawn }
     if !skip { cursor(at: t, p) }
   }
 
   /// Whether the cursor is drawn by steps run together rather than sampled.
   func drawCursor(_ on: Bool) {
-    lock.lock()
-    drawn = on
-    lock.unlock()
+    lock.withLock { drawn = on }
   }
 
   /// Where extra cursor `track` (1 and up) is.
@@ -183,9 +198,7 @@ final class Log: @unchecked Sendable {
 
   /// The extra cursors, in order, timed from `start`.
   func extraCursors(from start: Double) -> [[CursorSample]] {
-    lock.lock()
-    defer { lock.unlock() }
-    return extras.keys.sorted().map { k in extras[k]!.map { CursorSample(t: max(0, $0.t - start), x: $0.x, y: $0.y) } }
+    return lock.withLock { extras.keys.sorted().map { k in extras[k]!.map { CursorSample(t: max(0, $0.t - start), x: $0.x, y: $0.y) } } }
   }
 
   func add(_ event: Event) {
@@ -243,16 +256,12 @@ final class WindowTracker: @unchecked Sendable {
   }
 
   var frame: CGRect {
-    lock.lock()
-    defer { lock.unlock() }
-    return current
+    return lock.withLock { current }
   }
 
   func refresh() {
     guard let r = Self.bounds(id) else { return }
-    lock.lock()
-    current = r
-    lock.unlock()
+    lock.withLock { current = r }
   }
 
   /// The window server's description of the window, on screen or not.
