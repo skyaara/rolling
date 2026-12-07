@@ -33,6 +33,14 @@ public enum HybridGeneratorError: Error {
     /// stale or corrupt compile cache explains, so the only one providers retry
     /// after evicting the cache.
     case modelLoad(String)
+    /// Rolling: Core ML refused one function of a compile whose other
+    /// functions loaded ("functionName must be nil unless the model type is ML
+    /// Program"), even after retries. On macOS 27 that comes from loading many
+    /// functions at once, not from the compile, so providers don't evict for
+    /// it: a recompile only makes the Neural Engine compile every function
+    /// again on the next launch (minutes), and can fail the same way. The
+    /// folded generator serves until relaunch.
+    case functionLoad(String)
 }
 
 /// plan.json written by scripts/export_hybrid_generator.py.
@@ -375,6 +383,8 @@ public final class HybridGenerator {
             lock.lock(); slots[i] = r; lock.unlock()
         }
         var loaded: [String: MLModel] = [:]
+        let isProgram = FileManager.default.fileExists(atPath: modelURL.appendingPathComponent("model.mil").path)
+        let someLoaded = slots.contains { if case .success? = $0 { return true } else { return false } }
         for (i, name) in names.enumerated() {
             if let model = try? slots[i]!.get() {
                 loaded[name] = model
@@ -382,12 +392,37 @@ public final class HybridGenerator {
             }
             // Rolling: on macOS 27 a concurrent load of one function now and
             // then fails ("functionName must be nil unless ML Program"), a
-            // different one each launch; one at a time it loads.
-            let cfg = MLModelConfiguration()
-            cfg.computeUnits = .cpuAndNeuralEngine
-            cfg.functionName = name
-            do { loaded[name] = try MLModel(contentsOf: modelURL, configuration: cfg) } catch {
-                throw HybridGeneratorError.modelLoad("\(name): \(error)")
+            // different one each launch, and can fail again straight after
+            // while the Neural Engine is still busy with the others. Alone and
+            // a moment later it loads, so retry it a few times, waiting longer
+            // each time. Only a compile that is an ML Program (it has
+            // model.mil) fails that way; any other is tried once more.
+            var lastError: Error?
+            if case .failure(let error) = slots[i]! { lastError = error }
+            for delay in isProgram ? [0.0, 0.25, 0.75, 1.5] : [0.0] {
+                if delay > 0 { Thread.sleep(forTimeInterval: delay) }
+                let cfg = MLModelConfiguration()
+                cfg.computeUnits = .cpuAndNeuralEngine
+                cfg.functionName = name
+                do {
+                    loaded[name] = try MLModel(contentsOf: modelURL, configuration: cfg)
+                    lastError = nil
+                    break
+                } catch {
+                    lastError = error
+                }
+            }
+            if let lastError {
+                let message = "\(name): \(lastError)"
+                // Another function of this compile loaded, so the compile is
+                // sound: evicting it would not help. `functionName` is the
+                // configuration property Core ML names, not prose, so it
+                // survives a reworded message; any other refusal (a corrupt
+                // weight file, say) is still the cache's to fix.
+                if isProgram, someLoaded || !loaded.isEmpty, message.contains("functionName") {
+                    throw HybridGeneratorError.functionLoad(message)
+                }
+                throw HybridGeneratorError.modelLoad(message)
             }
         }
         // A package exported for another plan (e.g. before the stage-2 crop) fails

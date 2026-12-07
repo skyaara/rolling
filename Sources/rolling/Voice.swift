@@ -329,23 +329,38 @@ struct Speech {
     return out
   }
 
-  /// Writes the audio as AAC in an `.m4a`.
+  /// Why `url` can't be written, or nil if its extension is one `write(to:)` takes.
+  static func unwritable(_ url: URL) -> RollingError? {
+    ["m4a", "wav", "caf"].contains(url.pathExtension.lowercased())
+      ? nil : RollingError("can't write .\(url.pathExtension) audio: name it .m4a, .wav or .caf")
+  }
+
+  /// Writes the audio as AAC in an `.m4a`, or as 16-bit PCM in a `.wav` or `.caf`.
   func write(to url: URL, bitRate: Int = 64_000) throws {
-    try? FileManager.default.removeItem(at: url)
     guard let format = AVAudioFormat(standardFormatWithSampleRate: Double(rate), channels: 1),
       let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count))
     else { throw RollingError("can't make an audio buffer") }
     buffer.frameLength = AVAudioFrameCount(samples.count)
     samples.withUnsafeBufferPointer { buffer.floatChannelData![0].update(from: $0.baseAddress!, count: samples.count) }
-    let file = try AVAudioFile(
-      forWriting: url,
-      settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: rate, AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: bitRate],
-      commonFormat: .pcmFormatFloat32, interleaved: false)
+    // AAC for .m4a (narration clips), 16-bit PCM for .wav and .caf; Core
+    // Audio's own error for anything else is a bare four-letter code.
+    let settings: [String: Any]
+    switch url.pathExtension.lowercased() {
+    case "m4a":
+      settings = [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: rate, AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: bitRate]
+    case "wav", "caf":
+      settings = [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: rate, AVNumberOfChannelsKey: 1,
+                  AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false]
+    default:
+      throw Self.unwritable(url)!
+    }
+    try? FileManager.default.removeItem(at: url)
+    let file = try AVAudioFile(forWriting: url, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
     try file.write(from: buffer)
   }
 }
 
-/// `rolling voice list | get | say TEXT [--voice NAME] [--speed X] [--out FILE.m4a]`.
+/// `rolling voice list | get | say TEXT [--voice NAME] [--speed X] [--out FILE.m4a|.wav|.caf]`.
 func voiceCommand(_ args: Args) async throws {
   let rest = Array(args.positional.dropFirst(2))
   switch args.positional.dropFirst().first {
@@ -356,13 +371,14 @@ func voiceCommand(_ args: Args) async throws {
     try await Voice.download { print($0) }
     print("ready in \(Voice.folder.path)")
   case "say":
-    guard !rest.isEmpty else { throw RollingError("usage: rolling voice say TEXT [--voice NAME] [--speed X] [--out FILE.m4a]") }
+    guard !rest.isEmpty else { throw RollingError("usage: rolling voice say TEXT [--voice NAME] [--speed X] [--out FILE.m4a|.wav|.caf]") }
     let text = rest.joined(separator: " ")
     let voice = args.flags["voice"] ?? Voice.standard
     let speed = try args.flags["speed"].map { v -> Double in
       guard let n = Double(v) else { throw RollingError("--speed takes a number") }
       return n
     } ?? 1
+    if let out = args.flags["out"], let error = Speech.unwritable(URL(tilde: out)) { throw error }
     var clock = Date()
     _ = try await Voice.engine()
     let loaded = Date().timeIntervalSince(clock)

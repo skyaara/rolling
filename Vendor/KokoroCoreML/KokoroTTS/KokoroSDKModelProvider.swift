@@ -271,7 +271,8 @@ final class KokoroSDKModelProvider: KokoroModelProvider {
         } catch HybridGeneratorError.modelLoad where compiled == cached {
             // A cached compile Core ML can no longer load: evict it and recompile
             // once, as `model(cacheKey:)` does. Other errors (plan, Metal,
-            // KOKORO_HYBRID_E5) are not the cache's fault and are not retried.
+            // KOKORO_HYBRID_E5, and Core ML's misreported function load,
+            // `.functionLoad`) are not the cache's fault and are not retried.
             try Self.removeCompiledCache(cacheRootURL: compiledModelsDirectory, destinationURL: cached)
             let recompiled = try compiledModelURL(sourceURL: source, destinationURL: cached, sourceTreeSHA256: tree.treeSHA256)
             generator = try HybridGenerator(directory: dir, rows: rows, compiledModel: recompiled)

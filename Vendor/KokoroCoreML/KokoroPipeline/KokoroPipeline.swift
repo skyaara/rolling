@@ -655,7 +655,8 @@ public class KokoroPipeline: KokoroModelProvider {
         }
         // A cached compile Core ML can no longer load (an interrupted move, an
         // OS upgrade) is evicted and recompiled once. Other errors (plan, Metal,
-        // KOKORO_HYBRID_E5) are not the cache's fault and are not retried.
+        // KOKORO_HYBRID_E5, and Core ML's misreported function load,
+        // `.functionLoad`) are not the cache's fault and are not retried.
         func make(reuseCache: Bool) throws -> HybridGenerator {
             let compiled = try CompiledModelCache.compiledURL(for: package, cache: compiledModelCache) { _ in reuseCache }
             return try HybridGenerator(directory: dir, rows: rows, compiledModel: compiled)

@@ -561,6 +561,10 @@ rolling studio                       # the save folder
 rolling studio ~/Desktop/notes       # or one recording, or another folder
 ```
 
+Typed in a terminal, it opens in Rolling.app, the copy already open if there
+is one, so there's only ever one studio and it stays when the terminal closes.
+The other commands run in the background, with no second Rolling in the Dock.
+
 A small SwiftUI window over the same renderer: pick a recording, then
 change the background (presets, your own colours and angle, a moving shader,
 a picture, the desktop wallpaper, blur and dim), the shape (16:9, 4:3, 1:1, 9:16, 21:9 or the

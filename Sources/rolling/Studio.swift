@@ -9,7 +9,16 @@ enum Studio {
   private static var delegate: AppDelegate?
 
   final class AppDelegate: NSObject, NSApplicationDelegate {
+    weak var model: StudioModel?
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    /// A recording or folder handed over by `rolling studio PATH` (or dropped
+    /// on the Dock icon): the running studio shows it, rather than a second
+    /// studio opening.
+    func application(_ application: NSApplication, open urls: [URL]) {
+      guard let url = urls.first else { return }
+      MainActor.assumeIsolated { model?.show(url) }
+      application.activate(ignoringOtherApps: true)
+    }
   }
 
   @MainActor static func open(_ dir: URL?) {
@@ -19,6 +28,7 @@ enum Studio {
     Self.delegate = delegate
     app.delegate = delegate
     let model = StudioModel(start: dir)
+    delegate.model = model
     Updates.shared.start()
     app.mainMenu = menu(model)
     let window = NSWindow(
@@ -35,6 +45,28 @@ enum Studio {
     window.makeKeyAndOrderFront(nil)
     app.activate(ignoringOtherApps: true)
     app.run()
+  }
+
+  /// Opens the studio in Rolling.app at `app` (the one running, or launched),
+  /// showing `start` if given, and returns: the command that asked is done.
+  static func handOff(_ start: URL?, app: URL) async throws {
+    let configuration = NSWorkspace.OpenConfiguration()
+    configuration.activates = true
+    if let start {
+      var isDirectory: ObjCBool = false
+      guard FileManager.default.fileExists(atPath: start.path, isDirectory: &isDirectory) else {
+        throw RollingError("no recording or folder at \(start.path)")
+      }
+      // A file in a recording opens its recording, so only folders, which
+      // Info.plist declares, are ever handed over.
+      let folder = isDirectory.boolValue ? start : start.deletingLastPathComponent()
+      guard isDirectory.boolValue || Library.isRecording(folder) else {
+        throw RollingError("\(start.path) isn't a recording or a folder")
+      }
+      _ = try await NSWorkspace.shared.open([folder.standardizedFileURL], withApplicationAt: app, configuration: configuration)
+    } else {
+      _ = try await NSWorkspace.shared.openApplication(at: app, configuration: configuration)
+    }
   }
 
   /// Menu items that call back into the studio.
@@ -225,6 +257,9 @@ final class StudioModel: ObservableObject {
     guard !onboarding || start != nil else { return }
     DispatchQueue.main.async { [weak self] in
       guard let self else { return }
+      // A recording or folder handed over at launch (`rolling studio PATH`,
+      // through application(_:open:)) can arrive first: keep what it showed.
+      guard self.selected == nil else { return }
       self.scan()
       self.selected = isRecording ? start!.standardizedFileURL : self.recordings.first?.url
     }
@@ -241,6 +276,30 @@ final class StudioModel: ObservableObject {
     let url = URL(fileURLWithPath: saved).standardizedFileURL
     guard url != current.standardizedFileURL, !Library.list(url).isEmpty else { return nil }
     return url
+  }
+
+  /// Shows `url`: a recording (or a file in one), selected in its folder, or
+  /// a folder. Anything else is left alone.
+  func show(_ url: URL) {
+    var url = url.standardizedFileURL
+    var isDirectory: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else { return }
+    if !isDirectory.boolValue {
+      url = url.deletingLastPathComponent()
+      guard Library.isRecording(url) else { return }
+    }
+    guard Library.isRecording(url) else {
+      root = url
+      scan()
+      selected = recordings.first?.url
+      return
+    }
+    root = url.deletingLastPathComponent()
+    // Selected before the scan, so the scan keeps it rather than loading the
+    // first recording on the way.
+    selected = url
+    scan()
+    if let match = recordings.first(where: { $0.url.path == url.path }) { selected = match.url }
   }
 
   /// Folders under the root that hold a recording, newest first. Watches

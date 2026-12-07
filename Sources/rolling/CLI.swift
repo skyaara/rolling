@@ -1062,7 +1062,12 @@ struct Main {
     // and the rest answer at once. (The studio and the 2x display's helper
     // make their own.)
     let onScreen: Set<String> = ["run", "record", "windows", "displays", "elements", "check"]
-    if let command = args.positional.first, onScreen.contains(command), !args.switches.contains("check") { _ = NSApplication.shared }
+    if let command = args.positional.first, onScreen.contains(command), !args.switches.contains("check") {
+      // Run from inside Rolling.app, AppKit would show the command as a second
+      // Rolling in the Dock and the menu bar for as long as it ran. It has no
+      // window of its own, so it runs in the background, as a helper does.
+      NSApplication.shared.setActivationPolicy(.accessory)
+    }
     Disk.ignoring = args.switches.contains("ignore-space")
     if args.switches.contains("help") {
       print(args.positional.first.flatMap { Help.topic($0) } ?? Help.overview)
@@ -1102,7 +1107,17 @@ struct Main {
       case "delete", "rm": try deleteRecordings(args)
       case "folder": try folder(args)
       case "studio":
-        await Studio.open(args.positional.dropFirst().first.map { URL(fileURLWithPath: $0) })
+        let start = args.positional.dropFirst().first.map { URL(fileURLWithPath: $0) }
+        // From a terminal, the studio is Rolling.app's: hand over to it, the
+        // running one if it's open, so there is one studio and it outlives
+        // the terminal. A build outside an app bundle opens its own, as does
+        // the app itself when macOS launched it with these arguments (handing
+        // over to itself would only quit).
+        if Bundle.main.bundleURL.pathExtension == "app", getppid() != 1 {
+          try await Studio.handOff(start, app: Bundle.main.bundleURL)
+        } else {
+          Studio.open(start)
+        }
       case "windows": try await listWindows()
       case "displays": try await listDisplays()
       case "elements": try await listElements(args)
