@@ -1,5 +1,0 @@
-# Everyone is welcome, people and agents alike.
-User-agent: *
-Allow: /
-
-Sitemap: https://rolling.aakashreddy.com/sitemap.xml

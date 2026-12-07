@@ -13,18 +13,22 @@
 #  4. downloads the draft and checks it: the files' SHA-256, their build
 #     provenance (gh attestation verify), Gatekeeper, the version, and the
 #     zip's Sparkle signature against the key in the login keychain;
-#  5. records it in site/src/data/releases.json (the site's /appcast.xml and
-#     list of releases) and download.json (its button), commits and pushes;
+#  5. records it in the site's repository (github.com/skyaara/rolling-site,
+#     checked out beside this one or at ROLLING_SITE): src/data/releases.json
+#     (its /appcast.xml and list of releases), download.json (its button) and
+#     app/ (this README, the skill and `rolling help`); commits and pushes;
 #  6. publishes the draft as the latest release and checks its downloads;
 #  7. updates the Homebrew cask in the tap (scripts/cask.sh);
-#  8. builds and deploys the site, so installed copies see the update.
+#  8. builds and deploys the site (its scripts/deploy.sh), so installed
+#     copies see the update.
 # --publish starts at step 4, for a draft that's already built (say, after
 # re-running a failed workflow).
 #
 # Needs: gh signed in with access to the repository and the tap
 # (ROLLING_TAP, default skyaara/homebrew-tap); Sparkle's private key in the
-# login keychain; wrangler signed in (ROLLING_WRANGLER_PROFILE, default
-# aakash). The workflow's own keys live in the repository's `release`
+# login keychain; the site's repository, clean, with its packages installed
+# and wrangler signed in (ROLLING_WRANGLER_PROFILE, default aakash). The
+# workflow's own keys live in the repository's `release`
 # environment (scripts/release-setup.sh). scripts/release-build.sh builds
 # the same files on this Mac, if GitHub can't.
 set -eu
@@ -64,8 +68,14 @@ gh auth status >/dev/null 2>&1 || fail "gh isn't signed in (gh auth login)"
 repo=$(git remote get-url origin | sed -E 's#(git@github.com:|https://github.com/)##; s#\.git$##')
 sign_update=$root/.build/artifacts/sparkle/Sparkle/bin/sign_update
 [ -x "$sign_update" ] || fail "Sparkle's tools are missing (swift package resolve)"
-if grep -q "\"version\": \"$version\"" site/src/data/releases.json 2>/dev/null; then
-  fail "$version is already in site/src/data/releases.json"
+site=${ROLLING_SITE:-$root/../rolling-site}
+[ -f "$site/src/data/releases.json" ] && [ -x "$site/scripts/sync-app.sh" ] ||
+  fail "the site's repository isn't at $site (ROLLING_SITE says where it is)"
+site=$(cd "$site" && pwd)
+[ -z "$(git -C "$site" status --porcelain)" ] || { git -C "$site" status --short >&2; fail "commit or stash the changes in $site first"; }
+git -C "$site" pull -q --ff-only || fail "$site isn't up to date with its origin"
+if grep -q "\"version\": \"$version\"" "$site/src/data/releases.json"; then
+  fail "$version is already in the site's src/data/releases.json"
 fi
 
 if ! $publish_only; then
@@ -129,14 +139,16 @@ say "recording the release"
 git fetch -q origin "refs/tags/$tag:refs/tags/$tag" 2>/dev/null || true
 notes=$(git tag -l --format='%(contents)' "$tag" | sed '/^-----BEGIN/,$d')
 base=https://github.com/$repo/releases/download/$tag
-ROLLING_RELEASE_META=$files/release.json ROLLING_RELEASE_NOTES=$notes ROLLING_RELEASE_BASE=$base python3 - <<'PY'
+"$site/scripts/sync-app.sh" "$root" 2>/dev/null
+ROLLING_SITE=$site ROLLING_RELEASE_META=$files/release.json ROLLING_RELEASE_NOTES=$notes ROLLING_RELEASE_BASE=$base python3 - <<'PY'
 import datetime, json, os
 env = os.environ
 meta = json.load(open(env["ROLLING_RELEASE_META"]))
 base = env["ROLLING_RELEASE_BASE"]
 notes = [n.strip() for n in env.get("ROLLING_RELEASE_NOTES", "").replace("\n", ";").split(";") if n.strip()]
 now = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
-path = "site/src/data/releases.json"
+site = env["ROLLING_SITE"]
+path = f"{site}/src/data/releases.json"
 try:
     releases = json.load(open(path))
 except FileNotFoundError:
@@ -170,13 +182,13 @@ download = {
     "dmgBytes": meta["dmgBytes"],
     "dmgSha256": meta["dmgSha256"],
 }
-with open("site/src/data/download.json", "w") as f:
+with open(f"{site}/src/data/download.json", "w") as f:
     json.dump(download, f, indent=2)
     f.write("\n")
 PY
-git add site/src/data/download.json site/src/data/releases.json
-git commit -q -m "Release $version"
-git push -q origin HEAD
+git -C "$site" add app src/data/download.json src/data/releases.json
+git -C "$site" commit -q -m "Release $version"
+git -C "$site" push -q origin HEAD
 
 say "publishing $tag"
 gh release edit "$tag" --repo "$repo" --draft=false --latest >/dev/null
@@ -192,10 +204,8 @@ fi
 
 if $deploy; then
   say "building and deploying the site"
-  (cd site && ./node_modules/.bin/astro build >/dev/null)
-  grep -q "<sparkle:shortVersionString>$version<" site/dist/appcast.xml || fail "the appcast doesn't list $version"
-  (cd site && npx wrangler pages deploy dist --project-name rolling --branch main --commit-dirty=true \
-    --profile "${ROLLING_WRANGLER_PROFILE:-aakash}") >&2
+  "$site/scripts/deploy.sh" >&2
+  grep -q "<sparkle:shortVersionString>$version<" "$site/dist/appcast.xml" || fail "the deployed appcast doesn't list $version"
 fi
 
 if $install; then

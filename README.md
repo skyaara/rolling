@@ -53,10 +53,11 @@ Tags `v0.2.0` with the notes and pushes the tag. GitHub Actions
 approval, then builds Rolling.app, notarizes it, signs the zip for Sparkle,
 makes the notarized disk image, attests where both came from and leaves them
 as a draft release. The script waits for that, checks the draft (checksums,
-provenance, the Sparkle signature, Gatekeeper), records it in
-`site/src/data/releases.json` (the site's `/appcast.xml`), publishes it,
-updates the cask in [skyaara/homebrew-tap](https://github.com/skyaara/homebrew-tap)
-and deploys the site. Installed copies find it within a day, or at once with
+provenance, the Sparkle signature, Gatekeeper), records it in the site's
+repository (checked out beside this one, or at `ROLLING_SITE`), where
+`/appcast.xml` is built from, publishes it, updates the cask in
+[skyaara/homebrew-tap](https://github.com/skyaara/homebrew-tap) and deploys
+the site. Installed copies find it within a day, or at once with
 Rolling › Check for Updates….
 
 Anyone can check a download was built here, from that tag:
