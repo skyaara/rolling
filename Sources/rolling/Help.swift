@@ -103,6 +103,8 @@ enum Help {
       {"say": "Text", "voice": "af_heart", "pace": 1, "overlap": false}
                                                      narrates with captions; waits until said
                                                      unless overlap is true
+      {"say": "Text", "caption": "top"}              puts this line's caption at the top:
+                                                     below, above, bottom, top, or X,Y
       "duration" on a move, click, drag or scroll sets how long it takes, and
       "curve" how it eases. A zoom takes "time" (0.35 s) and "curve" for the
       camera's moves in, across and out.
@@ -171,6 +173,7 @@ enum Help {
       zoom 2 at=T duration=3 follow track box=80 time=0.35 curve=snap
       zoom out                             marker "chapter 2"
       say "Text" overlap voice=af_heart pace=1.1   (overlap needs the text quoted)
+      say "Text" caption=top               this line's caption at the top (or 0.5,0.2)
       in Safari                            this step and the ones after act in Safari
       duration= and curve= on a move, click, drag or scroll; in=APP on any step.
 

@@ -79,7 +79,7 @@ struct RenderOptions: Codable, Equatable {
   var captionUpcoming: Double?
   /// The plate behind the words (`#121217`).
   var captionPlate: String?
-  /// 0 leaves the plate out and outlines the words instead (0.82).
+  /// 0 leaves the plate out and outlines the words instead (0.9).
   var captionPlateOpacity: Double?
   /// `bottom` (default) or `top`.
   var captionPosition: String?
@@ -240,8 +240,18 @@ final class Renderer {
   private let lines: [Caption]
   /// Whether the master holds the app's sound: it was recorded with `--sound`.
   let recordedSound: Bool
-  private var captionArt: [String: CIImage] = [:]
+  /// The caption pictures drawn for the line on screen, by what they show:
+  /// its words, and its plate apart, which changes far less often.
+  private var captionArt: [String: (image: CIImage, margin: Double)] = [:]
+  private var plateArt: [String: (image: CIImage, margin: Double)] = [:]
+  private var captionArtLine = -1
   private lazy var captionStyle = CaptionStyle(o)
+  /// Each caption line set in type, made as it's first needed.
+  private var captionLayouts: [Int: CaptionLayout] = [:]
+  /// The captions' type size, in pixels.
+  private var captionPoints: Double { short * 0.036 * captionStyle.size }
+  /// How wide a row of caption type runs: about 44 characters, inside the frame.
+  private var captionMeasure: Double { min(canvas.width * 0.84, captionPoints * 22) }
 
   private let cursorArt = Overlays.cursor()
   /// Each extra cursor's arrow, in its own colour.
@@ -297,7 +307,14 @@ final class Renderer {
     }
     clicks = session.events.filter { $0.kind == .click || $0.kind == .rightClick }
     keyEvents = session.events.filter { $0.kind == .key && $0.text != nil }
-    lines = Caption.lines(session.events)
+    do {
+      // A line holds two rows of type at most.
+      let style = CaptionStyle(options)
+      let points = min(size.width, size.height) * 0.036 * style.size
+      let measure = min(size.width * 0.84, points * 22)
+      let perRow = measure / (points * 0.5)
+      lines = Caption.lines(session.events, chars: max(24, min(84, Int(perRow * 1.84))))
+    }
     recordedSound = Sound.recorded(in: dir.appendingPathComponent(session.video))
     motion = try Motion.of(options)
     zooms = Segment.build(
@@ -330,8 +347,14 @@ final class Renderer {
       k = canvas.width / shown.width
     } else {
       let pad = (o.padding ?? 0.075) * short
-      k = min((canvas.width - pad * 2) / shown.width, (canvas.height - pad * 2) / shown.height)
-      base = CGPoint(x: ((canvas.width - shown.width * k) / 2).rounded(), y: ((canvas.height - shown.height * k) / 2).rounded())
+      // Captions below or above the window get a band of their own, the
+      // window moved and made smaller as it needs to be.
+      let (under, over) = captionBands()
+      let bottom = max(pad, under), top = max(pad, over)
+      k = min((canvas.width - pad * 2) / shown.width, (canvas.height - bottom - top) / shown.height)
+      var y = (canvas.height - shown.height * k) / 2
+      if y < under || canvas.height - y - shown.height * k < over { y = bottom + (canvas.height - bottom - top - shown.height * k) / 2 }
+      base = CGPoint(x: ((canvas.width - shown.width * k) / 2).rounded(), y: y.rounded())
     }
     shots = planShots()
     return (asset, track)
@@ -395,11 +418,18 @@ final class Renderer {
     frame = shown.cropped(to: canvas).composited(over: frame)
     frame = overlays(at: s).transformed(by: zoom).cropped(to: canvas).composited(over: frame)
     var lift = 0.0
+    let pill = o.keys ?? true ? keyPill(at: s) : nil
     if o.captions ?? true, let caption = caption(at: s) {
-      frame = caption.composited(over: frame)
-      if !captionStyle.top { lift = caption.extent.maxY - short * 0.04 }
+      frame = caption.image.composited(over: frame)
+      // A key chord shows above a caption at the foot of the frame, when
+      // the two would meet.
+      if let pill, caption.plate.midY < canvas.height / 2, caption.plate.minY < short * 0.2,
+        caption.plate.minX < pill.extent.maxX, pill.extent.minX < caption.plate.maxX
+      {
+        lift = max(0, caption.plate.maxY - short * 0.04)
+      }
     }
-    if o.keys ?? true, let pill = keyPill(at: s) {
+    if let pill {
       frame = pill.transformed(by: CGAffineTransform(translationX: 0, y: lift.rounded())).composited(over: frame)
     }
     if none { frame = frame.composited(over: CIImage(color: .black).cropped(to: canvas)) }
@@ -1095,20 +1125,138 @@ final class Renderer {
       .transformed(by: CGAffineTransform(translationX: x.rounded(), y: y.rounded()))
   }
 
+  /// Where caption line `i` sits.
+  private func captionPlace(_ i: Int) -> CaptionPlace { lines[i].place ?? captionStyle.place }
+
+  private func captionLayout(_ i: Int) -> CaptionLayout {
+    if let made = captionLayouts[i] { return made }
+    let made = CaptionLayout(lines[i].words.map(\.text), style: captionStyle, fontSize: captionPoints, measure: captionMeasure)
+    captionLayouts[i] = made
+    return made
+  }
+
+  /// The room captions below and above the window need, in pixels: the
+  /// tallest plate there with a margin each side. None without captions
+  /// or a background to make room in.
+  private func captionBands() -> (below: Double, above: Double) {
+    guard !none, o.captions ?? true, !lines.isEmpty else { return (0, 0) }
+    var below = 0.0, above = 0.0
+    for i in lines.indices {
+      switch captionPlace(i) {
+      case .below: below = max(below, captionLayout(i).size.height)
+      case .above: above = max(above, captionLayout(i).size.height)
+      default: break
+      }
+    }
+    let margin = short * 0.028
+    return (below > 0 ? below + margin * 2 : 0, above > 0 ? above + margin * 2 : 0)
+  }
+
+  /// Where a caption plate `size` big sits, in the frame: under or over the
+  /// window when there's room, else at the frame's edge.
+  private func captionRect(_ size: CGSize, _ place: CaptionPlace) -> CGRect {
+    let edge = short * 0.04
+    let x = (canvas.width - size.width) / 2
+    let windowBottom = base.y, windowTop = base.y + shown.height * k
+    // In a gap, centred, but never further than `edge` from the window.
+    let fit = size.height + short * 0.016
+    switch place {
+    case .below where !none && windowBottom >= fit:
+      let gap = min((windowBottom - size.height) / 2, edge)
+      return CGRect(x: x, y: windowBottom - gap - size.height, width: size.width, height: size.height)
+    case .above where !none && canvas.height - windowTop >= fit:
+      let gap = min((canvas.height - windowTop - size.height) / 2, edge)
+      return CGRect(x: x, y: windowTop + gap, width: size.width, height: size.height)
+    case .top, .above:
+      return CGRect(x: x, y: canvas.height - edge - size.height, width: size.width, height: size.height)
+    case .point(let fx, let fy):
+      // Kept inside the frame; one wider or taller than it is centred.
+      let inset = short * 0.02
+      func keep(_ v: Double, _ half: Double, _ span: Double) -> Double {
+        half * 2 + inset * 2 >= span ? span / 2 : min(max(v, inset + half), span - inset - half)
+      }
+      let cx = keep(fx * canvas.width, size.width / 2, canvas.width)
+      let cy = keep((1 - fy) * canvas.height, size.height / 2, canvas.height)
+      return CGRect(x: cx - size.width / 2, y: cy - size.height / 2, width: size.width, height: size.height)
+    default:
+      return CGRect(x: x, y: edge, width: size.width, height: size.height)
+    }
+  }
+
   /// The caption line being said at master time `s`, the word being said
-  /// lit, at the bottom of the frame.
-  private func caption(at s: Double) -> CIImage? {
+  /// lit, and where its plate is. A line rises a little and fades in, and
+  /// out as it goes; one that follows another at once keeps the plate,
+  /// which grows or shrinks to the new words as they rise in.
+  private func caption(at s: Double) -> (image: CIImage, plate: CGRect)? {
     guard let i = lines.lastIndex(where: { $0.shown.lowerBound <= s }), lines[i].shown.contains(s) else { return nil }
     let line = lines[i]
+    let place = captionPlace(i)
+    let layout = captionLayout(i)
+    let em = layout.fontSize
+    func clamp(_ v: Double) -> Double { min(1, max(0, v)) }
+    func easeOut(_ v: Double) -> Double { 1 - pow(1 - clamp(v), 3) }
+    func easeInOut(_ v: Double) -> Double { let v = clamp(v); return v < 0.5 ? 4 * v * v * v : 1 - pow(-2 * v + 2, 3) / 2 }
+    func quantum(_ v: Double, _ steps: Double = 24) -> Double { (v * steps).rounded() / steps }
+    let joinedBefore = i > 0 && line.shown.lowerBound - lines[i - 1].shown.upperBound < 0.03 && captionPlace(i - 1) == place
+    let joinedAfter = i + 1 < lines.count && lines[i + 1].shown.lowerBound - line.shown.upperBound < 0.03 && captionPlace(i + 1) == place
+    let age = s - line.shown.lowerBound
+    // Seen in full by its first word, and gone only after its last is said:
+    // a line that runs straight into the next swaps its words at once.
+    let lead = max(0.05, min(0.2, line.words[0].start - line.shown.lowerBound))
+    let fadeFrom = max(line.words[line.words.count - 1].end, line.shown.upperBound - 0.2)
+    let rising = quantum(easeOut(age / 0.32)), appearing = quantum(clamp(age / lead))
+    let going = line.shown.upperBound - fadeFrom > 0.001
+      ? quantum(easeInOut((s - fadeFrom) / (line.shown.upperBound - fadeFrom))) : 0
+    var rect = captionRect(layout.size, place)
+    var groupAlpha = 1.0, groupRise = 0.0, textAlpha = 1.0, textRise = 0.0
+    if joinedBefore {
+      // The plate stays, easing to the new line's size; the words rise in.
+      let from = captionRect(captionLayout(i - 1).size, place)
+      func lerp(_ a: Double, _ b: Double) -> Double { a + (b - a) * rising }
+      rect = CGRect(x: lerp(from.minX, rect.minX), y: lerp(from.minY, rect.minY), width: lerp(from.width, rect.width), height: lerp(from.height, rect.height))
+      textAlpha = appearing
+      textRise = -(1 - rising) * em * 0.3
+    } else {
+      groupAlpha = appearing
+      groupRise = -(1 - rising) * em * 0.35
+    }
+    if going > 0 {
+      if joinedAfter {
+        textAlpha *= 1 - going
+        textRise += going * em * 0.22
+      } else {
+        groupAlpha *= 1 - going
+        groupRise += going * em * 0.22
+      }
+    }
+    // The word being said warms to the highlight as it starts, and the one
+    // before cools back to the words said.
     let current = line.words.lastIndex(where: { $0.start <= s }) ?? -1
-    let key = "\(i)|\(current)"
-    let art = captionArt[key] ?? Overlays.caption(line.words.map(\.text), current: current, style: captionStyle, fontSize: short * 0.036 * captionStyle.size, maxWidth: canvas.width * 0.84)
+    var heat: [Int: Double] = [:]
+    if current >= 0 {
+      let since = s - line.words[current].start
+      heat[current] = quantum(easeOut(since / 0.12), 16)
+      if current > 0, since < 0.12 { heat[current - 1] = quantum(1 - easeOut(since / 0.12), 16) }
+    }
+    let origin = CGPoint(x: rect.minX, y: rect.minY + groupRise)
+    let size = CGSize(width: rect.width.rounded(), height: rect.height.rounded())
+    let offset = CGPoint(x: quantum(origin.x - origin.x.rounded(.down), 4), y: quantum(origin.y - origin.y.rounded(.down), 4))
+    if captionArtLine != i {
+      captionArt = [:]
+      captionArtLine = i
+    }
+    if plateArt.count > 64 { plateArt = [:] }
+    let plateKey = "\(size.width)|\(size.height)|\(offset.x)|\(offset.y)"
+    let plate = plateArt[plateKey] ?? Overlays.captionPlate(size, style: captionStyle, em: em, offset: offset)
+    plateArt[plateKey] = plate
+    let key = plateKey + "|\(current)|\(heat.sorted { $0.key < $1.key })|\(quantum(textAlpha))|\(quantum(textRise, 4))"
+    let art = captionArt[key] ?? Overlays.captionText(
+      layout, style: captionStyle, plate: size, offset: offset, said: current, heat: heat, textAlpha: textAlpha, textRise: textRise)
     captionArt[key] = art
-    let alpha = min(1, (s - line.shown.lowerBound) / 0.12, (line.shown.upperBound - s) / 0.15)
-    let x = (canvas.width - art.extent.width) / 2
-    return art
-      .faded(alpha)
-      .transformed(by: CGAffineTransform(translationX: x.rounded(), y: (captionStyle.top ? canvas.height - short * 0.04 - art.extent.height : short * 0.04).rounded()))
+    let image = art.image.composited(over: plate.image)
+      .faded(groupAlpha)
+      .transformed(by: CGAffineTransform(translationX: origin.x.rounded(.down) - art.margin, y: origin.y.rounded(.down) - art.margin))
+    return (image, CGRect(origin: origin, size: size))
   }
 
   // MARK: Camera

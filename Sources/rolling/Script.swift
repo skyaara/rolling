@@ -99,6 +99,11 @@ struct Script: Codable {
     for (i, s) in script.steps.enumerated() {
       do {
         try s.checkTogether()
+        for s in [s] + (s.together ?? []).flatMap({ $0 }) {
+          guard let place = s.caption else { continue }
+          guard s.say != nil else { throw RollingError("caption goes on a say step: it places that line's caption") }
+          _ = try CaptionPlace.parse(place)
+        }
         for s in [s] + (s.together ?? []).flatMap({ $0 }) { try s.checkWait() }
         for s in [s] + (s.together ?? []).flatMap({ $0 }) {
           _ = try Curve.named(s.curve)
@@ -292,6 +297,9 @@ struct Step: Codable {
   var pace: Double?
   /// Lets the next steps run while it speaks.
   var overlap: Bool?
+  /// Where this line's caption sits: below, above, bottom, top, or X,Y
+  /// fractions of the frame (`CaptionPlace`).
+  var caption: String?
   /// How long a move, drag or scroll takes, in seconds.
   var duration: Double?
   /// How the cursor eases on its way for a move, click or drag, or a scroll

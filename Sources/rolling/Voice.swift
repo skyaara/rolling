@@ -386,14 +386,16 @@ func voiceCommand(_ args: Args) async throws {
 func narration(_ text: String, at t: Double, args: Args, into dir: URL) async throws -> Event {
   let voice = args.flags["voice"] ?? Voice.standard
   let pace = try args.double("pace") ?? 1
+  let caption = args.flags["caption"]
+  if let caption { _ = try CaptionPlace.parse(caption) }
   let speech = try await Voice.say(text, voice: voice, speed: pace)
   let name = "narration/\(UUID().uuidString.prefix(8).lowercased()).m4a"
   try FileManager.default.createDirectory(at: dir.appendingPathComponent("narration"), withIntermediateDirectories: true)
   try speech.write(to: dir.appendingPathComponent(name))
-  return Event(t: t, kind: .say, text: text, duration: speech.duration, clip: name, voice: voice, pace: pace == 1 ? nil : pace, words: speech.words)
+  return Event(t: t, kind: .say, text: text, duration: speech.duration, clip: name, voice: voice, pace: pace == 1 ? nil : pace, words: speech.words, caption: caption)
 }
 
-/// `rolling say NAME --at SECONDS TEXT [--voice NAME] [--pace X]`: narrates a
+/// `rolling say NAME --at SECONDS TEXT [--voice NAME] [--pace X] [--caption PLACE]`: narrates a
 /// recording after the fact; `--clear` takes all its narration out, and
 /// `--revoice [--voice NAME] [--pace X]` says it all again in another voice.
 func sayCommand(_ args: Args) async throws {
@@ -448,17 +450,21 @@ func sayCommand(_ args: Args) async throws {
     end > session.duration ? " (past the end of the recording: the render cuts it off there)" : ""))
 }
 
-/// One caption line: a few words of narration shown together, in master time.
+/// One caption line: the words of narration shown together, in master time.
 struct Caption {
   var words: [Speech.Word]
   /// When the line is on screen.
   var shown: ClosedRange<Double>
+  /// Where it sits, when its `say` said.
+  var place: CaptionPlace? = nil
 
-  /// Breaks narration into lines of up to seven words or about 40
-  /// characters, ending at punctuation, each shown from just
-  /// before its first word until just after its last or the next line.
-  static func lines(_ events: [Event]) -> [Caption] {
-    var lines: [[Speech.Word]] = []
+  /// Breaks narration into lines of up to `chars` characters and 16 words,
+  /// a line for two rows of type: each sentence starts a line, and clauses
+  /// join the line before while they fit. Each is shown from just before
+  /// its first word until just after its last or the next line.
+  static func lines(_ events: [Event], chars: Int = 80) -> [Caption] {
+    let most = 16
+    var lines: [(words: [Speech.Word], place: CaptionPlace?)] = []
     for said in events.filter({ $0.kind == .say }).sorted(by: { $0.t < $1.t }) {
       var words = (said.words ?? []).map { Speech.Word(text: $0.text, start: said.t + $0.start, end: said.t + $0.end) }
       if words.isEmpty, let text = said.text, let d = said.duration, d > 0 {
@@ -468,34 +474,49 @@ struct Caption {
           Speech.Word(text: w, start: said.t + d * Double(i) / Double(parts.count), end: said.t + d * Double(i + 1) / Double(parts.count))
         }
       }
-      // Clauses end at punctuation; a long one splits into even lines, so
-      // no word is left alone on one.
+      let place = said.caption.flatMap { try? CaptionPlace.parse($0) }
+      func length(_ w: [Speech.Word]) -> Int { w.map(\.text.count).reduce(0, +) + max(0, w.count - 1) }
+      // Clauses end at punctuation. One too long for a line splits into
+      // even lines, so no word is left alone on one.
+      var line: [Speech.Word] = []
       var clause: [Speech.Word] = []
-      func close() {
+      func flush() {
+        if !line.isEmpty { lines.append((line, place)) }
+        line = []
+      }
+      func close(sentence: Bool) {
         guard !clause.isEmpty else { return }
-        let chars = clause.map(\.text.count).reduce(0, +) + clause.count - 1
-        let pieces = max(1, Int(ceil(max(Double(clause.count) / 7, Double(chars) / 40))))
-        let per = Int(ceil(Double(clause.count) / Double(pieces)))
-        lines += stride(from: 0, to: clause.count, by: per).map { Array(clause[$0..<min(clause.count, $0 + per)]) }
+        if !line.isEmpty, length(line) + 1 + length(clause) <= chars, line.count + clause.count <= most {
+          line += clause
+        } else {
+          flush()
+          let pieces = max(1, Int(ceil(max(Double(clause.count) / Double(most), Double(length(clause)) / Double(chars)))))
+          let per = Int(ceil(Double(clause.count) / Double(pieces)))
+          let split = stride(from: 0, to: clause.count, by: per).map { Array(clause[$0..<min(clause.count, $0 + per)]) }
+          for piece in split.dropLast() { lines.append((piece, place)) }
+          line = split.last ?? []
+        }
         clause = []
+        if sentence { flush() }
       }
       for word in words {
         clause.append(word)
-        if let last = word.text.last, ".,!?;:".contains(last) { close() }
+        if let last = word.text.last, ".,!?;:".contains(last) { close(sentence: ".!?".contains(last)) }
       }
-      close()
+      close(sentence: true)
+      flush()
     }
     // Each line from just before its first word to just after its last,
     // handing over to the next line at once: lines never overlap, and one
     // shows at least until its last word is said.
     var out: [Caption] = []
     var previousEnd = -Double.infinity
-    for (i, words) in lines.enumerated() {
+    for (i, (words, place)) in lines.enumerated() {
       let start = max(words.first!.start - 0.1, previousEnd)
       var end = words.last!.end + 0.4
-      if i + 1 < lines.count { end = min(end, max(words.last!.end, lines[i + 1].first!.start - 0.1)) }
+      if i + 1 < lines.count { end = min(end, max(words.last!.end, lines[i + 1].words.first!.start - 0.1)) }
       end = max(end, start + 0.05)
-      out.append(Caption(words: words, shown: start...end))
+      out.append(Caption(words: words, shown: start...end, place: place))
       previousEnd = end
     }
     return out

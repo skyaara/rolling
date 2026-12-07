@@ -97,12 +97,14 @@ let usage = """
         downloads the speech models once (about 240 MB).
     rolling voice say TEXT [--voice NAME] [--pace X] [--out FILE.m4a]
         Says it, printing how fast and when each word is said.
-    rolling say NAME --at SECONDS TEXT [--voice NAME] [--pace X]
+    rolling say NAME --at SECONDS TEXT [--voice NAME] [--pace X] [--caption P]
         Narrates a recording after the fact; --clear takes its narration out.
+        --caption puts this line's caption somewhere of its own, as
+        --caption-position does for all of them.
     rolling say NAME --revoice [--voice NAME] [--pace X]
         Says all its narration again in another voice or pace; a line the one
         before now runs into waits for it.
-    rolling mark say TEXT [--voice NAME]
+    rolling mark say TEXT [--voice NAME] [--caption P]
         Narrates the live recording from now, after any line still being said.
     rolling sync NAME [render options] [--preview [--stills DIR]]
         Finds each line in the render's audio (and ffmpeg's decode) and checks
@@ -209,7 +211,10 @@ let usage = """
                             how much words to come show, 0 to 1 (0.62)
     --caption-plate HEX     the plate behind them (#121217);
                             --caption-plate-opacity X, 0 outlines the words
-    --caption-position P    bottom (default) or top
+    --caption-position P    below (default): under the window, room made for
+                            it; above; bottom or top of the frame, over the
+                            window; or X,Y, its centre as fractions of the
+                            frame from the top-left, like 0.5,0.2
     --fps N  --codec hevc|h264  --quality BITS_PER_PIXEL  --output FILE
     --preset NAME           a named look; the options above override it
   """
@@ -226,7 +231,7 @@ struct Args {
       "background-angle", "background-blur", "background-dim", "radius", "shadow-opacity", "shadow-size", "frame",
       "preset", "from", "base", "name", "folder", "time", "png", "max", "idle-stop", "at", "box", "voice", "speed", "pace", "stills",
       "caption-font", "caption-weight", "caption-size", "caption-color", "caption-highlight", "caption-upcoming", "caption-plate",
-      "caption-plate-opacity", "caption-position", "sound-from",
+      "caption-plate-opacity", "caption-position", "sound-from", "caption",
     ]
     var i = 0
     while i < raw.count {

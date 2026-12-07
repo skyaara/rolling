@@ -339,6 +339,15 @@ audio is written with its AAC priming edit list, so browsers, ffmpeg and
 QuickTime all hear it on time. The studio's preview plays the same timeline,
 captions and narration as the render.
 
+A caption holds a sentence, or as much of one as fits two rows, broken so
+the rows are about even. The word being said warms to the highlight and grows
+a touch as it starts; each line rises a little as it fades in and out, and a
+line that follows another at once keeps the plate, which eases to the new
+words' size. Captions sit under the window by default; one line can sit
+somewhere of its own with `"caption": "top"` on its `say` step (`caption=top`
+in a text script, `--caption top` on `rolling say` and `rolling mark say`),
+taking any `--caption-position` value.
+
 To check it, `rolling sync demo` finds each line in the video's audio, as
 AVFoundation and (when installed) ffmpeg decode it, and compares it with the
 timeline and the `.srt` and `.vtt`, failing past 12 ms. `--preview` checks the
@@ -518,6 +527,7 @@ Each step does one thing:
 | `{"wait": T, "timeout": 10}` | waits for an element to appear |
 | `{"marker": "chapter 2"}` | names a moment |
 | `{"say": "Text", "voice": "af_heart", "pace": 1, "overlap": false}` | narrates, with captions; waits until said unless `overlap` |
+| `{"say": "Text", "caption": "top"}` | this line's caption somewhere of its own: `below`, `above`, `bottom`, `top` or `X,Y` |
 
 `duration` on a move, click, drag or scroll sets how long it takes, and
 `curve` how it eases. A zoom takes `time` and `curve` too, for the camera's
@@ -707,8 +717,8 @@ Set them in a script's `render`, or on `rolling render <dir>` to redo a video:
 | captionSize | `--caption-size X` | 1 (3.6% of the short side), 0.5 to 2 |
 | captionColor, captionHighlight | `--caption-color HEX`, `--caption-highlight HEX` | words said `#ffffff`, the word being said `#ffd64a` |
 | captionUpcoming | `--caption-upcoming X` | 0.62: how much words still to come show |
-| captionPlate, captionPlateOpacity | `--caption-plate HEX`, `--caption-plate-opacity X` | `#121217` at 0.82; 0 outlines the words instead |
-| captionPosition | `--caption-position P` | `bottom` or `top` |
+| captionPlate, captionPlateOpacity | `--caption-plate HEX`, `--caption-plate-opacity X` | `#121217` at 0.9; 0 outlines the words instead |
+| captionPosition | `--caption-position P` | `below`: under the window, the window moved up and made a little smaller when the padding has no room for it; `above` likewise; `bottom` or `top` of the frame, over the window; or `X,Y`, the caption's centre as fractions of the frame from its top-left, like `0.5,0.2` |
 | fps, codec, quality | `--fps 60`, `--codec hevc\|h264`, `--quality 0.08` | |
 | preset | `--preset launch` | a named look, under this layer (see Presets) |
 | output | `--output demo.mp4` | in the session folder |

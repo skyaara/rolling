@@ -28,6 +28,11 @@ a full-screen app, the Dock or menu bar): `rolling record --capture display`, or
 Add `--sound` (or `"sound": true`) when the app's own audio belongs in the video;
 `--sound-from Spotify` takes another app's. On a 1x screen, `--hidpi` films the window at 2x.
 
+Captions of `say` lines sit under the window. When one would cover what the line is
+about, or belongs elsewhere, give that step `"caption": "top"` (or `above`, `bottom`,
+or `"0.5,0.2"`: its centre as fractions of the frame from the top-left); for all of
+them, `--caption-position`. Check where they land in a frame.
+
 Don't guess at load times with long pauses: `{"wait": "Results"}` waits for something to
 appear, `"gone": true` for it to go away, `"value": "Done"` for a field to say Done.
 
