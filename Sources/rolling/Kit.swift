@@ -4,8 +4,8 @@ import SwiftUI
 
 /// rolling's design kit: shadcn/ui's dark zinc colours, drawn square. No
 /// corner radius anywhere: edges are 1 pt borders, choices are filled or
-/// outlined. Text is Manrope, numbers and labels Geist Mono (both OFL, in
-/// `Resources/Fonts`).
+/// outlined. Text is Helvetica Neue, numbers and commands Geist Mono (OFL,
+/// in `Resources/Fonts`), all at their regular weight: no bold anywhere.
 enum Kit {
   // MARK: Tokens
 
@@ -48,8 +48,8 @@ enum Kit {
   }
 
   enum Size {
-    static let control: CGFloat = 32
-    static let row: CGFloat = 34
+    static let control: CGFloat = 28
+    static let row: CGFloat = 28
     static let panel: CGFloat = 328
     static let sidebar: CGFloat = 248
     /// How far the side columns can be dragged.
@@ -62,21 +62,22 @@ enum Kit {
   }
 
   enum Font {
-    static let title = sans(14, .semibold)
-    static let body = sans(13)
-    static let label = sans(13)
-    static let strong = sans(13, .medium)
-    static let caption = sans(12)
-    static let value = mono(12)
-    /// Section labels: small mono capitals.
-    static let section = sans(13, .medium)
+    static let title = sans(13)
+    static let body = sans(12)
+    static let label = sans(12)
+    static let strong = sans(12)
+    static let caption = sans(11)
+    static let value = mono(11)
+    /// Section headings.
+    static let section = sans(12)
 
-    static func sans(_ size: CGFloat, _ weight: SwiftUI.Font.Weight = .regular) -> SwiftUI.Font {
-      Fonts.ready ? .custom("Manrope", size: size).weight(weight) : .system(size: size, weight: weight)
+    /// Helvetica Neue, which every Mac has, at its regular weight.
+    static func sans(_ size: CGFloat) -> SwiftUI.Font {
+      .custom("Helvetica Neue", size: size)
     }
 
-    static func mono(_ size: CGFloat, _ weight: SwiftUI.Font.Weight = .regular) -> SwiftUI.Font {
-      Fonts.ready ? .custom("Geist Mono", size: size).weight(weight) : .system(size: size, weight: weight).monospaced()
+    static func mono(_ size: CGFloat) -> SwiftUI.Font {
+      Fonts.ready ? .custom("Geist Mono", size: size) : .system(size: size).monospaced()
     }
   }
 }
@@ -119,7 +120,7 @@ struct KitSection<Content: View>: View {
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: Kit.Space.xl) {
+    VStack(alignment: .leading, spacing: Kit.Space.m) {
       Button {
         withAnimation(.easeOut(duration: 0.16)) { folded.toggle() }
       } label: {
@@ -127,7 +128,7 @@ struct KitSection<Content: View>: View {
           Text(title).font(Kit.Font.section).foregroundStyle(Kit.Palette.foreground)
           Spacer(minLength: Kit.Space.s)
           Image(systemName: "chevron.down")
-            .font(.system(size: 10, weight: .semibold))
+            .font(.system(size: 10))
             .foregroundStyle(hovered ? Kit.Palette.foreground : Kit.Palette.mutedForeground)
             .rotationEffect(.degrees(folded ? -90 : 0))
         }
@@ -143,10 +144,26 @@ struct KitSection<Content: View>: View {
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(.horizontal, Kit.Space.xl)
-    .padding(.vertical, Kit.Space.xl + Kit.Space.xs)
+    .padding(.horizontal, Kit.Space.l + Kit.Space.xxs)
+    .padding(.vertical, Kit.Space.l)
     .overlay(alignment: .bottom) { KitRule() }
     .clipped()
+  }
+}
+
+/// Settings that belong to the one above them (a shadow's strength under
+/// Shadow), set in a little with a line down their left.
+struct KitSub<Content: View>: View {
+  let content: Content
+
+  init(@ViewBuilder content: () -> Content) {
+    self.content = content()
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: Kit.Space.m, content: { content })
+      .padding(.leading, Kit.Space.m)
+      .overlay(alignment: .leading) { KitRule(vertical: true) }
   }
 }
 
@@ -236,7 +253,7 @@ struct KitDialog: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: close)
       VStack(alignment: .leading, spacing: Kit.Space.l) {
-        Text(request.title).font(Kit.Font.sans(16, .semibold)).foregroundStyle(Kit.Palette.foreground)
+        Text(request.title).font(Kit.Font.sans(14)).foregroundStyle(Kit.Palette.foreground)
           .fixedSize(horizontal: false, vertical: true)
         Text(request.message).font(Kit.Font.body).foregroundStyle(Kit.Palette.mutedForeground)
           .lineSpacing(2).fixedSize(horizontal: false, vertical: true)
@@ -382,7 +399,7 @@ struct KitValueSlider: View {
   var note: String?
 
   var body: some View {
-    VStack(alignment: .leading, spacing: Kit.Space.s) {
+    VStack(alignment: .leading, spacing: Kit.Space.xs) {
       HStack {
         Text(label).font(Kit.Font.label).foregroundStyle(Kit.Palette.mutedForeground)
         Spacer()
@@ -404,7 +421,7 @@ struct KitToggle: View {
   var body: some View {
     Button { isOn.toggle() } label: {
       HStack {
-        Text(label).font(Kit.Font.label).foregroundStyle(isOn ? Kit.Palette.foreground : Kit.Palette.mutedForeground)
+        Text(label).font(Kit.Font.label).foregroundStyle(Kit.Palette.mutedForeground)
         Spacer()
         KitSwitch(isOn: isOn)
       }
@@ -479,7 +496,7 @@ struct KitDropdown<Value: Hashable>: View {
       HStack(spacing: Kit.Space.m) {
         Text(options.first { $0.0 == selection }?.1 ?? "—").font(Kit.Font.body).foregroundStyle(Kit.Palette.foreground)
         Spacer(minLength: Kit.Space.l)
-        Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(Kit.Palette.subtle)
+        Image(systemName: "chevron.down").font(.system(size: 9)).foregroundStyle(Kit.Palette.subtle)
       }
       .padding(.horizontal, Kit.Space.m + 2)
       .frame(maxWidth: wide ? .infinity : nil, minHeight: Kit.Size.control)
@@ -569,7 +586,7 @@ enum KitPopup {
     close()
     guard let window = view.window else { return }
     let anchor = window.convertToScreen(view.convert(view.bounds, to: nil))
-    let host = NSHostingView(rootView: content.frame(minWidth: anchor.width, alignment: .leading).fixedSize())
+    let host = NSHostingView(rootView: content.font(Kit.Font.body).frame(minWidth: anchor.width, alignment: .leading).fixedSize())
     let size = host.fittingSize
     let panel = Panel(
       contentRect: NSRect(x: anchor.minX, y: anchor.minY - size.height - 2, width: size.width, height: size.height),
@@ -670,6 +687,8 @@ struct KitButtonStyle: ButtonStyle {
     var body: some View {
       configuration.label
         .font(Kit.Font.strong)
+        // One line: a label too long for a narrow button shrinks a little.
+        .lineLimit(1).minimumScaleFactor(0.8)
         .foregroundStyle(kind == .primary ? Kit.Palette.primaryForeground : Kit.Palette.foreground)
         .padding(.horizontal, Kit.Space.l)
         .frame(maxWidth: wide ? .infinity : nil, minHeight: Kit.Size.control)
@@ -716,7 +735,7 @@ struct KitIconButton: View {
   var body: some View {
     Button(action: action) {
       Image(systemName: systemName)
-        .font(.system(size: symbol, weight: .medium))
+        .font(.system(size: symbol))
         .foregroundStyle(hovering ? Kit.Palette.foreground : Kit.Palette.mutedForeground)
         .frame(width: size, height: size)
         .background(hovering ? Kit.Palette.secondary : .clear, ignoresSafeAreaEdges: [])

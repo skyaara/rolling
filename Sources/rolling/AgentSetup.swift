@@ -57,18 +57,4 @@ final class AgentSetup: ObservableObject {
     }
     refresh()
   }
-
-  /// One line on the command's state, for under its name.
-  var cliDetail: String {
-    if let linked, cli != .current {
-      let place = (linked as NSString).abbreviatingWithTildeInPath
-      return linked.hasPrefix("/opt/homebrew") || linked.hasPrefix("/usr/local") ? "From Homebrew, in \(place)." : "In \(place)."
-    }
-    switch cli {
-    case .missing: return "Run `rolling` in any terminal."
-    case .current: return onPath == false ? "In ~/.local/bin, not yet on the PATH." : "In ~/.local/bin."
-    case .elsewhere: return "Runs another copy of Rolling."
-    case .foreign: return "Another `rolling` is in ~/.local/bin."
-    }
-  }
 }

@@ -44,11 +44,6 @@ jobs:
           echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
           git tag -l --format='%(contents)' "$TAG" | sed '/^-----BEGIN/,$d' > "$RUNNER_TEMP/notes.txt"
 
-      - name: Get the Metal toolchain
-        run: |
-          xcrun metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
-          xcrun metal --version
-
       - name: Load the signing keys
         env:
           DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}

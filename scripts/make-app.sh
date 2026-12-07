@@ -39,16 +39,8 @@ install_name_tool -add_rpath @executable_path/../Frameworks "$app/Contents/MacOS
 mkdir -p "$app/Contents/Resources/skill"
 cp "$root/skills/rolling/SKILL.md" "$app/Contents/Resources/skill/SKILL.md"
 
-# Manrope and Geist Mono (SIL OFL), which the studio registers at launch.
+# Geist Mono (SIL OFL), which the studio registers at launch.
 cp -R "$root/Resources/Fonts" "$app/Contents/Resources/Fonts"
-
-# The welcome's stage shader. Built when the Metal toolchain is there
-# (xcodebuild -downloadComponent MetalToolchain); without it the stage is flat.
-if xcrun metal -c Resources/Shaders/Stage.metal -o "$work/Stage.air" 2>/dev/null; then
-  xcrun metallib "$work/Stage.air" -o "$app/Contents/Resources/Stage.metallib"
-else
-  echo "no Metal toolchain: the welcome's stage stays flat" >&2
-fi
 
 # The icon, at every size macOS asks for.
 swift scripts/icon.swift "$work/icon.png"

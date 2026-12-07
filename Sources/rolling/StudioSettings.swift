@@ -2,10 +2,10 @@ import AppKit
 import SwiftUI
 
 /// The studio's settings, shown in the panel beside the stage (the gear,
-/// or ⌘,): the recording happening now, the safety guards that stop live
-/// recordings by themselves, the studio's appearance, and the save folder.
-/// The guards are the same ones `rolling settings` shows and every
-/// recording reads.
+/// or ⌘,): the recording happening now, where recordings are saved and the
+/// space left there, when live recordings stop by themselves, the studio's
+/// appearance, the command and skill for agents, and updates. The stops are
+/// the same ones `rolling settings` shows and every recording reads.
 @MainActor
 final class SettingsModel: ObservableObject {
   /// The saved limits; a change is saved at once.
@@ -79,9 +79,9 @@ struct SettingsView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       now
+      folder
       limits
       appearance
-      folder
       commandLine
       updates
     }
@@ -92,7 +92,7 @@ struct SettingsView: View {
   // MARK: Now
 
   private var now: some View {
-    KitSection(title: "Now") {
+    KitSection(title: "Recording") {
       if let live = model.live {
         HStack(alignment: .firstTextBaseline, spacing: Kit.Space.m) {
           Rectangle().fill(dot(live)).frame(width: 6, height: 6)
@@ -110,12 +110,6 @@ struct SettingsView: View {
       } else {
         Text("Not recording").font(Kit.Font.body).foregroundStyle(Kit.Palette.mutedForeground)
       }
-      if let free = model.free {
-        let needed = model.settings.limits.toStart
-        KitStatus(
-          text: "\(Disk.size(free)) free" + (free < needed ? "; \(Disk.size(needed)) needed" : ""),
-          tone: free < needed ? .warning : .quiet)
-      }
     }
   }
 
@@ -132,8 +126,8 @@ struct SettingsView: View {
   // MARK: Limits
 
   private var limits: some View {
-    KitSection(title: "Safety guards") {
-      KitNote(text: "Recordings stop and save when:")
+    KitSection(title: "Stop recording") {
+      KitNote(text: "A live recording stops and saves after:")
       KitField(label: "Longest") {
         KitDropdown(selection: model.binding(\.maxMinutes, 30), options: Self.choices([5, 10, 15, 20, 30, 45, 60, 90, 120, 240, 480], keeping: model.settings.max, label: Self.minutes))
       }
@@ -141,10 +135,10 @@ struct SettingsView: View {
         KitDropdown(selection: model.binding(\.idleMinutes, 10), options: Self.choices([0, 1, 2, 5, 10, 15, 30, 60], keeping: model.settings.idle) { $0 == 0 ? "Never" : Self.minutes($0) })
       }
       KitToggle(label: "Screen locked", isOn: model.binding(\.stopWhenLocked, true))
-      KitField(label: "Disk space kept") {
+      KitField(label: "Disk space left") {
         KitDropdown(selection: model.binding(\.keepFreeGB, 1), options: Self.choices([0.5, 1, 2, 5, 10, 20, 50], keeping: model.settings.keepFree) { String(format: "%g GB", $0) })
       }
-      KitNote(text: "Also on sleep, quit, or a closed window. Override with --max, --idle-stop.")
+      KitNote(text: "And always on sleep, quit or a closed window.")
         .fixedSize(horizontal: false, vertical: true)
       if let error = model.error {
         KitStatus(text: error, tone: .warning)
@@ -186,6 +180,12 @@ struct SettingsView: View {
       Text((model.studio.root.path as NSString).abbreviatingWithTildeInPath)
         .font(Kit.Font.value).foregroundStyle(Kit.Palette.mutedForeground)
         .lineLimit(1).truncationMode(.head)
+      if let free = model.free {
+        let needed = model.settings.limits.toStart
+        KitStatus(
+          text: "\(Disk.size(free)) free" + (free < needed ? "; \(Disk.size(needed)) needed to record" : ""),
+          tone: free < needed ? .warning : .quiet)
+      }
       HStack(spacing: Kit.Space.s) {
         Button("Choose…") { model.studio.chooseFolder() }
           .buttonStyle(KitButtonStyle(kind: .outline, wide: true))
@@ -200,15 +200,16 @@ struct SettingsView: View {
   @ObservedObject private var setup = AgentSetup.shared
 
   private var commandLine: some View {
-    KitSection(title: "Command line") {
+    KitSection(title: "Agents") {
       KitField(label: "rolling command") {
         installed(setup.cliReady) { setup.installCLI() }
       }
       KitField(label: "Agent skill") {
         installed(setup.skill) { setup.installSkill() }
       }
-      KitNote(text: setup.message ?? "Run rolling help in a terminal to see what it can do.")
-        .fixedSize(horizontal: false, vertical: true)
+      if let message = setup.message {
+        KitNote(text: message).fixedSize(horizontal: false, vertical: true)
+      }
     }
     .onAppear { setup.refresh() }
   }

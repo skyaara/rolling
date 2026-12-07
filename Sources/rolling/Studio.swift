@@ -27,7 +27,7 @@ enum Studio {
     window.title = "Rolling"
     window.appearance = NSAppearance(named: .darkAqua)
     window.backgroundColor = NSColor(Kit.Palette.sidebar)
-    window.contentViewController = NSHostingController(rootView: StudioView(model: model))
+    window.contentViewController = NSHostingController(rootView: StudioView(model: model).font(Kit.Font.body))
     window.setContentSize(NSSize(width: 1360, height: 840))
     window.contentMinSize = NSSize(width: 1000, height: 620)
     KitWindowChrome.install(on: window)
@@ -1230,10 +1230,11 @@ struct InspectorPanel: View {
             preset
             background
             layout
+            window
             input
+            camera
             narrationSection
             captionsSection
-            camera
             outputSection
           }
         }
@@ -1373,43 +1374,53 @@ struct InspectorPanel: View {
     KitValueSlider(label: "Angle", value: model.value(\.backgroundAngle, 135), range: 0...360, format: "%.0f°", reset: 135)
   }
 
+  /// The video's shape, and how much room the window leaves around it.
   private var layout: some View {
-    KitSection(title: "Frame") {
+    KitSection(title: "Layout") {
       KitSegmented(selection: model.value(\.aspect, "16:9"), options: [
         ("16:9", "16:9"), ("4:3", "4:3"), ("1:1", "1:1"), ("9:16", "9:16"), ("21:9", "21:9"), ("window", "Fit"),
       ])
-      KitField(label: "Size") {
-        KitDropdown(selection: model.resolution, options: [(0, "Auto"), (1080, "1080p"), (1440, "1440p"), (2160, "4K")])
-      }
       KitValueSlider(label: "Padding", value: model.value(\.padding, 0.075), range: 0...0.25, format: "%.3f", reset: 0.075)
-      KitToggle(label: "Title bar", isOn: model.value(\.titleBar, true))
-      KitToggle(label: "Custom corners", isOn: model.customCorners)
-      if model.options.radius != nil {
-        KitValueSlider(label: "Corner radius", value: model.value(\.radius, 14), range: 0...40, format: "%.0f pt", reset: 14)
-      }
-      KitToggle(label: "Shadow", isOn: model.value(\.shadow, true))
-      if model.options.shadow ?? true {
-        KitValueSlider(label: "Shadow strength", value: model.value(\.shadowOpacity, 0.62), range: 0...1, format: "%.2f", reset: 0.62)
-        KitValueSlider(label: "Shadow softness", value: model.value(\.shadowSize, 0.022), range: 0.002...0.08, format: "%.3f", reset: 0.022)
-      }
     }
   }
 
-  private var input: some View {
-    KitSection(title: "Cursor and input") {
-      KitToggle(label: "Cursor", isOn: model.value(\.cursor, true))
-      if model.options.cursor ?? true {
-        KitValueSlider(label: "Cursor size", value: model.value(\.cursorScale, 1.25), range: 0.6...2.5, format: "%.2f×", reset: 1.25)
-        KitToggle(label: "Smooth cursor", isOn: model.value(\.smoothCursor, true))
+  /// How the recorded window itself is drawn.
+  private var window: some View {
+    KitSection(title: "Window") {
+      KitToggle(label: "Title bar", isOn: model.value(\.titleBar, true))
+      KitToggle(label: "Custom corners", isOn: model.customCorners)
+      if model.options.radius != nil {
+        KitSub {
+          KitValueSlider(label: "Corner radius", value: model.value(\.radius, 14), range: 0...40, format: "%.0f pt", reset: 14)
+        }
       }
-      KitToggle(label: "Click rings", isOn: model.value(\.clicks, false))
-      KitToggle(label: "Key chords", isOn: model.value(\.keys, true))
+      KitToggle(label: "Shadow", isOn: model.value(\.shadow, true))
+      if model.options.shadow ?? true {
+        KitSub {
+          KitValueSlider(label: "Strength", value: model.value(\.shadowOpacity, 0.62), range: 0...1, format: "%.2f", reset: 0.62)
+          KitValueSlider(label: "Softness", value: model.value(\.shadowSize, 0.022), range: 0.002...0.08, format: "%.3f", reset: 0.022)
+        }
+      }
       KitToggle(label: "Hide sharing pill", isOn: model.value(\.hideIndicator, true))
     }
   }
 
+  private var input: some View {
+    KitSection(title: "Cursor and keys") {
+      KitToggle(label: "Cursor", isOn: model.value(\.cursor, true))
+      if model.options.cursor ?? true {
+        KitSub {
+          KitValueSlider(label: "Size", value: model.value(\.cursorScale, 1.25), range: 0.6...2.5, format: "%.2f×", reset: 1.25)
+          KitToggle(label: "Smooth", isOn: model.value(\.smoothCursor, true))
+        }
+      }
+      KitToggle(label: "Click rings", isOn: model.value(\.clicks, false))
+      KitToggle(label: "Key chords", isOn: model.value(\.keys, true))
+    }
+  }
+
   private var narrationSection: some View {
-    KitSection(title: "Narration") {
+    KitSection(title: "Sound and narration") {
       let lines = model.narrationLines
       KitToggle(label: "In the video", isOn: model.value(\.narration, true))
       if model.recordedSound { KitToggle(label: "App sound", isOn: model.value(\.sound, true)) }
@@ -1488,9 +1499,11 @@ struct InspectorPanel: View {
       KitToggle(label: "Zoom in on clicks", isOn: model.value(\.autoZoom, false))
       KitValueSlider(label: "Zoom", value: model.value(\.zoomScale, 1.8), range: 1.2...3, format: "%.1f×", reset: 1.8)
       if model.options.autoZoom ?? false {
-        KitValueSlider(
-          label: "Stay in", value: model.value(\.zoomHold, 2.2), range: 0.5...5, format: "%.1fs", reset: 2.2,
-          note: "after the last click")
+        KitSub {
+          KitValueSlider(
+            label: "Stay in", value: model.value(\.zoomHold, 2.2), range: 0.5...5, format: "%.1fs", reset: 2.2,
+            note: "after the last click")
+        }
       }
       KitValueSlider(label: "Move time", value: model.value(\.zoomTime, 0.35), range: 0.1...1.5, format: "%.2fs", reset: 0.35)
       KitField(label: "Curve") {
@@ -1498,20 +1511,24 @@ struct InspectorPanel: View {
           selection: model.value(\.zoomCurve, "snap"),
           options: Curve.allCases.map { ($0.rawValue, $0.rawValue.prefix(1).uppercased() + $0.rawValue.dropFirst()) })
       }
-      KitValueSlider(
-        label: "Cut pauses over", value: model.value(\.cutIdle, 0), range: 0...5, format: "%.1fs", reset: 0,
-        note: "0 keeps every pause")
     }
   }
 
+  /// The file itself: its size, frame rate and codec, and pauses cut from it.
   private var outputSection: some View {
     KitSection(title: "Export") {
+      KitField(label: "Size") {
+        KitDropdown(selection: model.resolution, options: [(0, "Auto"), (1080, "1080p"), (1440, "1440p"), (2160, "4K")])
+      }
       KitField(label: "Frame rate") {
         KitSegmented(selection: model.value(\.fps, 60), options: [(30, "30"), (60, "60")]).frame(width: 120)
       }
       KitField(label: "Codec") {
         KitSegmented(selection: model.value(\.codec, "hevc"), options: [("hevc", "HEVC"), ("h264", "H.264")]).frame(width: 140)
       }
+      KitValueSlider(
+        label: "Cut pauses over", value: model.value(\.cutIdle, 0), range: 0...5, format: "%.1fs", reset: 0,
+        note: "0 keeps every pause")
     }
   }
 }

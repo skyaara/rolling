@@ -393,11 +393,11 @@ live recording stops by itself, keeps what it recorded, and renders it:
 | It reaches its limit | 30 min, or `--for` when longer | Longest recording · `max-length` |
 | Nothing happens in the window: the cursor still, no clicks, scrolls or keys | 10 min | With nothing happening for · `idle-stop` (0 never) |
 | The screen stays locked | 30 s, on | When the screen stays locked · `lock-stop` |
-| The disk nears full | 1 GB free plus room to render it | Keep free on the disk · `keep-free` |
+| The disk nears full | 1 GB free plus room to render it | Disk space left · `keep-free` |
 | The Mac goes to sleep | on waking | |
 | The window closes or the app quits | 3 s | |
 
-Change them in the studio's **Settings** (the gear above the panel, or ⌘,), under Safety guards, or with `rolling
+Change them in the studio's **Settings** (the gear above the panel, or ⌘,), under Stop recording, or with `rolling
 settings`; they live in `~/.rolling/config.json`, so the studio, the command
 line and agents all use the same ones. One recording can override two of them
 with `--max SECONDS` and `--idle-stop SECONDS`.
@@ -769,8 +769,8 @@ renderer straight into a Metal view. A settings change builds a renderer in
 about 5 ms (renderers of one recording share the opened master, the
 sharing-pill patch, and backgrounds and shadows), and the next frame shows
 it. Its controls come from `Kit.swift`, Rolling's design kit: shadcn/ui's dark
-zinc colours with one brass-yellow accent, drawn square (no corner radius), Manrope and Geist Mono (SIL OFL,
-in `Resources/Fonts`), and a slider, switch, segmented strip, dropdown (a
+zinc colours with one brass-yellow accent, drawn square (no corner radius), Helvetica Neue and Geist Mono (SIL OFL,
+in `Resources/Fonts`) at regular weight, and a slider, switch, segmented strip, dropdown (a
 floating panel, not the system menu), buttons, preset tiles, list rows and
 status built on them. The window has no separate title bar: its top bars run
 to the edge, with the traffic lights centred in the sidebar's.

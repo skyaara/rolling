@@ -317,7 +317,7 @@ struct UpdatePill: View {
     if let release = updates.waiting {
       Button { updates.panel = true } label: {
         HStack(spacing: Kit.Space.xs) {
-          Image(systemName: "arrow.down.circle.fill").font(.system(size: 11, weight: .semibold))
+          Image(systemName: "arrow.down.circle.fill").font(.system(size: 11))
           Text(label(release)).font(Kit.Font.value)
         }
         .foregroundStyle(Kit.Palette.primary)
@@ -424,7 +424,7 @@ struct UpdatePanel: View {
 
   private func heading(_ title: String, detail: String) -> some View {
     VStack(alignment: .leading, spacing: Kit.Space.s) {
-      Text(title).font(Kit.Font.sans(16, .semibold)).foregroundStyle(Kit.Palette.foreground)
+      Text(title).font(Kit.Font.sans(14)).foregroundStyle(Kit.Palette.foreground)
         .fixedSize(horizontal: false, vertical: true)
       Text(detail).font(Kit.Font.body).foregroundStyle(Kit.Palette.mutedForeground)
         .lineSpacing(2).fixedSize(horizontal: false, vertical: true)
