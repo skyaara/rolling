@@ -332,6 +332,14 @@ video {
   font-variant-numeric: tabular-nums;
 }
 
+.github-stars svg {
+  width: 0.85em;
+  height: 0.85em;
+  margin-right: 0.25em;
+  vertical-align: -0.06em;
+  fill: currentColor;
+}
+
 .github-stars[hidden] {
   display: none;
 }
