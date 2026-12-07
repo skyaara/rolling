@@ -10,6 +10,3 @@ site/node_modules/
 site/dist/
 site/.astro/
 !site/public/films/*.mp4
-
-# The app download is made by scripts/package-download.sh, not kept in git.
-site/public/releases/
