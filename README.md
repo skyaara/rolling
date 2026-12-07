@@ -45,10 +45,10 @@ from there (it loads Sparkle.framework beside it).
 ### Releases
 
 ```sh
-scripts/release.sh 0.2.0 --notes "First thing; second thing"
+scripts/release.sh 1.1.0 --notes "First thing; second thing"
 ```
 
-Tags `v0.2.0` with the notes and pushes the tag. GitHub Actions
+Tags `v1.1.0` with the notes and pushes the tag. GitHub Actions
 (`.github/workflows/release.yml`, on the Xcode runner) waits for your
 approval, then builds Rolling.app, notarizes it, signs the zip for Sparkle,
 makes the notarized disk image, attests where both came from and leaves them
