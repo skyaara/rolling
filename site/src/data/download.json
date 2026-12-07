@@ -1,12 +1,12 @@
 {
-  "file": "https://github.com/skyaara/rolling/releases/download/v0.1.2/Rolling-0.1.2.zip",
-  "version": "0.1.2",
+  "file": "https://github.com/skyaara/rolling/releases/download/v1.0.0/Rolling-1.0.0.zip",
+  "version": "1.0.0",
   "macos": "15.0",
-  "bytes": 9623127,
-  "sha256": "3a1fae00dcfd9324b7bd74e988ef99dc1868e18ed821de2605fc64879e3c7297",
+  "bytes": 9747194,
+  "sha256": "62307ae9cadf44f192a7c48cba59b325e1e51192e1b7403e214a1ce3628cdd39",
   "notarized": true,
-  "date": "2026-11-30",
-  "dmg": "https://github.com/skyaara/rolling/releases/download/v0.1.2/Rolling-0.1.2.dmg",
-  "dmgBytes": 10044410,
-  "dmgSha256": "8f551f4bb21d340310ee157e5ab3f57df6867384fdbf77fd270188c92ea9803b"
+  "date": "2026-12-07",
+  "dmg": "https://github.com/skyaara/rolling/releases/download/v1.0.0/Rolling-1.0.0.dmg",
+  "dmgBytes": 10282581,
+  "dmgSha256": "51aa618edbc30cb8fc4db01a2f4ddfbc1d37fa9f01676c92e5f59a0725a78d78"
 }
