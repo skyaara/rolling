@@ -732,7 +732,8 @@ final class Runner {
       let t = hostNow()
       log.add(Event(
         t: t, kind: .say, text: text, duration: said.duration, clip: Self.clip(index),
-        voice: step.voice ?? script.voice ?? Voice.standard, pace: step.pace.flatMap { $0 == 1 ? nil : $0 }, words: said.words))
+        voice: step.voice ?? script.voice ?? Voice.standard, pace: step.pace.flatMap { $0 == 1 ? nil : $0 }, words: said.words,
+        caption: step.caption))
       // A breath after it, before the next line or step.
       let tail = max(0, script.narrationTail ?? Voice.tail)
       speakingUntil = t + said.duration + tail

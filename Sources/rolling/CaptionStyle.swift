@@ -2,7 +2,7 @@ import AppKit
 
 /// How burned-in captions look, from the render options: typeface, weight,
 /// size, the colours of words said, being said and still to come, the
-/// plate behind them, and whether they sit at the bottom or the top.
+/// plate behind them, and where they sit.
 struct CaptionStyle {
   var family: String
   var weight: NSFont.Weight
@@ -13,7 +13,11 @@ struct CaptionStyle {
   var upcoming: Double
   var plate: CGColor
   var plateOpacity: Double
-  var top: Bool
+  /// Where lines sit unless one says otherwise.
+  var place: CaptionPlace
+  /// Letter spacing, in ems: open a touch for light words on dark, none
+  /// for a monospaced face.
+  var tracking: Double
 
   static let standardColor = "#ffffff"
   static let standardHighlight = "#ffd64a"
@@ -27,8 +31,9 @@ struct CaptionStyle {
     highlight = Backgrounds.cgColor(o.captionHighlight ?? Self.standardHighlight)
     upcoming = min(1, max(0, o.captionUpcoming ?? 0.62))
     plate = Backgrounds.cgColor(o.captionPlate ?? Self.standardPlate)
-    plateOpacity = min(1, max(0, o.captionPlateOpacity ?? 0.82))
-    top = o.captionPosition == "top"
+    plateOpacity = min(1, max(0, o.captionPlateOpacity ?? 0.9))
+    place = (try? o.captionPosition.map(CaptionPlace.parse)) ?? .below
+    tracking = family == "mono" ? 0 : ["serif", "Georgia", "Baskerville"].contains(family) ? 0.004 : 0.008
   }
 
   /// The typefaces offered by name: the system's four designs, then a few
@@ -79,7 +84,9 @@ struct CaptionStyle {
     if let weight = o.captionWeight, !weights.contains(where: { $0.name == weight }) {
       throw RollingError("--caption-weight takes " + weights.map(\.name).joined(separator: ", "))
     }
-    if let position = o.captionPosition, !["top", "bottom"].contains(position) { throw RollingError("--caption-position takes top or bottom") }
+    if let position = o.captionPosition, (try? CaptionPlace.parse(position)) == nil {
+      throw RollingError("--caption-position takes " + CaptionPlace.usage)
+    }
     if let font = o.captionFont, !installed(font) {
       throw RollingError("no font family named \(font); try system, rounded, serif, mono, or one Font Book lists")
     }

@@ -221,6 +221,7 @@ enum ScriptText {
       step["say"] = text
       if let t = line.take("voice") { step["voice"] = t.value }
       if let t = line.take("pace") { step["pace"] = try line.value(t, .number, "pace") }
+      if let t = line.take("caption") { step["caption"] = t.value }
     default:
       throw line.fail("no step called \(line.command); steps are pause, move, click, doubleclick, rightclick, type, key, scroll, drag, zoom, zoom out, wait, marker, say, in and together")
     }

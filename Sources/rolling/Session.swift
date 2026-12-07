@@ -146,6 +146,9 @@ struct Event: Codable {
   /// goes back there when it fits again.
   var asked: Double? = nil
   var words: [Speech.Word]? = nil
+  /// Where this line's caption sits (`CaptionPlace`), over the render's
+  /// own place for captions.
+  var caption: String? = nil
 }
 
 /// Input and cursor positions as they happen, stamped on the host clock.

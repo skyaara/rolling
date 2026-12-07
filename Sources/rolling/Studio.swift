@@ -847,6 +847,18 @@ final class StudioModel: ObservableObject {
       : CaptionStyle.fonts.map { ($0.value, $0.label) } + [(chosen, chosen)]
   }
 
+  /// Where captions sit; the default, below the window, is left unset.
+  var captionPosition: Binding<String> {
+    Binding(get: { self.options.captionPosition ?? "below" }, set: { self.options.captionPosition = $0 == "below" ? nil : $0 })
+  }
+
+  /// The places captions can sit, and a custom one a script or agent set.
+  var captionPositions: [(String, String)] {
+    let named = [("below", "Below the window"), ("above", "Above the window"), ("bottom", "Frame bottom"), ("top", "Frame top")]
+    let chosen = options.captionPosition ?? "below"
+    return named.contains { $0.0 == chosen } ? named : named + [(chosen, "At \(chosen)")]
+  }
+
   var presetChoice: Binding<String> {
     Binding(get: { self.options.preset ?? "" }, set: { self.choosePreset($0.isEmpty ? nil : $0) })
   }
@@ -1466,7 +1478,7 @@ struct InspectorPanel: View {
         }
         KitValueSlider(label: "Size", value: model.value(\.captionSize, 1), range: 0.5...2, format: "%.2f×", reset: 1)
         KitField(label: "Position") {
-          KitSegmented(selection: model.value(\.captionPosition, "bottom"), options: [("bottom", "Bottom"), ("top", "Top")]).frame(width: 140)
+          KitDropdown(selection: model.captionPosition, options: model.captionPositions)
         }
         KitField(label: "Words") {
           KitColorWell(hex: model.hexValue(\.captionColor, CaptionStyle.standardColor), label: "Words")
@@ -1479,7 +1491,7 @@ struct InspectorPanel: View {
           KitColorWell(hex: model.hexValue(\.captionPlate, CaptionStyle.standardPlate), label: "Plate")
         }
         KitValueSlider(
-          label: "Plate opacity", value: model.value(\.captionPlateOpacity, 0.82), range: 0...1, format: "%.2f", reset: 0.82,
+          label: "Plate opacity", value: model.value(\.captionPlateOpacity, 0.9), range: 0...1, format: "%.2f", reset: 0.9,
           note: "0 outlines the words")
         if model.options.captionFont != nil || model.options.captionWeight != nil || model.options.captionSize != nil
           || model.options.captionPosition != nil || model.options.captionColor != nil || model.options.captionHighlight != nil
