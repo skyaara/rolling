@@ -1,0 +1,74 @@
+/// Tests for what was added, and for what is new.
+namespace rolling.studio
+
+fn take_at(dir: str, look: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.write_text(rolling.take.notes(dir), std.json.encode(rolling.track.Track { app: "Orders", width: 100.0, height: 80.0, seconds: 5.0, captions: [], samples: [] }))?
+    std.sys.write_text(rolling.take.saved_look(dir), look)?
+}
+
+test "what recordings already use is listed once, and stays away once it is removed" {
+    provide { std.sys.Host, rolling.mac.C, std.Unsafe } { provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/p")?
+        for f in ["/p/river.jpg", "/p/other.png"] { std.sys.write_text(f, "x")? }
+        std.sys.write_text("/p/smoke.wgsl", "fn color() {}")?
+        take_at("/r/One.take", "background /p/river.jpg\n")?
+        take_at("/r/Two.take", "background /p/river.jpg\nshader /p/smoke.wgsl\n")?
+        take_at("/r/Three.take", "background /p/gone.jpg\n")?
+        let s = State {}
+        s.folder = "/r"
+        relist(mut s)
+        assert s.pictures.is_empty()
+        gather(mut s)
+        assert s.pictures == ["/p/river.jpg"]
+        assert s.own.len() == 1 && s.own[0].0 == "/p/smoke.wgsl"
+        // The newest is at the head, and adding it twice lists it once.
+        add_own(mut s, "/p/other.png")
+        add_own(mut s, "/p/river.jpg")
+        add_own(mut s, "/p/river.jpg")
+        assert s.pictures == ["/p/river.jpg", "/p/other.png"]
+        // It is kept for next time.
+        assert rolling.settings.load().added.contains("/p/other.png")
+        forget(mut s, "/p/river.jpg")
+        assert s.pictures == ["/p/other.png"]
+        // Somebody's own file is never touched.
+        assert std.sys.Fs.read_text("/p/river.jpg")? == "x"
+        assert s.note.text == "Removed river.jpg from Rolling. The file is still in p" && !s.note.bad
+        gather(mut s)
+        assert s.pictures == ["/p/other.png"]
+        forget(mut s, "/p/smoke.wgsl")
+        assert s.own.is_empty() && std.sys.Fs.exists("/p/smoke.wgsl")?
+        // One that can't be put in the Trash stays on the list.
+        std.sys.Fs.make_dir_all("/r/Shaders")?
+        std.sys.write_text("/r/Shaders/mine.wgsl", "fn color() {}")?
+        relist(mut s)
+        forget(mut s, "/r/Shaders/mine.wgsl")
+        assert s.own.len() == 1 && s.note.bad
+        // One whose file has already gone has nothing to put there.
+        forget(mut s, "/r/Shaders/gone.wgsl")
+        assert !s.note.bad && s.note.text == "Removed gone.wgsl"
+    } }
+}
+
+test "a recording is new until it is opened, and those there before are not" {
+    provide { std.sys.Host, rolling.mac.C, std.Unsafe } { provide { std.sys.MemFs } {
+        take_at("/r/One.take", "")?
+        let s = State {}
+        s.folder = "/r"
+        relist(mut s)
+        gather(mut s)
+        assert !is_new(s, s.takes[0])
+        let later = s.takes[0].clone()
+        later.when = s.settings.new_after + 5
+        assert is_new(s, later)
+        std.sys.write_text(rolling.take.opened("/r/One.take"), "")?
+        relist(mut s)
+        assert s.takes[0].opened
+        later.opened = true
+        assert !is_new(s, later)
+        // The sample says that it is one, and never that it is new.
+        later.opened = false
+        later.sample = true
+        assert !is_new(s, later)
+    } }
+}

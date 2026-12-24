@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Rolling: an agent-first CLI for Mac app demos</title>
+<meta name="description" content="An agent-first CLI for Mac app demos. Ask your agent for a demo and it writes a short script, which Rolling plays out in the real app while it films the window. Most of it can be changed afterwards without filming again.">
+<meta name="theme-color" content="#090708">
+<link rel="icon" href="mark.png">
+<link rel="alternate" type="text/markdown" href="llms.txt" title="For agents">
+<link rel="alternate" type="text/markdown" href="cli.md" title="CLI docs">
+<link rel="alternate" type="text/markdown" href="scripting.md" title="Scripting docs">
+<link rel="preload" href="surface.wasm" as="fetch" crossorigin>
+<link rel="preload" href="OpenMono.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="modulepreload" href="ui/window.js">
+<link rel="modulepreload" href="ui/render.js">
+<link rel="modulepreload" href="ui/host.js">
+<link rel="modulepreload" href="ui/abi.js">
+<link rel="modulepreload" href="ui/trap.js">
+<link rel="modulepreload" href="ui/editor.js">
+<link rel="modulepreload" href="liquid.js">
+<style>
+@font-face { font-family: OpenMono; src: url(OpenMono.woff2) format("woff2"); font-display: swap }
+html { background: #090708; color: #f0edee; color-scheme: dark; scrollbar-color: #373135 #090708 }
+/* Blood paints one of its own: see tube.blood. */
+.neon { scrollbar-width: none }
+#page > #neon, #page > #cast { left: auto; right: 0; width: 44px }
+#page > :is(#cast, #bits) { left: auto; right: 0; width: 300px }
+html:not(.neon) :is(#neon, #cast, #bits) { display: none }
+body { margin: 0; font: 16px/1.5 system-ui, sans-serif }
+#page { position: fixed; inset: 0; overflow: hidden; visibility: hidden; touch-action: pan-y; -webkit-user-select: none; user-select: none }
+#page > canvas, #clips, #access { position: absolute; inset: 0; width: 100%; height: 100% }
+#page > canvas, #clips { pointer-events: none }
+#clips > div { position: absolute; border-radius: 10px; overflow: hidden; background: #0b0909 }
+#clips > div::after { content: ""; position: absolute; inset: 0; border: 1px solid #2c2023; border-radius: 10px }
+/* The recording has room for words at its foot, of another shade: only the picture is shown. */
+/* Over the cards, which are drawn over the clips. */
+#marks { position: absolute; inset: 0; pointer-events: none }
+#marks > div { position: absolute }
+:is(#clips, #marks) img { display: block; width: 100%; height: 100% }
+#clips video { display: block; width: 100%; height: auto; clip-path: inset(0 0 calc(100% * 90 / 370)) }
+article { overflow-wrap: anywhere; max-width: 640px; margin: 0 auto; padding: 48px 24px }
+article a { color: inherit }
+.runs #page { visibility: visible }
+/* Still there for a screen reader, which can't read the headings off a picture. */
+.runs article { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%) }
+</style>
+</head>
+<body>
+<article>
+<h1>Rolling</h1>
+<p>An agent-first CLI for Mac app demos. Ask your agent for a demo and it writes a short script, which Rolling plays out in the real app while it films the window. Most of it can be changed afterwards without filming again.</p>
+<p><a href="https://github.com/skyaara/rolling/releases/latest" tabindex="-1">Download for Mac</a></p>
+<h2>What it can do</h2>
+<ul>
+<li>Agent-first CLI. Your agent can film, edit and check a whole demo from the terminal, because every edit is a command and the timeline reads back as JSON.</li>
+<li>Studio. When you'd rather edit by hand, the same timeline opens in a window, where you can also watch your agent's changes appear as it works.</li>
+<li>Zoom on every click. The camera moves in when something is clicked, and it can follow things as they move.</li>
+<li>3D camera. Turn the window to one of eight angles, or send the camera on a path between them.</li>
+<li>Animated titles. Titles can melt, type or slam in, all at once or a letter at a time.</li>
+<li>Moving backgrounds. Put one of ten shaders behind the window, or write your own in WGSL.</li>
+<li>Custom cuts. Join clips with a dissolve, a whip or a pour of liquid, for as long as you like.</li>
+<li>Scripts in <a href="https://github.com/anomalyco/psychoscript" tabindex="-1">Psychoscript</a>. A script clicks, types and talks its way through your app, reading what's on screen as it goes, and it films the same way every time.</li>
+</ul>
+<h2>Set it up</h2>
+<ul>
+<li>Let your agent set it up. Paste the prompt into your agent. It will read our <a href="setup.md" tabindex="-1">setup guide</a>, install Rolling and film a first demo for you. You need an Apple silicon Mac with macOS 15 or later. “Read https://rolling.aakashreddy.com/setup.md and follow it to set up Rolling on this Mac, then film a short demo of Calculator adding two numbers.”</li>
+<li>Works with Claude, Codex, OpenCode, Grok Build, Cursor and any other AI agent that can run commands and execute scripts.</li>
+<li>Read the docs for the <a href="cli.md" tabindex="-1">command line</a> and for <a href="scripting.md" tabindex="-1">scripts</a>. If your agent is the one reading, send it to <a href="llms.txt" tabindex="-1">llms.txt</a>.</li>
+</ul>
+<p><a href="terms.md" tabindex="-1">Terms</a>, <a href="privacy.md" tabindex="-1">Privacy</a>, <a href="https://github.com/skyaara/rolling" tabindex="-1">GitHub</a>, <a href="https://blood-lang.org" tabindex="-1">Made with Blood</a></p>
+<p>© 2026 Kondampally Aakash Reddy. Built by <a href="https://x.com/aak4shreddy" tabindex="-1">@aak4shreddy</a></p>
+</article>
+<div id="page">
+<canvas id="behind" aria-hidden="true"></canvas>
+<div id="clips" aria-hidden="true"></div>
+<canvas id="back"></canvas>
+<canvas id="labels"></canvas>
+<div id="marks" aria-hidden="true"></div>
+<div id="access"></div>
+<canvas id="cast" aria-hidden="true"></canvas>
+<canvas id="neon" aria-hidden="true"></canvas>
+<canvas id="bits" width="0" aria-hidden="true"></canvas>
+</div>
+<script type="module" src="main.js"></script>
+</body>
+</html>

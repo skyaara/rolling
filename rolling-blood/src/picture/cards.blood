@@ -1,0 +1,213 @@
+/// The welcome's picture in a single pass: its background, the clips on their cards and the heading,
+/// drawn straight into what the window shows.
+///
+/// A video goes through Core Image, which can do anything asked of it and keeps a picture for every
+/// step. All there is here is a background with flat cards on it, so none of those are needed, and
+/// what a card hides is never worked out.
+namespace rolling.cards
+
+const CODE: str = """
+#include <metal_stdlib>
+using namespace metal;
+constexpr sampler near_by(coord::normalized, address::clamp_to_edge, filter::linear);
+struct Page { float4 size; float4 shade; float4 line; float4 film; };
+struct Slot { float4 box; float4 from; };
+struct Bit { float4 box; float4 which; };
+struct Seen { float4 at [[position]]; float which [[flat]]; };
+
+vertex Seen bit_vs(uint v [[vertex_id]], uint n [[instance_id]], constant Bit *bits [[buffer(0)]], constant Page &g [[buffer(1)]]) {
+  float2 p = mix(bits[n].box.xy, bits[n].box.zw, float2(float(v & 1u), float(v >> 1u)));
+  Seen out;
+  out.at = float4(p.x / g.size.x * 2.0f - 1.0f, 1.0f - p.y / g.size.y * 2.0f, 0.0f, 1.0f);
+  out.which = bits[n].which.x;
+  return out;
+}
+
+// As sharp as the recording: a curve through the sixteen nearest pixels, in nine looks.
+static float curved(texture2d<float> t, float2 uv, float2 size) {
+  float2 at = uv * size, mid = floor(at - 0.5f) + 0.5f, f = at - mid;
+  float2 w0 = f * (-0.5f + f * (1.0f - 0.5f * f)), w1 = 1.0f + f * f * (-2.5f + 1.5f * f);
+  float2 w2 = f * (0.5f + f * (2.0f - 1.5f * f)), w3 = f * f * (-0.5f + 0.5f * f), w12 = w1 + w2;
+  float2 a = (mid - 1.0f) / size, b = (mid + w2 / w12) / size, c = (mid + 2.0f) / size;
+  return (t.sample(near_by, float2(a.x, a.y)).r * w0.x + t.sample(near_by, float2(b.x, a.y)).r * w12.x + t.sample(near_by, float2(c.x, a.y)).r * w3.x) * w0.y
+       + (t.sample(near_by, float2(a.x, b.y)).r * w0.x + t.sample(near_by, float2(b.x, b.y)).r * w12.x + t.sample(near_by, float2(c.x, b.y)).r * w3.x) * w12.y
+       + (t.sample(near_by, float2(a.x, c.y)).r * w0.x + t.sample(near_by, float2(b.x, c.y)).r * w12.x + t.sample(near_by, float2(c.x, c.y)).r * w3.x) * w3.y;
+}
+
+static float3 film(float2 p, Slot s, constant Page &g, texture2d<float> light, texture2d<float> tint) {
+  float2 uv = mix(s.from.xy, s.from.zw, (p - s.box.xy) / (s.box.zw - s.box.xy));
+  float y;
+  if (g.film.z < 1.4f) y = curved(light, uv, g.film.xy);
+  else {
+    // Drawn small, what falls on one pixel is averaged.
+    float2 o = 0.25f * g.film.z / g.film.xy;
+    y = 0.25f * (light.sample(near_by, uv + float2(-o.x, -o.y)).r + light.sample(near_by, uv + float2(o.x, -o.y)).r + light.sample(near_by, uv + float2(-o.x, o.y)).r + light.sample(near_by, uv + o).r);
+  }
+  // Colour is kept for every four pixels, level with the left two.
+  float2 c = tint.sample(near_by, uv + float2(0.5f / g.film.x, 0.0f)).rg * 1.138393f - 0.571429f;
+  y = y * 1.164384f - 0.073059f;
+  return clamp(float3(y + 1.5748f * c.y, y - 0.1873f * c.x - 0.4681f * c.y, y + 1.8556f * c.x), 0.0f, 1.0f);
+}
+
+static float2 under(float2 x) { return 1.0f / (1.0f + exp(-1.7f * x)); }
+// How dark all the cards' shadows are at a place. The cards are apart, so theirs only add up.
+static float shaded(float2 p, constant Slot *slots, constant Page &g) {
+  float all = 0.0f;
+  p.y -= g.shade.y;
+  for (int i = 0; i < int(g.size.z); i++) {
+    float2 k = under((p - slots[i].box.xy) / g.shade.x) - under((p - slots[i].box.zw) / g.shade.x);
+    all += k.x * k.y;
+  }
+  // Dimmed as light is, which is gentler than as numbers are.
+  return 1.0f - pow(1.0f - min(all, 1.0f) * g.shade.z, 0.4545f);
+}
+
+fragment float4 inner_fs(Seen s [[stage_in]], constant Page &g [[buffer(0)]], constant Slot *slots [[buffer(1)]], texture2d<float> light [[texture(0)]], texture2d<float> tint [[texture(1)]]) {
+  return float4(film(s.at.xy, slots[int(s.which)], g, light, tint), 1.0f);
+}
+
+fragment float4 edge_fs(Seen s [[stage_in]], constant Page &g [[buffer(0)]], constant Slot *slots [[buffer(1)]], texture2d<float> light [[texture(0)]], texture2d<float> tint [[texture(1)]]) {
+  float dark = shaded(s.at.xy, slots, g);
+  if (s.which < 0.0f) return float4(0.0f, 0.0f, 0.0f, dark);
+  Slot c = slots[int(s.which)];
+  float2 q = abs(s.at.xy - 0.5f * (c.box.xy + c.box.zw)) - 0.5f * (c.box.zw - c.box.xy) + g.size.w;
+  float out = length(max(q, 0.0f)) + min(max(q.x, q.y), 0.0f) - g.size.w;
+  float on = clamp(0.5f - out, 0.0f, 1.0f), in = clamp(0.5f - out - g.line.w, 0.0f, 1.0f);
+  return float4(mix(g.line.rgb, film(s.at.xy, c, g, light, tint), in) * on, on + (1.0f - on) * dark);
+}
+"""
+
+/// The two passes, ready to run: the middles of cards, which hide what is behind them, and the rest.
+@derive(Copy)
+pub struct Table { device: rolling.mac.Obj, inner: rolling.mac.Obj, edge: rolling.mac.Obj }
+
+pub fn table(device: rolling.mac.Obj) -> Table needs { rolling.mac.C, std.Unsafe } fails { rolling.shade.Broken } {
+    Table { device, inner: rolling.shade.compiled(device, CODE, "bit_vs", "inner_fs", false)?, edge: rolling.shade.compiled(device, CODE, "bit_vs", "edge_fs", true)? }
+}
+
+pub fn Table.close(t: Table) needs { rolling.mac.C } { for o in [t.inner, t.edge] { rolling.mac.C.release(o) } }
+
+/// A card: where it is in the picture, in pixels from its top left, and the part of the film it
+/// shows, in shares of that.
+@derive(Copy, Show)
+pub struct Slot { pub x: f64, pub y: f64, pub w: f64, pub h: f64, pub u: f64, pub v: f64, pub uw: f64, pub vh: f64 }
+
+/// What the cards look like: how round their corners are, how wide the line round them is and its
+/// colour, how soft their shadow is, how far down it falls and how dark it is, all in pixels.
+@derive(Copy)
+pub struct Style { pub round: f64, pub line: f64, pub ink: u64, pub soft: f64, pub drop: f64, pub dark: f64 }
+
+/// A piece of the picture in whole pixels, and which card it is a piece of. None is only shadow.
+@derive(Copy, Show, Eq)
+pub struct Bit { pub x0: f64, pub y0: f64, pub x1: f64, pub y1: f64, pub which: Option<u64> }
+
+/// How far in from a card's side a corner reaches, and the line with it: past that it hides all.
+fn deep(s: Style) -> f64 { std.f64.ceil(s.round * 0.3 + s.line + 1.0) }
+
+/// Splits the picture up: the middles of the cards, and what is round them. No two pieces share a
+/// pixel, so nothing is drawn over a middle, and nothing twice.
+pub fn split(slots: Vec<Slot>, s: Style, w: f64, h: f64) -> (Vec<Bit>, Vec<Bit>) {
+    let inner: Vec<Bit> = []
+    let rest: Vec<Bit> = []
+    let boxes: Vec<Bit> = []
+    let deep = deep(s)
+    for i in 0..slots.len() {
+        let c = slots[i]
+        let (x0, y0, x1, y1) = (std.f64.floor(c.x), std.f64.floor(c.y), std.f64.ceil(c.x + c.w), std.f64.ceil(c.y + c.h))
+        boxes.push(Bit { x0, y0, x1, y1, which: .Some(i) })
+        let (a0, b0) = (std.f64.min(x0 + deep, x1), std.f64.min(y0 + deep, y1))
+        let (a1, b1) = (std.f64.max(x1 - deep, a0), std.f64.max(y1 - deep, b0))
+        inner.push(Bit { x0: a0, y0: b0, x1: a1, y1: b1, which: .Some(i) })
+        for b in [(x0, y0, x1, b0), (x0, b1, x1, y1), (x0, b0, a0, b1), (a1, b0, x1, b1)] { rest.push(Bit { x0: b.0, y0: b.1, x1: b.2, y1: b.3, which: .Some(i) }) }
+    }
+    if s.dark > 0.0 && !boxes.is_empty() {
+        // The shadow, in rows between the sides of cards, each from one card to the next.
+        let far = std.f64.ceil(s.soft * 3.2)
+        let left = w
+        let right: f64 = 0.0
+        let downs: Vec<f64> = []
+        for b in boxes {
+            left = std.f64.min(left, b.x0 - far)
+            right = std.f64.max(right, b.x1 + far)
+            for y in [b.y0 - far, b.y0, b.y1, b.y1 + far + std.f64.ceil(s.drop)] { downs.push(std.f64.clamp(y, 0.0, h)) }
+        }
+        left = std.f64.max(left, 0.0)
+        right = std.f64.min(right, w)
+        downs.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+        boxes.sort_by { a, b => if a.x0 < b.x0 { .Less } else if a.x0 > b.x0 { .Greater } else { .Equal } }
+        for i in 1..downs.len() {
+            let (y0, y1) = (downs[i - 1], downs[i])
+            if y1 <= y0 { continue }
+            let x = left
+            for b in boxes {
+                if b.y1 <= y0 || b.y0 >= y1 { continue }
+                if b.x0 > x { rest.push(Bit { x0: x, y0, x1: std.f64.min(b.x0, right), y1, which: .None }) }
+                x = std.f64.max(x, b.x1)
+            }
+            if x < right { rest.push(Bit { x0: x, y0, x1: right, y1, which: .None }) }
+        }
+    }
+    (inner.filter { b => b.is_in(w, h) }, rest.filter { b => b.is_in(w, h) })
+}
+
+fn Bit.is_in(b: Bit, w: f64, h: f64) -> bool { b.x1 > b.x0 && b.y1 > b.y0 && b.x1 > 0.0 && b.y1 > 0.0 && b.x0 < w && b.y0 < h }
+
+/// A plane of a video buffer as something to read, or a whole buffer as something to draw into. It
+/// is the same memory, so nothing is copied.
+fn on_buffer(device: rolling.mac.Obj, buffer: rolling.mac.Obj, plane: u64, kind: u64, w: u64, h: u64, usage: i64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let surface = rolling.mac.C.surface_of(buffer)
+    if surface.raw == 0 { return surface }
+    let plan = rolling.mac.C.texture_plan(rolling.mac.C.class(c"MTLTextureDescriptor"), rolling.mac.C.sel(c"texture2DDescriptorWithPixelFormat:width:height:mipmapped:"), kind, w, h, false)
+    let _ = rolling.mac.C.set_i64(plan, rolling.mac.C.sel(c"setUsage:"), usage)
+    let t = rolling.mac.C.texture_on(device, rolling.mac.C.sel(c"newTextureWithDescriptor:iosurface:plane:"), plan, surface, plane)
+    if t.raw == 0 { t } else { rolling.mac.C.get(t, rolling.mac.C.sel(c"autorelease")) }
+}
+
+/// Somewhere to draw to that is a video buffer of this size.
+pub fn target(device: rolling.mac.Obj, buffer: rolling.mac.Obj, w: u64, h: u64) -> rolling.mac.Obj needs { rolling.mac.C } { on_buffer(device, buffer, 0, 80, w, h, 4) }
+
+fn packed(all: Vec<f64>) -> Vec<u8> { let b = std.bytes.Bytes.with_capacity(all.len() * 4); for v in all { b.push_u32_le(std.f32.to_bits(v.to_f32())) }; std.bytes.Bytes.into_vec(b) }
+
+/// As many pieces as are handed over at once.
+const AT_ONCE: u64 = 120
+
+/// Lays the cards down, showing `film`, over what `pen` has drawn so far.
+pub fn Table.lay(t: Table, pen: rolling.mac.Obj, slots: Vec<Slot>, s: Style, film: rolling.mac.Obj, w: f64, h: f64) needs { rolling.mac.C } {
+    if slots.is_empty() || film.raw == 0 { return }
+    let (fw, fh) = (rolling.mac.C.buffer_width(film), rolling.mac.C.buffer_height(film))
+    let light = on_buffer(t.device, film, 0, 10, fw, fh, 1)
+    let tint = on_buffer(t.device, film, 1, 30, fw / 2, fh / 2, 1)
+    if light.raw == 0 || tint.raw == 0 { return }
+    let c = kit.rgb(s.ink)
+    // How many of the film's pixels go into one here.
+    let many = slots[0].uw * fw.to_f64() / slots[0].w
+    let page = packed([w, h, slots.len().to_f64(), s.round, std.f64.max(1.0, s.soft), s.drop, s.dark, 0.0, c.r, c.g, c.b, s.line, fw.to_f64(), fh.to_f64(), many, 0.0])
+    let all: Vec<f64> = []
+    for q in slots { for v in [q.x, q.y, q.x + q.w, q.y + q.h, q.u, q.v, q.u + q.uw, q.v + q.vh] { all.push(v) } }
+    let (inner, rest) = split(slots, s, w, h)
+    let _ = rolling.mac.C.at_index(pen, rolling.mac.C.sel(c"setFragmentTexture:atIndex:"), light, 0)
+    let _ = rolling.mac.C.at_index(pen, rolling.mac.C.sel(c"setFragmentTexture:atIndex:"), tint, 1)
+    rolling.mac.C.set_bytes(pen, rolling.mac.C.sel(c"setVertexBytes:length:atIndex:"), page, 1)
+    rolling.mac.C.set_bytes(pen, rolling.mac.C.sel(c"setFragmentBytes:length:atIndex:"), page, 0)
+    rolling.mac.C.set_bytes(pen, rolling.mac.C.sel(c"setFragmentBytes:length:atIndex:"), packed(all), 1)
+    // The middles first: with nothing laid over them yet, the background behind is never drawn.
+    pieces(pen, t.inner, inner)
+    pieces(pen, t.edge, rest)
+}
+
+fn pieces(pen: rolling.mac.Obj, pipeline: rolling.mac.Obj, all: Vec<Bit>) needs { rolling.mac.C } {
+    let _ = rolling.mac.C.with(pen, rolling.mac.C.sel(c"setRenderPipelineState:"), pipeline)
+    let from: u64 = 0
+    while from < all.len() {
+        let to = std.num.min(all.len(), from + AT_ONCE)
+        let out: Vec<f64> = []
+        for i in from..to {
+            let b = all[i]
+            for v in [b.x0, b.y0, b.x1, b.y1, if b.which is .Some(k) { k.to_f64() } else { -1.0 }, 0.0, 0.0, 0.0] { out.push(v) }
+        }
+        rolling.mac.C.set_bytes(pen, rolling.mac.C.sel(c"setVertexBytes:length:atIndex:"), packed(out), 0)
+        // MTLPrimitiveTypeTriangleStrip.
+        rolling.mac.C.draw_many(pen, rolling.mac.C.sel(c"drawPrimitives:vertexStart:vertexCount:instanceCount:"), 4, 0, 4, to - from)
+        from = to
+    }
+}

@@ -1,0 +1,940 @@
+/// Records one window: its picture through ScreenCaptureKit, and the pointer beside it.
+namespace rolling.capture
+
+pub struct Window {
+    pub id: u32
+    pub pid: i32
+    pub app: str
+    pub title: str
+    pub width: f64
+    pub height: f64
+}
+
+@derive(Show)
+pub struct Failed { pub why: str }
+
+fn allowed() needs { rolling.mac.C } fails { Failed } {
+    if !rolling.mac.C.may_record() {
+        let _ = rolling.mac.C.ask_record()
+        fail Failed { why: "Screen Recording is off. Turn it on in System Settings, Privacy & Security, then try again." }
+    }
+}
+
+fn shareable() -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } fails { Failed } {
+    allowed()?
+    // ScreenCaptureKit needs a connection to the window server, which NSApplication opens.
+    let _ = rolling.mac.C.get(rolling.mac.C.class(c"NSApplication"), rolling.mac.C.sel(c"sharedApplication"))
+    let r = rolling.mac.Reply.value()
+    rolling.mac.C.share(
+        rolling.mac.C.class(c"SCShareableContent"),
+        rolling.mac.C.sel(c"getShareableContentExcludingDesktopWindows:onScreenWindowsOnly:completionHandler:"),
+        // The wallpaper counts too, so that it can be left out of the picture.
+        false, false, r.block)
+    if !r.wait(10) { fail Failed { why: "macOS didn't answer when asked for the open windows." } }
+    let got = r.got()
+    if got.raw == 0 { fail Failed { why: rolling.mac.why(r.error(), "macOS listed no windows.") } }
+    got
+}
+
+fn sc_windows(content: rolling.mac.Obj) -> rolling.mac.Obj needs { rolling.mac.C } {
+    rolling.mac.C.get(content, rolling.mac.C.sel(c"windows"))
+}
+
+fn field(d: rolling.mac.Obj, key: str) -> rolling.mac.Obj needs { rolling.mac.C } {
+    rolling.mac.C.with(d, rolling.mac.C.sel(c"objectForKey:"), rolling.mac.string(key))
+}
+fn whole(d: rolling.mac.Obj, key: str) -> i64 needs { rolling.mac.C } {
+    let v = field(d, key)
+    if v.raw == 0 { 0 } else { rolling.mac.C.get_i64(v, rolling.mac.C.sel(c"longLongValue")) }
+}
+
+/// Ordinary windows on screen, frontmost first, leaving out this program's own.
+/// Asks the window server, which is instant; ScreenCaptureKit is slow to list and can stall.
+pub fn windows() -> Vec<Window> needs { rolling.mac.C, std.Unsafe } fails { Failed } { listed(false)? }
+
+/// A window under a spot, and where its corner is.
+@derive(Copy)
+pub struct Under { pub id: u32, pub x: f64, pub y: f64 }
+
+/// An app's own window at a spot: its menu or sheet when one is open there, whatever covers it.
+pub fn under(pid: i32, x: f64, y: f64) -> Option<Under> needs { rolling.mac.C, std.Unsafe } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let all = rolling.mac.C.window_info(17, 0)
+    if all.raw == 0 { return .None }
+    defer rolling.mac.C.cf_release(all)
+    let box = rolling.mac.C.calloc(1, 32)
+    defer rolling.mac.C.free(box)
+    // Front to back.
+    for i in 0..rolling.mac.count(all) {
+        let w = rolling.mac.item(all, i)
+        let bounds = field(w, "kCGWindowBounds")
+        if whole(w, "kCGWindowOwnerPID") != pid.to_i64() || bounds.raw == 0 || !rolling.mac.C.rect_from(bounds, box) { continue }
+        let f = rolling.mac.peek<rolling.mac.Rect>(box)
+        if x >= f.x && x < f.x + f.w && y >= f.y && y < f.y + f.h { return .Some(Under { id: whole(w, "kCGWindowNumber").to_u32(), x: f.x, y: f.y }) }
+    }
+    .None
+}
+
+/// What macOS asks its own questions with. Nobody means to film those.
+const ASKING: [str; 5] = ["universalAccessAuthWarn", "UserNotificationCenter", "CoreServicesUIAgent", "SecurityAgent", "loginwindow"]
+
+/// Floating panels on screen, such as a small player, for an app that has no ordinary window.
+pub fn panels() -> Vec<Window> needs { rolling.mac.C, std.Unsafe } fails { Failed } { listed(true)? }
+
+fn listed(floating: bool) -> Vec<Window> needs { rolling.mac.C, std.Unsafe } fails { Failed } {
+    allowed()?
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    // On screen only, without the desktop.
+    let all = rolling.mac.C.window_info(17, 0)
+    if all.raw == 0 { fail Failed { why: "macOS didn't list the open windows." } }
+    defer rolling.mac.C.cf_release(all)
+    let box = rolling.mac.C.calloc(1, 32)
+    defer rolling.mac.C.free(box)
+    let me = rolling.mac.C.my_pid().to_i64()
+    let out: Vec<Window> = []
+    for i in 0..rolling.mac.count(all) {
+        let w = rolling.mac.item(all, i)
+        let bounds = field(w, "kCGWindowBounds")
+        let pid = whole(w, "kCGWindowOwnerPID")
+        if bounds.raw == 0 || !rolling.mac.C.rect_from(bounds, box) || pid == me { continue }
+        // Menus and the screen saver are above 100. What sits in the menu bar is lower than 44.
+        let layer = whole(w, "kCGWindowLayer")
+        if if floating { layer <= 0 || layer >= 100 } else { layer != 0 } { continue }
+        let f = rolling.mac.peek<rolling.mac.Rect>(box)
+        if if floating { f.w < 80.0 || f.h < 44.0 } else { f.w < 120.0 || f.h < 120.0 } { continue }
+        // The line round a window another copy of Rolling is filming.
+        if rolling.mac.text(field(w, "kCGWindowName")) == "Rolling's border" { continue }
+        let app = rolling.mac.text(field(w, "kCGWindowOwnerName"))
+        let asks = false
+        for x in ASKING { if x == app { asks = true } }
+        if asks { continue }
+        out.push(Window {
+            id: whole(w, "kCGWindowNumber").to_u32()
+            pid: pid.to_i32()
+            app
+            title: rolling.mac.text(field(w, "kCGWindowName"))
+            width: f.w
+            height: f.h
+        })
+    }
+    out
+}
+
+// The frame callback runs on ScreenCaptureKit's queue. Its state lives in the delegate's own
+// extra bytes, which only that queue writes until the stream has stopped.
+const WRITER: u64 = 0
+const INPUT: u64 = 8
+const FRAMES: u64 = 16
+const FIRST: u64 = 24
+const DROPPED: u64 = 32
+const SOUND: u64 = 40
+const ENDED: u64 = 48
+const REASON: u64 = 56
+const HEARD: u64 = 64
+/// When sound worth hearing last arrived.
+const LOUD: u64 = 72
+const STATE_BYTES: u64 = 96
+/// Something arrives many times a second, even from a still and silent window. This long without
+/// anything means macOS has dropped the recording, which it can do without saying so.
+const SILENCE: f64 = 3.0
+
+pub extern service Callbacks {
+    @c_symbol("rolling_on_frame") fn on_frame_fn() -> std.ffi.CFn<fn(rolling.mac.Obj, rolling.mac.Sel, rolling.mac.Obj, rolling.mac.Obj, i64) -> ()>
+    @c_symbol("rolling_on_cut") fn on_cut_fn() -> std.ffi.CFn<fn(rolling.mac.Obj, rolling.mac.Sel, rolling.mac.Obj, rolling.mac.Obj) -> ()>
+}
+
+/// macOS ended the recording itself, for instance because someone chose Stop Sharing.
+@c_fn("rolling_on_cut")
+pub fn on_cut(this: rolling.mac.Obj, cmd: rolling.mac.Sel, stream: rolling.mac.Obj, error: rolling.mac.Obj) {
+    provide { std.Unsafe, rolling.mac.C } {
+        let at = rolling.mac.C.extra_bytes(this)
+        if error.raw != 0 { rolling.mac.poke<rolling.mac.Obj>(at + REASON, rolling.mac.C.retain(error)) }
+        rolling.mac.poke<u64>(at + ENDED, 1)
+    }
+}
+
+@c_fn("rolling_on_frame")
+pub fn on_frame(this: rolling.mac.Obj, cmd: rolling.mac.Sel, stream: rolling.mac.Obj, sample: rolling.mac.Obj, kind: i64) {
+    provide { std.Unsafe, rolling.mac.C } {
+        rolling.mac.poke<f64>(rolling.mac.C.extra_bytes(this) + HEARD, rolling.mac.C.now())
+        if kind == 0 && rolling.mac.C.sample_ok(sample) && is_complete(sample) {
+            let at = rolling.mac.C.extra_bytes(this)
+            let pts = rolling.mac.C.sample_pts(sample)
+            let input = rolling.mac.peek<rolling.mac.Obj>(at + INPUT)
+            let n = rolling.mac.peek<u64>(at + FRAMES)
+            // Once only, even when the first picture isn't taken: a second time ends the program.
+            if rolling.mac.peek<f64>(at + FIRST) <= 0.0 && rolling.mac.C.get_i64(rolling.mac.peek<rolling.mac.Obj>(at + WRITER), rolling.mac.C.sel(c"status")) == 1 {
+                rolling.mac.C.set_time(rolling.mac.peek<rolling.mac.Obj>(at + WRITER), rolling.mac.C.sel(c"startSessionAtSourceTime:"), pts)
+                rolling.mac.poke<f64>(at + FIRST, rolling.mac.C.time_seconds(pts))
+            }
+            if rolling.mac.C.get_bool(input, rolling.mac.C.sel(c"isReadyForMoreMediaData")) && rolling.mac.C.with_bool(input, rolling.mac.C.sel(c"appendSampleBuffer:"), sample) {
+                rolling.mac.poke<u64>(at + FRAMES, n + 1)
+            } else {
+                rolling.mac.poke<u64>(at + DROPPED, rolling.mac.peek<u64>(at + DROPPED) + 1)
+            }
+        }
+        // Sound arrives on the same queue, so it can't race the first frame that opens the movie.
+        if kind == 1 && rolling.mac.C.sample_ok(sample) {
+            let at = rolling.mac.C.extra_bytes(this)
+            let input = rolling.mac.peek<rolling.mac.Obj>(at + SOUND)
+            if is_loud(sample) { rolling.mac.poke<f64>(at + LOUD, rolling.mac.C.now()) }
+            if rolling.mac.peek<u64>(at + FRAMES) > 0 && rolling.mac.C.get_bool(input, rolling.mac.C.sel(c"isReadyForMoreMediaData")) {
+                let _ = rolling.mac.C.with_bool(input, rolling.mac.C.sel(c"appendSampleBuffer:"), sample)
+            }
+        }
+    }
+}
+
+/// Whether a piece of sound can be heard. One number in sixteen is plenty to tell.
+fn is_loud(sample: rolling.mac.Obj) -> bool needs { rolling.mac.C, std.Unsafe } {
+    let b = rolling.mac.C.sample_bytes(sample)
+    if b.raw == 0 { return false }
+    let n = rolling.mac.C.bytes_length(b)
+    if n < 64 { return false }
+    let room = rolling.mac.C.calloc(1, n + 8)
+    let _ = rolling.mac.C.bytes_copy(b, 0, n, room)
+    let sum: f64 = 0.0
+    let i: u64 = 0
+    while i + 4 <= n { let v = rolling.mac.peek<f32>(room + i).to_f64(); sum += v * v; i += 64 }
+    rolling.mac.C.free(room)
+    // 50 dB below full, squared.
+    sum / (n / 64).to_f64() > 0.00001
+}
+
+/// ScreenCaptureKit also sends "nothing changed" samples with no picture; status 0 means a frame.
+fn is_complete(sample: rolling.mac.Obj) -> bool needs { rolling.mac.C } {
+    let notes = rolling.mac.C.sample_notes(sample, false)
+    if rolling.mac.count(notes) == 0 { return false }
+    let status = rolling.mac.C.with(rolling.mac.item(notes, 0), rolling.mac.C.sel(c"objectForKey:"), rolling.mac.string("SCStreamUpdateFrameStatus"))
+    status.raw != 0 && rolling.mac.C.get_i64(status, rolling.mac.C.sel(c"longLongValue")) == 0
+}
+
+/// What to film: windows by number, an app with its menus and popovers, or a whole screen.
+@derive(Copy, Eq, Show)
+pub enum Kind { Window, App, Screen }
+
+pub struct Plan {
+    pub kind: Kind = .App
+    /// The windows in the picture. For a screen, the ones a script acts in.
+    pub windows: Vec<u32> = []
+    /// Which screen, by its number; 0 is the one the first window is on.
+    pub display: u32 = 0
+    /// At least this many pixels to a point. macOS doesn't tell a program about a display that
+    /// came up after it started, and would have us film it at half its pixels.
+    pub least: f64 = 1.0
+    pub fps: u64 = 60
+    pub prores: bool = false
+    pub sound: bool = true
+    /// Apps to hear instead of the ones in the picture.
+    pub sound_from: Vec<str> = []
+    /// A helper of ours whose window stays out of the picture.
+    pub hidden: i32 = 0
+}
+
+/// A place the camera was asked to follow from. What it follows is looked for in the movie afterwards.
+@derive(Copy)
+pub struct Chase { pub path: u64, pub x: f64, pub y: f64, pub size: f64 }
+
+/// A line someone asked for while filming, to be spoken once it's over.
+pub struct Asked { pub t: f64, pub text: str, pub voice: str, pub pace: f64, pub place: str }
+
+/// A recording in progress. Call `tick` often: it is what follows the pointer.
+pub struct Recorder {
+    /// The windows in the picture, and where each one's top left is on screen.
+    pub windows: Vec<Window>
+    pub corners: Vec<rolling.mac.Point>
+    pub track: rolling.track.Track
+    stream: rolling.mac.Obj
+    /// A second stream, only for the sound of other apps.
+    listener: rolling.mac.Obj
+    config: rolling.mac.Obj
+    /// Whether the picture is cut from a display, whose own top left is `corner`.
+    follows: bool
+    /// Seconds the window spent out of the picture, such as on another desktop.
+    pub away: f64
+    /// When the last thing worth keeping was filmed, or 0 for until it is stopped. A window that has
+    /// closed only leaves black.
+    pub until: f64
+    corner: rolling.mac.Point
+    writer: rolling.mac.Obj
+    input: rolling.mac.Obj
+    sound: rolling.mac.Obj
+    delegate: rolling.mac.Obj
+    state: u64
+    /// The picture's top left on screen.
+    pub origin: rolling.mac.Point
+    origin_at: f64
+    held: Vec<u16>
+    /// Whether what you do is noted. A script notes its own.
+    pub listens: bool
+    pub chases: Vec<Chase>
+    pub asked: Vec<Asked>
+}
+
+fn even(v: f64) -> i64 { std.f64.round(v / 2.0).to_i64() * 2 }
+
+fn delegate_class() -> rolling.mac.Obj needs { rolling.mac.C, Callbacks } {
+    let known = rolling.mac.C.class(c"RollingFrames")
+    if known.raw != 0 { return known }
+    let k = rolling.mac.C.new_class(rolling.mac.C.class(c"NSObject"), c"RollingFrames", 0)
+    let _ = rolling.mac.C.add_method(k, rolling.mac.C.sel(c"stream:didOutputSampleBuffer:ofType:"), Callbacks.on_frame_fn().raw(), c"v@:@@q")
+    let _ = rolling.mac.C.add_method(k, rolling.mac.C.sel(c"stream:didStopWithError:"), Callbacks.on_cut_fn().raw(), c"v@:@@")
+    rolling.mac.C.register_class(k)
+    k
+}
+
+/// The display a window is wholly on, or nil.
+fn display_around(content: rolling.mac.Obj, w: rolling.mac.Rect) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let all = rolling.mac.C.get(content, rolling.mac.C.sel(c"displays"))
+    for i in 0..rolling.mac.count(all) {
+        let d = rolling.mac.item(all, i)
+        let f = rolling.mac.C.get_rect(d, rolling.mac.C.sel(c"frame"))
+        if w.x >= f.x && w.y >= f.y && w.x + w.w <= f.x + f.w && w.y + w.h <= f.y + f.h { return d }
+    }
+    rolling.mac.NIL
+}
+
+fn array(items: Vec<rolling.mac.Obj>) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let out = rolling.mac.C.get(rolling.mac.C.class(c"NSMutableArray"), rolling.mac.C.sel(c"array"))
+    for i in items { let _ = rolling.mac.C.with(out, rolling.mac.C.sel(c"addObject:"), i) }
+    out
+}
+
+fn owner(w: rolling.mac.Obj) -> rolling.mac.Obj needs { rolling.mac.C } { rolling.mac.C.get(w, rolling.mac.C.sel(c"owningApplication")) }
+
+/// The screens, each with its number and where it is.
+pub fn displays() -> Vec<(u32, str, rolling.mac.Rect)> needs { rolling.mac.C, std.Unsafe } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let out: Vec<(u32, str, rolling.mac.Rect)> = []
+    let all = rolling.mac.C.get(rolling.mac.C.class(c"NSScreen"), rolling.mac.C.sel(c"screens"))
+    let top: f64 = 0.0
+    for i in 0..rolling.mac.count(all) {
+        let s = rolling.mac.item(all, i)
+        let f = rolling.mac.C.get_rect(s, rolling.mac.C.sel(c"frame"))
+        // AppKit counts up from the bottom of the first screen.
+        if i == 0 { top = f.h }
+        let about = rolling.mac.C.get(s, rolling.mac.C.sel(c"deviceDescription"))
+        let id = rolling.mac.C.get_i64(field(about, "NSScreenNumber"), rolling.mac.C.sel(c"longLongValue"))
+        out.push((id.to_u32(), rolling.mac.text(rolling.mac.C.get(s, rolling.mac.C.sel(c"localizedName"))), rolling.mac.Rect { x: f.x, y: top - f.y - f.h, w: f.w, h: f.h }))
+    }
+    out
+}
+
+/// How many pixels in from its corner at (`x`, `y`) a window starts, along the diagonal.
+fn inset(rep: rolling.mac.Obj, x: i64, y: i64) -> i64 needs { rolling.mac.C } {
+    for d in 0..40i64 {
+        let c = rolling.mac.C.color_at(rep, rolling.mac.C.sel(c"colorAtX:y:"), x + d, y + d)
+        if c.raw != 0 && rolling.mac.C.get_f64(c, rolling.mac.C.sel(c"alphaComponent")) > 0.9 { return d }
+    }
+    0
+}
+
+/// Where a round corner's edge is along the diagonal in from (`x`, `y`), told by its colour: the
+/// first place it changes at once rather than bit by bit.
+fn edge(rep: rolling.mac.Obj, x: i64, y: i64, right: i64, down: i64) -> i64 needs { rolling.mac.C } {
+    let last: [f64; 3] = [0.0, 0.0, 0.0]
+    for d in 3..40i64 {
+        let c = rolling.mac.C.color_at(rep, rolling.mac.C.sel(c"colorAtX:y:"), x + d * right, y + d * down)
+        if c.raw == 0 { return 0 }
+        let now: [f64; 3] = [rolling.mac.C.get_f64(c, rolling.mac.C.sel(c"redComponent")), rolling.mac.C.get_f64(c, rolling.mac.C.sel(c"greenComponent")), rolling.mac.C.get_f64(c, rolling.mac.C.sel(c"blueComponent"))]
+        let by = std.f64.abs(now[0] - last[0]) + std.f64.abs(now[1] - last[1]) + std.f64.abs(now[2] - last[2])
+        if d > 3 && by > 0.06 { return d }
+        last = now
+    }
+    0
+}
+
+/// The edge most corners share, or 0 when they don't agree and it was something in the picture.
+pub fn agreed(all: Vec<i64>) -> i64 {
+    for a in all {
+        if a == 0 { continue }
+        let same: u64 = 0
+        for b in all { if b >= a - 1 && b <= a + 1 { same += 1 } }
+        if same >= 3 { return a }
+    }
+    0
+}
+
+/// How far in from its corners the window at `p` starts, in pixels. A window of glass is filmed with
+/// what is behind it, so its corners are solid and only their colour tells.
+fn starts(rep: rolling.mac.Obj, p: (i64, i64, i64, i64)) -> i64 needs { rolling.mac.C } {
+    let clear = inset(rep, p.0, p.1)
+    if clear > 0 { return clear }
+    let right = p.0 + p.2 - 1
+    let bottom = p.1 + p.3 - 1
+    agreed([edge(rep, p.0, p.1, 1, 1), edge(rep, right, p.1, -1, 1), edge(rep, p.0, bottom, 1, -1), edge(rep, right, bottom, -1, -1)])
+}
+
+/// A still of what the filter shows, saved as a PNG. Taken before filming, it has no badge in it.
+/// Answers how round the corners at each of `at` are, in pixels.
+fn still(filter: rolling.mac.Obj, cfg: rolling.mac.Obj, path: str, at: Vec<(i64, i64, i64, i64)>) -> Vec<f64> needs { rolling.mac.C, std.Unsafe } {
+    let r = rolling.mac.Reply.value()
+    let _ = rolling.mac.C.with3(rolling.mac.C.class(c"SCScreenshotManager"), rolling.mac.C.sel(c"captureImageWithFilter:configuration:completionHandler:"), filter, cfg, r.block)
+    if !r.wait(5) || r.got().raw == 0 { return [] }
+    let rep = rolling.mac.C.with(rolling.mac.alloc(c"NSBitmapImageRep"), rolling.mac.C.sel(c"initWithCGImage:"), r.got())
+    // 4 is a PNG.
+    let data = rolling.mac.C.packed(rep, rolling.mac.C.sel(c"representationUsingType:properties:"), 4, rolling.mac.dict())
+    if data.raw != 0 { let _ = rolling.mac.C.saved(data, rolling.mac.C.sel(c"writeToURL:atomically:"), rolling.mac.file_url(path), true) }
+    // A circle's edge is this share of its radius in from the corner of the square around it.
+    let round: Vec<f64> = [starts(rep, p).to_f64() / (1.0 - 1.0 / std.f64.sqrt(2.0)) for p in at]
+    rolling.mac.C.release(rep)
+    round
+}
+
+/// What can be filmed, asked for at most every two seconds: a chooser wants many stills at once,
+/// and the asking is slower than the still. Kept with the thread, which is never shared.
+fn lately(again: bool) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } {
+    let notes = rolling.mac.C.get(rolling.mac.C.get(rolling.mac.C.class(c"NSThread"), rolling.mac.C.sel(c"currentThread")), rolling.mac.C.sel(c"threadDictionary"))
+    let at = field(notes, "rolling.listed.at")
+    let now = rolling.mac.C.now()
+    if !again && at.raw != 0 && now - rolling.mac.C.get_f64(at, rolling.mac.C.sel(c"doubleValue")) < 2.0 { return field(notes, "rolling.listed") }
+    let _ = rolling.mac.C.get(rolling.mac.C.class(c"NSApplication"), rolling.mac.C.sel(c"sharedApplication"))
+    let r = rolling.mac.Reply.value()
+    rolling.mac.C.share(rolling.mac.C.class(c"SCShareableContent"), rolling.mac.C.sel(c"getShareableContentExcludingDesktopWindows:onScreenWindowsOnly:completionHandler:"), false, true, r.block)
+    if !r.wait(2) || r.got().raw == 0 { return rolling.mac.NIL }
+    rolling.mac.put(notes, "rolling.listed", r.got())
+    rolling.mac.put(notes, "rolling.listed.at", rolling.mac.real(now))
+    // The notes hold it now.
+    rolling.mac.C.release(r.got())
+    field(notes, "rolling.listed")
+}
+
+/// The one in `list` whose number, read by `name`, is `id`; nil without one.
+fn numbered(list: rolling.mac.Obj, name: rolling.mac.Sel, id: u32) -> rolling.mac.Obj needs { rolling.mac.C } {
+    for i in 0..rolling.mac.count(list) { let x = rolling.mac.item(list, i); if rolling.mac.C.get_u32(x, name) == id { return x } }
+    rolling.mac.NIL
+}
+
+/// A small still of a window, or of a whole display when `window` is 0, for choosing between them.
+///
+/// Four bytes a pixel, red first and the top row first, `wide * tall * 4` of them. The picture is
+/// fitted and centred with nothing around it, its colours already multiplied by how solid they
+/// are. Empty when there is none to be had. Nothing is kept or saved, and nothing is asked.
+pub fn glimpse(window: u32, display: u32, wide: u64, tall: u64) -> Vec<u8> needs { rolling.mac.C, std.Unsafe } {
+    if wide == 0 || tall == 0 || !rolling.mac.C.may_record() { return [] }
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let list = if window > 0 { rolling.mac.C.sel(c"windows") } else { rolling.mac.C.sel(c"displays") }
+    let number = if window > 0 { rolling.mac.C.sel(c"windowID") } else { rolling.mac.C.sel(c"displayID") }
+    let id = if window > 0 { window } else if display > 0 { display } else { rolling.mac.C.main_display() }
+    let content = lately(false)
+    let subject = if content.raw == 0 { content } else { numbered(rolling.mac.C.get(content, list), number, id) }
+    if subject.raw == 0 {
+        // It may have opened since.
+        content = lately(true)
+        if content.raw != 0 { subject = numbered(rolling.mac.C.get(content, list), number, id) }
+    }
+    if subject.raw == 0 { return [] }
+    let size = rolling.mac.C.get_rect(subject, rolling.mac.C.sel(c"frame"))
+    if size.w < 1.0 || size.h < 1.0 { return [] }
+    let scale = std.f64.min(wide.to_f64() / size.w, tall.to_f64() / size.h)
+    let w = std.f64.max(1.0, std.f64.round(size.w * scale))
+    let h = std.f64.max(1.0, std.f64.round(size.h * scale))
+    let filter = if window > 0 {
+        rolling.mac.C.with(rolling.mac.alloc(c"SCContentFilter"), rolling.mac.C.sel(c"initWithDesktopIndependentWindow:"), subject)
+    } else {
+        rolling.mac.C.with3(rolling.mac.alloc(c"SCContentFilter"), rolling.mac.C.sel(c"initWithDisplay:excludingApplications:exceptingWindows:"), subject, array(ourselves(content, 0)), array([]))
+    }
+    defer rolling.mac.C.release(filter)
+    let cfg = rolling.mac.make(c"SCStreamConfiguration")
+    defer rolling.mac.C.release(cfg)
+    let _ = rolling.mac.C.set_i64(cfg, rolling.mac.C.sel(c"setWidth:"), w.to_i64())
+    let _ = rolling.mac.C.set_i64(cfg, rolling.mac.C.sel(c"setHeight:"), h.to_i64())
+    rolling.mac.C.set_bool(cfg, rolling.mac.C.sel(c"setShowsCursor:"), false)
+    rolling.mac.C.set_bool(cfg, rolling.mac.C.sel(c"setIgnoreShadowsSingleWindow:"), true)
+    let _ = rolling.mac.C.with(cfg, rolling.mac.C.sel(c"setColorSpaceName:"), rolling.mac.string("kCGColorSpaceSRGB"))
+    let r = rolling.mac.Reply.value()
+    let _ = rolling.mac.C.with3(rolling.mac.C.class(c"SCScreenshotManager"), rolling.mac.C.sel(c"captureImageWithFilter:configuration:completionHandler:"), filter, cfg, r.block)
+    if !r.wait(1) || r.got().raw == 0 { return [] }
+    defer rolling.mac.C.release(r.got())
+    let rep = rolling.mac.C.with(rolling.mac.alloc(c"NSBitmapImageRep"), rolling.mac.C.sel(c"initWithCGImage:"), r.got())
+    defer rolling.mac.C.release(rep)
+    let from = rolling.mac.C.get_ptr(rep, rolling.mac.C.sel(c"bitmapData"))
+    if from.is_null() || rolling.mac.C.get_i64(rep, rolling.mac.C.sel(c"bitsPerPixel")) != 32 { return [] }
+    let row = rolling.mac.C.get_u64(rep, rolling.mac.C.sel(c"bytesPerRow"))
+    let across = std.num.min(rolling.mac.C.get_u64(rep, rolling.mac.C.sel(c"pixelsWide")), wide)
+    let down = std.num.min(rolling.mac.C.get_u64(rep, rolling.mac.C.sel(c"pixelsHigh")), tall)
+    // Where red, green, blue and the rest are in each pixel: macOS hands them over in any of three orders.
+    let kind = rolling.mac.C.get_u64(rep, rolling.mac.C.sel(c"bitmapFormat"))
+    let order: [u64; 4] = if kind & 1 == 0 { [0, 1, 2, 3] } else if kind & 512 != 0 { [2, 1, 0, 3] } else { [1, 2, 3, 0] }
+    let left = (wide - across) / 2
+    let top = (tall - down) / 2
+    let out: Vec<u8> = Vec.with_capacity(wide * tall * 4)
+    for y in 0..tall {
+        for x in 0..wide {
+            let inside = x >= left && x < left + across && y >= top && y < top + down
+            for part in order { out.push(if inside { from.read_at((y - top) * row + (x - left) * 4 + part) } else { 0 }) }
+        }
+    }
+    out
+}
+
+/// Saves a small still of each window as `FOLDER/ID`, for `rolling glimpses FOLDER WIDE TALL ID…`.
+/// The app window asks for them this way because a program that has taken stills keeps hold of
+/// macOS's recorder, and one it then starts to film gets no answer.
+pub fn glimpses(args: Vec<str>) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if args.len() < 4 { return }
+    let wide = std.num.parse_u64(args[1]) ?? 0
+    let tall = std.num.parse_u64(args[2]) ?? 0
+    for i in 3..args.len() {
+        let id = std.num.parse_u64(args[i]) ?? 0
+        let seen = glimpse(if id >= SCREEN { 0 } else { id.to_u32() }, 0, wide, tall)
+        std.sys.Fs.write_atomic(std.path.join(args[0], args[i]), seen) ?? ()
+    }
+}
+/// Stands for the whole screen among windows' numbers.
+pub const SCREEN: u64 = 4_000_000_000
+
+/// This program among the running apps, whichever way it was started, and the window that started it.
+fn ourselves(content: rolling.mac.Obj, hidden: i32) -> Vec<rolling.mac.Obj> needs { rolling.mac.C, std.Unsafe } {
+    let everyone = rolling.mac.C.get(content, rolling.mac.C.sel(c"applications"))
+    let me: Vec<rolling.mac.Obj> = []
+    for i in 0..rolling.mac.count(everyone) {
+        let a = rolling.mac.item(everyone, i)
+        let name = rolling.mac.text(rolling.mac.C.get(a, rolling.mac.C.sel(c"applicationName")))
+        let pid = rolling.mac.C.get_i32(a, rolling.mac.C.sel(c"processID"))
+        if name == "Rolling" || hidden > 0 && pid == hidden || pid == rolling.mac.C.my_pid() || pid == rolling.mac.C.parent_pid() && name == "rolling" { me.push(a) }
+    }
+    me
+}
+
+/// Starts filming into the take at `dir`, which is marked as unfinished until `rolling.take.finished`.
+/// Returns once frames are arriving.
+pub fn start(plan: Plan, dir: str) -> Recorder needs { rolling.mac.C, Callbacks, std.Unsafe } fails { Failed } {
+    let content = shareable()?
+    let all = sc_windows(content)
+    let targets: Vec<rolling.mac.Obj> = []
+    for id in plan.windows {
+        for i in 0..rolling.mac.count(all) {
+            let w = rolling.mac.item(all, i)
+            if rolling.mac.C.get_u32(w, rolling.mac.C.sel(c"windowID")) == id { targets.push(w) }
+        }
+    }
+    if targets.len() < plan.windows.len() { fail Failed { why: "That window has closed." } }
+    let whole = plan.kind is .Screen
+    if targets.is_empty() && !whole { fail Failed { why: "There's nothing to film." } }
+
+    // The part of the screen to film: the window, or what holds them all.
+    let place = rolling.mac.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    for i in 0..targets.len() {
+        let f = rolling.mac.C.get_rect(targets[i], rolling.mac.C.sel(c"frame"))
+        if i == 0 { place = f; continue }
+        let right = std.f64.max(place.x + place.w, f.x + f.w)
+        let low = std.f64.max(place.y + place.h, f.y + f.h)
+        place.x = std.f64.min(place.x, f.x)
+        place.y = std.f64.min(place.y, f.y)
+        place.w = right - place.x
+        place.h = low - place.y
+    }
+    let screen = display_around(content, place)
+    if whole {
+        let want = if plan.display > 0 { plan.display } else if screen.raw != 0 { rolling.mac.C.get_u32(screen, rolling.mac.C.sel(c"displayID")) } else { rolling.mac.C.main_display() }
+        let list = rolling.mac.C.get(content, rolling.mac.C.sel(c"displays"))
+        screen = rolling.mac.NIL
+        for i in 0..rolling.mac.count(list) { if rolling.mac.C.get_u32(rolling.mac.item(list, i), rolling.mac.C.sel(c"displayID")) == want { screen = rolling.mac.item(list, i) } }
+        if screen.raw == 0 { fail Failed { why: "That screen isn't connected." } }
+        place = rolling.mac.C.get_rect(screen, rolling.mac.C.sel(c"frame"))
+    }
+    if screen.raw == 0 && targets.len() > 1 { fail Failed { why: "The windows have to fit on one screen together." } }
+
+    // Filming a window by itself makes macOS put a purple badge over its buttons. Filming its display
+    // with everything else left out mostly doesn't, but only works while the window is wholly on that display.
+    let everyone = rolling.mac.C.get(content, rolling.mac.C.sel(c"applications"))
+    let me = ourselves(content, plan.hidden)
+    let filter = if screen.raw == 0 {
+        rolling.mac.C.with(rolling.mac.alloc(c"SCContentFilter"), rolling.mac.C.sel(c"initWithDesktopIndependentWindow:"), targets[0])
+    } else if whole {
+        rolling.mac.C.with3(rolling.mac.alloc(c"SCContentFilter"), rolling.mac.C.sel(c"initWithDisplay:excludingApplications:exceptingWindows:"), screen, array(me), array([]))
+    } else if plan.kind is .App {
+        // The whole app, so that its menus and popovers show too.
+        rolling.mac.C.with3(rolling.mac.alloc(c"SCContentFilter"), rolling.mac.C.sel(c"initWithDisplay:includingApplications:exceptingWindows:"), screen, array([owner(t) for t in targets]), array([]))
+    } else {
+        rolling.mac.C.with3(rolling.mac.alloc(c"SCContentFilter"), rolling.mac.C.sel(c"initWithDisplay:excludingApplications:exceptingWindows:"), screen, everyone, array(targets))
+    }
+    let size = if screen.raw == 0 { rolling.mac.C.get_rect(filter, rolling.mac.C.sel(c"contentRect")) } else { place }
+    let corner = if screen.raw == 0 {
+        rolling.mac.Point { x: 0.0, y: 0.0 }
+    } else {
+        let f = rolling.mac.C.get_rect(screen, rolling.mac.C.sel(c"frame"))
+        rolling.mac.Point { x: f.x, y: f.y }
+    }
+    let scale = std.f64.max(plan.least, rolling.mac.C.get_f32(filter, rolling.mac.C.sel(c"pointPixelScale")).to_f64())
+    let w = even(size.w * scale)
+    let h = even(size.h * scale)
+
+    let cfg = rolling.mac.make(c"SCStreamConfiguration")
+    let _ = rolling.mac.C.set_i64(cfg, rolling.mac.C.sel(c"setWidth:"), w)
+    let _ = rolling.mac.C.set_i64(cfg, rolling.mac.C.sel(c"setHeight:"), h)
+    rolling.mac.C.set_u32(cfg, rolling.mac.C.sel(c"setPixelFormat:"), rolling.mac.BGRA.to_u32())
+    rolling.mac.C.set_bool(cfg, rolling.mac.C.sel(c"setShowsCursor:"), false)
+    rolling.mac.C.set_bool(cfg, rolling.mac.C.sel(c"setIgnoreShadowsSingleWindow:"), true)
+    rolling.mac.C.set_bool(cfg, rolling.mac.C.sel(c"setIgnoreShadowsDisplay:"), !whole)
+    if screen.raw != 0 {
+        rolling.mac.C.put_rect(cfg, rolling.mac.C.sel(c"setSourceRect:"), rolling.mac.Rect { x: place.x - corner.x, y: place.y - corner.y, w: place.w, h: place.h })
+    }
+    rolling.mac.C.set_time(cfg, rolling.mac.C.sel(c"setMinimumFrameInterval:"), rolling.mac.C.time_make(1, plan.fps.to_i32()))
+    let _ = rolling.mac.C.set_i64(cfg, rolling.mac.C.sel(c"setQueueDepth:"), 6)
+    // Only what is in the picture is heard, not the whole Mac.
+    let others = !plan.sound_from.is_empty()
+    hears(cfg, plan.sound && !others)
+
+    let track = rolling.track.Track { app: "", width: size.w, height: size.h, seconds: 0.0, samples: [], captions: [], whole }
+    if whole { track.app = "Screen" }
+    let windows: Vec<Window> = []
+    let corners: Vec<rolling.mac.Point> = []
+    for t in targets {
+        let f = rolling.mac.C.get_rect(t, rolling.mac.C.sel(c"frame"))
+        let name = rolling.mac.text(rolling.mac.C.get(owner(t), rolling.mac.C.sel(c"applicationName")))
+        windows.push(Window { id: rolling.mac.C.get_u32(t, rolling.mac.C.sel(c"windowID")), pid: rolling.mac.C.get_i32(owner(t), rolling.mac.C.sel(c"processID")), app: name.clone(), title: rolling.mac.text(rolling.mac.C.get(t, rolling.mac.C.sel(c"title"))), width: f.w, height: f.h })
+        corners.push(rolling.mac.Point { x: f.x, y: f.y })
+        if !track.app.contains(name) { if !track.app.is_empty() { track.app.push(", ") }; track.app.push(name) }
+        if targets.len() > 1 && !whole { track.panes.push(rolling.track.Pane { x: f.x - place.x, y: f.y - place.y, w: f.w, h: f.h }) }
+    }
+    if !whole {
+        // Without Accessibility there's no asking, but the buttons are nearly always here.
+        for i in 0..windows.len() {
+            let app = rolling.mac.C.ax_app(windows[i].pid)
+            let win = if rolling.mac.C.ax_trusted() { rolling.ax.window(app, windows[i].id) } else { rolling.mac.NIL }
+            let b = if win.raw != 0 { rolling.ax.buttons(win) } else { rolling.mac.Rect { x: corners[i].x + 9.0, y: corners[i].y + 7.0, w: 54.0, h: 14.0 } }
+            if win.raw != 0 { rolling.mac.C.release(win) }
+            rolling.mac.C.cf_release(app)
+            if b.w > 0.0 { track.buttons.push(rolling.track.Pane { x: b.x - place.x, y: b.y - place.y, w: b.w, h: b.h }) }
+        }
+        let at: Vec<(i64, i64, i64, i64)> = []
+        for i in 0..windows.len() {
+            let x = std.f64.round((corners[i].x - place.x) * scale).to_i64()
+            let y = std.f64.round((corners[i].y - place.y) * scale).to_i64()
+            at.push((x, y, std.f64.round(windows[i].width * scale).to_i64(), std.f64.round(windows[i].height * scale).to_i64()))
+        }
+        for px in still(filter, cfg, rolling.take.still(dir), at) { track.rounds.push(std.f64.round(px / scale)) }
+    }
+
+    let err = rolling.mac.C.calloc(1, 8)
+    defer rolling.mac.C.free(err)
+    let writer = rolling.mac.C.with_err(rolling.mac.alloc(c"AVAssetWriter"), rolling.mac.C.sel(c"initWithURL:fileType:error:"), rolling.mac.file_url(rolling.take.movie(dir)), rolling.mac.string("com.apple.quicktime-movie"), err)
+    if writer.raw == 0 { fail Failed { why: rolling.mac.why(rolling.mac.peek<rolling.mac.Obj>(err), "Couldn't create the recording file.") } }
+    // Written whole every few seconds, so a crash or a flat battery loses only the last of them.
+    rolling.mac.C.set_time(writer, rolling.mac.C.sel(c"setMovieFragmentInterval:"), rolling.mac.C.time_make(4, 1))
+    let input = rolling.video.input(w, h, w * h * 15, if plan.prores { "apch" } else { rolling.video.HEVC })
+    rolling.mac.C.set_bool(input, rolling.mac.C.sel(c"setExpectsMediaDataInRealTime:"), true)
+    let _ = rolling.mac.C.with(writer, rolling.mac.C.sel(c"addInput:"), input)
+    let sound = rolling.video.sound_input()
+    rolling.mac.C.set_bool(sound, rolling.mac.C.sel(c"setExpectsMediaDataInRealTime:"), true)
+    if plan.sound || others { let _ = rolling.mac.C.with(writer, rolling.mac.C.sel(c"addInput:"), sound) }
+    if !rolling.mac.C.get_bool(writer, rolling.mac.C.sel(c"startWriting")) {
+        fail Failed { why: rolling.mac.why(rolling.mac.C.get(writer, rolling.mac.C.sel(c"error")), "Couldn't start writing the recording.") }
+    }
+
+    let delegate = rolling.mac.C.create_instance(delegate_class(), STATE_BYTES)
+    let state = rolling.mac.C.extra_bytes(delegate)
+    rolling.mac.poke<rolling.mac.Obj>(state + WRITER, writer)
+    rolling.mac.poke<rolling.mac.Obj>(state + INPUT, input)
+    rolling.mac.poke<rolling.mac.Obj>(state + SOUND, sound)
+    // Both streams answer on one queue, so nothing they write can race.
+    let queue = rolling.mac.C.queue_new(c"rolling.frames", 0)
+    let stream = opened(filter, cfg, delegate, queue, true, plan.sound && !others)?
+    let listener = rolling.mac.NIL
+    if others {
+        let heard: Vec<rolling.mac.Obj> = []
+        for i in 0..rolling.mac.count(everyone) {
+            let a = rolling.mac.item(everyone, i)
+            let name = rolling.mac.text(rolling.mac.C.get(a, rolling.mac.C.sel(c"applicationName")))
+            for s in plan.sound_from { if std.text.eq_ignore_ascii_case(s, name) { heard.push(a) } }
+        }
+        if heard.is_empty() { fail Failed { why: "None of the apps to hear is open." } }
+        let list = rolling.mac.C.get(content, rolling.mac.C.sel(c"displays"))
+        let near = if screen.raw != 0 { screen } else { rolling.mac.item(list, 0) }
+        let ears = rolling.mac.C.with3(rolling.mac.alloc(c"SCContentFilter"), rolling.mac.C.sel(c"initWithDisplay:includingApplications:exceptingWindows:"), near, array(heard), array([]))
+        let small = rolling.mac.make(c"SCStreamConfiguration")
+        let _ = rolling.mac.C.set_i64(small, rolling.mac.C.sel(c"setWidth:"), 16)
+        let _ = rolling.mac.C.set_i64(small, rolling.mac.C.sel(c"setHeight:"), 16)
+        rolling.mac.C.set_time(small, rolling.mac.C.sel(c"setMinimumFrameInterval:"), rolling.mac.C.time_make(1, 1))
+        hears(small, true)
+        listener = opened(ears, small, delegate, queue, false, true)?
+    }
+    let waited: u64 = 0
+    while rolling.mac.peek<u64>(state + FRAMES) == 0 && waited < 500 {
+        let _ = rolling.mac.C.usleep(10_000)
+        waited += 1
+    }
+    if rolling.mac.peek<u64>(state + FRAMES) == 0 { fail Failed { why: "The window sent no picture. Is it minimised?" } }
+    Recorder {
+        windows, corners, track, stream, listener, config: cfg, follows: screen.raw != 0 && !whole && targets.len() == 1
+        away: 0.0, until: 0.0, corner, writer, input, sound, delegate, state
+        origin: rolling.mac.Point { x: place.x, y: place.y }
+        origin_at: -1.0, held: [], listens: false, chases: [], asked: []
+    }
+}
+
+fn hears(cfg: rolling.mac.Obj, on: bool) needs { rolling.mac.C } {
+    rolling.mac.C.set_bool(cfg, rolling.mac.C.sel(c"setCapturesAudio:"), on)
+    rolling.mac.C.set_bool(cfg, rolling.mac.C.sel(c"setExcludesCurrentProcessAudio:"), true)
+    let _ = rolling.mac.C.set_i64(cfg, rolling.mac.C.sel(c"setSampleRate:"), 48000)
+    let _ = rolling.mac.C.set_i64(cfg, rolling.mac.C.sel(c"setChannelCount:"), 2)
+}
+
+/// Opens a stream that hands its pictures, its sound or both to the delegate.
+fn opened(filter: rolling.mac.Obj, cfg: rolling.mac.Obj, delegate: rolling.mac.Obj, queue: rolling.mac.Obj, seen: bool, heard: bool) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } fails { Failed } {
+    let err = rolling.mac.C.calloc(1, 8)
+    defer rolling.mac.C.free(err)
+    let stream = rolling.mac.C.with3(rolling.mac.alloc(c"SCStream"), rolling.mac.C.sel(c"initWithFilter:configuration:delegate:"), filter, cfg, delegate)
+    for kind in [0i64, 1i64] {
+        if kind == 0 && !seen || kind == 1 && !heard { continue }
+        if !rolling.mac.C.add_output(stream, rolling.mac.C.sel(c"addStreamOutput:type:sampleHandlerQueue:error:"), delegate, kind, queue, err) {
+            fail Failed { why: rolling.mac.why(rolling.mac.peek<rolling.mac.Obj>(err), "Couldn't attach to the window.") }
+        }
+    }
+    let begun = rolling.mac.Reply.done()
+    let _ = rolling.mac.C.with(stream, rolling.mac.C.sel(c"startCaptureWithCompletionHandler:"), begun.block)
+    if !begun.wait(10) { fail Failed { why: "The recording didn't start in time." } }
+    if begun.error().raw != 0 { fail Failed { why: rolling.mac.why(begun.error(), "") } }
+    stream
+}
+
+/// Seconds since the first frame.
+pub fn Recorder.clock(r: Recorder) -> f64 needs { rolling.mac.C, std.Unsafe } {
+    rolling.mac.C.now() - rolling.mac.peek<f64>(r.state + FIRST)
+}
+/// Why macOS ended the recording early, or empty while it runs.
+pub fn Recorder.cut(r: Recorder) -> str needs { rolling.mac.C, std.Unsafe } {
+    if rolling.mac.peek<u64>(r.state + ENDED) == 0 {
+        let quiet = rolling.mac.C.now() - rolling.mac.peek<f64>(r.state + HEARD)
+        return if quiet < SILENCE { "" } else { "macOS stopped sending the picture." }
+    }
+    rolling.mac.why(rolling.mac.peek<rolling.mac.Obj>(r.state + REASON), "macOS ended the recording.")
+}
+/// When the app was last heard, on the Mac's running clock.
+pub fn Recorder.sounded(r: Recorder) -> f64 needs { std.Unsafe } { rolling.mac.peek<f64>(r.state + LOUD) }
+
+/// Whether a window is open at all, seen or not. Many apps keep a window they have closed, off
+/// screen and wholly see-through; a minimised one, or one on another desktop, isn't see-through.
+pub fn exists(id: u32) -> bool needs { rolling.mac.C } {
+    let list = rolling.mac.C.window_info(8, id)
+    if list.raw == 0 { return false }
+    defer rolling.mac.C.cf_release(list)
+    if rolling.mac.count(list) == 0 { return false }
+    let w = rolling.mac.item(list, 0)
+    let alpha = field(w, "kCGWindowAlpha")
+    whole(w, "kCGWindowIsOnscreen") == 1 || alpha.raw == 0 || rolling.mac.C.get_f64(alpha, rolling.mac.C.sel(c"doubleValue")) > 0.0
+}
+
+/// Whether a window can be seen now, rather than being minimised or on another desktop.
+fn on_screen(id: u32) -> bool needs { rolling.mac.C } {
+    let list = rolling.mac.C.window_info(8, id)
+    if list.raw == 0 { return false }
+    let seen = rolling.mac.count(list) > 0 && whole(rolling.mac.item(list, 0), "kCGWindowIsOnscreen") == 1
+    rolling.mac.C.cf_release(list)
+    seen
+}
+
+/// The window's top left on screen now, or `last` if it can't be read.
+pub fn window_origin(id: u32, last: rolling.mac.Point) -> rolling.mac.Point needs { rolling.mac.C, std.Unsafe } {
+    let list = rolling.mac.C.window_info(8, id)
+    if list.raw == 0 { return last }
+    let out = rolling.mac.C.calloc(1, 32)
+    let found = last
+    if rolling.mac.count(list) > 0 {
+        let bounds = rolling.mac.C.with(rolling.mac.item(list, 0), rolling.mac.C.sel(c"objectForKey:"), rolling.mac.string("kCGWindowBounds"))
+        if bounds.raw != 0 && rolling.mac.C.rect_from(bounds, out) { found = rolling.mac.peek<rolling.mac.Point>(out) }
+    }
+    rolling.mac.C.free(out)
+    rolling.mac.C.cf_release(list)
+    found
+}
+
+/// Where a window is, from the top left of the main display, unless it can't be seen: minimised,
+/// hidden, or on another desktop.
+pub fn seen_at(id: u32) -> Option<rolling.mac.Rect> needs { rolling.mac.C, std.Unsafe } {
+    let list = rolling.mac.C.window_info(8, id)
+    if list.raw == 0 { return .None }
+    defer rolling.mac.C.cf_release(list)
+    if rolling.mac.count(list) == 0 { return .None }
+    let w = rolling.mac.item(list, 0)
+    let bounds = field(w, "kCGWindowBounds")
+    if whole(w, "kCGWindowIsOnscreen") == 0 || bounds.raw == 0 { return .None }
+    let out = rolling.mac.C.calloc(1, 32)
+    defer rolling.mac.C.free(out)
+    if rolling.mac.C.rect_from(bounds, out) { .Some(rolling.mac.peek<rolling.mac.Rect>(out)) } else { .None }
+}
+
+/// The number of the window right above another, or 0 when it is on top.
+pub fn just_above(id: u32) -> i64 needs { rolling.mac.C } {
+    let list = rolling.mac.C.window_info(2, id)
+    if list.raw == 0 { return 0 }
+    let n = rolling.mac.count(list)
+    let last = if n == 0 { 0 } else { whole(rolling.mac.item(list, n - 1), "kCGWindowNumber") }
+    rolling.mac.C.cf_release(list)
+    last
+}
+
+/// The box on screen that a plan films, measured from the top left of the main display.
+pub fn Plan.area(p: Plan) -> rolling.mac.Rect needs { rolling.mac.C, std.Unsafe } {
+    if p.kind is .Screen {
+        let all = displays()
+        for d in all { if d.0 == p.display { return d.2 } }
+        return if all.is_empty() { rolling.mac.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } } else { all[0].2 }
+    }
+    let out = rolling.mac.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    let box = rolling.mac.C.calloc(1, 32)
+    defer rolling.mac.C.free(box)
+    for id in p.windows {
+        let list = rolling.mac.C.window_info(8, id)
+        if list.raw == 0 { continue }
+        let bounds = if rolling.mac.count(list) > 0 { field(rolling.mac.item(list, 0), "kCGWindowBounds") } else { rolling.mac.NIL }
+        if bounds.raw != 0 && rolling.mac.C.rect_from(bounds, box) {
+            let f = rolling.mac.peek<rolling.mac.Rect>(box)
+            if out.w == 0.0 { out = f } else {
+                let right = std.f64.max(out.x + out.w, f.x + f.w)
+                let low = std.f64.max(out.y + out.h, f.y + f.h)
+                out.x = std.f64.min(out.x, f.x)
+                out.y = std.f64.min(out.y, f.y)
+                out.w = right - out.x
+                out.h = low - out.y
+            }
+        }
+        rolling.mac.C.cf_release(list)
+    }
+    out
+}
+
+/// Whether a program has any window on the screen.
+pub fn is_showing(pid: i32) -> bool needs { rolling.mac.C } {
+    let all = rolling.mac.C.window_info(1, 0)
+    if all.raw == 0 { return false }
+    defer rolling.mac.C.cf_release(all)
+    for i in 0..rolling.mac.count(all) { if whole(rolling.mac.item(all, i), "kCGWindowOwnerPID") == pid.to_i64() { return true } }
+    false
+}
+
+/// Keeps the picture on the window after it moves.
+fn follow(r: Recorder) needs { rolling.mac.C, std.Unsafe } {
+    let cut = rolling.mac.Rect { x: r.origin.x - r.corner.x, y: r.origin.y - r.corner.y, w: r.track.width, h: r.track.height }
+    rolling.mac.C.put_rect(r.config, rolling.mac.C.sel(c"setSourceRect:"), cut)
+    let done = rolling.mac.Reply.done()
+    let _ = rolling.mac.C.with2(r.stream, rolling.mac.C.sel(c"updateConfiguration:completionHandler:"), r.config, done.block)
+}
+
+/// Keeps up with the window as it moves. Call it often; it looks ten times a second.
+pub fn Recorder.watch(mut r: Recorder) needs { rolling.mac.C, std.Unsafe } {
+    let t = r.clock()
+    if r.origin_at >= 0.0 && t - r.origin_at <= 0.1 { return }
+    let pool = rolling.mac.C.pool_push()
+    for i in 0..r.windows.len() { r.corners[i] = window_origin(r.windows[i].id, r.corners[i]) }
+    if r.follows {
+        if r.origin_at >= 0.0 && !on_screen(r.windows[0].id) { r.away += t - r.origin_at }
+        let was = r.origin
+        r.origin = r.corners[0]
+        if was.x != r.origin.x || was.y != r.origin.y { follow(r) }
+    }
+    r.origin_at = t
+    rolling.mac.C.pool_pop(pool)
+}
+
+/// Whether the app in front is one being filmed.
+fn in_front(r: Recorder) -> bool needs { rolling.mac.C } {
+    if r.track.whole { return true }
+    let shop = rolling.mac.C.get(rolling.mac.C.class(c"NSWorkspace"), rolling.mac.C.sel(c"sharedWorkspace"))
+    let front = rolling.mac.C.get(shop, rolling.mac.C.sel(c"frontmostApplication"))
+    let pid = rolling.mac.C.get_i32(front, rolling.mac.C.sel(c"processIdentifier"))
+    for w in r.windows { if w.pid == pid { return true } }
+    false
+}
+
+/// Notes where the pointer is, and any shortcut being pressed. Of typing only the moment is
+/// kept, never the letter.
+pub fn Recorder.tick(mut r: Recorder) needs { rolling.mac.C, std.Unsafe } {
+    r.watch()
+    let pool = rolling.mac.C.pool_push()
+    let t = r.clock()
+    let e = rolling.mac.C.event_new(0)
+    let p = rolling.mac.C.event_at(e)
+    rolling.mac.C.cf_release(e)
+    r.track.samples.push(rolling.track.Sample { t, x: p.x - r.origin.x, y: p.y - r.origin.y, down: rolling.mac.C.button_down(0, 0) })
+    if r.listens {
+        let now: Vec<u16> = []
+        for code in 0..127u16 { if !rolling.keys.is_modifier(code) && rolling.mac.C.key_held(0, code) { now.push(code) } }
+        for code in now {
+            if r.held.contains(code) || !in_front(r) { continue }
+            let said = rolling.keys.worth(code, rolling.mac.C.flags_held(0))
+            if said.is_empty() { r.track.typing.push(t) } else { r.track.keys.push(rolling.track.Key { t, text: said }) }
+        }
+        r.held = now
+        // 22 is the scroll wheel. A few marks a second are plenty to keep the moment.
+        let n = r.track.turns.len()
+        let inside = p.x >= r.origin.x && p.y >= r.origin.y && p.x <= r.origin.x + r.track.width && p.y <= r.origin.y + r.track.height
+        if inside && rolling.mac.C.quiet_for(0, 22) < 0.05 && (n == 0 || t - r.track.turns[n - 1] > 0.25) { r.track.turns.push(t) }
+    }
+    rolling.mac.C.pool_pop(pool)
+}
+
+/// Does what `rolling mark` asked for, `t` seconds into the recording.
+pub fn Recorder.obey(mut r: Recorder, o: rolling.control.Order, t: f64) needs { rolling.mac.C } {
+    if o.what == "marker" { r.track.marks.push(rolling.track.Mark { t, name: o.text.clone() }) }
+    if o.what == "say" && !o.text.is_empty() { r.asked.push(Asked { t, text: o.text.clone(), voice: o.voice.clone(), pace: o.pace, place: o.place.clone() }) }
+    // It was read once already when it was asked for, so this is for one typed by hand. A mark says why
+    // it changed nothing.
+    if o.what == "camera" { rolling.path.steer(mut r.track.cams, t, o.words) catch { rolling.path.Bad { why } => r.track.marks.push(rolling.track.Mark { t, name: why }) } }
+    if o.what != "zoom" && o.what != "out" { return }
+    let n = r.track.zooms.len()
+    if n > 0 && r.track.zooms[n - 1].end > t { r.track.zooms[n - 1].end = t }
+    if o.what == "out" { return }
+    // One with no end stays in until `zoom out`, another zoom or the end of the take.
+    let z = rolling.track.Zoom { start: t, end: if o.seconds > 0.0 { t + o.seconds } else { 9_000_000.0 }, scale: o.scale, aim: .Pointer, time: o.time, curve: rolling.look.curve_number(o.curve) }
+    // A place is given as the app counts, before what it draws was made larger.
+    let k = r.track.drawn
+    if o.spot { z.aim = .Spot; z.x = o.x * k; z.y = o.y * k }
+    if o.spot && o.track {
+        z.aim = .Thing
+        z.path = r.chase(t, o.x * k, o.y * k, o.size * k)
+    }
+    r.track.zooms.push(z)
+}
+
+/// Has whatever is at `x`, `y` followed from `t` on. Answers which of the track's paths it will be.
+pub fn Recorder.chase(mut r: Recorder, t: f64, x: f64, y: f64, size: f64) -> u64 {
+    let path = r.track.paths.len()
+    r.track.paths.push(rolling.track.Path { samples: [rolling.track.Sample { t, x, y, down: false }] })
+    r.chases.push(Chase { path, x, y, size })
+    path
+}
+
+/// How long to go between saves, when the last was `at` seconds in. A long track takes a while to
+/// write, and nobody minds losing half a minute of notes from half an hour.
+pub fn rest(at: f64) -> f64 { 4.0 + at / 60.0 }
+
+/// What is known so far, for saving along the way.
+pub fn Recorder.so_far(mut r: Recorder) needs { rolling.mac.C, std.Unsafe } { r.track.seconds = r.clock() }
+
+/// Stops, finishes the movie and returns the track.
+pub fn stop(move r: Recorder) -> rolling.track.Track needs { rolling.mac.C, std.Unsafe } fails { Failed } {
+    // A recording macOS dropped ended when it was last heard from, not now.
+    let ended = if r.cut().is_empty() { rolling.mac.C.now() } else { rolling.mac.peek<f64>(r.state + HEARD) }
+    let done = rolling.mac.Reply.done()
+    let _ = rolling.mac.C.with(r.stream, rolling.mac.C.sel(c"stopCaptureWithCompletionHandler:"), done.block)
+    let _ = done.wait(10)
+    if r.listener.raw != 0 {
+        let quiet = rolling.mac.Reply.done()
+        let _ = rolling.mac.C.with(r.listener, rolling.mac.C.sel(c"stopCaptureWithCompletionHandler:"), quiet.block)
+        let _ = quiet.wait(10)
+    }
+    let first = rolling.mac.peek<f64>(r.state + FIRST)
+    if first <= 0.0 { fail Failed { why: "Nothing was filmed: the window sent no picture." } }
+    // 1 is writing. A writer that has failed, as on a full disk, throws at anything more.
+    if rolling.mac.C.get_i64(r.writer, rolling.mac.C.sel(c"status")) != 1 {
+        fail Failed { why: rolling.mac.why(rolling.mac.C.get(r.writer, rolling.mac.C.sel(c"error")), "The recording couldn't be written.") }
+    }
+    if r.until > 0.0 { ended = std.f64.min(ended, r.until) }
+    ended = std.f64.max(ended, first + 0.05)
+    // A still window sends no frames, so say when the take ended or the movie stops early.
+    rolling.mac.C.set_time(r.writer, rolling.mac.C.sel(c"endSessionAtSourceTime:"), rolling.mac.C.time_from(ended, 600))
+    // Only what the writer was given: without sound its input was never added, and ending it throws.
+    let inputs = rolling.mac.C.get(r.writer, rolling.mac.C.sel(c"inputs"))
+    for i in 0..rolling.mac.count(inputs) { let _ = rolling.mac.C.get(rolling.mac.item(inputs, i), rolling.mac.C.sel(c"markAsFinished")) }
+    rolling.video.finish(r.writer) catch { rolling.video.Broken { why } => fail Failed { why } }
+    let track = std.mem.replace(mut r.track, rolling.track.Track { app: "", width: 0.0, height: 0.0, seconds: 0.0, samples: [], captions: [] })
+    track.seconds = ended - first
+    track
+}

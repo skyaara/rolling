@@ -1,0 +1,591 @@
+/// Settings for whatever is chosen on the timeline, and for the 3D camera.
+namespace rolling.studio
+
+/// The settings start from the top again on another page, and when another kind of thing is chosen.
+fn settings_key(s: State) -> str {
+    let kind = if s.aside == s.pick { "" } else { match s.pick { .Clip(_) => "clip", .Zoom(_) => "zoom", .Title(_) => "title", .Music(_) => "music", .Caption(_) => "caption", _ => "" } }
+    "settings ${page_name(s.tab)} $kind"
+}
+
+fn chosen(s: State, mut v: ui.View<Msg>) {
+    match s.pick {
+        .Clip(i) => if i < s.clips.len() && i < s.spans.len() { clip_settings(s, mut v, i) }
+        .Zoom(i) => if i < s.edit.zooms.len() { zoom_settings(s, mut v, i) }
+        .Title(i) => if i < s.edit.titles.len() { title_settings(s, mut v, i) }
+        .Music(i) => if i < s.edit.music.len() { music_settings(s, mut v, i) }
+        .Caption(i) => if i < s.edit.captions.len() { caption_settings(s, mut v, i) }
+        _ => {}
+    }
+}
+
+/// The settings of what is chosen, with the way back to the pages at the end of their heading.
+@inline
+fn own(mut v: ui.View<Msg>, name: str, body: |mut ui.View<Msg>| -> ()) {
+    let key = name.clone()
+    kit.group(mut v, key, true) { mut v =>
+        kit.group_name(mut v, name) { mut v => kit.small_icon(mut v, "close", "Close these settings", "xmark", .Bare, false, .Take(.Nothing)) }
+        body(mut v)
+    }
+}
+
+fn dial(s: State, mut v: ui.View<Msg>, name: str, shown: str, value: f64, usual: f64, low: f64, high: f64, step: f64, which: str) {
+    kit.knob(mut v, name, shown, kit.Slide { value, low, high, step, usual: .Some(usual), width: track(s) }) { x => .Tune(which.clone(), x) }
+}
+
+fn hint(mut v: ui.View<Msg>, text: str) {
+    v.row("hint", ui.Box { h: .Fixed(kit.ROW), align: .Center }) { mut v => kit.words(mut v, "say", text, kit.TEXT, ui.FACE_REGULAR, kit.SOFT) }
+}
+
+/// When it plays, and the way to take it out.
+fn last_row(s: State, mut v: ui.View<Msg>, from: f64, to: f64) {
+    v.row("answers", ui.Box { h: .Fixed(kit.ROW), align: .Center }) { mut v =>
+        kit.column(mut v, "span", "${timer(from)} to ${timer(to)}", 160.0, .Left, kit.SOFT)
+        v.space()
+        kit.icon(mut v, "copy", "Duplicate", "plus.square.on.square", .Bare, false, .Copy)
+        kit.button(mut v, "remove", "Remove", .Soft, .Hug, false, .Remove)
+    }
+}
+
+/// Where the chosen thing shows in the video.
+fn shows_at(s: State) -> (f64, f64) {
+    for b in s.blocks { if b.pick == s.pick { return (b.from, b.to) } }
+    (0.0, 0.0)
+}
+
+fn times(x: f64) -> str { "${rolling.look.short(std.f64.round(x * 100.0) / 100.0)}×" }
+
+fn clip_settings(s: State, mut v: ui.View<Msg>, i: u64) {
+    let c = s.clips[i].clone()
+    own(mut v, "This clip") { mut v =>
+        if c.kind is .Film || c.kind is .Video {
+            dial(s, mut v, "Speed", times(c.speed), c.speed, 1.0, 0.25, 4.0, 0.05, "speed")
+            dial(s, mut v, "Volume", if c.level < 0.005 { "Off" } else { kit.share(c.level) }, c.level, 1.0, 0.0, 2.0, 0.01, "level")
+        } else { dial(s, mut v, "Lasts", "${tenths(c.to - c.from)} s", c.to - c.from, 3.0, 0.5, 15.0, 0.1, "long") }
+        if c.kind is .Picture || c.kind is .Video { kit.toggle(mut v, "Fill the frame", c.fill, .Tune("fill", if c.fill { 0.0 } else { 1.0 })) }
+        if i > 0 {
+            let names: Vec<str> = [j.0.clone() for j in rolling.edit.JOINS]
+            let at: u64 = 0
+            for k in 0..names.len() { if rolling.edit.JOINS[k].1 == c.join { at = k } }
+            choose(s, mut v, "join", "Comes in", names, at) { k => .Tune("join", k.to_f64()) }
+            if !(c.join is .Cut) { dial(s, mut v, "Takes", "${tenths(c.join_time)} s", c.join_time, 0.5, 0.2, 2.0, 0.1, "join time") }
+        }
+        v.row("doing", ui.Box { h: .Fixed(kit.ROW), gap: kit.NEAR }) { mut v =>
+            kit.button(mut v, "copy", "Duplicate", .Soft, .Fill, false, .Copy)
+            kit.button(mut v, "remove", "Remove", .Soft, .Fill, s.clips.len() < 2, .Remove)
+        }
+        if can_merge(s) { kit.button(mut v, "merge", "Merge with the next clip", .Soft, .Fill, false, .Merge) }
+        if !c.take.is_empty() { kit.button(mut v, "refresh", "Update from ${plain_name(c.take)}", .Soft, .Fill, s.changer.is_some(), .Refresh) }
+    }
+}
+
+const AIMS: [str; 3] = ["Clicks", "Pointer", "A spot"]
+
+fn zoom_settings(s: State, mut v: ui.View<Msg>, i: u64) {
+    let z = s.edit.zooms[i]
+    let (from, to) = shows_at(s)
+    own(mut v, "This zoom") { mut v =>
+        let by = if z.scale > 0.0 { z.scale } else { s.look.zoom }
+        kit.knob(mut v, "Zoom", "${tenths(by)}×", kit.Slide { value: by, low: 1.0, high: 5.0, step: 0.1, usual: .Some(s.look.zoom), width: track(s) }) { x => .ZoomBy(x) }
+        choose(s, mut v, "aim", "Looks at", [a.clone() for a in AIMS], match z.aim { .Clicks => 0, .Pointer => 1, .Spot => 2, .Thing => 3 }) { k => .ZoomAim(k) }
+        if z.aim is .Spot { hint(mut v, "Click the video to choose the spot") }
+        last_row(s, mut v, from, to)
+    }
+}
+
+const FACES: [str; 5] = ["Regular", "Medium", "Semi", "Bold", "Heavy"]
+
+/// Which of some choices is the one there is.
+fn place_of<T: std.Eq>(all: [(str, T)], v: T) -> u64 { for i in 0..all.len() { if all[i].1 == v { return i } }; 0 }
+
+fn title_settings(s: State, mut v: ui.View<Msg>, i: u64) {
+    let t = s.edit.titles[i].clone()
+    let (from, to) = shows_at(s)
+    own(mut v, "This title") { mut v =>
+        if s.typing == Typing.Title(i) { kit.field(mut v, "field", "Title", s.field, .Fixed(inner(s))) { move c => .Typed(move c) }
+        } else { spoken(mut v, "words", from, rolling.letters.plainly(t).replace("\n", " "), false, .Type(.Title(i))) }
+        dial(s, mut v, "Size", kit.share(t.size / 0.085), t.size, 0.085, 0.02, 0.6, 0.005, "size")
+        kit.setting(mut v, "Font") { mut v => kit.opener(mut v, "font", font_called(t.font), "", field(s), hangs(s, "title fonts")) { at => .Unroll(.TitleFonts, at) } }
+        choose(s, mut v, "weight", "Weight", [f.clone() for f in FACES], t.weight) { k => .Tune("weight", k.to_f64()) }
+        let blocked = t.block != rolling.look.NONE
+        kit.setting(mut v, "Colour") { mut v => kit.swatch(mut v, "Title colour", t.color, t.color, s.well == "title-color", 64.0, .Well("title-color")) }
+        if s.well == "title-color" || !blocked { mixer(s, mut v, s.well == "title-color") }
+        kit.toggle(mut v, "Strip behind the words", blocked, .Tune("blocked", if blocked { 0.0 } else { 1.0 }))
+        if blocked { kit.setting(mut v, "Strip") { mut v => kit.swatch(mut v, "Strip colour", t.block, t.block, s.well == "title-block", 64.0, .Well("title-block")) } }
+        if blocked && s.well != "title-color" { mixer(s, mut v, s.well == "title-block") }
+        hint(mut v, "Drag the title on the video to move it")
+        last_row(s, mut v, from, to)
+    }
+    fold(s, mut v, "Movement", true, "") { mut v =>
+        choose(s, mut v, "enter", "Comes in", [e.0.clone() for e in rolling.edit.ENTERS], place_of(rolling.edit.ENTERS, t.enter)) { k => .Tune("enter", k.to_f64()) }
+        choose(s, mut v, "leave", "Goes out", [e.0.clone() for e in rolling.edit.ENTERS], place_of(rolling.edit.ENTERS, t.leave)) { k => .Tune("leave", k.to_f64()) }
+        choose(s, mut v, "by", "Moves by", [e.0.clone() for e in rolling.edit.BYS], place_of(rolling.edit.BYS, t.by)) { k => .Tune("by", k.to_f64()) }
+        if t.by != rolling.edit.By.All {
+            choose(s, mut v, "order", "Order", [e.0.clone() for e in rolling.edit.ORDERS], place_of(rolling.edit.ORDERS, t.order)) { k => .Tune("order", k.to_f64()) }
+            dial(s, mut v, "Apart", "${rolling.look.short(t.each)}s", t.each, 0.04, 0.0, 0.4, 0.01, "each")
+        }
+        dial(s, mut v, "Takes", "${rolling.look.short(t.time)}s", t.time, 0.5, 0.1, 3.0, 0.05, "time")
+        dial(s, mut v, "Grows on", kit.share(t.creep), t.creep, 0.0, 0.0, 0.5, 0.01, "creep")
+        if s.edit.music.len() > 0 { dial(s, mut v, "Pulse", kit.share(t.beat), t.beat, 0.0, 0.0, 0.5, 0.01, "beat") }
+    }
+    fold(s, mut v, "Letters", false, "") { mut v =>
+        choose(s, mut v, "side", "Lines up", [e.0.clone() for e in rolling.edit.SIDES], place_of(rolling.edit.SIDES, t.side)) { k => .Tune("side", k.to_f64()) }
+        dial(s, mut v, "Spacing", kit.share(t.spacing), t.spacing, 0.0, -0.1, 0.8, 0.01, "spacing")
+        dial(s, mut v, "Line height", kit.share(t.leading), t.leading, 1.16, 0.7, 2.0, 0.01, "leading")
+        dial(s, mut v, "Lean", degrees(t.turn), t.turn, 0.0, -45.0, 45.0, 1.0, "turn")
+        dial(s, mut v, "Liquid metal", kit.share(t.metal), t.metal, 0.0, 0.0, 1.0, 0.01, "metal")
+        dial(s, mut v, "Torn edges", kit.share(t.rough), t.rough, 0.0, 0.0, 1.0, 0.01, "rough")
+        dial(s, mut v, "Strewn", kit.share(t.scatter), t.scatter, 0.0, 0.0, 1.0, 0.01, "scatter")
+        dial(s, mut v, "Shadow", kit.share(t.shadow), t.shadow, 0.32, 0.0, 1.0, 0.01, "shadow")
+        let all = rolling.shade.names()
+        let fills: Vec<str> = ["Colour"]
+        let at: u64 = 0
+        for k in 0..all.len() { fills.push(all[k].0.clone()); if all[k].1 == t.shader { at = k + 1 } }
+        choose(s, mut v, "fill", "Filled with", fills, at) { k => .Tune("shader", k.to_f64()) }
+        kit.button(mut v, "anywhere", "Put it somewhere else", .Soft, .Fill, false, .Tune("anywhere", 1.0))
+    }
+    fold(s, mut v, "In the scene", false, "") { mut v =>
+        kit.toggle(mut v, "Turns with the 3D camera", t.space, .Tune("space", if t.space { 0.0 } else { 1.0 }))
+        if t.space { dial(s, mut v, "Depth", kit.share(t.depth), t.depth, 0.0, -0.5, 0.6, 0.01, "depth") }
+        kit.toggle(mut v, "Behind the window", t.behind, .Tune("behind", if t.behind { 0.0 } else { 1.0 }))
+    }
+}
+
+/// The Mac's own type in its widths, by the names a title keeps them under.
+/// The font of Rolling's own headings, which comes with it.
+const CHAINSAW: str = "Chainsaw Carnage"
+const SYSTEM_FONTS: [(str, str); 6] = [("", "System"), (CHAINSAW, CHAINSAW), ("compressed", "Compressed"), ("condensed", "Condensed"), ("expanded", "Expanded"), ("mono", "Mono")]
+fn font_called(name: str) -> str { for f in SYSTEM_FONTS { if f.0 == name { return f.1.clone() } }; name.clone() }
+
+fn music_settings(s: State, mut v: ui.View<Msg>, i: u64) {
+    let m = s.edit.music[i].clone()
+    let (from, to) = shows_at(s)
+    own(mut v, "This music") { mut v =>
+        v.row("file", ui.Box { h: .Fixed(kit.ROW), align: .Center }) { mut v =>
+            kit.cut(mut v, "name", m.name, kit.TEXT, ui.FACE_REGULAR, kit.INK)
+            if m.beats.len() > 1 { kit.words(mut v, "speed", "${std.f64.round(60.0 * (m.beats.len() - 1).to_f64() / std.f64.max(0.001, m.beats[m.beats.len() - 1] - m.beats[0])).to_u64()} beats a minute", kit.TEXT, ui.FACE_REGULAR, kit.SOFT) }
+        }
+        dial(s, mut v, "Volume", if m.level < 0.005 { "Off" } else { kit.share(m.level) }, m.level, 0.5, 0.0, 2.0, 0.01, "level")
+        kit.toggle(mut v, "Fade in and out", m.fade, .Tune("fade", if m.fade { 0.0 } else { 1.0 }))
+        if m.beats.len() > 1 { kit.button(mut v, "snap", "Move everything to the beat", .Soft, .Fill, false, .Tune("snap", 1.0)) }
+        last_row(s, mut v, from, to)
+    }
+}
+
+fn caption_settings(s: State, mut v: ui.View<Msg>, i: u64) {
+    let c = s.edit.captions[i].clone()
+    let (from, to) = shows_at(s)
+    own(mut v, "This caption") { mut v =>
+        let places: Vec<str> = ["Usual"]
+        let at: u64 = 0
+        for k in 0..rolling.look.PLACES.len() {
+            places.push(rolling.look.PLACES[k].0.clone())
+            if rolling.look.plain(rolling.look.PLACES[k].0) == c.place { at = k + 1 }
+        }
+        choose(s, mut v, "own place", "Position", places, at) { k => .LinePlace(k) }
+        last_row(s, mut v, from, to)
+    }
+}
+
+// The 3D camera
+
+/// The camera move being worked on: the chosen one, or the one on the stage.
+fn cam_of(s: State) -> Option<u64> {
+    if s.pick is .Cam(i) { if i < s.edit.cams.len() { return .Some(i) } }
+    if s.playing || s.player.is_empty() { return .None }
+    let t = here(s)
+    let found: Option<u64> = .None
+    for i in 0..s.edit.cams.len() { if t >= s.edit.cams[i].start && t < s.edit.cams[i].end { found = .Some(i) } }
+    found
+}
+
+/// Where the camera being worked on stands.
+fn pose_of(s: State) -> rolling.space.Pose { if cam_of(s) is .Some(i) { s.edit.cams[i].stands(here(s)) } else { s.look.pose } }
+
+/// When a camera move gets to one of its path's places, in seconds of the video.
+fn stop_time(s: State, c: rolling.edit.Cam, k: u64) -> f64 {
+    if s.player.is_empty() || k >= c.path.len() { return 0.0 }
+    // The very end belongs to whatever comes next.
+    s.player[0].time.video(c.start + std.f64.min(c.path[k].at * (c.end - c.start), c.end - c.start - 0.01))
+}
+
+/// The place of a camera's path that is on the stage, near enough.
+fn stop_here(s: State, c: rolling.edit.Cam) -> Option<u64> {
+    for k in 0..c.path.len() { if std.f64.abs(stop_time(s, c, k) - s.at) < 0.06 { return .Some(k) } }
+    .None
+}
+
+/// Which place of its path a camera is given when it is moved now: the one on the stage, or a new one.
+fn place_now(mut s: State, i: u64) -> u64 needs { rolling.mac.C } {
+    let c = s.edit.cams[i].clone()
+    let t = here(s)
+    if t < c.start || t >= c.end { go(mut s, stop_time(s, c, 0)); return 0 }
+    if stop_here(s, c) is .Some(k) { return k }
+    let at = (t - c.start) / std.f64.max(0.001, c.end - c.start)
+    let k: u64 = 0
+    while k < c.path.len() && c.path[k].at < at { k += 1 }
+    let all = c.path.slice(0, k)
+    all.push(rolling.path.Stop { at, pose: c.stands(t) })
+    for x in c.path.slice(k, c.path.len()) { all.push(x) }
+    s.edit.cams[i].path = all
+    k
+}
+
+/// Has the chosen camera move follow a path: a ready-made one, or with none of those, one of your own
+/// that starts where the camera is.
+fn follow_path(mut s: State, which: u64) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let .Some(i) = cam_of(s) else { return }
+    remember(mut s, "path ${s.now}")
+    s.pick = .Cam(i)
+    let pose = pose_of(s)
+    if which < rolling.path.PATHS.len() {
+        let route = rolling.path.read(rolling.path.PATHS[which].1, pose) catch { rolling.path.Bad { .. } => return }
+        s.edit.cams[i].path = route.stops.clone()
+    } else if s.edit.cams[i].path.is_empty() { s.edit.cams[i].path = [rolling.path.Stop { at: 0.0, pose }, rolling.path.Stop { at: 1.0, pose }]
+    } else {
+        s.edit.cams[i].path = []
+        s.edit.cams[i].pose = pose
+    }
+    settle(mut s)
+    if !s.edit.cams[i].path.is_empty() { let c = s.edit.cams[i].clone(); go(mut s, stop_time(s, c, 0)) }
+}
+
+fn add_stop(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let .Some(i) = cam_of(s) else { return }
+    remember(mut s, "place ${s.now}")
+    s.pick = .Cam(i)
+    let _ = place_now(mut s, i)
+    settle(mut s)
+}
+
+fn drop_stop(mut s: State, k: u64) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let .Some(i) = cam_of(s) else { return }
+    if k >= s.edit.cams[i].path.len() { return }
+    remember(mut s, "drop place ${s.now}")
+    s.pick = .Cam(i)
+    s.edit.cams[i].path = without(s.edit.cams[i].path, k)
+    // One place on its own is no path.
+    if s.edit.cams[i].path.len() == 1 { s.edit.cams[i].pose = s.edit.cams[i].path[0].pose; s.edit.cams[i].path = [] }
+    settle(mut s)
+}
+
+fn go_stop(mut s: State, k: u64) needs { rolling.mac.C } {
+    let .Some(i) = cam_of(s) else { return }
+    s.pick = .Cam(i)
+    let c = s.edit.cams[i].clone()
+    if s.playing && s.player.len() > 0 { s.player[0].pause(); s.playing = false }
+    go(mut s, stop_time(s, c, k))
+}
+
+/// Stands the camera somewhere else, and shows a moment it can be seen from.
+fn set_pose(mut s: State, p: rolling.space.Pose, what: str) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let there = p.kept()
+    remember(mut s, "pose $what")
+    if cam_of(s) is .Some(i) {
+        s.pick = .Cam(i)
+        if s.edit.cams[i].path.is_empty() { s.edit.cams[i].pose = there } else { let k = place_now(mut s, i); s.edit.cams[i].path[k].pose = there }
+        settle(mut s)
+        show_cam(mut s, i)
+    } else { s.look.pose = there }
+}
+
+/// Goes to where a camera move has got to its place, unless it is on the stage already.
+fn show_cam(mut s: State, i: u64) needs { rolling.mac.C } {
+    if s.player.is_empty() || i >= s.edit.cams.len() { return }
+    let c = s.edit.cams[i].clone()
+    let at = s.player[0].time.shown(c.start, c.end)
+    if at.is_empty() { return }
+    if !c.path.is_empty() {
+        for x in at { if s.at >= x.from - 0.001 && s.at < x.to { return } }
+        go(mut s, stop_time(s, c, 0))
+        return
+    }
+    let ready = std.f64.min(at[0].from + (if c.time > 0.0 { c.time } else { s.look.move_time }), at[0].from + (at[0].to - at[0].from) * 0.7)
+    for x in at { if s.at >= if x.from == at[0].from { ready } else { x.from } && s.at < x.to { return } }
+    go(mut s, ready)
+}
+
+/// Follows a drag, given as shares of what is dragged on. `on_video` is on the window itself, which
+/// turns the way it is pulled; otherwise it is the camera that goes that way.
+fn orbit(mut s: State, x: f64, y: f64, on_video: bool, done: bool) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    // How a drag ends says nothing about where.
+    if done { s.orbit = .None; return }
+    if s.orbit is .None { s.orbit = .Some(pose_of(s)); s.orbit_id = s.now }
+    let p = s.orbit ?? rolling.space.Pose {}
+    if s.shifting {
+        p.x += x
+        p.y -= y
+    } else {
+        let way: f64 = if on_video { -1.0 } else { 1.0 }
+        p.turn += x * 120.0 * way
+        p.tilt -= y * 90.0 * way
+        // Straight on is easy to come back to.
+        if std.f64.abs(p.turn) < 2.0 { p.turn = 0.0 }
+        if std.f64.abs(p.tilt) < 2.0 { p.tilt = 0.0 }
+    }
+    set_pose(mut s, p, "drag ${s.orbit_id}")
+}
+
+fn set_part(mut s: State, k: u64, x: f64) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let p = pose_of(s)
+    if k == 0 { p.turn = x } else if k == 1 { p.tilt = x } else if k == 2 { p.roll = x } else if k == 3 { p.x = x } else if k == 4 { p.y = x } else if k == 5 { p.size = x } else { p.lens = x }
+    set_pose(mut s, p, "$k")
+}
+
+fn degrees(x: f64) -> str { "${std.f64.round(x).to_i64()}°" }
+fn signed(x: f64) -> str { "${std.f64.round(x * 100.0).to_i64()}%" }
+
+fn camera_page(s: State, mut v: ui.View<Msg>) {
+    let own = cam_of(s)
+    let p = pose_of(s)
+    halves(s, mut v, { mut v =>
+    section(mut v, if own.is_some() { "This camera move" } else { "Camera" }) { mut v =>
+        room(s, mut v, p, inner(s), std.f32.round(std.f32.clamp(inner(s) * 0.55, 136.0, 216.0)))
+        choose(s, mut v, "dragging", "Dragging", ["Turns it", "Moves it"], if s.shifting { 1 } else { 0 }) { k => .Shifting(k == 1) }
+        angles(s, mut v, p)
+        if own is .None {
+            v.row("adding", ui.Box { h: .Fixed(kit.ROW), gap: kit.NEAR }) { mut v =>
+                kit.button(mut v, "add", "Add a move at ${timer(s.at)}", .Soft, .Fill, false, .AddCam)
+                kit.button(mut v, "reset", "Reset", .Soft, .Fixed(72.0), p.is_flat(), .Angle(0))
+            }
+        }
+    }
+    }, { mut v =>
+    fold(s, mut v, "Exact position", false, place_name(p)) { mut v =>
+        place_knob(s, mut v, "Round", degrees(p.turn), p.turn, 0.0, 0.0 - rolling.space.FURTHEST, rolling.space.FURTHEST, 1.0, 0)
+        place_knob(s, mut v, "Above", degrees(p.tilt), p.tilt, 0.0, 0.0 - rolling.space.FURTHEST, rolling.space.FURTHEST, 1.0, 1)
+        place_knob(s, mut v, "Lean", degrees(p.roll), p.roll, 0.0, -45.0, 45.0, 1.0, 2)
+        place_knob(s, mut v, "Across", signed(p.x), p.x, 0.0, -0.6, 0.6, 0.01, 3)
+        place_knob(s, mut v, "Up", signed(p.y), p.y, 0.0, -0.6, 0.6, 0.01, 4)
+        place_knob(s, mut v, "Size", kit.share(p.size), p.size, 1.0, 0.3, 3.0, 0.01, 5)
+        place_knob(s, mut v, "Lens", "${std.f64.round(p.lens).to_u64()} mm", p.lens, 35.0, 16.0, 135.0, 1.0, 6)
+    }
+    if own is .Some(i) {
+        let c = s.edit.cams[i].clone()
+        fold(s, mut v, "Path", true, if c.path.is_empty() { "None" } else { "${c.path.len()} places" }) { mut v => path_settings(s, mut v, c) }
+        fold(s, mut v, "How it moves", true, "") { mut v =>
+            dial(s, mut v, "Move time", "${tenths(if c.time > 0.0 { c.time } else { s.look.move_time })} s", if c.time > 0.0 { c.time } else { s.look.move_time }, s.look.move_time, 0.3, 4.0, 0.1, "cam time")
+            dial(s, mut v, "Drift", degrees(c.drift), c.drift, 0.0, -30.0, 30.0, 1.0, "cam drift")
+            curves(s, mut v, .Some(c.curve))
+            let at: (f64, f64) = if s.player.is_empty() { (0.0, 0.0) } else { (s.player[0].time.video(c.start), s.player[0].time.video(c.end - 0.001)) }
+            last_row(s, mut v, at.0, at.1)
+        }
+    }
+    })
+}
+
+/// What to call a place on a path: its angle, or how far round and above it is.
+fn place_name(p: rolling.space.Pose) -> str {
+    let name = angle_name(p)
+    if name != "Custom" { return name }
+    let out: Vec<str> = []
+    if std.f64.abs(p.turn) >= 0.5 { out.push("${degrees(p.turn)} round") }
+    if std.f64.abs(p.tilt) >= 0.5 { out.push(if p.tilt < 0.0 { "${degrees(0.0 - p.tilt)} below" } else { "${degrees(p.tilt)} above" }) }
+    if out.is_empty() { out.push("Front") }
+    if out.len() < 2 && std.f64.abs(p.size - 1.0) >= 0.005 { out.push(kit.share(p.size)) }
+    std.text.join(out, ", ")
+}
+
+/// The places a camera move goes through, or the paths there are to start from.
+fn path_settings(s: State, mut v: ui.View<Msg>, c: rolling.edit.Cam) {
+    if c.path.is_empty() {
+        let w = (inner(s) - 16.0) / 3.0
+        for row in 0..2u64 {
+            v.row_ix(row, ui.Box { h: .Fixed(kit.ROW), gap: kit.NEAR }) { mut v =>
+                for k in row * 3..row * 3 + 3 { kit.button(mut v, rolling.path.PATHS[k].0, rolling.path.PATHS[k].0, .Soft, .Fixed(w), false, .FollowPath(k)) }
+            }
+        }
+        kit.button(mut v, "own", "Start your own path", .Soft, .Fill, false, .FollowPath(99))
+        return
+    }
+    let now = stop_here(s, c) ?? 99
+    for k in 0..c.path.len() {
+        let on = k == now
+        let at = timer(if s.player.is_empty() { 0.0 } else { s.player[0].time.video(c.start + c.path[k].at * (c.end - c.start) - 0.0001) + 0.0001 })
+        let name = place_name(c.path[k].pose)
+        v.row_ix(k, ui.Box { h: .Fixed(kit.ROW), align: .Center, gap: kit.NEAR }) { mut v =>
+            let wide = inner(s) - kit.ROW - 8.0
+            v.stack("place", ui.Box { w: .Fixed(wide), h: .Fixed(kit.ROW) }) { mut v =>
+                kit.ringed(mut v, "$name at $at", on, wide, kit.ROW, .GoStop(k)) { mut v, _inset, radius =>
+                    v.row("face", ui.Box { h: .Fill, align: .Center, style: v.style(ui.Style { radius, bg: .Some(kit.ink(kit.PIT)), pad: ui.Insets.xy(kit.CLEAR, 0.0) }) }) { mut v =>
+                        kit.column(mut v, "at", at, 56.0, .Left, kit.SOFT)
+                        kit.words(mut v, "name", name, kit.TEXT, ui.FACE_MEDIUM, if on { kit.INK } else { kit.SOFT })
+                    }
+                }
+            }
+            kit.small_icon(mut v, "drop", "Remove this place", "trash", .Bare, false, .DropStop(k))
+        }
+    }
+    v.row("more", ui.Box { h: .Fixed(kit.ROW), gap: kit.NEAR }) { mut v =>
+        kit.button(mut v, "add", "Add a place at ${timer(s.at)}", .Soft, .Fill, now < 99, .AddStop)
+        kit.button(mut v, "off", "Take off", .Soft, .Hug, false, .FollowPath(99))
+    }
+    let ways: Vec<str> = [w.0.clone() for w in rolling.path.WAYS]
+    let at: u64 = 0
+    for k in 0..ways.len() { if rolling.path.WAYS[k].1 == c.through { at = k } }
+    choose(s, mut v, "pace", "Pace", ways, at) { k => .Way(k) }
+}
+
+fn place_knob(s: State, mut v: ui.View<Msg>, name: str, shown: str, value: f64, usual: f64, low: f64, high: f64, step: f64, k: u64) {
+    kit.knob(mut v, name, shown, kit.Slide { value, low, high, step, usual: .Some(usual), width: track(s) }) { x => .Stand(k, x) }
+}
+
+/// The ready-made places to stand, drawn as the window looks from them.
+fn angles(s: State, mut v: ui.View<Msg>, p: rolling.space.Pose) {
+    let (per, tile) = eighths(s)
+    v.col("angles", ui.Box { gap: kit.NEAR }) { mut v =>
+        for row in 0..8 / per {
+            v.row_ix(row, ui.Box { justify: .SpaceBetween }) { mut v =>
+                for i in row * per..row * per + per {
+                    let name = rolling.space.ANGLES[i].0
+                    let there = rolling.space.angle(name) ?? rolling.space.Pose {}
+                    let on = there == p
+                    kit.tile(mut v, name, on, tile, .Angle(i)) { mut v, w, h => seen_from(mut v, there, w, h, on) }
+                }
+            }
+        }
+    }
+}
+
+fn four(mut c: ui.canvas.Ctx, p: [ui.canvas.Pt; 4], fill: ui.Color, edge: ui.Color, width: f32) {
+    c.tri_solid(p[0], p[1], p[2], fill, 0)
+    c.tri_solid(p[0], p[2], p[3], fill, 0)
+    for i in 0..4u64 { c.line(p[i], p[(i + 1) % 4], ui.canvas.StrokeStyle { width, ink: edge }) }
+}
+
+fn seen_from(mut v: ui.View<Msg>, p: rolling.space.Pose, w: f32, h: f32, on: bool) {
+    v.canvas("view", ui.Size { w, h }) { mut c, _t =>
+        let m = p.plane(w.to_f64(), h.to_f64(), 0.0)
+        let corner: [(f64, f64); 4] = [(0.24, 0.2), (0.76, 0.2), (0.76, 0.84), (0.24, 0.84)]
+        let at: [ui.canvas.Pt; 4] = [ui.canvas.Pt { x: 0.0, y: 0.0 }, ui.canvas.Pt { x: 0.0, y: 0.0 }, ui.canvas.Pt { x: 0.0, y: 0.0 }, ui.canvas.Pt { x: 0.0, y: 0.0 }]
+        for i in 0..4u64 {
+            let (x, y) = m.at(corner[i].0 * w.to_f64(), corner[i].1 * h.to_f64())
+            at[i] = ui.canvas.Pt { x: x.to_f32(), y: h - y.to_f32() }
+        }
+        // What comes too close for the tile is drawn smaller, in the middle of it.
+        let (l, r, t, b) = (w, 0.0f32, h, 0.0f32)
+        for q in at { l = std.f32.min(l, q.x); r = std.f32.max(r, q.x); t = std.f32.min(t, q.y); b = std.f32.max(b, q.y) }
+        let k = std.f32.min(1.0, std.f32.min((w - 12.0) / std.f32.max(1.0, r - l), (h - 8.0) / std.f32.max(1.0, b - t)))
+        if k < 1.0 { for i in 0..4u64 { at[i] = ui.canvas.Pt { x: w / 2.0 + (at[i].x - (l + r) / 2.0) * k, y: h / 2.0 + (at[i].y - (t + b) / 2.0) * k } } }
+        four(mut c, at, kit.ink(if on { kit.FAINT } else { kit.HELD }), kit.ink(if on { kit.INK } else { kit.DIM }), 1.25)
+    }
+}
+
+/// How the room is looked into: from a little to the left, and above.
+const AROUND: f64 = -0.62
+const OVER: f64 = 0.42
+const FLOOR: f64 = -0.62
+
+@derive(Copy)
+struct Spot { x: f64, y: f64, z: f64 }
+
+fn drawn_at(p: Spot, w: f32, h: f32) -> ui.canvas.Pt {
+    let k = h.to_f64() * 0.42
+    let (sa, ca) = (std.f64.sin(AROUND), std.f64.cos(AROUND))
+    let across = p.x * ca - p.z * sa
+    let up = p.y * std.f64.cos(OVER) - (p.x * sa + p.z * ca) * std.f64.sin(OVER)
+    ui.canvas.Pt { x: (w.to_f64() * 0.4 + across * k).to_f32(), y: (h.to_f64() * 0.42 - up * k).to_f32() }
+}
+
+/// Where in the room a camera stands. Longer lenses and smaller windows are seen from further off.
+fn stood(p: rolling.space.Pose) -> Spot {
+    let turn = p.turn * std.f64.PI / 180.0
+    let tilt = p.tilt * std.f64.PI / 180.0
+    let far = std.f64.clamp(1.25 * std.f64.pow(std.f64.max(12.0, p.lens) / 35.0, 0.45) * std.f64.pow(std.f64.max(0.1, p.size), -0.7), 0.7, 2.3)
+    Spot { x: std.f64.sin(turn) * std.f64.cos(tilt) * far, y: std.f64.sin(tilt) * far, z: std.f64.cos(turn) * std.f64.cos(tilt) * far }
+}
+
+/// The window and the camera in front of it, seen from the side. Dragging takes the camera round.
+fn room(s: State, mut v: ui.View<Msg>, to: rolling.space.Pose, w: f32, h: f32) {
+    let pace = kit.follow()
+    let turn = v.spring("turn", to.turn.to_f32(), pace).to_f64() * std.f64.PI / 180.0
+    let tilt = v.spring("tilt", to.tilt.to_f32(), pace).to_f64() * std.f64.PI / 180.0
+    let roll = v.spring("roll", to.roll.to_f32(), pace).to_f64() * std.f64.PI / 180.0
+    let px = v.spring("px", to.x.to_f32(), pace).to_f64()
+    let py = v.spring("py", to.y.to_f32(), pace).to_f64()
+    let size = std.f64.max(0.1, v.spring("size", to.size.to_f32(), pace).to_f64())
+    let lens = std.f64.max(12.0, v.spring("lens", to.lens.to_f32(), pace).to_f64())
+    let accent = s.settings.accent
+    let way: Vec<rolling.path.Stop> = if cam_of(s) is .Some(i) { s.edit.cams[i].path.clone() } else { [] }
+    let through = if cam_of(s) is .Some(i) { s.edit.cams[i].through } else { rolling.path.Through.Flow }
+    let shape = std.f64.clamp(s.window_w / s.window_h, 0.6, 2.2)
+    v.stack("room", ui.Box { w: .Fixed(w), h: .Fixed(h), style: v.style(ui.Style { radius: kit.OUTER, bg: .Some(kit.ink(kit.PIT)), clip_children: true }) }) { mut v =>
+        v.canvas("drawing", ui.Size { w, h }) { mut c, _t =>
+            let faint = ui.canvas.StrokeStyle { width: 1.0, ink: kit.ink(kit.FILL) }
+            for i in 0..9u64 {
+                let x = i.to_f64() * 0.5 - 2.0
+                c.line(drawn_at(Spot { x, y: FLOOR, z: -1.5 }, w, h), drawn_at(Spot { x, y: FLOOR, z: 2.5 }, w, h), faint)
+                c.line(drawn_at(Spot { x: -2.0, y: FLOOR, z: x + 0.5 }, w, h), drawn_at(Spot { x: 2.0, y: FLOOR, z: x + 0.5 }, w, h), faint)
+            }
+            // The window stands still, but for where it sits in the picture.
+            let ww = if shape > 1.5 { 1.2 } else { 0.8 * shape }
+            let wh = ww / shape
+            let left = px * 1.6 - ww / 2.0
+            let low = py - wh / 2.0
+            let corners: [ui.canvas.Pt; 4] = [
+                drawn_at(Spot { x: left, y: low, z: 0.0 }, w, h), drawn_at(Spot { x: left + ww, y: low, z: 0.0 }, w, h)
+                drawn_at(Spot { x: left + ww, y: low + wh, z: 0.0 }, w, h), drawn_at(Spot { x: left, y: low + wh, z: 0.0 }, w, h)
+            ]
+            four(mut c, corners, kit.ink(kit.HELD), kit.ink(kit.SOFT), 1.5)
+            let bar_y = low + wh * 0.88
+            c.line(drawn_at(Spot { x: left, y: bar_y, z: 0.0 }, w, h), drawn_at(Spot { x: left + ww, y: bar_y, z: 0.0 }, w, h), ui.canvas.StrokeStyle { width: 1.0, ink: kit.ink(kit.DIM) })
+            // Longer lenses and smaller windows are seen from further off.
+            let far = std.f64.clamp(1.25 * std.f64.pow(lens / 35.0, 0.45) * std.f64.pow(size, -0.7), 0.7, 2.3)
+            let out = Spot { x: std.f64.sin(turn) * std.f64.cos(tilt), y: std.f64.sin(tilt), z: std.f64.cos(turn) * std.f64.cos(tilt) }
+            let eye = Spot { x: out.x * far, y: out.y * far, z: out.z * far }
+            // Its own right and up, leaned over.
+            let r0 = Spot { x: std.f64.cos(turn), y: 0.0, z: 0.0 - std.f64.sin(turn) }
+            let u0 = Spot { x: 0.0 - std.f64.sin(turn) * std.f64.sin(tilt), y: std.f64.cos(tilt), z: 0.0 - std.f64.cos(turn) * std.f64.sin(tilt) }
+            let (sr, cr) = (std.f64.sin(roll), std.f64.cos(roll))
+            let r = Spot { x: r0.x * cr + u0.x * sr, y: r0.y * cr + u0.y * sr, z: r0.z * cr + u0.z * sr }
+            let u = Spot { x: u0.x * cr - r0.x * sr, y: u0.y * cr - r0.y * sr, z: u0.z * cr - r0.z * sr }
+            if way.len() > 1 {
+                let line = ui.canvas.StrokeStyle { width: 1.5, ink: kit.ink(kit.SOFT) }
+                let last = drawn_at(stood(way[0].pose), w, h)
+                for k in 1..=48u64 {
+                    let next = drawn_at(stood(rolling.path.along(way, through, k.to_f64() / 48.0)), w, h)
+                    c.line(last, next, line)
+                    last = next
+                }
+                for x in way { c.arc(drawn_at(stood(x.pose), w, h), 1.5, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 3.0, ink: kit.ink(kit.INK) }) }
+            }
+            let shade = ui.canvas.StrokeStyle { width: 1.0, ink: kit.ink(kit.EDGE_OVER) }
+            c.line(drawn_at(eye, w, h), drawn_at(Spot { x: eye.x, y: FLOOR, z: eye.z }, w, h), shade)
+            for step in [(far * 0.92, 0.35f32, 1.0f32), (0.34, 1.0, 1.75)] {
+                let half = step.0 * 12.0 / lens
+                let wide = half * 16.0 / 9.0
+                let mid = Spot { x: eye.x - out.x * step.0, y: eye.y - out.y * step.0, z: eye.z - out.z * step.0 }
+                let rim: Vec<ui.canvas.Pt> = []
+                for k in [(-1.0f64, -1.0f64), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                    rim.push(drawn_at(Spot { x: mid.x + r.x * wide * k.0 + u.x * half * k.1, y: mid.y + r.y * wide * k.0 + u.y * half * k.1, z: mid.z + r.z * wide * k.0 + u.z * half * k.1 }, w, h))
+                }
+                let st = ui.canvas.StrokeStyle { width: step.2, ink: kit.veil(accent, step.1) }
+                for k in 0..4u64 { c.line(drawn_at(eye, w, h), rim[k], st); c.line(rim[k], rim[(k + 1) % 4], st) }
+            }
+            c.arc(drawn_at(eye, w, h), 2.0, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 4.0, ink: kit.ink(kit.WHITE) })
+        }
+        kit.press(mut v, "take", "Camera position", kit.OUTER, .Orbit(0.0, 0.0, true))
+        v.on_drag { e =>
+            let done = e.kind is .End || e.kind is .Cancel
+            .Some(.Orbit((e.x - e.start_x) / e.rect.w, (e.y - e.start_y) / e.rect.h, done))
+        }
+        v.on_input { move e => match e.kind {
+            .Wheel { dx: _, dy, precise: _ } => .Send(.StagePull(dy))
+            _ => .Pass
+        } }
+    }
+}
+
+/// Effects over the whole picture. All of them come switched off.
+fn effects(s: State, mut v: ui.View<Msg>) {
+    let names: Vec<str> = [t.0.clone() for t in rolling.look.TONES]
+    let at: u64 = 0
+    for i in 0..names.len() { if rolling.look.TONES[i].1 == s.look.tone { at = i } }
+    let on: u64 = if s.look.tone is .Plain { 0 } else { 1 }
+    for x in [s.look.bloom, s.look.sweep, s.look.edge_blur, s.look.vignette, s.look.grain] { if x >= 0.005 { on += 1 } }
+    fold(s, mut v, "Effects", false, if on == 0 { "Off" } else { "$on on" }) { mut v =>
+        choose(s, mut v, "tone", "Colour", names, at) { i => .Put("tone", rolling.look.plain(rolling.look.TONES[i].0)) }
+        for e in [("Bloom", "bloom", s.look.bloom), ("Light sweep", "sweep", s.look.sweep), ("Soft edges", "edge-blur", s.look.edge_blur), ("Dark corners", "vignette", s.look.vignette), ("Film grain", "grain", s.look.grain)] {
+            knob(s, mut v, e.0, if e.2 < 0.005 { "Off" } else { kit.share(e.2) }, e.2, 0.0, 0.0, 1.0, 0.01, e.1)
+        }
+    }
+}

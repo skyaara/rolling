@@ -1,0 +1,36 @@
+/// Speaking takes a moment, so the Studio has it done by a copy of the program: it hands over
+/// what has been changed about a take, and gets it back with the new words in.
+namespace rolling.talk
+
+/// `words DIR IN OUT add T VOICE PACE TEXT`, `words DIR IN OUT say INDEX PACE TEXT` or
+/// `words DIR IN OUT again VOICE PACE`, or `words DIR IN OUT heard` for the words in the recording's
+/// own sound. Both files hold an `Edit`. With `voices`, OUT gets the voices ElevenLabs has instead.
+pub fn run(args: Vec<str>) -> str needs { std.sys.Env, rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if args.len() < 4 || args[3] == "again" && args.len() < 6 { return "Nothing to say." }
+    let dir = args[0].clone()
+    let raw = std.sys.Fs.read_text(args[1]) ?? ""
+    let e = std.json.decode<rolling.edit.Edit>(raw) catch { std.json.Bad { .. } => return "Couldn't read what was changed." }
+    try {
+        if args[3] == "add" && args.len() > 7 {
+            rolling.words.add(dir, mut e, args[7], rolling.numbers.parse(args[4]) ?? 0.0, args[5], rolling.numbers.parse(args[6]) ?? 1.0)?
+        } else if args[3] == "say" && args.len() > 6 {
+            let i = std.num.parse_u64(args[4]) ?? 0
+            if i < e.lines.len() { rolling.words.reword(dir, mut e, i, args[6], rolling.numbers.parse(args[5]) ?? 1.0)? }
+        } else if args[3] == "heard" {
+            let long = 1000000.0
+            rolling.words.hear(mut e, rolling.eleven.captions(rolling.eleven.listen(rolling.take.movie(dir), "")?, 0.0, ""), 0.0, long)
+        } else if args[3] == "voices" {
+            let all = rolling.eleven.voices()?
+            std.sys.write_text(args[2], std.json.encode(all)) catch { std.sys.IoError { .. } => return "Couldn't save beside the recording." }
+            return ""
+        } else if args[3] == "again" {
+            rolling.words.revoice(dir, mut e, args[4], rolling.numbers.parse(args[5]) ?? 1.0)?
+        }
+    } catch { rolling.voice.Mute { why } => {
+        // The window reads what went wrong from the same place.
+        std.sys.write_text(args[2], "!$why") catch { std.sys.IoError { .. } => return why }
+        return why
+    } }
+    std.sys.write_text(args[2], std.json.encode(e)) catch { std.sys.IoError { .. } => return "Couldn't save beside the recording." }
+    ""
+}

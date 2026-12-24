@@ -1,0 +1,60 @@
+/// The metal that controls are made of.
+///
+/// It is one small picture of light and shade, worked out once when the window opens and laid over
+/// the colour of whatever is metal. So red, grey and light parts are all the same metal under the
+/// same lamp, and it costs a picture each to draw. The lamp is at the top left, as in the welcome,
+/// and nothing about it moves. It is polished: smooth all over, with no strokes or grain.
+namespace kit
+
+/// Its own place among the pictures a window holds, clear of the video's.
+const SHEEN: u32 = 64
+/// How much of it there is, in points: wider than any control.
+const SHEEN_W: f32 = 1280.0
+/// Its picture is as sharp as the screen from top to bottom, where the light changes fastest.
+pub const SHEEN_PX: (u64, u64) = (1280, 80)
+
+pub fn sheen_slot() -> Option<ui.ExternalSlot> { ui.ExternalSlot.new(SHEEN) }
+
+/// From 0 at `a` to 1 at `b`, gently at both ends.
+fn eased(a: f32, b: f32, x: f32) -> f32 { let k = ui.clamp01((x - a) / (b - a)); k * k * (3.0 - 2.0 * k) }
+
+/// Light over 0 and shade under it, `x` points from the left and `t` of the way down.
+pub fn lamp(x: f32, t: f32) -> f32 {
+    // What it reflects bends a little, as in something that was once liquid. Past the width of a
+    // button it lies flat, or on a wide control it would look like a line drawn across it.
+    let bend = 1.0 - eased(110.0, 260.0, x)
+    let line = 0.5 + bend * (0.05 * std.f32.sin(x / 34.0 + 0.6) + 0.03 * std.f32.sin(x / 13.0))
+    let near = 0.45 + 0.55 * std.f32.exp(0.0 - x / 150.0)
+    let sky = std.f32.exp(0.0 - t * t / 0.07)
+    let under = eased(line - 0.05, line + 0.07, t)
+    let floor = eased(0.72, 1.0, t)
+    let d = (x + t * 14.0 - 24.0) / 13.0
+    // It gives way to the words, which start under it.
+    let glare = std.f32.exp(0.0 - d * d) * (1.0 - under * 0.75) * (1.0 - 0.5 * eased(0.2, 0.42, t))
+    near * (0.10 * sky + 0.035 * (1.0 - under)) + 0.06 * glare - 0.24 * under * (1.0 - floor * 0.7) + 0.012 * floor
+}
+
+/// The picture itself: white where it is lit and black where it is shaded, as strong as it is clear.
+pub fn sheen_pixels() -> Vec<u8> {
+    let (w, h) = SHEEN_PX
+    let out: Vec<u8> = Vec.with_capacity(w * h * 4)
+    for y in 0..h {
+        let t = (y.to_f32() + 0.5) / h.to_f32()
+        for x in 0..w {
+            let l = lamp(x.to_f32() + 0.5, t)
+            let c: u8 = if l > 0.0 { 255 } else { 0 }
+            out.push(c)
+            out.push(c)
+            out.push(c)
+            out.push((ui.clamp01(std.f32.abs(l)) * 255.0 + 0.5).to_u8())
+        }
+    }
+    out
+}
+
+/// Lays the metal over what is `tall` high and as wide as its place, `much` of it. It goes inside
+/// whatever has the colour, the edge and the corners, which has to cut off what is over them.
+pub fn sheen<Msg>(mut v: ui.View<Msg>, tall: f32, much: f32) {
+    let .Some(slot) = sheen_slot() else { return }
+    v.image_styled("sheen", ui.Size { w: SHEEN_W, h: tall }, ui.ImageId.external(slot), v.style(ui.Style { opacity: much }))
+}

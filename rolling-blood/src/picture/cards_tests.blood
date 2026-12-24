@@ -1,0 +1,34 @@
+/// Tests for the one pass that lays the welcome's film down.
+namespace rolling.cards
+
+test "every pixel of a card or its shadow is drawn once, and none is left out" {
+    verify.property(verify.TrialOptions { seed: 90, trials: 500, name: "card pieces" }) { mut t =>
+        let (w, h): (f64, f64) = (160.0, 120.0)
+        let slots: Vec<Slot> = []
+        // Cards side by side with room between, as a bento has them, whole or partly out of the picture.
+        let (cw, ch, gap) = (12.0 + t.pick(60).to_f64() + t.pick(10).to_f64() / 10.0, 12.0 + t.pick(50).to_f64(), 2.0 + t.pick(12).to_f64())
+        let (ox, oy) = (t.pick(80).to_f64() - 40.0, t.pick(80).to_f64() - 40.0)
+        for i in 0..t.pick(7) { slots.push(Slot { x: ox + (i % 3).to_f64() * (cw + gap), y: oy + (i / 3).to_f64() * (ch + gap), w: cw, h: ch, u: 0.0, v: 0.0, uw: 1.0, vh: 1.0 }) }
+        let s = Style { round: t.pick(12).to_f64(), line: 1.0, ink: 0, soft: 2.0 + t.pick(9).to_f64(), drop: t.pick(6).to_f64(), dark: if t.pick(4) == 0 { 0.0 } else { 0.5 } }
+        let (inner, rest) = split(slots, s, w, h)
+        let seen = Vec.zeroed_u8(19200)
+        let good = true
+        for all in [inner, rest] { for b in all {
+            if b.x0 != std.f64.floor(b.x0) || b.y1 != std.f64.floor(b.y1) { good = false }
+            for y in std.f64.clamp(b.y0, 0.0, h).to_u64()..std.num.max(std.f64.clamp(b.y0, 0.0, h).to_u64(), std.f64.clamp(b.y1, 0.0, h).to_u64()) {
+                for x in std.f64.clamp(b.x0, 0.0, w).to_u64()..std.num.max(std.f64.clamp(b.x0, 0.0, w).to_u64(), std.f64.clamp(b.x1, 0.0, w).to_u64()) {
+                    if seen[y * 160 + x] != 0 { good = false }
+                    seen[y * 160 + x] = if b.which is .Some(i) { (i + 2).to_u8() } else { 1 }
+                }
+            }
+        } }
+        // All of a card is covered by pieces of that card, wherever it is in the picture.
+        for i in 0..slots.len() { let c = slots[i]
+            for y in 0..120u64 { for x in 0..160u64 {
+                let (px, py) = (x.to_f64() + 0.5, y.to_f64() + 0.5)
+                if px > c.x && px < c.x + c.w && py > c.y && py < c.y + c.h && seen[y * 160 + x] != (i + 2).to_u8() { good = false }
+            } }
+        }
+        good
+    }
+}

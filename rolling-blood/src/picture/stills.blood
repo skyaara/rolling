@@ -1,0 +1,125 @@
+/// Small pictures from a recording, for lists and the timeline. macOS picks the nearest whole
+/// picture, which is far quicker than reading up to an exact one.
+namespace rolling.stills
+
+/// What takes pictures out of one movie. Most of the work is in opening it, so it is worth keeping
+/// for the next. The caller lets it go.
+fn maker(movie: str, most: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let asset = rolling.mac.C.with(rolling.mac.C.class(c"AVURLAsset"), rolling.mac.C.sel(c"assetWithURL:"), rolling.mac.file_url(movie))
+    let maker = rolling.mac.C.with(rolling.mac.C.class(c"AVAssetImageGenerator"), rolling.mac.C.sel(c"assetImageGeneratorWithAsset:"), asset)
+    let room = rolling.mac.Size { w: most, h: most }
+    rolling.mac.C.set_size(maker, rolling.mac.C.sel(c"setMaximumSize:"), move room)
+    rolling.mac.C.retain(maker)
+}
+
+/// The whole picture nearest `t`, or nothing. The caller lets it go.
+fn nearest(maker: rolling.mac.Obj, t: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    rolling.mac.C.copy_still(maker, rolling.mac.C.sel(c"copyCGImageAtTime:actualTime:error:"), rolling.mac.C.time_from(std.f64.max(0.0, t), 600), 0, 0)
+}
+
+/// How much of the top is left out: a window's title bar, where macOS draws its own mark while it's
+/// being filmed.
+const ABOVE: f64 = 0.065
+
+/// One picture that is wanted: what its file is to be called, and where it comes from.
+pub struct Wanted { pub file: str, pub movie: str, pub t: f64, pub w: u64, pub h: u64, pub above: f64 = ABOVE }
+
+/// The order for `save`, as words on a command line.
+pub fn order(folder: str, all: Vec<Wanted>) -> Vec<str> {
+    let out: Vec<str> = ["faces", folder.clone()]
+    for x in all { for word in [x.file.clone(), x.movie.clone(), "${x.t}", "${x.w}", "${x.h}", "${x.above}"] { out.push(word.clone()) } }
+    out
+}
+
+/// Saves pictures as `FOLDER/FILE`, one after another, for `rolling faces FOLDER` and six words for
+/// each. The app window has them made this way so that it never waits for one.
+pub fn save(args: Vec<str>) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let context = rolling.mac.make(c"CIContext")
+    let from = rolling.mac.NIL
+    let open = ""
+    let i: u64 = 1
+    while i + 6 <= args.len() {
+        let pool = rolling.mac.C.pool_push()
+        let w = std.num.parse_u64(args[i + 3]) ?? 0
+        let h = std.num.parse_u64(args[i + 4]) ?? 0
+        let now = "${args[i + 1]} $w $h"
+        if now != open {
+            if from.raw != 0 { rolling.mac.C.release(from) }
+            from = maker(args[i + 1], std.num.max(w, h).to_f64() * 2.0)
+            open = now
+        }
+        // An empty one says that there is none.
+        let seen = if w == 0 || h == 0 || w > 4096 || h > 4096 { [] } else { cut(context, from, std.num.parse_f64(args[i + 2]) ?? 0.0, w, h, std.num.parse_f64(args[i + 5]) ?? 0.0) }
+        std.sys.Fs.write_atomic(std.path.join(args[0], args[i]), seen) ?? ()
+        rolling.mac.C.pool_pop(pool)
+        i += 6
+    }
+    if from.raw != 0 { rolling.mac.C.release(from) }
+    rolling.mac.C.release(context)
+}
+
+/// The picture near `t` as `w` by `h` red, green, blue, alpha bytes, filling them and losing what
+/// hangs over. Empty when there's none.
+fn cut(context: rolling.mac.Obj, from: rolling.mac.Obj, t: f64, w: u64, h: u64, above: f64) -> Vec<u8> needs { rolling.mac.C, std.Unsafe } {
+    let out: Vec<u8> = []
+    let pool = rolling.mac.C.pool_push()
+    let wide = w.to_f64()
+    let tall = h.to_f64()
+    let one = nearest(from, t)
+    if one.raw != 0 {
+        let image = rolling.mac.C.with(rolling.mac.C.class(c"CIImage"), rolling.mac.C.sel(c"imageWithCGImage:"), one)
+        let iw = rolling.mac.C.still_width(one).to_f64()
+        let ih = rolling.mac.C.still_height(one).to_f64() * (1.0 - above)
+        let k = std.f64.max(wide / iw, tall / ih)
+        let placed = rolling.image.place(image, k, (wide - iw * k) / 2.0, (tall - ih * k) / 2.0)
+        out = Vec.zeroed_u8(w * h * 4)
+        rolling.scene.bytes(context, rolling.image.space(), placed, wide, tall, mut out)
+        rolling.mac.C.drop_still(one)
+    }
+    rolling.mac.C.pool_pop(pool)
+    out
+}
+
+/// A picture file the same way.
+pub fn picture(context: rolling.mac.Obj, file: str, w: u64, h: u64) -> Vec<u8> needs { rolling.mac.C, std.Unsafe } {
+    let out: Vec<u8> = []
+    let pool = rolling.mac.C.pool_push()
+    let image = rolling.image.upright(file)
+    if image.raw != 0 {
+        let wide = w.to_f64()
+        let tall = h.to_f64()
+        let r = rolling.image.extent(image)
+        let k = std.f64.max(wide / std.f64.max(1.0, r.w), tall / std.f64.max(1.0, r.h))
+        let placed = rolling.image.place(image, k, (wide - r.w * k) / 2.0 - r.x * k, (tall - r.h * k) / 2.0 - r.y * k)
+        out = Vec.zeroed_u8(w * h * 4)
+        rolling.scene.bytes(context, rolling.image.space(), placed, wide, tall, mut out)
+    }
+    rolling.mac.C.pool_pop(pool)
+    out
+}
+
+/// The icon of an app or a file, `size` pixels each way, clear where it is clear.
+pub fn icon(context: rolling.mac.Obj, path: str, size: u64) -> Vec<u8> needs { rolling.mac.C, std.Unsafe } {
+    let out: Vec<u8> = []
+    let pool = rolling.mac.C.pool_push()
+    let shop = rolling.mac.C.get(rolling.mac.C.class(c"NSWorkspace"), rolling.mac.C.sel(c"sharedWorkspace"))
+    let icon = rolling.mac.C.with(shop, rolling.mac.C.sel(c"iconForFile:"), rolling.mac.string(path))
+    // Of every size it has, the largest, so that it is only ever made smaller.
+    let image = rolling.mac.NIL
+    let best: f64 = 0.0
+    let all = rolling.mac.C.get(icon, rolling.mac.C.sel(c"TIFFRepresentation"))
+    let reps = rolling.mac.C.with(rolling.mac.C.class(c"NSBitmapImageRep"), rolling.mac.C.sel(c"imageRepsWithData:"), all)
+    for i in 0..rolling.mac.C.get_u64(reps, rolling.mac.C.sel(c"count")) {
+        let made = rolling.mac.C.with(rolling.mac.alloc(c"CIImage"), rolling.mac.C.sel(c"initWithBitmapImageRep:"), rolling.mac.item(reps, i))
+        if made.raw == 0 { continue }
+        let wide = rolling.image.extent(rolling.mac.C.cf_autorelease(made)).w
+        if wide > best { best = wide; image = made }
+    }
+    if image.raw != 0 {
+        let side = size.to_f64()
+        out = Vec.zeroed_u8(size * size * 4)
+        rolling.scene.bytes(context, rolling.image.space(), rolling.image.place(image, side / best, 0.0, 0.0), side, side, mut out)
+    }
+    rolling.mac.C.pool_pop(pool)
+    out
+}

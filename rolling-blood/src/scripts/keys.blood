@@ -1,0 +1,128 @@
+/// Names of keys a script can press, as macOS key codes.
+namespace rolling.keys
+
+@derive(Copy, Eq, Show)
+pub struct Chord { pub code: u16, pub flags: u64 }
+
+const NAMES: [(str, u16); 73] = [
+    ("a", 0), ("s", 1), ("d", 2), ("f", 3), ("h", 4), ("g", 5), ("z", 6), ("x", 7), ("c", 8), ("v", 9)
+    ("b", 11), ("q", 12), ("w", 13), ("e", 14), ("r", 15), ("y", 16), ("t", 17), ("1", 18), ("2", 19), ("3", 20)
+    ("4", 21), ("6", 22), ("5", 23), ("9", 25), ("7", 26), ("8", 28), ("0", 29), ("o", 31), ("u", 32), ("i", 34)
+    ("p", 35), ("l", 37), ("j", 38), ("k", 40), (",", 43), ("n", 45), ("m", 46), (".", 47), ("return", 36), ("tab", 48)
+    ("space", 49), ("delete", 51), ("escape", 53), ("left", 123), ("right", 124), ("down", 125), ("up", 126), ("/", 44), ("-", 27)
+    ("=", 24), ("]", 30), ("[", 33), ("'", 39), (";", 41), ("\\", 42), ("`", 50)
+    ("home", 115), ("end", 119), ("pageup", 116), ("pagedown", 121), ("forwarddelete", 117)
+    ("f1", 122), ("f2", 120), ("f3", 99), ("f4", 118), ("f5", 96), ("f6", 97), ("f7", 98), ("f8", 100), ("f9", 101), ("f10", 109), ("f11", 103), ("f12", 111)
+]
+
+/// Other names people have for the same keys.
+const ALSO: [(str, str); 18] = [
+    ("command", "cmd"), ("⌘", "cmd"), ("⇧", "shift"), ("opt", "option"), ("alt", "option"), ("⌥", "option"), ("control", "ctrl"), ("⌃", "ctrl")
+    ("enter", "return"), ("esc", "escape"), ("backspace", "delete"), ("page-up", "pageup"), ("page-down", "pagedown"), ("forward-delete", "forwarddelete")
+    ("del", "forwarddelete"), ("arrowleft", "left"), ("arrowright", "right"), ("minus", "-")
+]
+
+/// A key's one name here.
+fn known(raw: str) -> str {
+    let name = std.text.ascii_lower_str(raw.trim())
+    for a in ALSO { if a.0 == name { return a.1.clone() } }
+    name
+}
+
+/// Reads `cmd+shift+n`. `None` when any part isn't a key.
+pub fn chord(text: str) -> Option<Chord> {
+    let flags: u64 = 0
+    let code: Option<u16> = .None
+    for raw in text.split("+") {
+        let part = known(raw)
+        if part == "cmd" { flags |= 0x10_0000
+        } else if part == "shift" { flags |= 0x2_0000
+        } else if part == "option" { flags |= 0x8_0000
+        } else if part == "ctrl" { flags |= 0x4_0000
+        } else if part == "fn" { flags |= 0x80_0000
+        } else {
+            if code.is_some() { return .None }
+            for k in NAMES { if k.0 == part { code = .Some(k.1) } }
+            if code.is_none() { return .None }
+        }
+    }
+    match code { .Some(c) => .Some(Chord { code: c, flags }), .None => .None }
+}
+
+/// A chord with no key of its own, only modifiers.
+pub const ONLY_MODIFIERS: u16 = 0xFFFF
+
+/// What can be held down: anything `chord` reads, or modifiers alone, such as `option`.
+pub fn holdable(text: str) -> Option<Chord> {
+    if chord(text) is .Some(c) { return .Some(c) }
+    // Any key will do to see whether the rest are modifiers.
+    match chord("$text+a") { .Some(c) => if c.flags != 0 { .Some(Chord { code: ONLY_MODIFIERS, flags: c.flags }) } else { .None }, .None => .None }
+}
+
+/// The name of the key with a code, on an American keyboard. Empty when it has none here.
+pub fn name_of(code: u16) -> str {
+    for k in NAMES { if k.1 == code { return k.0.clone() } }
+    ""
+}
+
+/// Marks a real keyboard puts on arrows and the like, which macOS's own shortcuts look for.
+pub fn marks(code: u16) -> u64 {
+    if code >= 123 && code <= 126 { return 0xA0_0000 }
+    let name = name_of(code)
+    let plain: Vec<str> = ["return", "tab", "space", "delete", "escape"]
+    if name.len() > 1 && !plain.contains(name) { 0x80_0000 } else { 0 }
+}
+
+const GLYPHS: [(str, str); 18] = [
+    ("cmd", "⌘"), ("shift", "⇧"), ("option", "⌥"), ("ctrl", "⌃"), ("return", "↩"), ("tab", "⇥"), ("delete", "⌫"), ("escape", "esc")
+    ("left", "←"), ("right", "→"), ("up", "↑"), ("down", "↓"), ("space", "space"), ("pageup", "⇞"), ("pagedown", "⇟"), ("home", "↖"), ("end", "↘"), ("forwarddelete", "⌦")
+]
+
+/// Modifiers in the order macOS writes them in its menus.
+const HELD: [str; 5] = ["fn", "ctrl", "option", "shift", "cmd"]
+
+/// How a chord is drawn, one key at a time and as macOS menus do: `cmd+shift+s` is ⇧ ⌘ S.
+pub fn caps(text: str) -> Vec<str> {
+    let parts = [known(raw) for raw in text.split("+")]
+    let out: Vec<str> = []
+    for m in HELD { if parts.contains(m) { out.push(cap(m)) } }
+    for p in parts {
+        let held = false
+        for m in HELD { if m == p { held = true } }
+        if !held && !p.is_empty() { out.push(cap(p)) }
+    }
+    out
+}
+fn cap(part: str) -> str {
+    for g in GLYPHS { if g.0 == part { return g.1.clone() } }
+    std.text.ascii_upper_str(part)
+}
+
+/// Whether a key only changes what others do: command, shift, option, control, caps lock and fn.
+pub fn is_modifier(code: u16) -> bool { code >= 54 && code <= 63 }
+
+/// Keys that say something on their own. The rest only count with a modifier held.
+const LOUD: [str; 13] = ["return", "tab", "delete", "escape", "left", "right", "up", "down", "home", "end", "pageup", "pagedown", "forwarddelete"]
+
+/// Writes a key press as a chord worth showing, or nothing when it is only typing.
+pub fn worth(code: u16, flags: u64) -> str {
+    let name = ""
+    for k in NAMES { if k.1 == code { name = k.0.clone() } }
+    if name.is_empty() { return name }
+    let out = ""
+    if flags & 0x4_0000 != 0 { out.push("ctrl+") }
+    if flags & 0x8_0000 != 0 { out.push("option+") }
+    if flags & 0x10_0000 != 0 { out.push("cmd+") }
+    let loud = false
+    for k in LOUD { if k == name { loud = true } }
+    // F1 to F12.
+    if name.len() > 1 && name.starts_with("f") && name.byte(1) <= '9' { loud = true }
+    if out.is_empty() && !loud { return "" }
+    if flags & 0x2_0000 != 0 { out.push("shift+") }
+    out.push(name)
+    out
+}
+
+/// A chord a script asks for, written one way however it was asked for. Unlike `worth` it always
+/// says something, since a script only presses a key to be seen pressing it.
+pub fn written(text: str) -> str { std.text.join([known(p) for p in text.split("+")], "+") }

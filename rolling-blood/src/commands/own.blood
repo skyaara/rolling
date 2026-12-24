@@ -1,0 +1,42 @@
+/// Being its own program. macOS gives a command the permissions of the app it was started from: the
+/// terminal, or an agent's app. What someone allowed Rolling would then count for nothing, and what
+/// they allowed the other app would be used without a word. So a command starts over as Rolling itself.
+namespace rolling.own
+
+const DONE: std.ffi.CStr = c"ROLLING_ALONE"
+
+/// Starts this program over in its own place, with the same input, output and number, unless macOS
+/// already holds it to be Rolling. When that can't be done it goes on as it is.
+pub fn stand_alone(args: Vec<str>) needs { rolling.mac.C, std.sys.Env, std.sys.Process, std.Unsafe } {
+    // Only the app has permissions of its own. A program that was just built has none.
+    let mine = std.sys.Process.pid().to_i32()
+    if rolling.update.home().is_empty() || (std.sys.Env.var("ROLLING_ALONE") ?? "") == "$mine" { return }
+    let me = std.sys.Process.self_path() ?? ""
+    let whose = rolling.mac.C.answers_for(mine)
+    if whose <= 0 || whose == mine || path_of(whose) == me { return }
+    let plan = rolling.mac.C.calloc(1, 64)
+    // SETEXEC: in the place of this one.
+    if rolling.mac.C.spawn_plan(plan) != 0 || rolling.mac.C.spawn_flags(plan, 64) != 0 || rolling.mac.C.spawn_alone(plan, 1) != 0 { return }
+    let list = rolling.mac.C.calloc(args.len() + 2, 8)
+    put(list, 0, me)
+    for i in 0..args.len() { put(list, i + 1, args[i]) }
+    // Once only, whatever comes of it. It keeps its number, and the apps and commands it starts, which
+    // are handed this too, have others: they still have to see for themselves.
+    let _ = rolling.mac.C.set_env(DONE, kept("$mine"), 1)
+    let env = std.ffi.Ptr.from_raw<u64>(rolling.mac.C.environment()).read()
+    let _ = rolling.mac.C.spawn(0, std.ffi.Ptr.from_raw<u64>(list).read(), 0, plan, list, env)
+}
+
+fn put(list: u64, i: u64, text: str) needs { rolling.mac.C, std.Unsafe } { std.ffi.MutPtr.from_raw<u64>(list + i * 8).write(kept(text)) }
+
+/// Text as C has it. It is never given back: this program is about to be replaced.
+fn kept(text: str) -> u64 needs { rolling.mac.C, std.Unsafe } {
+    rolling.mac.C.get_ptr(rolling.mac.C.retain(rolling.mac.string(text)), rolling.mac.C.sel(c"UTF8String")).raw()
+}
+
+fn path_of(pid: i32) -> str needs { rolling.mac.C } {
+    let b: Vec<u8> = Vec.zeroed_u8(4096)
+    let n = rolling.mac.C.path_of(pid, mut b.items.slice_mut(0, 4096), 4096)
+    if n <= 0 { return "" }
+    std.text.from_utf8_slice(b[0..n.to_u64()]) catch { std.Malformed { .. } => "" }
+}

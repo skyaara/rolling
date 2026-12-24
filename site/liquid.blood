@@ -1,0 +1,109 @@
+/// The blood behind the page. It is the welcome's own, from `BLOOD` in the app's shades.blood: what is
+/// the same all over the picture is worked out here once a frame, and the shader does the rest.
+namespace site
+
+/// How it is set, as the welcome sets it: kept to one side, and how large it is.
+@derive(Copy)
+pub struct Pools { pub aside: f32 = 0.0, pub size: f32 = 1.0, pub edge_x: f32 = 0.5, pub edge_y: f32 = 0.5 }
+
+const DROPS: f32 = 0.7
+
+fn odd(n: f32, k: f32) -> f32 { std.f32.fract(n * 0.618 + k * 0.377 + 0.13) }
+fn soft(a: f32, b: f32, x: f32) -> f32 { let k = std.f32.clamp((x - a) / (b - a), 0.0, 1.0); k * k * (3.0 - 2.0 * k) }
+fn sin(x: f32) -> f32 { std.f32.sin(x) }
+fn cos(x: f32) -> f32 { std.f32.cos(x) }
+
+fn middle(j: f32, t: f32) -> (f32, f32) {
+    let s = 1.0 - 2.0 * j
+    (-0.37 * s + 0.13 * sin(t * 0.121 + 2.1 * j), 0.10 * s + 0.11 * sin(t * 0.163 + 1.0 + 3.0 * j))
+}
+fn round_of(n: f32, t: f32) -> f32 { std.f32.fract(t / (20.0 + 9.0 * odd(n, 1.0)) + odd(n, 2.0)) }
+fn way_of(n: f32, t: f32) -> f32 { n * 2.399 + t * (0.06 - 0.12 * (if std.f32.fract(n * 0.5) >= 0.5 { 1.0 } else { 0.0 })) + 0.45 * sin(t * 0.14 + n * 1.7) }
+
+fn lobe(n: f32, t: f32) -> (f32, f32, f32) {
+    let j: f32 = if n >= 2.5 { 1.0 } else { 0.0 }
+    let r = 0.094 + 0.032 * odd(n, 4.0) + 0.009 * sin(t * 0.37 + n * 1.3)
+    if n > 5.5 {
+        let a = middle(0.0, t)
+        let b = middle(1.0, t)
+        let k = 0.5 + 0.60 * sin(t * 0.110 + n * 2.7)
+        return (a.0 + (b.0 - a.0) * k + 0.10 * sin(t * 0.21 + n), a.1 + (b.1 - a.1) * k + 0.17 * sin(t * 0.177 + n * 1.9), r)
+    }
+    let way = n * 2.094 + t * (0.09 - 0.17 * j) + 0.6 * sin(t * 0.13 + n)
+    let far = 0.150 + 0.070 * sin(t * (0.20 + 0.035 * odd(n, 3.0)) + n * 2.3)
+    let m = middle(j, t)
+    (m.0 + cos(way) * far, m.1 + sin(way) * far, r)
+}
+
+/// Nothing leaves the picture: whatever comes near an edge is slowed and turned back.
+fn turned(x: f32, mid: f32, half: f32) -> f32 { let k = (x - mid) / half; mid + half * k / std.f32.sqrt(1.0 + k * k * k * k / (1.0 + k * k)) }
+fn held(p: Pools, x: f32, y: f32) -> (f32, f32) {
+    let to = std.f32.signum(p.aside) * std.f32.min(1.0, std.f32.abs(p.aside) * 5.0)
+    let least = 0.0 - p.edge_x
+    let near = std.f32.max(-0.02, p.aside - 0.367 * p.size)
+    let over = std.f32.min(0.02, p.aside + 0.367 * p.size)
+    let low = (least + (near - least) * std.f32.max(to, 0.0) - p.aside) / p.size + 0.07
+    let high = (p.edge_x + (over - p.edge_x) * std.f32.max(0.0 - to, 0.0) - p.aside) / p.size - 0.07
+    (turned(x, 0.5 * (low + high), std.f32.max(0.5 * (high - low), 0.1)), turned(y, 0.0, std.f32.max(p.edge_y / p.size - 0.07, 0.1)))
+}
+
+fn body(p: Pools, n: f32, t: f32) -> (f32, f32, f32) {
+    if n > 7.5 { let l = lobe(n - 8.0, t); let at = held(p, l.0, l.1); return (at.0, at.1, l.2) }
+    let e = 0.5 - 0.5 * cos(6.2832 * round_of(n, t))
+    let way = way_of(n, t)
+    let l = lobe(n, t)
+    let far = 0.04 + (0.36 + 0.16 * odd(n, 7.0)) * e
+    let at = held(p, l.0 + cos(way) * 1.15 * far, l.1 + sin(way) * 0.85 * far)
+    (at.0, at.1, (0.066 + 0.050 * odd(n, 8.0)) * std.f32.clamp(DROPS * 8.0 - n + 0.4, 0.0, 1.0))
+}
+
+fn pull(p: Pools, n: f32, t: f32) -> (f32, f32) {
+    let a = body(p, n, t + 0.25)
+    let b = body(p, n, t - 0.25)
+    let x = (a.0 - b.0) * 2.0
+    let y = (a.1 - b.1) * 2.0
+    let k = 2.2 / (std.f32.hypot(x, y) + 0.05)
+    (k * (x * x - y * y) + 0.045 * sin(t * 1.31 + n * 2.0), k * 2.0 * x * y + 0.045 * cos(t * 1.13 + n * 3.1))
+}
+
+fn slime(p: Pools, n: f32, t: f32) -> (f32, f32) {
+    let x = round_of(n, t)
+    let r = body(p, n, t).2
+    (r * 0.84 * std.f32.max(1.0 - soft(0.26, 0.56, x), soft(0.66, 0.96, x)), r * 0.60 * std.f32.max(1.0 - soft(0.02, 0.48, x), soft(0.76, 1.0, x)))
+}
+
+fn blink(x: f32, a: f32, b: f32) -> f32 { soft(a, a + 0.012, x) * (1.0 - soft(b, b + 0.045, x)) }
+/// How bright the streetlight is `x` of the way through its trouble starting. Three flashes, each a
+/// little stronger, then it is quite dark, and then it catches: far too bright at first, and settling.
+pub fn lamp(x: f32) -> f32 {
+    if x >= 1.0 { return 1.0 }
+    let tries = std.f32.max(0.60 * blink(x, 0.075, 0.115), std.f32.max(0.80 * blink(x, 0.190, 0.235), 0.95 * blink(x, 0.420, 0.530)))
+    let since = std.f32.max(0.0, x - CAUGHT)
+    std.f32.max(tries, soft(CAUGHT, CAUGHT + 0.012, x) * (1.0 + 1.1 * std.f32.exp(0.0 - since * 15.0)))
+}
+const CAUGHT: f32 = 0.72
+
+/// Whether the first heading is in its own letters `x` of the way through that, or still in ローリング.
+/// It changes in the dark, so that each flash shows the other, and the light stays on for its own.
+pub fn own_letters(x: f32) -> bool { (x >= 0.17 && x < 0.34) || x >= 0.65 }
+
+/// 8 drops and 8 lobes, how they are pulled, and 8 threads: 28 places of four numbers from `at`.
+pub fn pools(p: Pools, now: f32, mut out: [f32], at: u64) {
+    let t = now + 6.0
+    for i in 0..16 {
+        let n = i.to_f32()
+        let b = body(p, n, t)
+        out[at + i * 4] = b.0
+        out[at + i * 4 + 1] = b.1
+        out[at + i * 4 + 2] = b.2
+        out[at + i * 4 + 3] = 0.0
+        let m = pull(p, n, t)
+        out[at + 64 + i * 2] = m.0
+        out[at + 64 + i * 2 + 1] = m.1
+        if i < 8 {
+            let s = slime(p, n, t)
+            out[at + 96 + i * 2] = s.0
+            out[at + 96 + i * 2 + 1] = s.1
+        }
+    }
+}

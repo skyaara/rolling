@@ -1,0 +1,387 @@
+/// ElevenLabs, for those who have a key: words heard in a recording's sound, with when each is
+/// said, and voices that read lines aloud. Nothing goes there without a key, or unless it was asked
+/// for by name or with one of its voices.
+namespace rolling.eleven
+
+const HOME: str = "https://api.elevenlabs.io"
+/// What hears words, and what reads them.
+const EARS: str = "scribe_v2"
+const MOUTH: str = "eleven_multilingual_v2"
+
+/// Where to ask. A test can stand in for ElevenLabs, but only on this Mac.
+fn place() -> str needs { std.sys.Env } {
+    let named = std.sys.Env.var("ROLLING_ELEVENLABS") ?? ""
+    if is_here(named) { named } else { HOME.clone() }
+}
+pub fn is_here(url: str) -> bool {
+    let start = "http://127.0.0.1:"
+    if !url.starts_with(start) || url.len() > start.len() + 5 { return false }
+    (std.num.parse_u64(url[start.len()..url.len()]) ?? 0) > 0
+}
+
+// The key, which lives in the Keychain and is never shown
+
+fn entry() -> rolling.mac.Obj needs { rolling.mac.C, std.sys.Env, std.Unsafe } {
+    let d = rolling.mac.dict()
+    let put = rolling.mac.C.sel(c"setObject:forKey:")
+    let _ = rolling.mac.C.with2(d, put, word(rolling.mac.C.sec_password()), word(rolling.mac.C.sec_kind()))
+    let _ = rolling.mac.C.with2(d, put, rolling.mac.string(if place() == HOME { "Rolling ElevenLabs" } else { "Rolling ElevenLabs test" }), word(rolling.mac.C.sec_service()))
+    let _ = rolling.mac.C.with2(d, put, rolling.mac.string("key"), word(rolling.mac.C.sec_account()))
+    d
+}
+fn word(at: std.ffi.Ptr<u8>) -> rolling.mac.Obj needs { std.Unsafe } { rolling.mac.peek<rolling.mac.Obj>(at.raw()) }
+
+/// Whether this could be a key. It goes in a header, so nothing else may be in it.
+pub fn is_key(k: str) -> bool {
+    if k.len() < 16 || k.len() > 256 { return false }
+    for i in 0..k.len() { let b = k.byte(i); if !(b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_' || b == '-') { return false } }
+    true
+}
+
+/// The key to use: the one in ELEVENLABS_API_KEY, else the one in the Keychain. Empty when there is none.
+fn key() -> str needs { rolling.mac.C, std.sys.Env, std.Unsafe } {
+    let named = (std.sys.Env.var("ELEVENLABS_API_KEY") ?? "").trim().clone()
+    if !named.is_empty() { return named }
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let d = entry()
+    let _ = rolling.mac.C.with2(d, rolling.mac.C.sel(c"setObject:forKey:"), rolling.mac.yes(), word(rolling.mac.C.sec_give()))
+    let out = rolling.mac.C.calloc(1, 8)
+    defer rolling.mac.C.free(out)
+    if rolling.mac.C.find_secret(d, out) != 0 { return "" }
+    let data = rolling.mac.C.cf_autorelease(rolling.mac.peek<rolling.mac.Obj>(out))
+    let from = rolling.mac.C.get_u64(data, rolling.mac.C.sel(c"bytes"))
+    let raw: Vec<u8> = []
+    for i in 0..std.num.min(rolling.mac.C.get_u64(data, rolling.mac.C.sel(c"length")), 512) { raw.push(rolling.mac.peek<u8>(from + i)) }
+    std.text.from_utf8_lossy(raw)
+}
+
+/// Whether there is a key, without reading it, so that macOS has nothing to ask about.
+pub fn has_key() -> bool needs { rolling.mac.C, std.sys.Env, std.Unsafe } {
+    if from_outside() { return true }
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    rolling.mac.C.find_secret(entry(), 0) == 0
+}
+pub fn from_outside() -> bool needs { std.sys.Env } { !(std.sys.Env.var("ELEVENLABS_API_KEY") ?? "").trim().is_empty() }
+
+/// Keeps a key in the Keychain, in place of the one before. What went wrong, or nothing.
+pub fn keep(k: str) -> str needs { rolling.mac.C, std.sys.Env, std.Unsafe } {
+    if !is_key(k) { return "That isn't an ElevenLabs key. Copy it again from your ElevenLabs settings." }
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let d = entry()
+    let raw = std.bytes.of_str(k)
+    let data = rolling.mac.C.cf_autorelease(rolling.mac.C.cf_data(0, raw, raw.len().to_i64()))
+    let _ = rolling.mac.C.with2(d, rolling.mac.C.sel(c"setObject:forKey:"), data, word(rolling.mac.C.sec_value()))
+    let code = rolling.mac.C.keep_secret(d, 0)
+    // errSecDuplicateItem: there is one, which is changed where it is, so it is never lost to one that isn't kept.
+    if code == -25299 {
+        let to = rolling.mac.dict()
+        let _ = rolling.mac.C.with2(to, rolling.mac.C.sel(c"setObject:forKey:"), data, word(rolling.mac.C.sec_value()))
+        code = rolling.mac.C.change_secret(entry(), to)
+    }
+    if code == 0 { "" } else { "The Keychain wouldn't keep the key (error $code). Unlock your Mac's login keychain and try again." }
+}
+
+/// Takes the key out of the Keychain. `false` when there was none.
+pub fn forget() -> bool needs { rolling.mac.C, std.sys.Env, std.Unsafe } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    rolling.mac.C.drop_secret(entry()) == 0
+}
+
+// Asking
+
+/// Sends something and gives back what came, once it is known to be an answer. The key goes to
+/// `curl` through a pipe, since what a program is started with can be read by any other.
+fn ask(what: str, args: Vec<str>) -> str needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } fails { rolling.voice.Mute } {
+    let k = key()
+    if k.is_empty() { fail rolling.voice.Mute { why: "There's no ElevenLabs key yet. Add one in Rolling's settings, or with `rolling key elevenlabs`." } }
+    if !is_key(k) { fail rolling.voice.Mute { why: "The ElevenLabs key has something in it that a key can't have. Add it again." } }
+    let at = place()
+    let dir = workshop()?
+    defer std.sys.Fs.remove_tree(dir) ?? ()
+    let body = std.path.join(dir, "body")
+    let head = std.path.join(dir, "head")
+    // `-q` leaves out whatever the person has set up for their own use of curl. An answer that
+    // points somewhere else isn't followed, so the key goes nowhere else.
+    let all: Vec<str> = ["-q", "--silent", "--proto", if at == HOME { "=https" } else { "=http" }, "--connect-timeout", "20", "--max-time", "1800", "--max-filesize", "200000000", "--dump-header", head.clone(), "--output", body.clone(), "--config", "-"]
+    for a in args { all.push(a.clone()) }
+    all.push("--url")
+    all.push("$at$what")
+    let .Some(job) = rolling.helper.launch("/usr/bin/curl", all, true) else { fail rolling.voice.Mute { why: "Couldn't start asking ElevenLabs." } }
+    let line = std.bytes.of_str("header = \"xi-api-key: $k\"\n")
+    let pool = rolling.mac.C.pool_push()
+    let _ = rolling.mac.C.with_err1(job.input, rolling.mac.C.sel(c"writeData:error:"), rolling.mac.C.cf_autorelease(rolling.mac.C.cf_data(0, line, line.len().to_i64())), 0)
+    rolling.mac.C.pool_pop(pool)
+    job.stop()
+    while job.is_running() { let _ = rolling.mac.C.usleep(30_000) }
+    let code = status(std.sys.Fs.read_text(head) ?? "")
+    let raw = std.sys.Fs.read_text(body) ?? ""
+    if !job.worked() { fail rolling.voice.Mute { why: if code == 0 { "Couldn't reach ElevenLabs. Check you're online and try again." } else { CUT.clone() } } }
+    if code != 200 { fail rolling.voice.Mute { why: trouble(code, raw, k) } }
+    raw
+}
+const CUT: str = "What ElevenLabs sent was cut off. Try again."
+
+/// A new folder only this person can look in.
+fn workshop() -> str needs { rolling.mac.C, std.sys.Env, std.sys.Fs } fails { rolling.voice.Mute } {
+    let dir = std.path.join(std.sys.Env.var("TMPDIR") ?? "/tmp", "rolling-eleven-${rolling.mac.C.my_pid()}-${(rolling.mac.C.now() * 1000000.0).to_u64()}")
+    std.sys.Fs.create_dir_mode(dir, 448) catch { std.sys.IoError { .. } => fail rolling.voice.Mute { why: "Couldn't make a folder for the sound. Check there's room on the disk." } }
+    dir
+}
+
+/// The last status in the headers curl wrote down, or 0.
+pub fn status(head: str) -> u64 {
+    let code: u64 = 0
+    for l in head.lines() { if l.starts_with("HTTP/") { let w = l.split(" "); if w.len() > 1 { code = std.num.parse_u64(w[1].trim()) ?? 0 } } }
+    code
+}
+
+/// What ElevenLabs says went wrong: a word for it, and a sentence. It puts them in `detail`, which
+/// is a sentence, a thing with both, or a list of what was wrong with what was sent.
+pub fn said_wrong(raw: str) -> (str, str) {
+    try {
+        let d = std.json.Cursor.new(std.bytes.of_str(raw)).field("detail")?
+        match d.kind()? {
+            .Str => ("", d.as_str()?)
+            .Array => ("", d.index(0)?.str_or("msg", "")?)
+            _ => {
+                let word = d.str_or("status", "")?
+                (if word.is_empty() { d.str_or("code", "")? } else { word }, d.str_or("message", "")?)
+            }
+        }
+    } catch { std.json.Bad { .. } => ("", "") }
+}
+
+/// An error in words that say what to do about it. The key is never among them.
+pub fn trouble(code: u64, raw: str, key: str) -> str {
+    let (word, said) = said_wrong(raw)
+    let why = ""
+    for c in said.replace(key, "the key").chars() { if c >= 32 && c != 127 && why.len() < 200 { why.push_char(c) } }
+    let why = why.trim().clone()
+    let more = if why.is_empty() { "" } else if why.ends_with(".") { " It says: $why" } else { " It says: $why." }
+    if word == "quota_exceeded" || code == 402 { return "Your ElevenLabs plan hasn't enough credits left for this.$more" }
+    if word == "missing_permissions" || code == 403 { return "This ElevenLabs key isn't allowed to do that. Give it the permission in your ElevenLabs settings.$more" }
+    if code == 401 { return if word.is_empty() || word == "invalid_api_key" { "ElevenLabs didn't accept the key. Add it again, or make a new one there." } else { "ElevenLabs turned this down.$more" } }
+    if code == 404 { return "ElevenLabs doesn't have that. If it's a voice, choose another.$more" }
+    if code == 413 { return "That's more than ElevenLabs takes at once. Use a shorter one." }
+    if code == 429 { return "ElevenLabs is busy, or too much was asked of it at once. Wait a minute and try again." }
+    if code >= 500 { return "ElevenLabs is having trouble (error $code). Try again later." }
+    "ElevenLabs couldn't use what was sent (error $code).$more"
+}
+
+// Hearing
+
+/// A word that was heard, and from when to when, in seconds.
+@derive(Eq, Show)
+pub struct Word { pub text: str, pub from: f64, pub to: f64, pub glued: bool = false }
+
+@derive(std.Json)
+struct Piece { text: str = "", start: Option<f64> = .None, end: Option<f64> = .None, r#type: str = "word" }
+@derive(std.Json)
+struct Heard { words: Vec<Piece> }
+
+/// The words in an answer, in order. Laughter and the like are left out.
+pub fn words_in(raw: str) -> Vec<Word> fails { rolling.voice.Mute } {
+    let h = std.json.decode<Heard>(raw) catch { std.json.Bad { .. } => fail rolling.voice.Mute { why: "ElevenLabs answered with something Rolling can't read. Try again." } }
+    let out: Vec<Word> = []
+    // Languages without spaces come a sign at a time, with nothing between.
+    let joined = false
+    let now: f64 = 0.0
+    for p in h.words {
+        if p.r#type == "audio_event" { continue }
+        let text = std.text.join(rolling.voice.words_of(p.text), " ")
+        if p.r#type == "spacing" || text.is_empty() { joined = false; continue }
+        let from = std.f64.max(now, sound_time(p.start, now))
+        let to = std.f64.max(from, sound_time(p.end, from))
+        now = from
+        let n = out.len()
+        if joined && n > 0 && out[n - 1].text.len() + text.len() <= 36 { out[n - 1].text.push(text); out[n - 1].to = to
+        } else {
+            let parts = rolling.voice.words_of(text)
+            for i in 0..parts.len() { out.push(Word { text: parts[i].clone(), from: from + (to - from) * i.to_f64() / parts.len().to_f64(), to, glued: joined && i == 0 }) }
+        }
+        joined = true
+    }
+    out
+}
+fn sound_time(t: Option<f64>, other: f64) -> f64 { match t { .Some(x) => if std.f64.is_finite(x) && x >= 0.0 && x < 1000000.0 { x } else { other }, .None => other } }
+
+/// A silence this long starts a new caption.
+const PAUSE: f64 = 0.8
+
+/// Captions for what was heard, `at` seconds in, each of a length to read: they break where a
+/// sentence ends, at a pause, and before they get long.
+pub fn captions(words: Vec<Word>, at: f64, place: str) -> Vec<rolling.track.Caption> {
+    let out: Vec<rolling.track.Caption> = []
+    let from: u64 = 0
+    let size: u64 = 0
+    for i in 0..words.len() {
+        let w = words[i]
+        size += w.text.len() + 1
+        let last = i + 1 == words.len()
+        let ends = w.text.ends_with(".") || w.text.ends_with("!") || w.text.ends_with("?") || w.text.ends_with("。") || w.text.ends_with("！") || w.text.ends_with("？")
+        if !last && !ends && !words[i + 1].glued && words[i + 1].from - w.to < PAUSE && size + words[i + 1].text.len() <= rolling.voice.LONGEST && i + 1 - from < rolling.voice.MOST_WORDS { continue }
+        let start = std.f64.max(0.0, at + words[from].from - 0.1)
+        // It stays a little after its last word, and is gone before the next one comes.
+        let stop = at + w.to + 0.4
+        if !last { stop = std.f64.min(stop, at + words[i + 1].from - 0.1) }
+        out.push(rolling.track.Caption {
+            start, end: std.f64.max(start + 0.2, stop), text: std.text.join([x.text.clone() for x in words.slice(from, i + 1)], " "), place: place.clone()
+            beats: [std.f64.max(0.0, at + x.from - start) for x in words.slice(from, i + 1)]
+        })
+        from = i + 1
+        size = 0
+    }
+    out
+}
+
+const HZ: u64 = 16000
+
+/// A sound as a file: so many numbers a second from -1 to 1, kept as 16 bits each.
+pub fn wav(samples: Vec<f32>) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity<u8>(44 + samples.len() * 2)
+    let size = samples.len() * 2
+    word_into(mut out, "RIFF"); number_into(mut out, 36 + size, 4); word_into(mut out, "WAVEfmt "); number_into(mut out, 16, 4)
+    number_into(mut out, 1, 2); number_into(mut out, 1, 2); number_into(mut out, HZ, 4); number_into(mut out, HZ * 2, 4); number_into(mut out, 2, 2); number_into(mut out, 16, 2)
+    word_into(mut out, "data"); number_into(mut out, size, 4)
+    for x in samples {
+        let v = (std.f32.round(std.f32.clamp(if std.f32.is_finite(x) { x } else { 0.0 }, -1.0, 1.0) * 32767.0).to_i64() + 65536).to_u64()
+        out.push((v & 0xFF).to_u8())
+        out.push((v >> 8 & 0xFF).to_u8())
+    }
+    out
+}
+fn word_into(mut out: Vec<u8>, s: str) { for i in 0..s.len() { out.push(s.byte(i)) } }
+fn number_into(mut out: Vec<u8>, n: u64, bytes: u64) { for i in 0..bytes { out.push((n >> (i * 8) & 0xFF).to_u8()) } }
+
+/// The words said in a sound or video file. Only its sound is sent. `language` is a code such as
+/// `en`, or empty to have it worked out.
+pub fn listen(path: str, language: str) -> Vec<Word> needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } fails { rolling.voice.Mute } {
+    if !has_key() { fail rolling.voice.Mute { why: "There's no ElevenLabs key yet. Add one in Rolling's settings, or with `rolling key elevenlabs`." } }
+    // The app's sound, and the microphone's where there is one.
+    let whole = rolling.sound.wave(path, 0, HZ)
+    let second = rolling.sound.wave(path, 1, HZ)
+    while whole.len() < second.len() { whole.push(0.0) }
+    for i in 0..second.len() { whole[i] += second[i] }
+    if whole.len() < HZ / 10 { fail rolling.voice.Mute { why: "There's no sound in it to listen to." } }
+    let loud = false
+    for x in whole { if std.f32.abs(x) > 0.003 { loud = true; break } }
+    // Nothing is sent for silence.
+    if !loud { fail rolling.voice.Mute { why: "Its sound is silent, so there are no words to find." } }
+    let dir = workshop()?
+    defer std.sys.Fs.remove_tree(dir) ?? ()
+    let file = std.path.join(dir, "sound.wav")
+    std.sys.Fs.write_atomic(file, wav(whole)) catch { std.sys.IoError { .. } => fail rolling.voice.Mute { why: "Couldn't write the sound to send. Check there's room on the disk." } }
+    let args: Vec<str> = ["--form-string", "model_id=$EARS", "--form-string", "timestamps_granularity=word", "--form-string", "tag_audio_events=false", "--form", "file=@\"$file\";type=audio/wav"]
+    if !language.is_empty() { args.push("--form-string"); args.push("language_code=$language") }
+    let long = whole.len().to_f64() / HZ.to_f64()
+    let words = words_in(ask("/v1/speech-to-text", args)?)?.filter { w => w.from <= long }
+    if words.is_empty() { fail rolling.voice.Mute { why: "ElevenLabs heard no words in it." } }
+    words
+}
+
+// Speaking
+
+const MARK: str = "eleven:"
+/// Whether a voice, by its id, is one of ElevenLabs'. Its words are sent there to be read.
+pub fn is_theirs(id: str) -> bool { id.starts_with(MARK) && is_plain(id[MARK.len()..id.len()]) }
+/// Their ids are letters and numbers. One goes in an address, so nothing else will do.
+fn is_plain(id: str) -> bool {
+    if id.is_empty() || id.len() > 64 { return false }
+    for i in 0..id.len() { let b = id.byte(i); if !(b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9') { return false } }
+    true
+}
+pub fn voice(id: str) -> rolling.voice.Voice { rolling.voice.Voice { id: id.clone(), name: "ElevenLabs", language: "", quality: 5 } }
+
+@derive(std.Json)
+struct Theirs { voice_id: str = "", name: str = "", labels: Option<Labels> = .None }
+@derive(std.Json)
+struct Labels { language: Option<str> = .None, accent: Option<str> = .None }
+@derive(std.Json)
+struct Page { voices: Vec<Theirs> = [], has_more: bool = false, next_page_token: Option<str> = .None }
+
+/// The voices in one answer, and what to ask for the next with, or nothing.
+pub fn voices_in(raw: str) -> (Vec<rolling.voice.Voice>, str) fails { rolling.voice.Mute } {
+    let p = std.json.decode<Page>(raw) catch { std.json.Bad { .. } => fail rolling.voice.Mute { why: "ElevenLabs answered with something Rolling can't read. Try again." } }
+    let out: Vec<rolling.voice.Voice> = []
+    for v in p.voices {
+        if !is_plain(v.voice_id) { continue }
+        let kind = match v.labels { .Some(l) => (l.language.clone() ?? (l.accent.clone() ?? "")), .None => "" }
+        out.push(rolling.voice.Voice { id: "$MARK${v.voice_id}", name: std.text.join(rolling.voice.words_of(v.name), " "), language: kind, quality: 5 })
+    }
+    let next = if p.has_more { p.next_page_token ?? "" } else { "" }
+    for i in 0..next.len() { let b = next.byte(i); if !(b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_' || b == '-' || b == '=' || b == '.') { next = ""; break } }
+    (out, next)
+}
+
+/// The voices that go with the key.
+pub fn voices() -> Vec<rolling.voice.Voice> needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } fails { rolling.voice.Mute } {
+    let out: Vec<rolling.voice.Voice> = []
+    let next = ""
+    for _page in 0..20u64 {
+        let (some, more) = voices_in(ask("/v2/voices?page_size=100${if next.is_empty() { "" } else { "&next_page_token=${next.replace("=", "%3D")}" }}", [])?)?
+        for v in some { out.push(v.clone()) }
+        if more.is_empty() || more == next { break }
+        next = more
+    }
+    out
+}
+
+/// One of their voices by its name, or the start of it.
+pub fn find(wanted: str) -> rolling.voice.Voice needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } fails { rolling.voice.Mute } {
+    if is_theirs(wanted) { return voice(wanted) }
+    let all = voices()?
+    if wanted.is_empty() { if all.len() > 0 { return all[0].clone() } }
+    for v in all { if v.id == "$MARK$wanted" || std.text.eq_ignore_ascii_case(v.name, wanted) { return v.clone() } }
+    for v in all { if std.text.ascii_lower_str(v.name).starts_with(std.text.ascii_lower_str(wanted)) { return v.clone() } }
+    fail rolling.voice.Mute { why: "ElevenLabs has no voice called $wanted for you. `rolling voices --with elevenlabs` lists them." }
+}
+
+@derive(std.Json)
+struct Alignment { characters: Vec<str> = [], character_start_times_seconds: Vec<f64> = [] }
+@derive(std.Json)
+struct Read { audio_base64: str = "", alignment: Option<Alignment> = .None }
+
+/// The sound in an answer, 24000 numbers a second, and when each word of `text` starts.
+pub fn read_in(raw: str, text: str) -> (Vec<f32>, Vec<f64>) fails { rolling.voice.Mute } {
+    let r = std.json.decode<Read>(raw) catch { std.json.Bad { .. } => fail rolling.voice.Mute { why: "ElevenLabs answered with something Rolling can't read. Try again." } }
+    let bytes = std.enc.base64_decode_vec(std.bytes.of_str(r.audio_base64), .Standard) catch { std.Malformed { .. } => fail rolling.voice.Mute { why: CUT.clone() } }
+    if bytes.len() < 480 { fail rolling.voice.Mute { why: "ElevenLabs sent no sound for that line. Try again." } }
+    let sound: Vec<f32> = Vec.with_capacity<f32>(bytes.len() / 2)
+    for i in 0..bytes.len() / 2 {
+        let v = bytes[i * 2].to_i64() + bytes[i * 2 + 1].to_i64() * 256
+        sound.push((if v >= 32768 { v - 65536 } else { v }).to_f32() / 32768.0)
+    }
+    let seconds = sound.len().to_f64() / 24000.0
+    let heard: Vec<(u64, f64)> = []
+    if r.alignment is .Some(a) {
+        let unit: u64 = 0
+        for i in 0..std.num.min(a.characters.len(), a.character_start_times_seconds.len()) {
+            let t = a.character_start_times_seconds[i]
+            if std.f64.is_finite(t) && t >= 0.0 { heard.push((unit, std.f64.min(t, seconds))) }
+            for c in a.characters[i].chars() { unit += if c > 0xFFFF { 2 } else { 1 } }
+        }
+    }
+    (sound, rolling.voice.matched(text, heard, seconds))
+}
+
+/// Has a line read by one of their voices, into a file at `path`.
+pub fn speak(text: str, id: str, pace: f64, path: str) -> rolling.voice.Spoken needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } fails { rolling.voice.Mute } {
+    if !is_theirs(id) { fail rolling.voice.Mute { why: "That isn't one of ElevenLabs' voices." } }
+    if text.trim().is_empty() { fail rolling.voice.Mute { why: "There's nothing in that line to say." } }
+    let dir = workshop()?
+    defer std.sys.Fs.remove_tree(dir) ?? ()
+    let file = std.path.join(dir, "ask.json")
+    // Their voices go from 0.7 to 1.2 times their usual speed.
+    let speed = std.f64.round(std.f64.clamp(pace, 0.7, 1.2) * 100.0) / 100.0
+    let how = if speed == 1.0 { "" } else { ",\"voice_settings\":{\"speed\":$speed}" }
+    std.sys.Fs.write_atomic(file, std.bytes.of_str("{\"text\":${std.json.encode(text)},\"model_id\":\"$MOUTH\"$how}")) catch { std.sys.IoError { .. } => fail rolling.voice.Mute { why: "Couldn't write the words to send. Check there's room on the disk." } }
+    let raw = ask("/v1/text-to-speech/${id[MARK.len()..id.len()]}/with-timestamps?output_format=pcm_24000", ["--header", "Content-Type: application/json", "--data-binary", "@$file"])?
+    let (sound, beats) = read_in(raw, text)?
+    let seconds = sound.len().to_f64() / 24000.0
+    rolling.kokoro.save(sound, path)?
+    rolling.voice.Spoken { seconds, beats }
+}

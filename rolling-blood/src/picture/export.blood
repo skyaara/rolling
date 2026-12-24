@@ -1,0 +1,327 @@
+/// Turns a take into the finished video: every frame through `rolling.scene`, then the encoder.
+namespace rolling.export
+
+@derive(Show)
+pub struct Failed { pub why: str }
+
+/// What stopping an export early says.
+pub const STOPPED: str = "Stopped before the video was finished."
+
+fn gigabytes(bytes: f64) -> str { rolling.look.short(std.f64.round(bytes / 100_000_000.0) / 10.0) }
+
+/// The recording's sound, copied across a little ahead of the picture. All nil when it has none.
+@derive(Copy)
+struct Sound {
+    reader: rolling.mac.Obj
+    output: rolling.mac.Obj
+    input: rolling.mac.Obj
+    next: rolling.mac.Obj
+    writer: rolling.mac.Obj
+    /// Whether reading it stopped before its end.
+    broke: bool = false
+}
+
+/// Whether the file is still being written. One that has failed, as when its disk is gone, ends the
+/// program at anything more that is asked of it.
+fn is_writing(writer: rolling.mac.Obj) -> bool needs { rolling.mac.C } { rolling.mac.C.get_i64(writer, rolling.mac.C.sel(c"status")) == 1 }
+
+/// Says that nothing more is coming, if anybody is still listening.
+fn no_more(writer: rolling.mac.Obj, input: rolling.mac.Obj) needs { rolling.mac.C } { if is_writing(writer) { let _ = rolling.mac.C.get(input, rolling.mac.C.sel(c"markAsFinished")) } }
+
+/// What to say when there was sound, and it couldn't be read.
+const SILENT: str = "The sound couldn't be read, so the video wasn't made. Check the music and recording files, or turn the sound off."
+fn has_failed(reader: rolling.mac.Obj) -> bool needs { rolling.mac.C } { rolling.mac.C.get_i64(reader, rolling.mac.C.sel(c"status")) == 3 }
+
+fn listen(m: rolling.sound.Mix, writer: rolling.mac.Obj) -> Sound needs { rolling.mac.C } fails { Failed } {
+    let none = Sound { reader: rolling.mac.NIL, output: rolling.mac.NIL, input: rolling.mac.NIL, next: rolling.mac.NIL, writer }
+    if !m.heard { return none }
+    let tracks = rolling.mac.C.with(m.whole, rolling.mac.C.sel(c"tracksWithMediaType:"), rolling.mac.string("soun"))
+    if rolling.mac.count(tracks) == 0 { return none }
+    let reader = rolling.mac.C.with_err1(rolling.mac.alloc(c"AVAssetReader"), rolling.mac.C.sel(c"initWithAsset:error:"), m.whole, 0)
+    if reader.raw == 0 { fail Failed { why: SILENT } }
+    let plain = rolling.mac.dict()
+    // 'lpcm'
+    rolling.mac.put(plain, "AVFormatIDKey", rolling.mac.int(1819304813))
+    rolling.mac.put(plain, "AVSampleRateKey", rolling.mac.int(48000))
+    rolling.mac.put(plain, "AVNumberOfChannelsKey", rolling.mac.int(2))
+    let output = rolling.mac.C.with2(rolling.mac.alloc(c"AVAssetReaderAudioMixOutput"), rolling.mac.C.sel(c"initWithAudioTracks:audioSettings:"), tracks, plain)
+    let _ = rolling.mac.C.with(output, rolling.mac.C.sel(c"setAudioMix:"), m.mix)
+    let _ = rolling.mac.C.with(reader, rolling.mac.C.sel(c"addOutput:"), output)
+    if !rolling.mac.C.get_bool(reader, rolling.mac.C.sel(c"startReading")) { fail Failed { why: SILENT } }
+    let first = rolling.mac.C.get(output, rolling.mac.C.sel(c"copyNextSampleBuffer"))
+    if first.raw == 0 { if has_failed(reader) { fail Failed { why: SILENT } }; return none }
+    let input = rolling.video.sound_input()
+    let _ = rolling.mac.C.with(writer, rolling.mac.C.sel(c"addInput:"), input)
+    Sound { reader, output, input, next: first, writer }
+}
+
+/// Hands over sound up to `until`, as far as the encoder will take it.
+fn Sound.pass(mut s: Sound, until: f64) needs { rolling.mac.C } {
+    while s.next.raw != 0 && is_writing(s.writer)
+        && rolling.mac.C.time_seconds(rolling.mac.C.sample_pts(s.next)) < until
+        && rolling.mac.C.get_bool(s.input, rolling.mac.C.sel(c"isReadyForMoreMediaData")) {
+        let _ = rolling.mac.C.with_bool(s.input, rolling.mac.C.sel(c"appendSampleBuffer:"), s.next)
+        rolling.mac.C.cf_release(s.next)
+        s.next = rolling.mac.C.get(s.output, rolling.mac.C.sel(c"copyNextSampleBuffer"))
+        // Say so the moment it runs out: until then the encoder refuses pictures, waiting for more sound.
+        if s.next.raw == 0 { s.broke = has_failed(s.reader); no_more(s.writer, s.input) }
+    }
+}
+
+/// Whether sound before `until` is still waiting.
+fn Sound.is_behind(s: Sound, until: f64) -> bool needs { rolling.mac.C } {
+    s.next.raw != 0 && rolling.mac.C.time_seconds(rolling.mac.C.sample_pts(s.next)) < until
+}
+
+fn Sound.close(mut s: Sound) needs { rolling.mac.C } {
+    // Sound past the end of the picture is left out.
+    if s.next.raw != 0 {
+        rolling.mac.C.cf_release(s.next)
+        no_more(s.writer, s.input)
+    }
+    if s.reader.raw != 0 {
+        let _ = rolling.mac.C.get(s.reader, rolling.mac.C.sel(c"cancelReading"))
+        rolling.mac.C.release(s.output)
+        rolling.mac.C.release(s.reader)
+    }
+}
+
+/// What the hidden files of videos still being made at `to` start with.
+fn draft_start(to: str) -> str { ".${std.path.file_name(to) ?? "video"}." }
+/// Where a video is made: hidden, beside where it will go, and carrying its maker's number, so
+/// that one a crash left behind can be told from one being made.
+pub fn draft(to: str, pid: i64) -> str { std.path.join(folder_of(to), "${draft_start(to)}$pid.part") }
+fn folder_of(to: str) -> str { let up = std.path.parent(to) ?? ""; if up.is_empty() { "." } else { up.clone() } }
+
+/// The number in a draft's name, or 0 if it isn't one for `to`.
+pub fn maker(file: str, to: str) -> i64 {
+    let head = draft_start(to)
+    if !file.starts_with(head) || !file.ends_with(".part") || file.len() <= head.len() + 5 { return 0 }
+    std.num.parse_i64(file[head.len()..file.len() - 5]) ?? 0
+}
+
+/// Removes what a crash left of earlier tries at this video.
+fn sweep(to: str) needs { rolling.mac.C, std.sys.Fs } {
+    for e in std.sys.Fs.list(folder_of(to)) ?? [] {
+        let pid = maker(e.name, to)
+        if pid > 0 && rolling.mac.C.kill(pid.to_i32(), 0) != 0 { std.sys.Fs.remove(std.path.join(folder_of(to), e.name)) ?? () }
+    }
+}
+
+/// Room to leave on the disk whatever happens.
+const SPARE: f64 = 300_000_000.0
+
+/// About how many bytes the video will take. ProRes keeps far more of each picture.
+fn weight(wide: u64, tall: u64, look: rolling.look.Look, seconds: f64) -> f64 {
+    let bits = if look.codec is .Prores { wide.to_f64() * tall.to_f64() * look.fps.to_f64() * if look.is_clear() { 5.3 } else { 2.4 } } else { rolling.video.rate(wide, tall, look).to_f64() }
+    (bits + 160_000.0) * seconds / 8.0
+}
+
+/// Exports the take. `progress` hears a share from 0 to 1 and answers `false` to stop early.
+///
+/// Says what is soft about it, or nothing. A video already at `to` stays as it is until the new one is whole, whatever goes wrong.
+pub fn run(folder: str, track: rolling.track.Track, edit: rolling.edit.Edit, look: rolling.look.Look, to: str, progress: f64 -> bool) -> str needs { rolling.mac.C, std.sys.Fs, std.Unsafe } fails { Failed } {
+    if look.ending() == "mov" && !to.ends_with(".mov") { fail Failed { why: "A see-through or ProRes video has to be a .mov file." } }
+    if !to.ends_with(".mov") && !to.ends_with(".mp4") { fail Failed { why: "A video's name has to end in .mp4 or .mov." } }
+    sweep(to)
+    let part = draft(to, rolling.mac.C.my_pid().to_i64())
+    // Gone already when all went well.
+    defer std.sys.Fs.remove(part) ?? ()
+    let soft = make(folder, track, edit, look, part, to.ends_with(".mov"), progress)?
+    std.sys.Fs.rename(part, to) catch { std.sys.IoError { .. } => fail Failed { why: "The video was made but couldn't be put at $to." } }
+    soft
+}
+
+/// How many pictures wait for the encoder while the next is being drawn. Two are enough on a Mac
+/// with nothing else to do. More see it through the moments when other work gets in between.
+const AT_ONCE: u64 = 4
+
+/// A picture of the video that is being drawn, and what it is drawn from.
+@derive(Copy)
+struct Underway { n: u64, frame: rolling.mac.Obj, from: rolling.mac.Obj, job: rolling.scene.Job }
+
+fn Underway.drop(u: Underway) needs { rolling.mac.C } { u.job.close(); rolling.mac.C.release(u.from); rolling.mac.C.cf_release(u.frame) }
+
+/// Gives the first in line to the encoder, once it is drawn and the encoder has room.
+fn hand_over(mut line: Vec<Underway>, writer: rolling.mac.Obj, input: rolling.mac.Obj, feed: rolling.mac.Obj, fps: u64, mut sound: Sound) needs { rolling.mac.C, std.Unsafe } fails { Failed } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    // The encoder holds the picture back until the sound has caught up, so feed both while waiting.
+    while !rolling.mac.C.get_bool(input, rolling.mac.C.sel(c"isReadyForMoreMediaData")) {
+        // It would never be ready again.
+        if !is_writing(writer) { fail Failed { why: rolling.mac.why(rolling.mac.C.get(writer, rolling.mac.C.sel(c"error")), "The video encoder stopped.") } }
+        let _ = rolling.mac.C.usleep(500)
+        sound.pass(line[0].n.to_f64() / fps.to_f64() + 1.0)
+    }
+    if sound.broke { let _ = rolling.mac.C.get(writer, rolling.mac.C.sel(c"cancelWriting")); fail Failed { why: SILENT } }
+    let u = line[0]
+    let _ = line.remove(0) catch { NotFound { .. } => u }
+    defer u.drop()
+    u.job.wait()
+    if !rolling.mac.C.append_at(feed, rolling.mac.C.sel(c"appendPixelBuffer:withPresentationTime:"), u.frame, rolling.mac.C.time_make(u.n.to_i64(), fps.to_i32())) {
+        fail Failed { why: rolling.mac.why(rolling.mac.C.get(writer, rolling.mac.C.sel(c"error")), "The video encoder stopped.") }
+    }
+}
+
+/// Draws every frame of the video and gives them to the encoder. What is still in line when this
+/// fails is left to whoever called.
+fn draw_all(mut line: Vec<Underway>, mut scene: rolling.scene.Scene, mut shelf: rolling.reel.Shelf, writer: rolling.mac.Obj, input: rolling.mac.Obj, feed: rolling.mac.Obj, fps: u64, folder: str, mut sound: Sound, progress: f64 -> bool) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } fails { Failed } {
+    let total = scene.frames()
+    let slot = rolling.mac.C.calloc(1, 8)
+    defer rolling.mac.C.free(slot)
+    let dt = 1.0 / fps.to_f64()
+    for n in 0..total {
+        let pool = rolling.mac.C.pool_push()
+        let t = n.to_f64() * dt
+        let drawn = scene.draw(n, mut shelf) catch { rolling.reel.Unreadable { why } => { rolling.mac.C.pool_pop(pool); fail Failed { why } } }
+        let made = rolling.mac.C.pool_buffer(0, rolling.mac.C.get(feed, rolling.mac.C.sel(c"pixelBufferPool")), slot)
+        if made != 0 { rolling.mac.C.pool_pop(pool); fail Failed { why: "macOS ran out of video memory (code $made)." } }
+        let frame = rolling.mac.peek<rolling.mac.Obj>(slot)
+        // What it is drawn from has to last until it is.
+        line.push(Underway { n, frame, from: rolling.mac.C.retain(drawn), job: scene.start(drawn, frame) })
+        sound.pass(t + 1.0)
+        rolling.mac.C.pool_pop(pool)
+        if line.len() > AT_ONCE { hand_over(mut line, writer, input, feed, fps, mut sound)? }
+        if n % 6 == 0 && !progress(n.to_f64() / total.to_f64()) {
+            let _ = rolling.mac.C.get(writer, rolling.mac.C.sel(c"cancelWriting"))
+            fail Failed { why: STOPPED }
+        }
+        if n % 120 == 0 {
+            let room = rolling.guard.free(folder)
+            if room >= 0.0 && room < SPARE {
+                let _ = rolling.mac.C.get(writer, rolling.mac.C.sel(c"cancelWriting"))
+                fail Failed { why: "The disk is nearly full, so the video was stopped. Free some space and make it again." }
+            }
+        }
+    }
+    while !line.is_empty() { hand_over(mut line, writer, input, feed, fps, mut sound)? }
+}
+
+fn make(folder: str, track: rolling.track.Track, edit: rolling.edit.Edit, look: rolling.look.Look, to: str, quicktime: bool, progress: f64 -> bool) -> str needs { rolling.mac.C, std.sys.Fs, std.Unsafe } fails { Failed } {
+    let outer = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(outer)
+    let shelf = rolling.reel.shelf(folder) catch { rolling.reel.Unreadable { why } => fail Failed { why } }
+    defer shelf.close()
+    let (wide, tall) = look.size(track.width, track.height)
+    let card = rolling.shade.Card.open()
+    defer card.close()
+    let clean = rolling.scene.clean_of(folder, track)
+    defer if clean.raw != 0 { rolling.mac.C.release(clean) }
+    let scene = rolling.scene.open(mut card, clean, track, edit, look, wide, tall)
+    defer scene.close()
+    if !scene.trouble.is_empty() { fail Failed { why: scene.trouble.clone() } }
+
+    let total = scene.frames()
+    let bytes = weight(wide, tall, look, total.to_f64() / look.fps.to_f64())
+    let left = rolling.guard.free(folder_of(to))
+    if left >= 0.0 && left < bytes + SPARE { fail Failed { why: "The video needs about ${gigabytes(bytes + SPARE)} GB, and there are ${gigabytes(left)} GB free. Free some space first." } }
+
+    let err = rolling.mac.C.calloc(1, 8)
+    defer rolling.mac.C.free(err)
+    let writer = rolling.mac.C.with_err(rolling.mac.alloc(c"AVAssetWriter"), rolling.mac.C.sel(c"initWithURL:fileType:error:"), rolling.mac.file_url(to), rolling.mac.string(if quicktime { "com.apple.quicktime-movie" } else { "public.mpeg-4" }), err)
+    if writer.raw == 0 { fail Failed { why: rolling.mac.why(rolling.mac.peek<rolling.mac.Obj>(err), "Couldn't create the video file.") } }
+    let input = rolling.video.input(wide.to_i64(), tall.to_i64(), rolling.video.rate(wide, tall, look), rolling.video.kind(look))
+    let feed_attrs = rolling.mac.dict()
+    rolling.mac.put(feed_attrs, "PixelFormatType", rolling.mac.int(rolling.mac.BGRA))
+    rolling.mac.put(feed_attrs, "Width", rolling.mac.int(wide.to_i64()))
+    rolling.mac.put(feed_attrs, "Height", rolling.mac.int(tall.to_i64()))
+    rolling.mac.put(feed_attrs, "IOSurfaceProperties", rolling.mac.dict())
+    let feed = rolling.mac.C.with2(rolling.mac.alloc(c"AVAssetWriterInputPixelBufferAdaptor"), rolling.mac.C.sel(c"initWithAssetWriterInput:sourcePixelBufferAttributes:"), input, feed_attrs)
+    let _ = rolling.mac.C.with(writer, rolling.mac.C.sel(c"addInput:"), input)
+    let mix = rolling.sound.arrange(folder, rolling.clock.of(track, edit, look), edit, look)
+    defer rolling.mac.C.release(mix.whole)
+    let sound = listen(mix, writer)?
+    if !rolling.mac.C.get_bool(writer, rolling.mac.C.sel(c"startWriting")) {
+        fail Failed { why: rolling.mac.why(rolling.mac.C.get(writer, rolling.mac.C.sel(c"error")), "Couldn't start the video.") }
+    }
+    rolling.mac.C.set_time(writer, rolling.mac.C.sel(c"startSessionAtSourceTime:"), rolling.mac.C.time_make(0, look.fps.to_i32()))
+
+    // Pictures the graphics card is drawing, first to last. It draws the next one while the encoder
+    // takes the one before, where waiting for each would leave the two of them taking turns.
+    let line: Vec<Underway> = []
+    let wrong = try { draw_all(mut line, mut scene, mut shelf, writer, input, feed, look.fps, folder_of(to), mut sound, progress)?; "" } catch { Failed { why } => why }
+    for u in line { u.drop() }
+    if !wrong.is_empty() { fail Failed { why: wrong } }
+    let dt = 1.0 / look.fps.to_f64()
+    no_more(writer, input)
+    let length = total.to_f64() * dt
+    let waited: u64 = 0
+    while sound.is_behind(length) && is_writing(writer) && waited < 20_000 { sound.pass(length); let _ = rolling.mac.C.usleep(500); waited += 1 }
+    sound.close()
+    if sound.broke { let _ = rolling.mac.C.get(writer, rolling.mac.C.sel(c"cancelWriting")); fail Failed { why: SILENT } }
+    if !is_writing(writer) { fail Failed { why: rolling.mac.why(rolling.mac.C.get(writer, rolling.mac.C.sel(c"error")), "The video encoder stopped.") } }
+    rolling.mac.C.set_time(writer, rolling.mac.C.sel(c"endSessionAtSourceTime:"), rolling.mac.C.time_make(total.to_i64(), look.fps.to_i32()))
+    rolling.video.finish(writer) catch { rolling.video.Broken { why } => fail Failed { why } }
+    let _ = progress(1.0)
+    rolling.scene.soft(scene.stretched, track.dense)
+}
+
+/// Draws one moment of the video as a PNG.
+pub fn still(folder: str, track: rolling.track.Track, edit: rolling.edit.Edit, given: rolling.look.Look, at: f64, to: str) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } fails { Failed } {
+    let look = given.clone()
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let shelf = rolling.reel.shelf(folder) catch { rolling.reel.Unreadable { why } => fail Failed { why } }
+    defer shelf.close()
+    let (wide, tall) = look.size(track.width, track.height)
+    let card = rolling.shade.Card.open()
+    defer card.close()
+    let clean = rolling.scene.clean_of(folder, track)
+    defer if clean.raw != 0 { rolling.mac.C.release(clean) }
+    let scene = rolling.scene.open(mut card, clean, track, edit, look, wide, tall)
+    defer scene.close()
+    if !scene.trouble.is_empty() { fail Failed { why: scene.trouble.clone() } }
+    let n = std.num.min(std.f64.floor(std.f64.max(0.0, at) * look.fps.to_f64() + 0.001).to_u64(), scene.frames() - 1)
+    let drawn = rolling.image.crop(scene.draw(n, mut shelf) catch { rolling.reel.Unreadable { why } => fail Failed { why } }, 0.0, 0.0, wide.to_f64(), tall.to_f64())
+    let format = std.ffi.Ptr.from_raw<i32>(rolling.mac.C.rgba8_at().raw()).read()
+    if !rolling.mac.C.write_png(card.context, rolling.mac.C.sel(c"writePNGRepresentationOfImage:toURL:format:colorSpace:options:error:"), drawn, rolling.mac.file_url(to), format, rolling.image.space(), rolling.mac.dict(), 0) {
+        fail Failed { why: "Couldn't save the picture at $to." }
+    }
+}
+
+/// Lays frames from all through the video out in rows, each with its time, as one PNG.
+pub fn sheet(folder: str, track: rolling.track.Track, edit: rolling.edit.Edit, given: rolling.look.Look, count: u64, to: str) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } fails { Failed } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let shelf = rolling.reel.shelf(folder) catch { rolling.reel.Unreadable { why } => fail Failed { why } }
+    defer shelf.close()
+    let look = given.clone()
+    let (w, h) = look.size(track.width, track.height)
+    let across: u64 = if w >= h { 4 } else { 6 }
+    let wide = 1920 / across
+    let tall = (h.to_f64() * wide.to_f64() / w.to_f64() / 2.0).to_u64() * 2
+    let card = rolling.shade.Card.open()
+    defer card.close()
+    let clean = rolling.scene.clean_of(folder, track)
+    defer if clean.raw != 0 { rolling.mac.C.release(clean) }
+    let scene = rolling.scene.open(mut card, clean, track, edit, look, wide, tall)
+    defer scene.close()
+    if !scene.trouble.is_empty() { fail Failed { why: scene.trouble.clone() } }
+    let all = scene.frames()
+    let rows = (count + across - 1) / across
+    let size = 15.0f64
+    let sheet = rolling.image.plain(0x111113, 1.0, (wide * across).to_f64(), (tall * rows).to_f64())
+    let photos: Vec<rolling.mac.Obj> = []
+    let face = rolling.caption.font("", 3, size)
+    let labels: Vec<rolling.image.Sprite> = []
+    for i in 0..count {
+        // From the first frame to the last, evenly.
+        let n = if count < 2 { 0 } else { i * (all - 1) / (count - 1) }
+        let photo = scene.photo(n, mut shelf) catch { rolling.reel.Unreadable { why } => fail Failed { why } }
+        photos.push(photo)
+        let x = (i % across * wide).to_f64()
+        let y = ((rows - 1 - i / across) * tall).to_f64()
+        sheet = rolling.image.over(rolling.image.place(rolling.image.from_buffer(photo), 1.0, x, y), sheet)
+        let tenths = std.f64.round(n.to_f64() / look.fps.to_f64() * 10.0).to_u64()
+        let label = rolling.caption.title("${tenths / 10}.${tenths % 10}s", face, 0xFFFFFF, size, wide.to_f64())
+        sheet = rolling.image.over(rolling.image.over(rolling.image.place(label.image, 1.0, x + 6.0, y + tall.to_f64() - label.h - 6.0), rolling.image.place(rolling.image.plain(0x000000, 0.6, label.w - size * 0.4, size * 1.5), 1.0, x + 6.0 + size * 0.2, y + tall.to_f64() - 6.0 - label.h / 2.0 - size * 0.75)), sheet)
+        labels.push(label)
+    }
+    let format = std.ffi.Ptr.from_raw<i32>(rolling.mac.C.rgba8_at().raw()).read()
+    let saved = rolling.mac.C.write_png(card.context, rolling.mac.C.sel(c"writePNGRepresentationOfImage:toURL:format:colorSpace:options:error:"), sheet, rolling.mac.file_url(to), format, rolling.image.space(), rolling.mac.dict(), 0)
+    for p in photos { rolling.mac.C.cf_release(p) }
+    for l in labels { l.close() }
+    if !saved {
+        fail Failed { why: "Couldn't save the picture at $to." }
+    }
+}

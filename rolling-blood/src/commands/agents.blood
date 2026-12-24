@@ -1,0 +1,144 @@
+/// The coding agents on this Mac: which there are, whether they know how to use Rolling, and how to
+/// hand one a request.
+namespace rolling.agents
+
+/// One kind of agent, as its makers' own pages describe it.
+pub struct Kind {
+    pub name: str
+    /// Its app, by any of the ids it has had, and the command it has in a terminal.
+    pub apps: Vec<str>
+    pub command: str
+    /// Links that open it with a request already written, which it never sends by itself. The
+    /// request goes at the end. The first one that something on this Mac opens is used.
+    pub links: Vec<str>
+}
+
+pub fn kinds() -> Vec<Kind> {
+    [
+        Kind { name: "Claude", apps: ["com.anthropic.claudefordesktop"], command: "claude", links: ["claude://code/new?q=", "claude-cli://open?q="] }
+        Kind { name: "Codex", apps: ["com.openai.codex"], command: "codex", links: ["codex://new?prompt="] }
+        Kind { name: "Cursor", apps: ["com.todesktop.230313mzl4w4u92"], command: "cursor-agent", links: ["cursor://anysphere.cursor-deeplink/prompt?text="] }
+        Kind { name: "OpenCode", apps: ["ai.opencode.desktop", "anomaly.opencode-rune"], command: "opencode", links: [] }
+    ]
+}
+
+/// An agent that is on this Mac. `app` is empty for one that is only a command, and `link` for one
+/// that can't be opened with a request.
+@derive(Eq)
+pub struct Agent { pub name: str, pub app: str = "", pub link: str = "" }
+
+/// Where the skill goes. Claude reads the first, Codex the second, and Cursor and OpenCode both.
+pub const FOLDERS: [str; 2] = [".claude/skills", ".agents/skills"]
+
+/// What a new user's agent is asked for. Every Mac has Calculator.
+pub const REQUEST: str = "Use the rolling skill to film a short demo of Calculator adding two numbers."
+
+fn home() -> str needs { std.sys.Env } { std.sys.Env.var("HOME") ?? "/" }
+
+/// Where commands are put, besides the folders every shell looks in.
+fn has_command(name: str) -> bool needs { std.sys.Env, std.sys.Fs } {
+    for d in [std.path.join(home(), ".local/bin"), std.path.join(home(), ".$name/bin"), "/opt/homebrew/bin", "/usr/local/bin"] {
+        if std.sys.Fs.exists(std.path.join(d, name)) ?? false { return true }
+    }
+    false
+}
+
+fn shop() -> rolling.mac.Obj needs { rolling.mac.C } { rolling.mac.C.get(rolling.mac.C.class(c"NSWorkspace"), rolling.mac.C.sel(c"sharedWorkspace")) }
+fn url(link: str) -> rolling.mac.Obj needs { rolling.mac.C } { rolling.mac.C.with(rolling.mac.C.class(c"NSURL"), rolling.mac.C.sel(c"URLWithString:"), rolling.mac.string(link)) }
+
+fn app_of(id: str) -> str needs { rolling.mac.C, std.Unsafe } {
+    let at = rolling.mac.C.with(shop(), rolling.mac.C.sel(c"URLForApplicationWithBundleIdentifier:"), rolling.mac.string(id))
+    if at.raw == 0 { "" } else { rolling.mac.text(rolling.mac.C.get(at, rolling.mac.C.sel(c"path"))) }
+}
+
+/// Whether anything on this Mac opens a link like this.
+fn opens(link: str) -> bool needs { rolling.mac.C } {
+    let u = url("${link}a")
+    u.raw != 0 && rolling.mac.C.with(shop(), rolling.mac.C.sel(c"URLForApplicationToOpenURL:"), u).raw != 0
+}
+
+/// The agents on this Mac.
+pub fn found() -> Vec<Agent> needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } {
+    let out: Vec<Agent> = []
+    for k in kinds() {
+        let app = ""
+        for id in k.apps { if app.is_empty() { app = app_of(id) } }
+        if app.is_empty() && !has_command(k.command) { continue }
+        let link = ""
+        for l in k.links { if link.is_empty() && opens(l) { link = l.clone() } }
+        out.push(Agent { name: k.name.clone(), app, link })
+    }
+    out
+}
+
+/// Text as it is written in a link: letters, figures and `-._~` as they are and every other byte as
+/// two figures, so nothing in it can end the link or start another part of it.
+pub fn encoded(text: str) -> str {
+    let hex = "0123456789ABCDEF"
+    let out = std.bytes.Bytes.new()
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '-' || b == '.' || b == '_' || b == '~' { out.push_byte(b)
+        } else {
+            out.push_byte('%')
+            out.push_byte(hex.byte(b.to_u64() / 16))
+            out.push_byte(hex.byte(b.to_u64() % 16))
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Opens an agent with a request written in it, for whoever is there to send.
+pub fn hand(a: Agent, request: str) needs { rolling.mac.C } { if !a.link.is_empty() { rolling.helper.open_link("${a.link}${encoded(request)}") } }
+
+/// Puts words on the clipboard.
+pub fn copy(text: str) needs { rolling.mac.C } { put_on(rolling.mac.C.get(rolling.mac.C.class(c"NSPasteboard"), rolling.mac.C.sel(c"generalPasteboard")), text) }
+
+fn put_on(board: rolling.mac.Obj, text: str) needs { rolling.mac.C } {
+    let _ = rolling.mac.C.get(board, rolling.mac.C.sel(c"clearContents"))
+    let _ = rolling.mac.C.with2(board, rolling.mac.C.sel(c"setString:forType:"), rolling.mac.string(text), rolling.mac.string("public.utf8-plain-text"))
+}
+
+/// Names in a row, as they are said: "Claude, Codex and OpenCode".
+pub fn listed(names: Vec<str>) -> str {
+    let out = ""
+    for i in 0..names.len() {
+        if i > 0 { out.push(if i + 1 == names.len() { " and " } else { ", " }) }
+        out.push(names[i])
+    }
+    out
+}
+
+// The skill
+
+/// The last line of every page of ours says what the rest was when it was written. As long as it is
+/// still that, nobody has changed the page, and a newer one may take its place.
+const STAMP: str = "<!-- rolling "
+
+@overflow(wrap)
+fn mark(text: str) -> str {
+    let h: u64 = 14695981039346656037
+    for i in 0..text.len() { h = (h ^ text.byte(i).to_u64()) * 1099511628211 }
+    "$h"
+}
+
+/// The page as it is written.
+pub fn page() -> str { let text = "${skill.PAGE}\n\n"; "$text$STAMP${mark(text)} -->\n" }
+
+pub enum Page { Missing, Current, Older, Changed }
+
+/// How a page that is there compares with ours.
+pub fn state(old: str) -> Page {
+    if old.is_empty() { return .Missing }
+    if old == page() || old == skill.PAGE { return .Current }
+    let at: u64 = old.find(STAMP) ?? old.len()
+    if at < old.len() && old == "${old[0..at]}$STAMP${mark(old[0..at])} -->\n" { .Older } else { .Changed }
+}
+
+/// Whether every folder has the page as it is now, or one somebody has made their own.
+pub fn is_taught() -> bool needs { std.sys.Env, std.sys.Fs } {
+    for f in FOLDERS {
+        match state(std.sys.Fs.read_text(std.path.join(home(), "$f/${rolling.cli.COMMAND}/SKILL.md")) ?? "") { .Missing | .Older => return false, .Current | .Changed => {} }
+    }
+    true
+}

@@ -1,0 +1,271 @@
+namespace rolling.studio
+
+fn three() -> State {
+    let s = State {}
+    s.seconds = 10.0
+    s.view_long = 10.0
+    s.spans = [rolling.track.Span { from: 0.0, to: 2.0 }, rolling.track.Span { from: 2.0, to: 6.0 }, rolling.track.Span { from: 6.0, to: 10.0 }]
+    s
+}
+
+test "the timeline shows a stretch of the video, and goes back from it" {
+    let s = three()
+    assert place(s, 5.0, 100.0) == 50.0
+    assert time_at(s, 25.0, 100.0) == 2.5
+    s.view_from = 4.0
+    s.view_long = 2.0
+    assert place(s, 5.0, 100.0) == 50.0
+    assert time_at(s, 0.0, 100.0) == 4.0
+    // Never outside the video.
+    assert time_at(s, 900.0, 100.0) == 10.0
+}
+
+test "going closer keeps what is under the pointer there" {
+    let s = three()
+    closer(mut s, 4.0, 0.5)
+    assert s.close == 4.0
+    assert std.f64.abs(s.view_to + 0.5 * s.seconds / s.close - 5.0) < 0.0001
+}
+
+test "a clip carried along takes the place it is over" {
+    let s = three()
+    assert drop_place(s, 0, 1.0) == 0
+    assert drop_place(s, 0, 5.0) == 1
+    assert drop_place(s, 0, 9.0) == 2
+    assert drop_place(s, 2, 0.5) == 0
+}
+
+test "what is dragged lands on joins and the needle" {
+    let s = three()
+    s.at = 8.0
+    assert snapped(s, 2.03, 1000.0) == 2.0
+    assert snapped(s, 7.97, 1000.0) == 8.0
+    assert snapped(s, 4.5, 1000.0) == 4.5
+    // Its end lands too.
+    assert std.f64.abs(landed(s, 4.97, 1.0, 1000.0) - 5.0) < 0.0001
+}
+
+test "what is dragged lands on what else is on the lanes and on the beat, and never on itself" {
+    let s = three()
+    s.at = 0.0
+    s.blocks = [Block { pick: .Title(0), lane: .Titles, from: 3.0, to: 4.0, text: "", mine: true }, Block { pick: .Zoom(0), lane: .Zooms, from: 7.0, to: 8.5, text: "", mine: true }]
+    s.edit.music = [rolling.edit.Music { file: "", name: "", at: 1.0, from: 0.5, seconds: 4.0, long: 9.0, beats: [0.25, 1.0, 8.0] }]
+    s.pick = .Zoom(0)
+    assert snapped(s, 3.03, 1000.0) == 3.0 && snapped(s, 3.97, 1000.0) == 4.0
+    assert snapped(s, 7.03, 1000.0) == 7.03
+    // The beat at 1.0 of the file plays at 1.5. One before its start, or after its end, isn't heard.
+    assert snapped(s, 1.53, 1000.0) == 1.5 && snapped(s, 0.77, 1000.0) == 0.77 && snapped(s, 8.52, 1000.0) == 8.52
+    s.settings.snap = false
+    assert snapped(s, 3.03, 1000.0) == 3.03
+}
+
+test "a drag lands on the needle where it was, not where the drag takes it" {
+    let s = three()
+    s.pick = .Zoom(0)
+    s.grab = .Whole
+    s.grab_at = 4.0
+    // The needle has gone along with what is dragged.
+    s.at = 7.52
+    assert snapped(s, 7.55, 1000.0) == 7.55 && snapped(s, 4.03, 1000.0) == 4.0
+    // An end of a clip lands on the needle, and nothing else.
+    s.pick = .Clip(1)
+    s.grab = .Back
+    assert snapped(s, 4.03, 1000.0) == 4.0 && snapped(s, 6.03, 1000.0) == 6.03
+}
+
+test "a time while dragging says where it starts, or how long it is" {
+    let s = three()
+    s.blocks = [Block { pick: .Title(0), lane: .Titles, from: 3.0, to: 4.5, text: "", mine: true }]
+    s.pick = .Title(0)
+    s.grab = .Front
+    assert dragged(s).is_none()
+    s.edit.titles = [rolling.edit.Title { start: 3.0, end: 4.5, text: "" }]
+    assert dragged(s) == .Some((3.0, "1.5 s"))
+    s.grab = .Back
+    assert dragged(s) == .Some((4.5, "1.5 s"))
+    s.grab = .Whole
+    assert dragged(s) == .Some((3.0, "0:03.0"))
+    // It meets the needle, which was at its start.
+    s.grab_at = 3.0
+    assert landing_at(s) == .Some(3.0)
+    s.grab_at = 3.1
+    assert landing_at(s).is_none()
+}
+
+test "the buttons beside play go from cut to cut, and to both ends" {
+    let s = three()
+    let seen: Vec<f64> = []
+    for _ in 0..4 { s.at = cut_by(s, true); seen.push(s.at) }
+    assert seen == [2.0, 6.0, 10.0, 10.0]
+    seen.clear()
+    for _ in 0..4 { s.at = cut_by(s, false); seen.push(s.at) }
+    assert seen == [6.0, 2.0, 0.0, 0.0]
+}
+
+test "the bar under the timeline goes along it from where it is held, and stops at the ends" {
+    let s = three()
+    s.close = 5.0
+    s.view_long = 2.0
+    s.view_from = 4.0
+    along(mut s, 0.45, true)
+    assert std.f64.abs(s.view_from - 4.0) < 0.0001
+    along(mut s, 0.55, false)
+    assert std.f64.abs(s.view_from - 5.0) < 0.0001
+    along(mut s, 1.0, false)
+    assert std.f64.abs(s.view_from - 8.0) < 0.0001
+    // Beside its handle, the middle of it comes there.
+    along(mut s, 0.3, true)
+    assert std.f64.abs(s.view_from - 2.0) < 0.0001
+    along(mut s, 0.0, false)
+    assert s.view_from == 0.0
+}
+
+test "every lane is there and says what it is for, with something on it or not" {
+    let s = three()
+    let bare = lanes_h(s)
+    for l in LANES {
+        assert lane_at(s, lane_y(s, l) + 4.0) == l && is_bare(s, l) && !lane_hint(l).is_empty()
+    }
+    s.blocks = [for_title(0, 0.0, 1.0)]
+    assert lanes_h(s) == bare && !is_bare(s, .Titles) && is_bare(s, .Music)
+    // Even in the smallest window there is room for them all.
+    s.h = LEAST.1
+    assert most_down(s) == 0.0
+}
+
+test "what overlaps goes one above the other, and nothing covers anything" {
+    let s = three()
+    let all: Vec<Block> = [for_title(0, 0.0, 4.0), for_title(1, 2.0, 6.0), for_title(2, 5.0, 8.0), for_title(3, 2.5, 5.5)]
+    stack_up(mut all, .Titles)
+    for a in all { for b in all { assert a.pick == b.pick || a.row != b.row || a.to <= b.from + 0.01 || b.to <= a.from + 0.01 } }
+    s.blocks = all
+    assert rows(s, .Titles) == 3
+}
+
+/// Drags an edge from `from` by `by`, a step at a time.
+fn pull_up(mut s: State, which: u64, from: f32, by: f32) {
+    for k in 0..9 { lift(mut s, which, from - by * k.to_f32() / 8.0, k == 8) }
+}
+
+test "the timeline and each of its rows are as tall as they are dragged" {
+    let s = three()
+    s.h = 860.0
+    s.low = timeline_h(s)
+    let was = s.low
+    // A press alone changes nothing.
+    lift(mut s, 0, 400.0, false)
+    lift(mut s, 0, 400.0, true)
+    assert s.low_own == 0.0 && timeline_h(s) == was
+    // Taller, and the rows share what that gives.
+    pull_up(mut s, 0, 400.0, 60.0)
+    assert std.f32.abs(timeline_h(s) - was - 60.0) < 1.0 && row_h(s, .Zooms) == LANE + 10.0 && row_h(s, .Film) == FILM + 10.0
+    assert std.f32.abs(lanes_h(s) - shown_h(s)) < 1.0
+    // One row's edge follows the pointer, and the rest keep their height.
+    let y = s.h - s.low + lane_y(s, .Cams)
+    pull_up(mut s, 3, y, 12.0)
+    assert row_h(s, .Cams) == LANE + 22.0 && std.f32.abs(row_h(s, .Zooms) - LANE - 10.0) < 0.5
+    assert std.f32.abs(s.h - s.low + lane_y(s, .Cams) - y + 12.0) < 1.0
+    // The video always keeps some room, and a row is always there to take hold of.
+    pull_up(mut s, 0, 400.0, 4000.0)
+    assert s.h - BAR * 2.0 - timeline_h(s) >= VIDEO
+    pull_up(mut s, 0, 400.0, -4000.0)
+    assert timeline_h(s) >= low_least(s) && most_down(s) > 0.0
+    pull_up(mut s, 3, 400.0, -4000.0)
+    assert row_h(s, .Cams) == ROWS.0
+    drop_back(mut s, 3)
+    drop_back(mut s, 0)
+    assert timeline_h(s) == was && row_h(s, .Cams) == LANE
+    // Left alone, a row that is dragged takes the timeline along with it.
+    pull_up(mut s, 1, 500.0, 30.0)
+    assert row_h(s, .Film) == FILM + 30.0 && std.f32.abs(timeline_h(s) - was - 30.0) < 1.0 && s.low_own == 0.0
+}
+
+test "a camera at a ready-made angle goes by its name" {
+    assert angle_name(rolling.space.angle("above") ?? rolling.space.Pose {}) == "Above"
+    assert angle_name(rolling.space.Pose { turn: 11.0 }) == "Custom"
+}
+
+test "titles at the same moment stand in rows, and each can be picked" {
+    let s = three()
+    let all: Vec<Block> = [for_title(0, 1.0, 4.0), for_title(1, 2.0, 5.0), for_title(2, 4.0, 6.0), for_title(3, 2.5, 3.0), for_title(4, 2.6, 9.0)]
+    stack_up(mut all, .Titles)
+    assert [b.row for b in all] == [0, 1, 0, 2, 3]
+    s.edit.titles = [rolling.edit.Title { start: 0.0, end: 1.0, text: "a" }]
+    s.blocks = all
+    assert rows(s, .Titles) == 4 && rows(s, .Music) == 1
+    let y = lane_y(s, .Titles) + LANE / 2.0
+    let (a, _) = hit(s, 21.0, y, 100.0)
+    let (b, _) = hit(s, 21.0, y + LANE + GAP, 100.0)
+    assert a == Pick.Title(0) && b == Pick.Title(1)
+}
+
+test "more lanes than fit are scrolled, under the film, and what is chosen is brought on show" {
+    let s = three()
+    s.h = 860.0
+    s.edit.titles = [rolling.edit.Title { start: 0.0, end: 5.0, text: "a" }]
+    let all: Vec<Block> = [for_title(i, 1.0, 5.0) for i in 0..20]
+    stack_up(mut all, .Titles)
+    s.blocks = all
+    assert rows(s, .Titles) == 20 && most_down(s) > 0.0
+    // The video keeps at least half of the room.
+    assert timeline_h(s) <= (s.h - BAR * 2.0) / 2.0
+    s.pick = .Title(19)
+    reach(mut s)
+    let y = lane_y(s, .Titles) + (LANE + GAP) * 19.0
+    assert y >= top(s) && y + LANE <= shown_h(s)
+    let (a, _) = hit(s, place(s, 3.0, 100.0), y + LANE / 2.0, 100.0)
+    assert a == Pick.Title(19)
+    // The film is still where it was, over the lanes that went up.
+    assert lane_at(s, RULER + 10.0) == Lane.Film
+    swipe(mut s, 0.0, -5000.0, 50.0, 100.0, false)
+    assert s.down == 0.0
+    swipe(mut s, 0.0, 5000.0, 50.0, 100.0, false)
+    assert s.down == most_down(s)
+    // With fewer lanes there is nothing to scroll.
+    s.blocks = []
+    assert most_down(s) == 0.0
+}
+
+fn for_title(i: u64, from: f64, to: f64) -> Block { Block { pick: .Title(i), lane: .Titles, from, to, text: "", mine: true } }
+
+test "the cut before is the one before that while it plays" {
+    let s = three()
+    let cuts = [x.from for x in s.spans]
+    assert cuts.len() == 3
+    s.at = cuts[2] + 0.3
+    assert cut_by(s, false) == cuts[2]
+    s.playing = true
+    assert cut_by(s, false) == cuts[1]
+    s.at = cuts[2] + 1.0
+    assert cut_by(s, false) == cuts[2]
+}
+
+test "edges on the timeline are on whole pixels at every size of the interface" {
+    let s = three()
+    s.left = true
+    s.left_w = 201.3
+    for z in [0.8f64, 0.9, 1.0, 1.1, 1.25, 1.5] {
+        s.settings.zoom = z
+        for x in [0.0f32, 13.37, 256.1, 999.99] {
+            let px = (s.left_w + SEAM + EDGE + GUTTER + sharp(s, x)) * 2.0 * z.to_f32()
+            assert std.f32.abs(px - std.f32.round(px)) < 0.01 && std.f32.abs(sharp(s, x) - x) < 0.7
+        }
+        let thick = hair(s) * 2.0 * z.to_f32()
+        assert std.f32.abs(thick - std.f32.round(thick)) < 0.01 && thick >= 1.0
+    }
+}
+
+test "the first time on the ruler is there at every size of the interface" {
+    for z in [0.8f64, 0.9, 1.0, 1.1, 1.25, 1.5] {
+        let s = busy(1410.0 / z.to_f32(), 860.0 / z.to_f32())
+        s.settings.zoom = z
+        for left in [false, true] {
+            s.left = left
+            let w = drawn(s)
+            let d = w.slab.v.decl
+            let found = false
+            for p in d.paint_texts { if d.bytes[p.byte_off.to_u64()..p.byte_off.to_u64() + p.byte_len.to_u64()] == std.bytes.of_str("0:00") { found = true } }
+            assert found
+        }
+    }
+}

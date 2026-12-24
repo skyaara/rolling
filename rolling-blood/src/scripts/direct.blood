@@ -1,0 +1,179 @@
+/// Gets the apps ready: opens them, finds their windows and puts them where they'll be filmed.
+namespace rolling.direct
+
+@derive(Show)
+pub struct Lost { pub why: str }
+
+fn shop() -> rolling.mac.Obj needs { rolling.mac.C } { rolling.mac.C.get(rolling.mac.C.class(c"NSWorkspace"), rolling.mac.C.sel(c"sharedWorkspace")) }
+
+const PLACES: [str; 5] = ["/Applications", "/System/Applications", "/System/Applications/Utilities", "/Applications/Utilities", "/System/Library/CoreServices"]
+
+/// Where an app is, by its name, its bundle id or its path.
+fn bundle(name: str) -> str needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } {
+    if name.starts_with("/") { return name.clone() }
+    let url = rolling.mac.C.with(shop(), rolling.mac.C.sel(c"URLForApplicationWithBundleIdentifier:"), rolling.mac.string(name))
+    if url.raw != 0 { return rolling.mac.text(rolling.mac.C.get(url, rolling.mac.C.sel(c"path"))) }
+    let places = [p.clone() for p in PLACES]
+    places.push(std.path.join(std.sys.Env.var("HOME") ?? "/", "Applications"))
+    for p in places {
+        for e in std.sys.Fs.list(p) ?? [] { if std.text.eq_ignore_ascii_case(e.name, "$name.app") { return std.path.join(p, e.name) } }
+    }
+    ""
+}
+
+/// The window a script means: one with the right title, or else the frontmost.
+fn pick(all: Vec<rolling.capture.Window>, a: rolling.script.App, own: str) -> Option<rolling.capture.Window> {
+    for w in all {
+        if !std.text.eq_ignore_ascii_case(w.app, a.app) && (own.is_empty() || !std.text.eq_ignore_ascii_case(w.app, own)) { continue }
+        if a.window.is_empty() || rolling.ax.fits(w.title, a.window) > 0 { return .Some(w.clone()) }
+    }
+    .None
+}
+
+/// An app that is running, by its name or its bundle id: its process and its own name, or 0.
+/// Not every app is in one of the usual folders, such as one still being built.
+fn running(name: str) -> (i32, str) needs { rolling.mac.C, std.Unsafe } {
+    let all = rolling.mac.C.get(shop(), rolling.mac.C.sel(c"runningApplications"))
+    for i in 0..rolling.mac.count(all) {
+        let app = rolling.mac.item(all, i)
+        let own = rolling.mac.text(rolling.mac.C.get(app, rolling.mac.C.sel(c"localizedName")))
+        let id = rolling.mac.text(rolling.mac.C.get(app, rolling.mac.C.sel(c"bundleIdentifier")))
+        if std.text.eq_ignore_ascii_case(own, name) || std.text.eq_ignore_ascii_case(id, name) { return (rolling.mac.C.get_i32(app, rolling.mac.C.sel(c"processIdentifier")), own) }
+    }
+    (0, "")
+}
+
+/// Waits for an app's window to be seen, and settles for a floating panel if that's all it has.
+fn seen(a: rolling.script.App, own: str, long: f64) -> Option<rolling.capture.Window> needs { rolling.mac.C, std.Unsafe } fails { rolling.capture.Failed } {
+    let until = rolling.mac.C.now() + long
+    while rolling.mac.C.now() < until {
+        if pick(rolling.capture.windows()?, a, own) is .Some(w) { return .Some(w) }
+        let _ = rolling.mac.C.usleep(200_000)
+    }
+    pick(rolling.capture.panels()?, a, own)
+}
+
+/// Opens an app if it isn't open, and waits for its window.
+pub fn find(a: rolling.script.App) -> rolling.capture.Window needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } fails { Lost, rolling.capture.Failed } {
+    // A window's own number does too.
+    let id = std.num.parse_u64(a.app) ?? 0
+    if id > 0 { for w in rolling.capture.windows()? { if w.id.to_u64() == id { return w.clone() } } }
+    if pick(rolling.capture.windows()?, a, "") is .Some(w) { return w }
+    // It may be running on another desktop, or under a name its windows don't have.
+    let (pid, called) = running(a.app)
+    if pid > 0 {
+        rolling.helper.bring_forward(pid)
+        if seen(a, called, 5.0)? is .Some(w) { return w }
+        fail Lost { why: if a.window.is_empty() { "${a.app} is open, but none of its windows can be seen. Show one on this desktop, then try again." } else { "${a.app} has no window called ${a.window} that can be seen." } }
+    }
+    let path = bundle(a.app)
+    if path.is_empty() && id > 0 { fail Lost { why: "Window $id isn't on the desktop in front. Go to its desktop, or name its app instead." } }
+    if path.is_empty() { fail Lost { why: "There's no app called ${a.app} on this Mac, and no window of that name." } }
+    let r = rolling.mac.Reply.value()
+    let how = rolling.mac.C.get(rolling.mac.C.class(c"NSWorkspaceOpenConfiguration"), rolling.mac.C.sel(c"configuration"))
+    let _ = rolling.mac.C.with3(shop(), rolling.mac.C.sel(c"openApplicationAtURL:configuration:completionHandler:"), rolling.mac.file_url(path), how, r.block)
+    if !r.wait(20) || r.got().raw == 0 { fail Lost { why: "Couldn't open ${a.app}." } }
+    let own = rolling.mac.text(rolling.mac.C.get(r.got(), rolling.mac.C.sel(c"localizedName")))
+    if seen(a, own, 10.0)? is .Some(w) { return w }
+    fail Lost { why: if a.window.is_empty() { "${a.app} is open, but it has no window on this desktop." } else { "${a.app} has no window called ${a.window}." } }
+}
+
+@derive(Copy, Show)
+pub struct Size { pub w: f64, pub h: f64 }
+
+/// Where windows of these sizes go, from the top left of what holds them all, and how big that is.
+/// A grid is as square as it can be.
+pub fn arrange(layout: str, sizes: Vec<Size>, gap: f64) -> (Vec<rolling.mac.Point>, Size) {
+    let n = sizes.len()
+    let across = if layout == "column" { 1 } else if layout == "grid" { std.f64.ceil(std.f64.sqrt(n.to_f64())).to_u64() } else { n }
+    let out: Vec<rolling.mac.Point> = []
+    let rows: Vec<Size> = []
+    let i: u64 = 0
+    while i < n {
+        let row = Size { w: 0.0, h: 0.0 }
+        for k in i..std.num.min(n, i + across) {
+            if k > i { row.w += gap }
+            row.w += sizes[k].w
+            row.h = std.f64.max(row.h, sizes[k].h)
+        }
+        rows.push(row)
+        i += across
+    }
+    let all = Size { w: 0.0, h: 0.0 }
+    for r in rows { all.w = std.f64.max(all.w, r.w); all.h += r.h }
+    if rows.len() > 1 { all.h += gap * (rows.len() - 1).to_f64() }
+    let y: f64 = 0.0
+    for r in 0..rows.len() {
+        // Rows and columns line up through their middles.
+        let x = (all.w - rows[r].w) / 2.0
+        for k in r * across..std.num.min(n, (r + 1) * across) {
+            out.push(rolling.mac.Point { x, y: y + (rows[r].h - sizes[k].h) / 2.0 })
+            x += sizes[k].w + gap
+        }
+        y += rows[r].h + gap
+    }
+    (out, all)
+}
+
+/// The part of the main screen that isn't the menu bar or the Dock.
+fn room() -> rolling.mac.Rect needs { rolling.mac.C } {
+    let s = rolling.mac.item(rolling.mac.C.get(rolling.mac.C.class(c"NSScreen"), rolling.mac.C.sel(c"screens")), 0)
+    let f = rolling.mac.C.get_rect(s, rolling.mac.C.sel(c"frame"))
+    let v = rolling.mac.C.get_rect(s, rolling.mac.C.sel(c"visibleFrame"))
+    rolling.mac.Rect { x: v.x, y: f.h - v.y - v.h, w: v.w, h: v.h }
+}
+
+/// Sizes and places the windows as a script asks. They are left alone where it asks for nothing.
+pub fn place(cast: Vec<rolling.actor.Player>, setup: rolling.script.Setup) needs { rolling.mac.C, std.Unsafe } fails { Lost } {
+    let n = cast.len()
+    let own = room()
+    let free = setup.layout == "free" || setup.layout.is_empty() && n == 1
+    let layout = if !setup.layout.is_empty() { setup.layout.clone() } else if n >= 4 { "grid" } else { "row" }
+    let across = if layout == "column" { 1 } else if layout == "grid" { std.f64.ceil(std.f64.sqrt(n.to_f64())).to_u64() } else { n }
+    let down = (n + across - 1) / across
+    // An equal share of the size asked for, or of the screen when they wouldn't all fit.
+    let whole = Size { w: if setup.w > 0.0 { setup.w } else { own.w - 40.0 }, h: if setup.h > 0.0 { setup.h } else { own.h - 40.0 } }
+    let share = Size { w: (whole.w - setup.gap * (across - 1).to_f64()) / across.to_f64(), h: (whole.h - setup.gap * (down - 1).to_f64()) / down.to_f64() }
+    for i in 0..n {
+        let a = setup.apps[i]
+        let now = rolling.ax.frame(cast[i].window)
+        if a.w > 0.0 { rolling.ax.resize(cast[i].window, a.w, a.h)
+        } else if setup.w > 0.0 { rolling.ax.resize(cast[i].window, share.w, share.h)
+        } else if !free && (now.w > share.w || now.h > share.h) { rolling.ax.resize(cast[i].window, std.f64.min(now.w, share.w), std.f64.min(now.h, share.h)) }
+    }
+    let _ = rolling.mac.C.usleep(250_000)
+    if free {
+        for i in 0..n {
+            let a = setup.apps[i]
+            let f = rolling.ax.frame(cast[i].window)
+            if a.placed { rolling.ax.move_to(cast[i].window, a.x, a.y)
+            } else if a.w > 0.0 || setup.w > 0.0 { rolling.ax.move_to(cast[i].window, std.f64.round(own.x + (own.w - f.w) / 2.0), std.f64.round(own.y + std.f64.max(0.0, (own.h - f.h) / 2.0))) }
+        }
+    } else {
+        // Laid out by the sizes they came to, since some windows won't take any other.
+        let (spots, all) = arrange(layout, [{ let f = rolling.ax.frame(c.window); Size { w: f.w, h: f.h } } for c in cast], setup.gap)
+        if all.w > own.w + 1.0 || all.h > own.h + 1.0 { fail Lost { why: "Those windows don't fit on the screen together. Try fewer, or `layout grid`." } }
+        for i in 0..n { rolling.ax.move_to(cast[i].window, std.f64.round(own.x + (own.w - all.w) / 2.0 + spots[i].x), std.f64.round(own.y + (own.h - all.h) / 2.0 + spots[i].y)) }
+    }
+    let _ = rolling.mac.C.usleep(250_000)
+}
+
+/// Opens the apps a script names and hands back their windows, ready to be driven.
+pub fn gather(setup: rolling.script.Setup) -> (Vec<rolling.capture.Window>, Vec<rolling.actor.Player>) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } fails { Lost, rolling.capture.Failed } {
+    if !rolling.mac.C.ax_trusted() { fail Lost { why: "Accessibility is off. Turn it on in System Settings, Privacy & Security, then try again." } }
+    let windows: Vec<rolling.capture.Window> = []
+    let cast: Vec<rolling.actor.Player> = []
+    for a in setup.apps {
+        let w = find(a)?
+        let app = rolling.mac.C.ax_app(w.pid)
+        let _ = rolling.mac.C.ax_patience(app, 2.0)
+        // Many apps only describe themselves once something asks, so the first answer can be empty.
+        let until = rolling.mac.C.now() + 4.0
+        let window = rolling.ax.window(app, w.id)
+        while window.raw == 0 && rolling.mac.C.now() < until { let _ = rolling.mac.C.usleep(100_000); window = rolling.ax.window(app, w.id) }
+        if window.raw == 0 { fail Lost { why: "${w.app} doesn't describe its window to Accessibility, so a script can't drive it." } }
+        cast.push(rolling.actor.Player { name: if a.name.is_empty() { w.app.clone() } else { a.name.clone() }, pid: w.pid, app, window })
+        windows.push(w)
+    }
+    (windows, cast)
+}

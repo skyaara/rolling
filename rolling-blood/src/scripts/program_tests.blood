@@ -1,0 +1,167 @@
+//! Scripts written as programs.
+namespace rolling.program_tests
+
+fn film(text: str) -> rolling.program.Given { rolling.program.Given { text: text.clone(), path: "/s/demo.js" } }
+
+/// The steps a program films, or what is wrong with it.
+fn told(text: str) -> str needs { std.sys.Clock, std.sys.Fs } {
+    try {
+        let s = rolling.program.script(rolling.program.run(film(text))?)?
+        std.text.join(["${x.line} ${x.doing()}" for x in s.steps], "; ")
+    } catch { rolling.script.Bad { line, why } => "$line! $why" }
+}
+
+fn read(text: str) -> rolling.script.Script needs { std.sys.Clock, std.sys.Fs } fails { rolling.script.Bad } { rolling.program.script(rolling.program.run(film(text))?)? }
+
+test "a program with loops, variables and functions" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let s = read("app('Notes', { size: [900, 600] })\nset({ fps: 30, mouse: 'quiet' })\nrender({ background: 'sunset', autoZoom: true })\nconst names = ['Ana', 'Ben']\nfunction add(name, i) {\n  click('New')\n  type(name + '\\n', { cps: 20 })\n  if (i > 0) pause(i / 2)\n}\nnames.forEach(add)")?
+        assert s.setup.apps[0].app == "Notes" && s.setup.apps[0].w == 900.0
+        assert s.setup.fps == 30 && s.setup.mouse == "quiet"
+        assert s.setup.render.len() == 2 && s.setup.render[1].0 == "auto-zoom"
+        assert s.steps.len() == 5
+        assert s.steps[0].at.what.text == "New" && s.steps[0].line == 6
+        assert s.steps[3].text == "Ben\n" && s.steps[3].cps == 20.0
+        assert s.steps[4].seconds == 0.5
+    }
+}
+
+test "every step a program can do is understood" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let js = read("app('A')\nclick(240, 300)\ndoubleClick({ text: 'Row', role: 'cell', index: 2 })\nrightClick('X', { dx: 4 })\nmove('cursor')\npress('cmd+s')\nhold('right', 1.5)\nscroll(400, { at: 'List' })\ndrag('A', [10, 20])\nzoom(2, { at: 'Total', duration: 3 })\nzoomOut()\ncamera('left', { turn: -40 })\ncamera({ path: '0 left, 3 right' })\ncameraOut()\nwait('Saved', { timeout: 4 })\nwaitGone('Loading')\nwait(2)\nsay('Hi', { overlap: true })\ncaption('Yo', { place: 'top' })\nmarker('two')")?
+        let all = [x.does for x in js.steps]
+        assert all == [rolling.script.Do.Click, .Click, .Click, .Move, .Key, .Key, .Scroll, .Drag, .Zoom, .ZoomOut, .Camera, .Camera, .Camera, .Wait, .Wait, .Pause, .Say, .Caption, .Mark]
+        let s = js.steps
+        assert s[0].at.x == 240.0 && s[1].twice && s[1].at.what == rolling.ax.Wanted { text: "Row", role: "cell", index: 2 } && s[2].right && s[2].at.dx == 4.0 && s[3].at.pointer
+        assert s[4].seconds < 0.0 && s[5].seconds == 1.5 && s[6].dy == 400.0 && s[6].at.what.text == "List" && s[7].to.y == 20.0 && s[8].seconds == 3.0
+        assert s[10].words.len() == 2 && s[10].words[1].name == "turn" && s[11].words[0].value == "0 left, 3 right" && s[12].words[0].value == "out"
+        assert s[13].timeout == 4.0 && s[14].gone && s[15].seconds == 2.0 && s[16].overlap && s[17].place == "top" && s[18].text == "two" && s[18].line == 20
+    }
+}
+
+test "a camera path from places or from a function" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let s = read("app('A')\ncamera({ path: [[0, 'left'], [1.5, { turn: 5, tilt: 24 }], { at: 3, angle: 'front', size: 1.2 }] })\ncamera({ path: t => ({ turn: t * 10 }), for: 2, every: 1 })")?
+        assert s.steps[0].words[0].value == "0 left, 1.5 turn=5 tilt=24, 3 front size=1.2"
+        assert s.steps[1].words[0].value == "0 turn=0, 1 turn=10, 2 turn=20"
+        assert told("app('A')\ncamera({ path: t => ({ turn: t }) })").starts_with("2! a camera path made by a function needs how long it is")
+        assert told("app('A')\n\ncamera('nowhere')").starts_with("3! There's no camera angle called")
+    }
+}
+
+test "several apps, and several things at once" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let s = read("apps('Terminal', 'Safari')\ninApp('Safari', () => click('Reload'))\nclick('Back')\ntogether(() => inApp('Terminal', () => type('x')), () => inApp('Safari', () => click('Go')))")?
+        assert s.setup.apps.len() == 2
+        assert s.steps[0].app == "Safari" && s.steps[1].app == "Terminal"
+        assert s.steps[2].lists.len() == 2 && s.steps[2].lists[1][0].app == "Safari"
+        assert told("app('A')\ntogether(() => say('x'), () => click('b'))").contains("at the same time")
+    }
+}
+
+test "scripts share functions and lists" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all("/s/lib")?
+        std.sys.write_text("/s/lib/steps.js", "import { twice } from './more.js'\nexport const sign = name => {\n  twice(name)\n}\nexport default function done() { press('return') }")?
+        std.sys.write_text("/s/lib/more.js", "export function twice(x) {\n  click(x)\n  click('')\n}")?
+        std.sys.write_text("/s/rows.json", "[{\"name\":\"Ana\"},{\"name\":\"Ben\"}]")?
+        assert told("import rows from './rows.json'\nimport done from './lib/steps.js'\napp('A')\nfor (const r of rows) type(r.name)\ndone()").starts_with("4 Typing; 4 Typing; ")
+        let s = read("import rows from './rows.json'\nimport done from './lib/steps.js'\napp('A')\nfor (const r of rows) type(r.name)\ndone()")?
+        assert s.steps.len() == 3 && s.steps[1].text == "Ben" && s.steps[2].text == "return"
+        // A mistake in a shared script says which one it is in.
+        assert told("import { sign } from './lib/steps.js'\napp('A')\nsign('x')").starts_with("0! lib/more.js, line 3: click needs something to point at")
+        assert told("import { a } from './gone.js'\na()").contains("Couldn't open gone.js")
+    }
+}
+
+test "what is wrong with a program, and where" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        assert told("app('A')\n\nclik('x')") == "3! Unknown identifier 'clik'"
+        assert told("app('A')\nlet b = = 3").starts_with("2! ")
+        assert told("app('A')\nclick('x')\nset({ fps: 30 })").starts_with("3! how it is filmed is set before the first step")
+        assert told("app('A')\npress('nokey')") == "2! there's no key called \"nokey\""
+        assert told("app('A')\nclick('x', { wobble: 1 })") == "2! it has no option called wobble"
+        assert told("app('A')\nfor (;;) pause(1)").contains("a loop may never end")
+        assert told("throw new Error('Not today.')") == "1! Not today"
+        assert told("Date.now()").contains("no clock")
+    }
+}
+
+test "a program can't reach anything it isn't given" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all("/s")?
+        std.sys.write_text("/s/secret.txt", "hidden")?
+        assert told("import x from './secret.txt'").contains("isn't a script or JSON")
+        assert !told("app('A')\nfetch('https://example.com')\nclick('x')").starts_with("3 ")
+        assert !told("app('A')\nrequire('fs').readFileSync('/s/secret.txt')\nclick('x')").starts_with("3 ")
+    }
+}
+
+test "a program that reads the app stops there, and goes on with the answer" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let g = film("app('A')\nclick('Add')\nlet n = Number(read('Total'))\nwhile (n < 3) { click('More'); n++ }\ntry { if (has('Sorry')) say('Oh') } catch {}\npress('return')")
+        let a = rolling.program.run(g)?
+        assert a.did.len() == 2 && a.asks.contains("\"text\":\"Total\"")
+        let b = rolling.program.go_on(mut g, a, "[{\"text\":\"Total\",\"value\":\"1\"}]")?
+        assert b.did.len() == 4 && b.asks.contains("Sorry")
+        let c = rolling.program.go_on(mut g, b, "[]")?
+        assert c.did.len() == 5 && c.asks.is_empty()
+        assert try { let _ = rolling.program.go_on(mut film("app('A')\nread('Total')"), a, "[]")?; "" } catch { rolling.script.Bad { why, .. } => why } == "there is nothing called \"Total\" to read"
+    }
+}
+
+test "chance falls the same way each time" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let text = "app('A')\nfor (let i = 0; i < 5; i++) click(100 + Math.floor(Math.random() * 50), 20)"
+        assert read(text)?.steps == read(text)?.steps
+        assert read(text)?.steps[0].at.x != read(text)?.steps[1].at.x
+    }
+}
+
+test "values passed in, and narration known ahead" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let g = film("app(args.app ?? 'A')\nfor (let i = 0; i < args.n; i++) type(args.who)")
+        g.args = rolling.program.args(["n=2", "who=Ana", "app=B C"]) ?? ""
+        assert g.args == "{\"n\":2,\"who\":\"Ana\",\"app\":\"B C\"}"
+        let s = rolling.program.script(rolling.program.run(g)?)?
+        assert s.setup.apps[0].app == "B C" && s.steps.len() == 2 && s.steps[1].text == "Ana"
+        assert rolling.program.args(["oops"]).is_none()
+        assert rolling.program.lines("say('One.')\nsay(\"It's two.\", { overlap: true })\nsay(`Three $${x}`)\nsay(name)\nsay('One.')") == ["One.", "It's two."]
+    }
+}
+
+test "changes to a recording" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let g = rolling.program.Given { text: "cut(0, 1.2)\nfor (const c of video().clicks) zoom({ from: c.at, to: c.at + 1, x: c.x, y: c.y })\nadd('card', { at: 0, for: 2 })\ncamera('left', { from: 1, to: 2 })\nmusic('a.mp3', { fade: true, preview: false })", path: "/s/edit.js", edits: true }
+        let a = rolling.program.run(g)?
+        assert a.did.len() == 1 && a.asks == "video"
+        let b = rolling.program.go_on(mut g, a, "{\"clicks\":[{\"at\":1.5,\"x\":10,\"y\":20},{\"at\":4,\"x\":1,\"y\":2}]}")?
+        assert b.asks.is_empty() && b.did.len() == 6
+        assert b.did[1].json == "{\"verb\":\"zoom\",\"values\":[],\"options\":[[\"from\",\"1.5\"],[\"to\",\"2.5\"],[\"x\",\"10\"],[\"y\",\"20\"]],\"made\":\"#1\",\"line\":2,\"file\":\"\"}"
+        assert b.did[4].json.contains("[\"angle\",\"left\"]")
+        assert b.did[5].json.contains("[[\"fade\",\"on\"]]")
+    }
+}
+
+/// Answers as the commands do, with how many changes there have been.
+layer Counting: rolling.program.Live { fn answer(_json: str, did: Vec<rolling.program.Did>) -> Option<str> { .Some("{\"titles\":[{\"title\":${did.len()},\"id\":\"@9\"}]}") } }
+
+test "a program goes on with what it made, and is answered as it runs" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, Counting } {
+        let r = rolling.program.live(rolling.program.Given { text: "const t = title('a', { at: 1 })\nt.move(4).change('b', { size: 2 })\nconst u = t.copy(6)\nu.remove()\nfor (const x of video().titles) x.move({ by: x.title })\nsplit(3).merge()\nif (video().titles[0].title !== 8) throw new Error('stale')", edits: true })?
+        assert r.asks.is_empty() && r.told.len() == 2 && r.did.len() == 8
+        assert r.did[1].json.contains("\"verb\":\"move\",\"values\":[\"title\",\"#1\"],\"options\":[[\"at\",\"4\"]]")
+        assert r.did[2].json.contains("[\"title\",\"#1\",\"b\"]") && r.did[3].json.contains("\"made\":\"#2\"")
+        assert r.did[5].json.contains("[\"title\",\"@9\"],\"options\":[[\"by\",\"5\"]]")
+        assert r.did[7].json.contains("\"verb\":\"merge\",\"values\":[\"#3\"]")
+    }
+}
+
+test "whether a script films or changes a recording" {
+    assert rolling.program.films("// app('x')\nconst n = 1\napp('Notes')")
+    assert rolling.program.films("if (x) { app(name) }")
+    assert !rolling.program.films("import x from './y.js'\nremap(3)\ncut(0, 1)")
+    assert !rolling.program.films("cut(0, 1)\ntitle('app Notes')")
+    for p in ["/x/Demo.JS", "a.mjs", "a.ts"] { assert rolling.program.is_script(p) }
+    for p in ["a.wgsl", "a.txt", "a.json", "js"] { assert !rolling.program.is_script(p) }
+}

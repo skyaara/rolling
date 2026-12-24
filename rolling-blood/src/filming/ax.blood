@@ -1,0 +1,262 @@
+/// Finds things in other apps by what they are called, through macOS's Accessibility.
+/// Positions here are points on the screen, from its top left.
+namespace rolling.ax
+
+/// What to look for. An empty text matches anything with the right role or id.
+@derive(Eq, Show)
+pub struct Wanted {
+    pub text: str = ""
+    pub role: str = ""
+    pub id: str = ""
+    /// Which match, from 0.
+    pub index: u64 = 0
+}
+
+/// An element, kept until `close`, and where it was.
+@derive(Copy)
+pub struct Found { pub element: rolling.mac.Obj, pub x: f64, pub y: f64, pub w: f64, pub h: f64, pub plain: bool }
+
+pub fn Found.close(f: Found) needs { rolling.mac.C } { rolling.mac.C.release(f.element) }
+
+/// An attribute the caller must release, or nil.
+pub fn attribute(e: rolling.mac.Obj, name: str) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } {
+    let slot = rolling.mac.C.calloc(1, 8)
+    let code = rolling.mac.C.ax_copy(e, rolling.mac.string(name), slot)
+    let v = rolling.mac.peek<rolling.mac.Obj>(slot)
+    rolling.mac.C.free(slot)
+    if code == 0 { v } else { rolling.mac.NIL }
+}
+
+/// Text or a number, as text.
+fn said(v: rolling.mac.Obj) -> str needs { rolling.mac.C, std.Unsafe } {
+    if v.raw == 0 { return "" }
+    let kind = rolling.mac.C.cf_type(v)
+    if kind == rolling.mac.C.cf_string_type() { return rolling.mac.text(v) }
+    if kind == rolling.mac.C.cf_number_type() { return rolling.mac.text(rolling.mac.C.get(v, rolling.mac.C.sel(c"stringValue"))) }
+    ""
+}
+
+pub fn words(e: rolling.mac.Obj, name: str) -> str needs { rolling.mac.C, std.Unsafe } {
+    let v = attribute(e, name)
+    if v.raw == 0 { return "" }
+    let s = said(v)
+    rolling.mac.C.cf_release(v)
+    s
+}
+
+fn pair(e: rolling.mac.Obj, name: str, kind: u32) -> rolling.mac.Point needs { rolling.mac.C, std.Unsafe } {
+    let v = attribute(e, name)
+    if v.raw == 0 { return rolling.mac.Point { x: 0.0, y: 0.0 } }
+    let out = rolling.mac.C.calloc(1, 16)
+    let _ = rolling.mac.C.ax_value(v, kind, out)
+    let p = rolling.mac.peek<rolling.mac.Point>(out)
+    rolling.mac.C.free(out)
+    rolling.mac.C.cf_release(v)
+    p
+}
+
+/// Where an element is now.
+pub fn frame(e: rolling.mac.Obj) -> rolling.mac.Rect needs { rolling.mac.C, std.Unsafe } {
+    let at = pair(e, "AXPosition", 1)
+    let size = pair(e, "AXSize", 2)
+    rolling.mac.Rect { x: at.x, y: at.y, w: size.x, h: size.y }
+}
+
+fn put_pair(e: rolling.mac.Obj, name: str, kind: u32, x: f64, y: f64) needs { rolling.mac.C, std.Unsafe } {
+    let at = rolling.mac.C.calloc(1, 16)
+    rolling.mac.poke<rolling.mac.Point>(at, rolling.mac.Point { x, y })
+    let v = rolling.mac.C.ax_make(kind, at)
+    let _ = rolling.mac.C.ax_set(e, rolling.mac.string(name), v)
+    rolling.mac.C.cf_release(v)
+    rolling.mac.C.free(at)
+}
+pub fn move_to(window: rolling.mac.Obj, x: f64, y: f64) needs { rolling.mac.C, std.Unsafe } { put_pair(window, "AXPosition", 1, x, y) }
+pub fn resize(window: rolling.mac.Obj, w: f64, h: f64) needs { rolling.mac.C, std.Unsafe } { put_pair(window, "AXSize", 2, w, h) }
+pub fn raise(window: rolling.mac.Obj) needs { rolling.mac.C } { let _ = rolling.mac.C.ax_do(window, rolling.mac.string("AXRaise")) }
+
+/// Everything about an element that a search looks at, asked for in one go because every
+/// question is a trip to the other app.
+const ASKED: [str; 8] = ["AXRole", "AXTitle", "AXDescription", "AXValue", "AXPlaceholderValue", "AXIdentifier", "AXHelp", "AXChildren"]
+const LABELS: [u64; 6] = [1, 2, 3, 4, 5, 6]
+
+fn questions() -> rolling.mac.Obj needs { rolling.mac.C } {
+    let list = rolling.mac.C.get(rolling.mac.C.class(c"NSMutableArray"), rolling.mac.C.sel(c"array"))
+    for a in ASKED { let _ = rolling.mac.C.with(list, rolling.mac.C.sel(c"addObject:"), rolling.mac.string(a)) }
+    list
+}
+
+/// The answers in the same order, to be released, or nil when the app didn't answer.
+fn ask(e: rolling.mac.Obj, names: rolling.mac.Obj) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } {
+    let slot = rolling.mac.C.calloc(1, 8)
+    let code = rolling.mac.C.ax_many(e, names, 0, slot)
+    let v = rolling.mac.peek<rolling.mac.Obj>(slot)
+    rolling.mac.C.free(slot)
+    if code == 0 { v } else { rolling.mac.NIL }
+}
+
+const ROLES: [(str, str); 19] = [
+    ("searchfield", "AXTextField")
+    ("text", "AXStaticText"), ("label", "AXStaticText"), ("field", "AXTextField"), ("field", "AXTextArea"), ("field", "AXComboBox")
+    ("tab", "AXRadioButton"), ("tab", "AXTab"), ("radio", "AXRadioButton"), ("popup", "AXPopUpButton"), ("menu", "AXMenuButton"), ("menu", "AXPopUpButton")
+    ("checkbox", "AXCheckBox"), ("switch", "AXCheckBox"), ("menuitem", "AXMenuItem"), ("item", "AXMenuItem"), ("list", "AXOutline"), ("list", "AXTable"), ("list", "AXList")
+]
+
+/// Whether an element's role is the one asked for, by its plain name or macOS's own.
+pub fn role_fits(role: str, wanted: str) -> bool {
+    if wanted.is_empty() || std.text.eq_ignore_ascii_case(role, wanted) || std.text.eq_ignore_ascii_case(role, "AX$wanted") { return true }
+    let named = false
+    for r in ROLES {
+        if std.text.eq_ignore_ascii_case(r.0, wanted) { named = true; if r.1 == role { return true } }
+    }
+    if named { return false }
+    false
+}
+
+/// How well a label answers what was asked: 2 is exactly, 1 is in part, 0 not at all.
+pub fn fits(label: str, wanted: str) -> u64 {
+    let have = label.trim()
+    if have.is_empty() { return 0 }
+    if std.text.eq_ignore_ascii_case(have, wanted) { return 2 }
+    if std.text.ascii_lower_str(have).contains(std.text.ascii_lower_str(wanted)) { 1 } else { 0 }
+}
+
+/// Apps with more than this in them are looked through in part.
+const MOST: u64 = 25_000
+
+/// Looks through what's inside `root`, nearest first. A name that fits exactly beats one that
+/// only contains the words, and a control beats plain text saying the same.
+pub fn search(root: rolling.mac.Obj, wanted: Wanted) -> Option<Found> needs { rolling.mac.C, std.Unsafe } {
+    let names = questions()
+    let until = rolling.mac.C.now() + 2.5
+    let queue: Vec<rolling.mac.Obj> = [rolling.mac.C.retain(root)]
+    // Four kinds of match, best first: exact control, exact text, partial control, partial text.
+    let found: Vec<Vec<rolling.mac.Obj>> = [[], [], [], []]
+    let i: u64 = 0
+    while i < queue.len() && i < MOST && found[0].len() <= wanted.index && rolling.mac.C.now() < until {
+        let e = queue[i]
+        let pool = rolling.mac.C.pool_push()
+        let facts = ask(e, names)
+        if facts.raw != 0 && rolling.mac.count(facts) == ASKED.len() {
+            let role = said(rolling.mac.item(facts, 0))
+            if i > 0 && role_fits(role, wanted.role) && (wanted.id.is_empty() || said(rolling.mac.item(facts, 5)) == wanted.id) {
+                let best: u64 = if wanted.text.is_empty() { 2 } else { 0 }
+                if best == 0 { for l in LABELS { best = std.num.max(best, fits(said(rolling.mac.item(facts, l)), wanted.text)) } }
+                let plain = role == "AXStaticText" && wanted.role.is_empty()
+                if best > 0 { found[(2 - best) * 2 + if plain { 1 } else { 0 }].push(rolling.mac.C.retain(e)) }
+            }
+            let kids = rolling.mac.item(facts, 7)
+            if rolling.mac.C.cf_type(kids) == rolling.mac.C.cf_array_type() {
+                for k in 0..rolling.mac.count(kids) { queue.push(rolling.mac.C.retain(rolling.mac.item(kids, k))) }
+            }
+        }
+        if facts.raw != 0 { rolling.mac.C.cf_release(facts) }
+        rolling.mac.C.pool_pop(pool)
+        i += 1
+    }
+    for e in queue { rolling.mac.C.release(e) }
+    let out: Option<Found> = .None
+    for kind in 0..4u64 {
+        // Something with no size can't be pointed at, such as a control in a closed pane.
+        let nth: u64 = 0
+        for e in found[kind] {
+            if out.is_some() { break }
+            let f = frame(e)
+            if f.w < 1.0 || f.h < 1.0 { continue }
+            if nth == wanted.index { out = .Some(Found { element: rolling.mac.C.retain(e), x: f.x, y: f.y, w: f.w, h: f.h, plain: kind % 2 == 1 }) }
+            nth += 1
+        }
+    }
+    for kind in found { for e in kind { rolling.mac.C.release(e) } }
+    out
+}
+
+/// What an element says it holds: its value, or its title.
+pub fn holds(e: rolling.mac.Obj, value: str) -> bool needs { rolling.mac.C, std.Unsafe } {
+    for name in ["AXValue", "AXTitle"] { if fits(words(e, name), value) > 0 { return true } }
+    false
+}
+
+/// The Accessibility element for a window, kept until released, or nil.
+pub fn window(app: rolling.mac.Obj, id: u32) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } {
+    let list = attribute(app, "AXWindows")
+    if list.raw == 0 { return rolling.mac.NIL }
+    let slot = rolling.mac.C.calloc(1, 8)
+    let found = rolling.mac.NIL
+    for i in 0..rolling.mac.count(list) {
+        let w = rolling.mac.item(list, i)
+        if rolling.mac.C.ax_window(w, slot) == 0 && rolling.mac.peek<u32>(slot) == id { found = rolling.mac.C.retain(w) }
+    }
+    rolling.mac.C.free(slot)
+    rolling.mac.C.cf_release(list)
+    found
+}
+
+/// The area of a window's close, minimise and zoom buttons, or an empty one.
+pub fn buttons(window: rolling.mac.Obj) -> rolling.mac.Rect needs { rolling.mac.C, std.Unsafe } {
+    let all = rolling.mac.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    for name in ["AXCloseButton", "AXMinimizeButton", "AXZoomButton"] {
+        let b = attribute(window, name)
+        if b.raw == 0 { continue }
+        let f = frame(b)
+        rolling.mac.C.cf_release(b)
+        if f.w < 1.0 { continue }
+        if all.w == 0.0 { all = f; continue }
+        let right = std.f64.max(all.x + all.w, f.x + f.w)
+        let low = std.f64.max(all.y + all.h, f.y + f.h)
+        all.x = std.f64.min(all.x, f.x)
+        all.y = std.f64.min(all.y, f.y)
+        all.w = right - all.x
+        all.h = low - all.y
+    }
+    all
+}
+
+/// Something a script can name.
+pub struct Thing { pub role: str, pub label: str, pub value: str, pub id: str, pub place: rolling.mac.Rect }
+
+/// What was found, in words.
+pub fn Found.thing(f: Found) -> Thing needs { rolling.mac.C, std.Unsafe } {
+    let label = ""
+    for name in ["AXTitle", "AXDescription", "AXValue", "AXPlaceholderValue", "AXHelp"] { if label.is_empty() { label = words(f.element, name).trim().clone() } }
+    Thing { role: words(f.element, "AXRole").replace("AX", ""), label, value: words(f.element, "AXValue"), id: words(f.element, "AXIdentifier"), place: rolling.mac.Rect { x: f.x, y: f.y, w: f.w, h: f.h } }
+}
+
+/// Everything in `root` with a name, nearest first.
+pub fn list(root: rolling.mac.Obj) -> Vec<Thing> needs { rolling.mac.C, std.Unsafe } {
+    let names = questions()
+    let out: Vec<Thing> = []
+    let queue: Vec<rolling.mac.Obj> = [rolling.mac.C.retain(root)]
+    let i: u64 = 0
+    while i < queue.len() && i < MOST {
+        let e = queue[i]
+        let pool = rolling.mac.C.pool_push()
+        let facts = ask(e, names)
+        if facts.raw != 0 && rolling.mac.count(facts) == ASKED.len() {
+            let label = ""
+            for l in [1u64, 2, 3, 4, 6] { if label.is_empty() { label = said(rolling.mac.item(facts, l)).trim().clone() } }
+            let id = said(rolling.mac.item(facts, 5))
+            if i > 0 && (!label.is_empty() || !id.is_empty()) {
+                let place = frame(e)
+                if place.w >= 1.0 && place.h >= 1.0 { out.push(Thing { role: said(rolling.mac.item(facts, 0)).replace("AX", ""), label, value: said(rolling.mac.item(facts, 3)), id, place }) }
+            }
+            let kids = rolling.mac.item(facts, 7)
+            if rolling.mac.C.cf_type(kids) == rolling.mac.C.cf_array_type() {
+                for k in 0..rolling.mac.count(kids) { queue.push(rolling.mac.C.retain(rolling.mac.item(kids, k))) }
+            }
+        }
+        if facts.raw != 0 { rolling.mac.C.cf_release(facts) }
+        rolling.mac.C.pool_pop(pool)
+        i += 1
+    }
+    for e in queue { rolling.mac.C.release(e) }
+    out
+}
+
+/// Whether something is in a page drawn by Chrome, as it is in Electron apps too. Those say yes to
+/// being pressed and then don't pass it on.
+pub fn in_chrome(e: rolling.mac.Obj) -> bool needs { rolling.mac.C, std.Unsafe } {
+    let mark = attribute(e, "ChromeAXNodeId")
+    if mark.raw == 0 { return false }
+    rolling.mac.C.cf_release(mark)
+    true
+}

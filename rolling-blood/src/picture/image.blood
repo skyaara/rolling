@@ -1,0 +1,500 @@
+/// Pictures the exporter lays over each other: Core Image layers and a few drawn sprites.
+/// Core Image counts up from the bottom left; callers convert from the canvas's top left.
+namespace rolling.image
+
+fn ci(name: str) -> rolling.mac.Obj needs { rolling.mac.C } {
+    rolling.mac.C.with(rolling.mac.C.class(c"CIFilter"), rolling.mac.C.sel(c"filterWithName:"), rolling.mac.string(name))
+}
+
+/// One of the small programs below, made ready the first time it is needed and kept for good:
+/// making one takes longer than drawing with it.
+fn kernel(name: str, code: str) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let kept = rolling.mac.C.get(rolling.mac.C.get(rolling.mac.C.class(c"NSThread"), rolling.mac.C.sel(c"currentThread")), rolling.mac.C.sel(c"threadDictionary"))
+    let there = rolling.mac.C.with(kept, rolling.mac.C.sel(c"objectForKey:"), rolling.mac.string(name))
+    if there.raw != 0 { return there }
+    let made = rolling.mac.C.with(rolling.mac.C.class(c"CIColorKernel"), rolling.mac.C.sel(c"kernelWithString:"), rolling.mac.string(code))
+    if made.raw != 0 { rolling.mac.put(kept, name, made) }
+    made
+}
+
+fn set(f: rolling.mac.Obj, key: str, v: rolling.mac.Obj) needs { rolling.mac.C } {
+    let _ = rolling.mac.C.with2(f, rolling.mac.C.sel(c"setValue:forKey:"), v, rolling.mac.string(key))
+}
+fn out(f: rolling.mac.Obj) -> rolling.mac.Obj needs { rolling.mac.C } { rolling.mac.C.get(f, rolling.mac.C.sel(c"outputImage")) }
+fn point(x: f64, y: f64) -> rolling.mac.Obj needs { rolling.mac.C } { rolling.mac.C.set2_f64(rolling.mac.C.class(c"CIVector"), rolling.mac.C.sel(c"vectorWithX:Y:"), x, y) }
+fn color(r: f64, g: f64, b: f64, a: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    rolling.mac.C.set4_f64(rolling.mac.C.class(c"CIColor"), rolling.mac.C.sel(c"colorWithRed:green:blue:alpha:"), r, g, b, a)
+}
+
+pub fn crop(i: rolling.mac.Obj, x: f64, y: f64, w: f64, h: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    rolling.mac.C.set_rect(i, rolling.mac.C.sel(c"imageByCroppingToRect:"), rolling.mac.Rect { x, y, w, h })
+}
+pub fn over(top: rolling.mac.Obj, under: rolling.mac.Obj) -> rolling.mac.Obj needs { rolling.mac.C } {
+    rolling.mac.C.with(top, rolling.mac.C.sel(c"imageByCompositingOverImage:"), under)
+}
+/// Scales about the origin, then moves.
+pub fn place(i: rolling.mac.Obj, scale: f64, x: f64, y: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    rolling.mac.C.set_affine(i, rolling.mac.C.sel(c"imageByApplyingTransform:"), rolling.mac.Affine { a: scale, b: 0.0, c: 0.0, d: scale, tx: x, ty: y })
+}
+pub fn fade(i: rolling.mac.Obj, alpha: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let f = ci("CIColorMatrix")
+    set(f, "inputImage", i)
+    set(f, "inputAVector", rolling.mac.C.set4_f64(rolling.mac.C.class(c"CIVector"), rolling.mac.C.sel(c"vectorWithX:Y:Z:W:"), 0.0, 0.0, 0.0, alpha))
+    out(f)
+}
+pub fn masked(top: rolling.mac.Obj, under: rolling.mac.Obj, mask: rolling.mac.Obj) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let f = ci("CIBlendWithAlphaMask")
+    set(f, "inputImage", top)
+    set(f, "inputBackgroundImage", under)
+    set(f, "inputMaskImage", mask)
+    out(f)
+}
+/// The one colour space everything is read, mixed and written in. Reading and writing in the same
+/// space leaves the recording's colours exactly as they were.
+pub fn space() -> rolling.mac.Obj needs { rolling.mac.C } {
+    rolling.mac.C.cf_autorelease(rolling.mac.C.srgb(rolling.mac.string("kCGColorSpaceSRGB")))
+}
+
+pub fn from_buffer(b: rolling.mac.Obj) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let options = rolling.mac.dict()
+    rolling.mac.put(options, "CIImageColorSpace", space())
+    rolling.mac.C.with2(rolling.mac.C.class(c"CIImage"), rolling.mac.C.sel(c"imageWithCVPixelBuffer:options:"), b, options)
+}
+
+/// What was drawn into a texture. Metal counts rows from the top, so it is turned over.
+pub fn from_texture(t: rolling.mac.Obj, h: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let options = rolling.mac.dict()
+    rolling.mac.put(options, "CIImageColorSpace", space())
+    let i = rolling.mac.C.with2(rolling.mac.C.class(c"CIImage"), rolling.mac.C.sel(c"imageWithMTLTexture:options:"), t, options)
+    rolling.mac.C.set_affine(i, rolling.mac.C.sel(c"imageByApplyingTransform:"), rolling.mac.Affine { a: 1.0, b: 0.0, c: 0.0, d: -1.0, tx: 0.0, ty: h })
+}
+
+fn rounded(x: f64, y: f64, w: f64, h: f64, r: f64, a: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let f = ci("CIRoundedRectangleGenerator")
+    set(f, "inputExtent", rolling.mac.C.set4_f64(rolling.mac.C.class(c"CIVector"), rolling.mac.C.sel(c"vectorWithX:Y:Z:W:"), x, y, w, h))
+    set(f, "inputRadius", rolling.mac.real(r))
+    set(f, "inputColor", color(0.0, 0.0, 0.0, a))
+    out(f)
+}
+
+/// A block of one colour with round corners.
+pub fn block(x: f64, y: f64, w: f64, h: f64, r: f64, c: kit.Rgb) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let f = ci("CIRoundedRectangleGenerator")
+    set(f, "inputExtent", four(x, y, w, h))
+    set(f, "inputRadius", rolling.mac.real(r))
+    set(f, "inputColor", color(c.r, c.g, c.b, 1.0))
+    out(f)
+}
+
+/// The shape of the window, or of each one when there are several, moved up by `lift`.
+fn outline(s: rolling.camera.Stage, panes: Vec<rolling.track.Pane>, canvas_h: f64, radius: f64, lift: f64, alpha: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    if panes.is_empty() { return rounded(s.x, canvas_h - s.y - s.h + lift, s.w, s.h, radius * s.scale, alpha) }
+    let all = rolling.mac.C.get(rolling.mac.C.class(c"CIImage"), rolling.mac.C.sel(c"emptyImage"))
+    for p in panes {
+        let (x, y) = s.at(p.x, p.y)
+        all = over(rounded(x, canvas_h - y - p.h * s.scale + lift, p.w * s.scale, p.h * s.scale, radius * s.scale, alpha), all)
+    }
+    all
+}
+
+/// The window's shape, for `masked`.
+pub fn mask(s: rolling.camera.Stage, panes: Vec<rolling.track.Pane>, canvas_h: f64, radius: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    outline(s, panes, canvas_h, radius, 0.0, 1.0)
+}
+
+/// A fine light line just inside the window's edge, `bright` from 0 to 1.
+pub fn rim(s: rolling.camera.Stage, panes: Vec<rolling.track.Pane>, canvas_h: f64, radius: f64, bright: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let thin = std.f64.max(1.0, s.scale)
+    let all = empty()
+    for i in 0..std.num.max(1u64, panes.len()) {
+        let (x, y) = if panes.is_empty() { (s.x, s.y) } else { s.at(panes[i].x, panes[i].y) }
+        let (w, h) = if panes.is_empty() { (s.w, s.h) } else { (panes[i].w * s.scale, panes[i].h * s.scale) }
+        let r = radius * s.scale
+        let f = ci("CIRoundedRectangleGenerator")
+        set(f, "inputExtent", four(x, canvas_h - y - h, w, h))
+        set(f, "inputRadius", rolling.mac.real(r))
+        set(f, "inputColor", color(1.0, 0.97, 0.94, bright))
+        let ring = ci("CISourceOutCompositing")
+        set(ring, "inputImage", out(f))
+        set(ring, "inputBackgroundImage", rounded(x + thin, canvas_h - y - h + thin, w - thin * 2.0, h - thin * 2.0, std.f64.max(0.0, r - thin), 1.0))
+        all = over(out(ring), all)
+    }
+    all
+}
+
+/// Smears a picture along a move of (`dx`, `dy`) pixels, and in or out from (`x`, `y`) by `grow`.
+pub fn smeared(i: rolling.mac.Obj, dx: f64, dy: f64, grow: f64, x: f64, y: f64, w: f64, h: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let all = i
+    let far = std.f64.hypot(dx, dy)
+    if far > 1.5 {
+        let f = ci("CIMotionBlur")
+        set(f, "inputImage", rolling.mac.C.get(all, rolling.mac.C.sel(c"imageByClampingToExtent")))
+        set(f, "inputRadius", rolling.mac.real(far / 2.0))
+        set(f, "inputAngle", rolling.mac.real(std.f64.atan2(dy, dx)))
+        all = out(f)
+    }
+    if std.f64.abs(grow) > 0.003 {
+        let f = ci("CIZoomBlur")
+        set(f, "inputImage", if far > 1.5 { all } else { rolling.mac.C.get(all, rolling.mac.C.sel(c"imageByClampingToExtent")) })
+        set(f, "inputCenter", point(x, y))
+        set(f, "inputAmount", rolling.mac.real(std.f64.abs(grow) * 100.0))
+        all = out(f)
+    }
+    crop(all, 0.0, 0.0, w, h)
+}
+
+/// Finds macOS's sharing purple, which no window button has, in either kind of colour space.
+const PURPLE: str = "kernel vec4 purple(__sample s) { float v = step(0.28, s.b - s.g) * step(-0.03, s.r - s.g) * step(s.r, 0.62); return vec4(v, v, v, 1.0); }"
+
+/// White when any of `part` is the sharing purple, black when none is, whatever its size.
+fn purple_in(i: rolling.mac.Obj, x: f64, y: f64, w: f64, h: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let kernel = kernel("rolling purple", PURPLE)
+    if kernel.raw == 0 { return color_image(0.0) }
+    let area = rolling.mac.Rect { x, y, w, h }
+    let all = rolling.mac.C.with(rolling.mac.C.class(c"NSArray"), rolling.mac.C.sel(c"arrayWithObject:"), i)
+    let marked = rolling.mac.C.applied(kernel, rolling.mac.C.sel(c"applyWithExtent:arguments:"), area, all)
+    let most = ci("CIAreaMaximum")
+    set(most, "inputImage", marked)
+    set(most, "inputExtent", rolling.mac.C.set4_f64(rolling.mac.C.class(c"CIVector"), rolling.mac.C.sel(c"vectorWithX:Y:Z:W:"), x, y, w, h))
+    // A little larger than the area, so that all of it is still covered once its edge is softened.
+    crop(rolling.mac.C.get(out(most), rolling.mac.C.sel(c"imageByClampingToExtent")), x - 5.0, y - 5.0, w + 10.0, h + 10.0)
+}
+
+fn color_image(v: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    rolling.mac.C.with(rolling.mac.C.class(c"CIImage"), rolling.mac.C.sel(c"imageWithColor:"), color(v, v, v, 1.0))
+}
+
+/// macOS can lay a purple badge over the buttons of a window being filmed. Where a frame has one
+/// inside the area given, this puts back how the buttons looked just before filming began.
+pub fn unbadged(frame: rolling.mac.Obj, clean: rolling.mac.Obj, x: f64, y: f64, w: f64, h: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let f = ci("CIBlendWithMask")
+    // The still has nothing in it outside the window's round corners, so the frame stays under it.
+    // Compared beside the buttons and above any title.
+    set(f, "inputImage", over(level(clean, frame, x + w + 6.0, y + h - 7.0, 16.0, 4.0), frame))
+    set(f, "inputBackgroundImage", frame)
+    // A soft edge, because a title bar changes shade as its window gains and loses the keyboard.
+    set(f, "inputMaskImage", blurred(purple_in(frame, x, y, w, h), 3.0))
+    out(f)
+}
+
+/// Makes `i` as light as `like` is, going by the part of both given. A title bar changes shade when
+/// its window gains or loses the keyboard, so the still and the frame seldom agree.
+const LEVEL: str = "kernel vec4 level(__sample s, __sample want, __sample have) { return vec4(clamp(s.rgb + (want.rgb - have.rgb) * s.a, 0.0, 1.0), s.a); }"
+
+fn level(i: rolling.mac.Obj, like: rolling.mac.Obj, x: f64, y: f64, w: f64, h: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let kernel = kernel("rolling level", LEVEL)
+    if kernel.raw == 0 { return i }
+    let all = rolling.mac.make(c"NSMutableArray")
+    let _ = rolling.mac.C.with(all, rolling.mac.C.sel(c"addObject:"), i)
+    let _ = rolling.mac.C.with(all, rolling.mac.C.sel(c"addObject:"), average(like, x, y, w, h))
+    let _ = rolling.mac.C.with(all, rolling.mac.C.sel(c"addObject:"), average(i, x, y, w, h))
+    let made = rolling.mac.C.applied(kernel, rolling.mac.C.sel(c"applyWithExtent:arguments:"), rolling.mac.C.get_rect(i, rolling.mac.C.sel(c"extent")), all)
+    rolling.mac.C.release(all)
+    if made.raw == 0 { i } else { made }
+}
+
+fn four(a: f64, b: f64, c: f64, d: f64) -> rolling.mac.Obj needs { rolling.mac.C } { rolling.mac.C.set4_f64(rolling.mac.C.class(c"CIVector"), rolling.mac.C.sel(c"vectorWithX:Y:Z:W:"), a, b, c, d) }
+
+/// The average colour of a part, going on for ever.
+fn average(i: rolling.mac.Obj, x: f64, y: f64, w: f64, h: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let f = ci("CIAreaAverage")
+    set(f, "inputImage", i)
+    set(f, "inputExtent", rolling.mac.C.set4_f64(rolling.mac.C.class(c"CIVector"), rolling.mac.C.sel(c"vectorWithX:Y:Z:W:"), x, y, w, h))
+    rolling.mac.C.get(out(f), rolling.mac.C.sel(c"imageByClampingToExtent"))
+}
+
+/// How far from its corner a window's edge starts to bend: a little before a circle's would.
+pub fn bend(round: f64) -> f64 { round * 1.3 }
+
+/// Fills in the round corners of the window at (`x`, `y`): each row carries on outwards with what is
+/// just inside the curve, so a title bar or a sidebar reaches the corner in its own colours.
+pub fn squared(i: rolling.mac.Obj, x: f64, y: f64, w: f64, h: f64, round: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let r = std.f64.min(bend(round), std.f64.min(w, h) / 2.0)
+    let empty = rolling.mac.C.get(rolling.mac.C.class(c"CIImage"), rolling.mac.C.sel(c"emptyImage"))
+    let inside = masked(crop(i, x, y, w, h), empty, rounded(x, y, w, h, r, 1.0))
+    let all = inside
+    // Moved out by more and more, each time only seen where nothing nearer reached.
+    for share in [0.06f64, 0.13, 0.22, 0.34, 0.5, 0.72, 1.02] {
+        let by = std.f64.ceil(r * share)
+        all = over(all, crop(place(inside, 1.0, 0.0 - by, 0.0), x, y, r, h))
+        all = over(all, crop(place(inside, 1.0, by, 0.0), x + w - r, y, r, h))
+    }
+    over(all, i)
+}
+
+/// Covers a part of a title bar with the colours of the bar just left of it.
+pub fn wiped(i: rolling.mac.Obj, x: f64, y: f64, w: f64, h: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let edge = crop(i, std.f64.floor(x), std.f64.floor(y), 1.0, std.f64.ceil(h))
+    over(crop(rolling.mac.C.get(edge, rolling.mac.C.sel(c"imageByClampingToExtent")), std.f64.floor(x), std.f64.floor(y), std.f64.ceil(w), std.f64.ceil(h)), i)
+}
+
+pub fn from_file(path: str) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let options = rolling.mac.dict()
+    rolling.mac.put(options, "CIImageColorSpace", space())
+    rolling.mac.C.with2(rolling.mac.C.class(c"CIImage"), rolling.mac.C.sel(c"imageWithContentsOfURL:options:"), rolling.mac.file_url(path), options)
+}
+
+/// A picture from a file the right way up, or nothing.
+pub fn upright(path: str) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let options = rolling.mac.dict()
+    rolling.mac.put(options, "CIImageApplyOrientationProperty", rolling.mac.yes())
+    let i = rolling.mac.C.with2(rolling.mac.C.class(c"CIImage"), rolling.mac.C.sel(c"imageWithContentsOfURL:options:"), rolling.mac.file_url(path), options)
+    if i.raw == 0 || extent(i).w < 1.0 || extent(i).h < 1.0 { rolling.mac.NIL } else { cornered(i) }
+}
+
+/// How large a picture is, and where its bottom left is.
+pub fn extent(i: rolling.mac.Obj) -> rolling.mac.Rect needs { rolling.mac.C } { rolling.mac.C.get_rect(i, rolling.mac.C.sel(c"extent")) }
+
+/// The same picture with its corner at 0.
+fn cornered(i: rolling.mac.Obj) -> rolling.mac.Obj needs { rolling.mac.C } { let e = extent(i); if e.x == 0.0 && e.y == 0.0 { i } else { place(i, 1.0, 0.0 - e.x, 0.0 - e.y) } }
+
+/// A picture turned the way it was held.
+pub fn turned(i: rolling.mac.Obj, way: i32) -> rolling.mac.Obj needs { rolling.mac.C } {
+    if way == 1 { i } else { cornered(rolling.mac.C.facing(i, rolling.mac.C.sel(c"imageByApplyingOrientation:"), way)) }
+}
+
+/// One colour, `w` by `h`.
+pub fn plain(rgb: u64, alpha: f64, w: f64, h: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    crop(rolling.mac.C.with(rolling.mac.C.class(c"CIImage"), rolling.mac.C.sel(c"imageWithColor:"), tint(rgb, alpha)), 0.0, 0.0, w, h)
+}
+
+/// A picture gone soft, for as far as it reaches past its own edges.
+pub fn softened(i: rolling.mac.Obj, radius: f64) -> rolling.mac.Obj needs { rolling.mac.C } { blurred(i, radius) }
+
+fn blurred(i: rolling.mac.Obj, radius: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let f = ci("CIGaussianBlur")
+    set(f, "inputImage", i)
+    set(f, "inputRadius", rolling.mac.real(radius))
+    out(f)
+}
+
+fn slope(kind: str, from: (f64, f64), to: (f64, f64), a: rolling.mac.Obj, b: rolling.mac.Obj) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let g = ci(kind)
+    set(g, "inputPoint0", point(from.0, from.1))
+    set(g, "inputPoint1", point(to.0, to.1))
+    set(g, "inputColor0", a)
+    set(g, "inputColor1", b)
+    out(g)
+}
+
+fn tint(rgb: u64, alpha: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let c = kit.rgb(rgb)
+    color(c.r, c.g, c.b, alpha)
+}
+
+/// A soft round light of one colour, gone by `reach` pixels from its middle.
+fn light(x: f64, y: f64, reach: f64, rgb: u64, strength: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let g = ci("CIGaussianGradient")
+    set(g, "inputCenter", point(x, y))
+    set(g, "inputRadius", rolling.mac.real(reach))
+    set(g, "inputColor0", tint(rgb, strength))
+    set(g, "inputColor1", tint(rgb, 0.0))
+    out(g)
+}
+
+/// Noise too faint to see, which keeps the video encoder from turning a smooth ramp into bands.
+fn grained(i: rolling.mac.Obj, w: f64, h: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let grey = ci("CIColorMatrix")
+    set(grey, "inputImage", crop(out(ci("CIRandomGenerator")), 0.0, 0.0, w, h))
+    let row = rolling.mac.C.set4_f64(rolling.mac.C.class(c"CIVector"), rolling.mac.C.sel(c"vectorWithX:Y:Z:W:"), 0.024, 0.0, 0.0, 0.0)
+    set(grey, "inputRVector", row)
+    set(grey, "inputGVector", row)
+    set(grey, "inputBVector", row)
+    let none = rolling.mac.C.set4_f64(rolling.mac.C.class(c"CIVector"), rolling.mac.C.sel(c"vectorWithX:Y:Z:W:"), 0.0, 0.0, 0.0, 0.0)
+    set(grey, "inputAVector", none)
+    set(grey, "inputBiasVector", rolling.mac.C.set4_f64(rolling.mac.C.class(c"CIVector"), rolling.mac.C.sel(c"vectorWithX:Y:Z:W:"), -0.012, -0.012, -0.012, 0.0))
+    let sum = ci("CIAdditionCompositing")
+    set(sum, "inputImage", out(grey))
+    set(sum, "inputBackgroundImage", i)
+    crop(out(sum), 0.0, 0.0, w, h)
+}
+
+fn gradient(look: rolling.look.Look, w: f64, h: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let (from, to) = look.colors()
+    let a = kit.rgb(from)
+    let b = kit.rgb(to)
+    // The line through the middle that reaches exactly into the corners.
+    let turn = look.angle * std.f64.PI / 180.0
+    let dx = std.f64.sin(turn)
+    let dy = std.f64.cos(turn)
+    let half = (std.f64.abs(w * dx) + std.f64.abs(h * dy)) / 2.0
+    let start = (w / 2.0 - dx * half, h / 2.0 - dy * half)
+    let end = (w / 2.0 + dx * half, h / 2.0 + dy * half)
+    let first = color(a.r, a.g, a.b, 1.0)
+    let last = color(b.r, b.g, b.b, 1.0)
+    let base = if look.has_middle() {
+        // The second half goes over the first, coming up from nothing at the middle.
+        let middle = (w / 2.0, h / 2.0)
+        over(slope("CILinearGradient", middle, end, tint(to, 0.0), last), slope("CILinearGradient", start, middle, first, tint(look.middle, 1.0)))
+    } else { slope("CISmoothLinearGradient", start, end, first, last) }
+    if look.glow > 0.0 {
+        // One light of the far colour where the ramp is going, and a smaller one across from it.
+        let reach = std.f64.hypot(w, h)
+        base = over(light(w / 2.0 + dx * half * 0.72, h / 2.0 + dy * half * 0.72, reach * 0.52, rolling.look.lifted(to), look.glow * 0.8), base)
+        base = over(light(w / 2.0 - dy * half * 0.8, h / 2.0 + dx * half * 0.8, reach * 0.34, to, look.glow * 0.45), base)
+    }
+    grained(crop(base, 0.0, 0.0, w, h), w, h)
+}
+
+/// The desktop picture on the main screen.
+fn wallpaper() -> rolling.mac.Obj needs { rolling.mac.C } {
+    let shop = rolling.mac.C.get(rolling.mac.C.class(c"NSWorkspace"), rolling.mac.C.sel(c"sharedWorkspace"))
+    let screen = rolling.mac.C.get(rolling.mac.C.class(c"NSScreen"), rolling.mac.C.sel(c"mainScreen"))
+    if screen.raw == 0 { return rolling.mac.NIL }
+    rolling.mac.C.with(shop, rolling.mac.C.sel(c"desktopImageURLForScreen:"), screen)
+}
+
+/// A picture filling the canvas, or nil when it can't be opened.
+fn filling(url: rolling.mac.Obj, w: f64, h: f64, blur: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    if url.raw == 0 { return url }
+    let options = rolling.mac.dict()
+    rolling.mac.put(options, "CIImageApplyOrientationProperty", rolling.mac.yes())
+    let i = rolling.mac.C.with2(rolling.mac.C.class(c"CIImage"), rolling.mac.C.sel(c"imageWithContentsOfURL:options:"), url, options)
+    if i.raw == 0 { return i }
+    let e = rolling.mac.C.get_rect(i, rolling.mac.C.sel(c"extent"))
+    if e.w < 1.0 || e.h < 1.0 { return rolling.mac.NIL }
+    let k = std.f64.max(w / e.w, h / e.h)
+    let placed = place(i, k, (w - e.w * k) / 2.0 - e.x * k, (h - e.h * k) / 2.0 - e.y * k)
+    if blur <= 0.0 { return crop(placed, 0.0, 0.0, w, h) }
+    // Stretching the edges out first keeps them from fading to nothing.
+    crop(blurred(rolling.mac.C.get(placed, rolling.mac.C.sel(c"imageByClampingToExtent")), blur * std.f64.min(w, h)), 0.0, 0.0, w, h)
+}
+
+/// What fills the frame behind the window, with the window's shadow already on it. A shader moves,
+/// so for one this is only what goes over it.
+pub fn backdrop(look: rolling.look.Look, s: rolling.camera.Stage, panes: Vec<rolling.track.Pane>, w: f64, h: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let base = match look.ground {
+        .Preset => rolling.mac.NIL
+        .Colors => rolling.mac.NIL
+        .Shader => rolling.mac.C.get(rolling.mac.C.class(c"CIImage"), rolling.mac.C.sel(c"emptyImage"))
+        .Picture => filling(rolling.mac.file_url(look.picture), w, h, look.blur)
+        .Wallpaper => filling(wallpaper(), w, h, look.blur)
+        .Nothing => crop(rolling.mac.C.with(rolling.mac.C.class(c"CIImage"), rolling.mac.C.sel(c"imageWithColor:"), color(0.0, 0.0, 0.0, 0.0)), 0.0, 0.0, w, h)
+    }
+    if base.raw == 0 { base = gradient(look, w, h) }
+    if look.dim > 0.0 && !look.is_clear() {
+        let black = rolling.mac.C.with(rolling.mac.C.class(c"CIImage"), rolling.mac.C.sel(c"imageWithColor:"), color(0.0, 0.0, 0.0, look.dim))
+        base = crop(over(black, base), 0.0, 0.0, w, h)
+    }
+    if look.shadow <= 0.0 { return base }
+    let drop = h * look.softness * 0.62
+    let shade = outline(s, panes, h, look.corners, -drop, std.f64.min(1.0, look.shadow))
+    crop(over(blurred(shade, h * look.softness), base), 0.0, 0.0, w, h)
+}
+
+/// What is behind the window without its shadow, and the shadow by itself with `margin` pixels of
+/// room around the frame. Seen at an angle, they move apart.
+pub fn bare(look: rolling.look.Look, s: rolling.camera.Stage, panes: Vec<rolling.track.Pane>, w: f64, h: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let l = look.clone()
+    l.shadow = 0.0
+    backdrop(l, s, panes, w, h)
+}
+pub fn shadow(look: rolling.look.Look, s: rolling.camera.Stage, panes: Vec<rolling.track.Pane>, w: f64, h: f64, margin: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let shade = outline(s, panes, h, look.corners, 0.0 - h * look.softness * 0.62, std.f64.min(1.0, look.shadow))
+    crop(place(blurred(shade, h * look.softness), 1.0, margin, margin), 0.0, 0.0, w + margin * 2.0, h + margin * 2.0)
+}
+
+pub fn empty() -> rolling.mac.Obj needs { rolling.mac.C } { rolling.mac.C.get(rolling.mac.C.class(c"CIImage"), rolling.mac.C.sel(c"emptyImage")) }
+
+/// A part of a flat picture as the 3D camera sees it. What it brings nearer is drawn `fine` times
+/// as large first, so that nothing is lost when it is stretched.
+pub fn seen(flat: rolling.mac.Obj, m: rolling.space.Plane, part: rolling.space.Part, fine: f64 = 1.0) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let p = m.ahead(part)
+    let (x0, y0) = (std.f64.floor(p.x0), std.f64.floor(p.y0))
+    let (x1, y1) = (std.f64.ceil(p.x1), std.f64.ceil(p.y1))
+    if x1 - x0 < 2.0 || y1 - y0 < 2.0 { return empty() }
+    if m.is_straight() {
+        // Seen straight on it is only larger and elsewhere, which needs no picture in between.
+        let (left, low) = m.at(x0, y0)
+        let (right, high) = m.at(x1, y1)
+        let (zx, zy) = m.at(0.0, 0.0)
+        return crop(place(flat, (right - left) / (x1 - x0), zx, zy), left, low, right - left, high - low)
+    }
+    let f = ci("CIPerspectiveTransform")
+    let i = if fine == 1.0 { flat } else { place(flat, fine, 0.0, 0.0) }
+    let (left, low, long, high) = (x0 * fine, y0 * fine, (x1 - x0) * fine, (y1 - y0) * fine)
+    set(f, "inputImage", crop(over(i, crop(rolling.mac.C.with(rolling.mac.C.class(c"CIImage"), rolling.mac.C.sel(c"imageWithColor:"), color(0.0, 0.0, 0.0, 0.0)), left, low, long, high)), left, low, long, high))
+    for c in [("inputTopLeft", x0, y1), ("inputTopRight", x1, y1), ("inputBottomLeft", x0, y0), ("inputBottomRight", x1, y0)] {
+        let (x, y) = m.at(c.1, c.2)
+        set(f, c.0, point(x, y))
+    }
+    out(f)
+}
+
+/// A drawn picture and where its anchor is, both in pixels from the bottom left.
+@derive(Copy)
+pub struct Sprite {
+    pub image: rolling.mac.Obj
+    pub w: f64
+    pub h: f64
+    pub ax: f64
+    pub ay: f64
+}
+
+pub fn canvas(w: u64, h: u64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    // Premultiplied alpha, last.
+    rolling.mac.C.bitmap(0, w, h, 8, 0, space(), 1)
+}
+
+pub fn finish(ctx: rolling.mac.Obj, w: u64, h: u64, ax: f64, ay: f64) -> Sprite needs { rolling.mac.C } {
+    let cg = rolling.mac.C.bitmap_image(ctx)
+    let image = rolling.mac.C.with(rolling.mac.C.class(c"CIImage"), rolling.mac.C.sel(c"imageWithCGImage:"), cg)
+    let kept = rolling.mac.C.retain(image)
+    rolling.mac.C.cf_release(cg)
+    rolling.mac.C.cf_release(ctx)
+    Sprite { image: kept, w: w.to_f64(), h: h.to_f64(), ax, ay }
+}
+
+/// Colours for more pointers than one, so they can be told apart. The first is the usual black.
+const HANDS: [u64; 5] = [0x0D0D0F, 0x2E7AF5, 0xE8573C, 0x17A378, 0xD9991F]
+
+/// The arrow pointer, `size` pixels tall. Its anchor is the tip.
+pub fn arrow(size: f64, hand: u64) -> Sprite needs { rolling.mac.C } {
+    let k = size / 20.0
+    let pad = 3.0 * k
+    let w = std.f64.ceil(14.0 * k + pad * 2.0).to_u64()
+    let h = std.f64.ceil(20.0 * k + pad * 2.0).to_u64()
+    let c = canvas(w, h)
+    let top = h.to_f64() - pad
+    // Tip, down the left edge, the notch and tail, then the right shoulder.
+    let shape: [(f64, f64); 7] = [(0.0, 0.0), (0.0, 16.2), (3.7, 12.8), (6.1, 18.6), (8.9, 17.4), (6.5, 11.8), (11.6, 11.6)]
+    for i in 0..7u64 {
+        let x = pad + shape[i].0 * k
+        let y = top - shape[i].1 * k
+        if i == 0 { rolling.mac.C.move_to(c, x, y) } else { rolling.mac.C.line_to(c, x, y) }
+    }
+    rolling.mac.C.close_path(c)
+    let ink = kit.rgb(HANDS[hand % HANDS.len()])
+    rolling.mac.C.fill_color(c, ink.r, ink.g, ink.b, 1.0)
+    rolling.mac.C.stroke_color(c, 1.0, 1.0, 1.0, 1.0)
+    rolling.mac.C.line_width(c, 1.7 * k)
+    rolling.mac.C.line_join(c, 1)
+    // Fill, then stroke.
+    rolling.mac.C.draw_path(c, 3)
+    finish(c, w, h, pad, top)
+}
+
+/// The light under a click, drawn once at full size: bright in the middle, with a trace of shade
+/// around it, so that it shows on a white window as well as on a dark one.
+pub fn glow(size: f64) -> Sprite needs { rolling.mac.C } {
+    let n = std.f64.ceil(size).to_u64()
+    let c = canvas(n, n)
+    let half = n.to_f64() / 2.0
+    // Discs from the outside in, each replacing what is under it.
+    rolling.mac.C.blend_mode(c, 17)
+    for i in 0..n / 2 {
+        let r = half - i.to_f64()
+        let far = r / half
+        let edge = (1.0 - far * far) * (1.0 - far * far)
+        let light = 0.5 * std.f64.exp(0.0 - far * far * 9.0) * edge
+        let dark = 0.27 * std.f64.exp(0.0 - (far - 0.38) * (far - 0.38) * 16.0) * edge
+        let all = light + dark * (1.0 - light)
+        let white = if all > 0.0 { light / all } else { 0.0 }
+        rolling.mac.C.add_ellipse(c, rolling.mac.Rect { x: half - r, y: half - r, w: r * 2.0, h: r * 2.0 })
+        rolling.mac.C.fill_color(c, white, white, white, all)
+        rolling.mac.C.draw_path(c, 0)
+    }
+    finish(c, n, n, half, half)
+}
+
+pub fn Sprite.close(s: Sprite) needs { rolling.mac.C } { rolling.mac.C.release(s.image) }

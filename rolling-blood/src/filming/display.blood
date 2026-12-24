@@ -1,0 +1,243 @@
+/// A display no one sees, with twice the pixels, to film a window on. An app on an ordinary screen
+/// then draws its text and lines as finely as on a Retina one.
+///
+/// macOS makes these with `CGVirtualDisplay`, which its own Sidecar uses but which isn't public. So
+/// each piece is looked for before it is used, and a macOS without it says so instead of crashing.
+///
+/// The display belongs to a program of its own and goes when that program's input closes. However a
+/// recording ends, none is left behind, and macOS puts the window back on a real screen by itself.
+namespace rolling.display
+
+pub extern service Native {
+    fn answers(o: rolling.mac.Obj, s: rolling.mac.Sel, to: rolling.mac.Sel) -> bool = "objc_msgSend"
+    fn size_value(o: rolling.mac.Obj, s: rolling.mac.Sel, move size: rolling.mac.Size) -> rolling.mac.Obj = "objc_msgSend"
+    fn mode_new(o: rolling.mac.Obj, s: rolling.mac.Sel, w: u32, h: u32, rate: f64) -> rolling.mac.Obj = "objc_msgSend"
+    fn next(app: rolling.mac.Obj, s: rolling.mac.Sel, mask: u64, until: rolling.mac.Obj, mode: rolling.mac.Obj, take: bool) -> rolling.mac.Obj = "objc_msgSend"
+    fn now(display: u32) -> rolling.mac.Obj = "CGDisplayCopyDisplayMode"
+    fn all(display: u32, options: rolling.mac.Obj) -> rolling.mac.Obj = "CGDisplayCopyAllDisplayModes"
+    fn choose(display: u32, mode: rolling.mac.Obj, options: u64) -> i32 = "CGDisplaySetDisplayMode"
+    fn width(mode: rolling.mac.Obj) -> u64 = "CGDisplayModeGetWidth"
+    fn pixels(mode: rolling.mac.Obj) -> u64 = "CGDisplayModeGetPixelWidth"
+    fn bounds(display: u32) -> rolling.mac.Rect = "CGDisplayBounds"
+    @c_symbol("_dispatch_main_q") fn main_queue_at() -> std.ffi.Ptr<u8>
+    @c_symbol("kCGDisplayShowDuplicateLowResolutionModes") fn every_mode_at() -> std.ffi.Ptr<u8>
+}
+
+@derive(Show)
+pub struct Refused { pub why: str }
+
+/// Room left around the window, with more above it for a menu bar.
+const SIDE: f64 = 32.0
+const ABOVE: f64 = 48.0
+/// macOS won't double a display much smaller than this.
+const LEAST: f64 = 1280.0
+/// Seconds someone has to answer when macOS asks about the display.
+const PATIENCE: f64 = 60.0
+
+/// The smallest display of 16 by 9, in even points, that holds a window with room around it.
+pub fn around(w: f64, h: f64) -> (u64, u64) {
+    let need = std.f64.max(LEAST, std.f64.max(w + SIDE * 2.0, (h + ABOVE * 2.0) * 16.0 / 9.0))
+    let wide = std.f64.ceil(need / 2.0) * 2.0
+    (wide.to_u64(), (std.f64.ceil(wide * 9.0 / 16.0 / 2.0) * 2.0).to_u64())
+}
+
+/// How many pixels a point has on the screen a window is on.
+pub fn sharpness(f: rolling.mac.Rect) -> f64 needs { rolling.mac.C } {
+    let screens = rolling.mac.C.get(rolling.mac.C.class(c"NSScreen"), rolling.mac.C.sel(c"screens"))
+    let top: f64 = 0.0
+    for i in 0..rolling.mac.count(screens) {
+        let s = rolling.mac.item(screens, i)
+        let b = rolling.mac.C.get_rect(s, rolling.mac.C.sel(c"frame"))
+        if i == 0 { top = b.h }
+        let x = f.x + f.w / 2.0
+        let y = top - f.y - f.h / 2.0
+        if x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h { return rolling.mac.C.get_f64(s, rolling.mac.C.sel(c"backingScaleFactor")) }
+    }
+    1.0
+}
+
+/// A window moved to a hidden display, and where it came from.
+pub struct Away { job: rolling.helper.Job, window: rolling.mac.Obj, x: f64, y: f64, w: f64, h: f64, shown: rolling.mac.Rect, pointer: rolling.mac.Point }
+
+/// Whether some screen is large enough for a window of this size and has twice the pixels.
+pub fn holds(w: f64, h: f64) -> bool needs { rolling.mac.C } {
+    let screens = rolling.mac.C.get(rolling.mac.C.class(c"NSScreen"), rolling.mac.C.sel(c"screens"))
+    for i in 0..rolling.mac.count(screens) {
+        let s = rolling.mac.item(screens, i)
+        let b = rolling.mac.C.get_rect(s, rolling.mac.C.sel(c"visibleFrame"))
+        if b.w >= w && b.h >= h && rolling.mac.C.get_f64(s, rolling.mac.C.sel(c"backingScaleFactor")) >= 2.0 { return true }
+    }
+    false
+}
+
+/// Makes a hidden display and moves a window to it, at another size if `w` is more than 0. `note` is a file the two programs may share.
+pub fn lend(window: rolling.mac.Obj, note: str, wide: f64, tall: f64) -> Away needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Unsafe } fails { Refused } {
+    let was = rolling.ax.frame(window)
+    let sized = wide > 0.0 && tall > 0.0
+    let (w, h) = if sized { around(wide, tall) } else { around(was.w, was.h) }
+    std.sys.Fs.remove(note) ?? ()
+    let .Some(job) = rolling.helper.start(["screen", "$w", "$h", note.clone()]) else { fail Refused { why: "Couldn't start the program that makes the 2x display." } }
+    let until = rolling.mac.C.now() + PATIENCE + 5.0
+    let said = ""
+    let told = false
+    while (said.is_empty() || said == "?") && job.is_running() && rolling.mac.C.now() < until {
+        let _ = rolling.mac.C.usleep(50_000)
+        said = std.sys.Fs.read_text(note) ?? ""
+        if said == "?" && !told { told = true; std.sys.Stdio.eprintln("Waiting for the 2x display. If macOS asks what to do with it, choose Extend.") }
+    }
+    if said.is_empty() || said == "?" { said = std.sys.Fs.read_text(note) ?? "" }
+    std.sys.Fs.remove(note) ?? ()
+    let at = said.split(" ")
+    if at.len() != 2 || said.starts_with("!") {
+        if job.is_running() { job.kill() }
+        fail Refused { why: if said.starts_with("!") { said[1..said.len()].clone() } else { "The 2x display didn't come up." } }
+    }
+    let x = rolling.numbers.parse(at[0]) ?? 0.0
+    let y = rolling.numbers.parse(at[1]) ?? 0.0
+    rolling.ax.move_to(window, x + SIDE, y + ABOVE)
+    let away = Away { job, window, x: was.x, y: was.y, w: was.w, h: was.h, shown: rolling.mac.Rect { x, y, w: w.to_f64(), h: h.to_f64() }, pointer: pointer() }
+    // It counts as moved once macOS says it is there.
+    for i in 0..60u64 {
+        let f = rolling.ax.frame(window)
+        if f.x >= x && f.x < x + w.to_f64() && f.y >= y && f.y < y + h.to_f64() { if sized { rolling.ax.resize(window, wide, tall) }; let _ = rolling.mac.C.usleep(500_000); return away }
+        let _ = rolling.mac.C.usleep(50_000)
+    }
+    away.back()
+    fail Refused { why: "The window wouldn't move to the 2x display." }
+}
+
+fn pointer() -> rolling.mac.Point needs { rolling.mac.C } {
+    let e = rolling.mac.C.event_new(0)
+    let p = rolling.mac.C.event_at(e)
+    rolling.mac.C.cf_release(e)
+    p
+}
+
+/// Puts the window back where it was, and takes the display away. A pointer left on it goes back
+/// too, or macOS would drop it at the edge of the screen.
+pub fn Away.back(a: Away) needs { rolling.mac.C, std.Unsafe } {
+    rolling.ax.resize(a.window, a.w, a.h)
+    rolling.ax.move_to(a.window, a.x, a.y)
+    let _ = rolling.mac.C.usleep(200_000)
+    let p = pointer()
+    if p.x >= a.shown.x && p.x < a.shown.x + a.shown.w && p.y >= a.shown.y && p.y < a.shown.y + a.shown.h { let _ = rolling.mac.C.warp(a.pointer) }
+    a.job.stop()
+    for i in 0..60u64 { if !a.job.is_running() { return }; let _ = rolling.mac.C.usleep(50_000) }
+    a.job.kill()
+}
+
+// The program that keeps the display
+
+/// An Apple class and one of its methods, once both are known to be there.
+fn known(name: std.ffi.CStr, what: std.ffi.CStr) -> rolling.mac.Obj needs { rolling.mac.C, Native } fails { Refused } {
+    let c = rolling.mac.C.class(name)
+    if c.raw == 0 || !Native.answers(c, rolling.mac.C.sel(c"instancesRespondToSelector:"), rolling.mac.C.sel(what)) { fail Refused { why: "This macOS can't make a 2x display." } }
+    c
+}
+
+fn put(o: rolling.mac.Obj, key: str, v: rolling.mac.Obj) needs { rolling.mac.C } { let _ = rolling.mac.C.with2(o, rolling.mac.C.sel(c"setValue:forKey:"), v, rolling.mac.string(key)) }
+
+/// Lets macOS get on with things for a moment. A display only comes up while its owner is listening,
+/// and only a program that takes its events as an app does is told what the display is like.
+fn wait(seconds: f64) needs { rolling.mac.C, Native } {
+    let pool = rolling.mac.C.pool_push()
+    let app = rolling.mac.C.get(rolling.mac.C.class(c"NSApplication"), rolling.mac.C.sel(c"sharedApplication"))
+    let until = rolling.mac.C.set_f64(rolling.mac.C.class(c"NSDate"), rolling.mac.C.sel(c"dateWithTimeIntervalSinceNow:"), seconds)
+    let event = Native.next(app, rolling.mac.C.sel(c"nextEventMatchingMask:untilDate:inMode:dequeue:"), rolling.mac.EVERY, until, rolling.mac.string("kCFRunLoopDefaultMode"), true)
+    if event.raw != 0 { let _ = rolling.mac.C.with(app, rolling.mac.C.sel(c"sendEvent:"), event) }
+    rolling.mac.C.pool_pop(pool)
+}
+
+fn pixels_now(id: u32) -> u64 needs { rolling.mac.C, Native } {
+    let m = Native.now(id)
+    if m.raw == 0 { return 0 }
+    let n = Native.pixels(m)
+    rolling.mac.C.cf_release(m)
+    n
+}
+
+/// Makes a display of this many points with twice the pixels, and waits until it's up.
+fn made(w: u64, h: u64, note: str) -> u32 needs { rolling.mac.C, Native, std.sys.Fs, std.Unsafe } fails { Refused } {
+    let plan_class = known(c"CGVirtualDisplayDescriptor", c"init")?
+    let display_class = known(c"CGVirtualDisplay", c"initWithDescriptor:")?
+    let _ = known(c"CGVirtualDisplay", c"applySettings:")?
+    let mode_class = known(c"CGVirtualDisplayMode", c"initWithWidth:height:refreshRate:")?
+    let settings_class = known(c"CGVirtualDisplaySettings", c"init")?
+    let plan = rolling.mac.C.get(plan_class, rolling.mac.C.sel(c"new"))
+    put(plan, "queue", rolling.mac.Obj { raw: Native.main_queue_at().raw() })
+    put(plan, "name", rolling.mac.string("Rolling 2x"))
+    // Room for a 4K screen, however small the one we want, and always the same number: a display
+    // announced this way came up with twice the pixels the first time macOS saw it, and since. One
+    // with a new number each time was asked about each time, and stayed at half of them.
+    let wide = std.num.max(w * 2, 3840)
+    let high = std.num.max(h * 2, 2160)
+    put(plan, "maxPixelsWide", rolling.mac.int(wide.to_i64()))
+    put(plan, "maxPixelsHigh", rolling.mac.int(high.to_i64()))
+    // About 254 pixels to the inch, which macOS takes for a Retina screen.
+    put(plan, "sizeInMillimeters", Native.size_value(rolling.mac.C.class(c"NSValue"), rolling.mac.C.sel(c"valueWithSize:"), rolling.mac.Size { w: wide.to_f64() * 0.1, h: high.to_f64() * 0.1 }))
+    put(plan, "vendorID", rolling.mac.int(0x524F))
+    put(plan, "productID", rolling.mac.int(0x4C4C))
+    put(plan, "serialNum", rolling.mac.int(21057))
+    let display = rolling.mac.C.with(rolling.mac.C.get(display_class, rolling.mac.C.sel(c"alloc")), rolling.mac.C.sel(c"initWithDescriptor:"), plan)
+    if display.raw == 0 { fail Refused { why: "macOS refused to make a 2x display." } }
+    let modes = rolling.mac.C.get(rolling.mac.C.class(c"NSMutableArray"), rolling.mac.C.sel(c"array"))
+    for k in [2u64, 1u64] {
+        let m = Native.mode_new(rolling.mac.C.get(mode_class, rolling.mac.C.sel(c"alloc")), rolling.mac.C.sel(c"initWithWidth:height:refreshRate:"), (w * k).to_u32(), (h * k).to_u32(), 60.0)
+        if m.raw != 0 { let _ = rolling.mac.C.with(modes, rolling.mac.C.sel(c"addObject:"), m) }
+    }
+    let settings = rolling.mac.C.get(settings_class, rolling.mac.C.sel(c"new"))
+    put(settings, "hiDPI", rolling.mac.int(1))
+    put(settings, "modes", modes)
+    if !rolling.mac.C.with_bool(display, rolling.mac.C.sel(c"applySettings:"), settings) { fail Refused { why: "macOS refused the 2x display's size." } }
+    let id = rolling.mac.C.get_u32(display, rolling.mac.C.sel(c"displayID"))
+    if id == 0 { fail Refused { why: "The 2x display never got a number." } }
+
+    // It takes a few seconds, or longer when macOS asks whether to extend or mirror.
+    let until = rolling.mac.C.now() + PATIENCE
+    let asked = rolling.mac.C.now() + 6.0
+    let told = false
+    let up: f64 = 0.0
+    while rolling.mac.C.now() < until {
+        if pixels_now(id) == w * 2 && bounds_wide(id) == w { return id }
+        if pixels_now(id) > 0 {
+            if up == 0.0 { up = rolling.mac.C.now() }
+            // It is there, so nobody is being asked anything. It switches soon or not at all.
+            if rolling.mac.C.now() - up > 6.0 { fail Refused { why: "macOS brought the display up, but not with twice the pixels. Film without 2x." } }
+            choose(id, w)
+        }
+        if !told && rolling.mac.C.now() > asked { told = true; rolling.control.report(note, "?") }
+        if rolling.control.input_closed() { fail Refused { why: "Stopped before the 2x display came up." } }
+        wait(0.1)
+    }
+    fail Refused { why: "The 2x display didn't come up. If macOS asks what to do with a new display, choose Extend, then try again." }
+}
+
+/// Picks the size with twice the pixels, if macOS offers it yet.
+fn choose(id: u32, w: u64) needs { rolling.mac.C, Native, std.Unsafe } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let options = rolling.mac.dict()
+    let _ = rolling.mac.C.with2(options, rolling.mac.C.sel(c"setObject:forKey:"), rolling.mac.yes(), rolling.mac.peek<rolling.mac.Obj>(Native.every_mode_at().raw()))
+    let all = Native.all(id, options)
+    if all.raw == 0 { return }
+    defer rolling.mac.C.cf_release(all)
+    for i in 0..rolling.mac.count(all) {
+        let m = rolling.mac.item(all, i)
+        if Native.width(m) == w && Native.pixels(m) == w * 2 { let _ = Native.choose(id, m, 0); return }
+    }
+}
+
+fn bounds_wide(id: u32) -> u64 needs { Native } { Native.bounds(id).w.to_u64() }
+
+/// Keeps a display up until our input closes. `args` are its width and height in points and the
+/// file to say where it is, or why there is none.
+pub fn run(args: Vec<str>) needs { rolling.mac.C, Native, std.sys.Fs, std.Unsafe } {
+    if args.len() < 3 { return }
+    let app = rolling.mac.C.get(rolling.mac.C.class(c"NSApplication"), rolling.mac.C.sel(c"sharedApplication"))
+    let _ = rolling.mac.C.set_i64(app, rolling.mac.C.sel(c"setActivationPolicy:"), 1)
+    let _ = rolling.mac.C.get(app, rolling.mac.C.sel(c"finishLaunching"))
+    let id = made(std.num.parse_u64(args[0]) ?? 0, std.num.parse_u64(args[1]) ?? 0, args[2]) catch { Refused { why } => { rolling.control.report(args[2], "!$why"); return } }
+    let b = Native.bounds(id)
+    rolling.control.report(args[2], "${b.x} ${b.y}")
+    while !rolling.control.input_closed() { wait(0.1) }
+}

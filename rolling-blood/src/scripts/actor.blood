@@ -1,0 +1,854 @@
+/// Performs a script while it is being filmed.
+///
+/// A named button is pressed through Accessibility, so your own pointer never moves; what can only
+/// be done with a mouse borrows it for a moment and puts it back. Each list of steps is an `Act`
+/// that moves on a little at a time, so several can go at once and filming never waits.
+namespace rolling.actor
+
+@derive(Show)
+pub struct Stuck { pub why: str }
+
+/// An app in the picture. Its window has the same place in the recorder's list.
+pub struct Player { pub name: str, pub pid: i32, pub app: rolling.mac.Obj, pub window: rolling.mac.Obj }
+
+/// A line of narration, spoken before filming starts.
+pub struct Ready { pub text: str, pub voice: str, pub file: str, pub spoken: rolling.voice.Spoken }
+
+struct Following { path: u64, element: rolling.mac.Obj, until: f64, looked: f64 }
+
+pub struct Stage {
+    pub r: rolling.capture.Recorder
+    pub cast: Vec<Player>
+    pub setup: rolling.script.Setup
+    pub ready: Vec<Ready>
+    pub guard: rolling.guard.Guard
+    /// Why filming should end early, or empty.
+    pub ended: str
+    said: u64
+    quiet_at: f64
+    seed: u64
+    /// Which list has the real mouse, counted from 1, and where the mouse was before.
+    holds: u64
+    mine: rolling.mac.Point
+    /// Whether the mouse was lent too, and not only the keyboard.
+    moved: bool
+    /// What each key makes, read when it is first needed.
+    board: Vec<rolling.board.Key>
+    following: Vec<Following>
+    checked: f64
+    folder: str
+    saved: f64
+    /// How to hear that filming should stop, and where to leave word for the app window.
+    pub ears: rolling.control.Ears
+    pub status: str
+    /// Whether whoever asked it to stop wants the whole program gone.
+    pub quit: bool
+    /// Where the first pointer rests between runs of steps, and in which app.
+    x: f64
+    y: f64
+    who: u64
+}
+
+pub fn stage(move r: rolling.capture.Recorder, move cast: Vec<Player>, move setup: rolling.script.Setup, move ready: Vec<Ready>, move guard: rolling.guard.Guard, folder: str) -> Stage {
+    let seed = setup.seed * 2654435761 + 12345
+    Stage { r, cast, setup, ready, guard, ended: "", said: 0, quiet_at: 0.0, seed, holds: 0, mine: rolling.mac.Point { x: 0.0, y: 0.0 }, moved: false, board: [], following: [], checked: 0.0, folder: folder.clone(), saved: 0.0, ears: rolling.control.Ears { hush: 0, watched: false }, status: "", quit: false, x: 0.0, y: 0.0, who: 0 }
+}
+
+/// A number from 0 to 1. The same seed gives the same ones, so a script plays the same way twice.
+fn Stage.chance(mut s: Stage) -> f64 {
+    s.seed = (s.seed * 1103515245 + 12345) % 2147483648
+    s.seed.to_f64() / 2147483648.0
+}
+
+@derive(Copy)
+struct Hand { x: f64, y: f64 }
+
+/// The small parts a step is made of.
+@derive(Copy)
+enum Part { Find, FindEnd, Glide, Carry, Rest(f64), Down, Hold(f64), Up, Front, Letters, Chord, Press, Repeat(f64), Release, Turn, Await, Zoom, Out, Camera, Mark, Say, Caption }
+
+pub struct Act {
+    steps: Vec<rolling.script.Step>
+    next: u64
+    step: rolling.script.Step
+    parts: Vec<Part>
+    at: u64
+    /// When the current part began, or below 0 when it hasn't.
+    began: f64
+    looked: f64
+    hand: Hand
+    from: Hand
+    bend: Hand
+    to: Hand
+    end: Hand
+    long: f64
+    found: Vec<rolling.ax.Found>
+    letters: Vec<u32>
+    typed: u64
+    scrolled: Hand
+    quiet: bool
+    /// The window a click goes straight to, leaving the pointer alone.
+    straight: Option<rolling.capture.Under>
+    /// The key held down, so that it is let go however this ends.
+    holding: Option<rolling.keys.Chord>
+    presses: i64
+    down: bool
+    who: u64
+    /// Which pointer is this list's, from 0.
+    lane: u64
+    pub done: bool
+    /// The step last told to the pill, counted from 1.
+    told: u64
+}
+
+pub fn act(steps: Vec<rolling.script.Step>, lane: u64, who: u64, x: f64, y: f64) -> Act {
+    let h = Hand { x, y }
+    Act {
+        steps: steps.clone(), next: 0, step: rolling.script.Step {}, parts: [], at: 0, began: -1.0, looked: -9.0, hand: h, from: h, bend: h, to: h, end: h, long: 0.0
+        found: [], letters: [], typed: 0, scrolled: Hand { x: 0.0, y: 0.0 }, quiet: false, straight: .None, holding: .None, presses: 0, down: false, who, lane, done: false, told: 0
+    }
+}
+
+/// The parts of a step, in order.
+fn split(s: rolling.script.Step) -> Vec<Part> {
+    match s.does {
+        .Pause => [.Rest(s.seconds)]
+        .Move => [.Find, .Glide, .Rest(0.15)]
+        .Click => if s.twice { [.Find, .Glide, .Rest(0.08), .Down, .Hold(0.07), .Up, .Rest(0.09), .Down, .Hold(0.07), .Up, .Rest(0.35)] } else { [.Find, .Glide, .Rest(0.1), .Down, .Hold(0.08), .Up, .Rest(0.35)] }
+        .Type => [.Front, .Letters, .Rest(0.3)]
+        .Key => if s.seconds > 0.0 { [.Front, .Press, .Repeat(s.seconds), .Release, .Rest(0.25)] } else { [.Front, .Chord, .Rest(0.4)] }
+        .Scroll => if s.at.is_empty() { [.Turn, .Rest(0.25)] } else { [.Find, .Glide, .Turn, .Rest(0.25)] }
+        .Drag => [.Find, .FindEnd, .Glide, .Rest(0.1), .Down, .Rest(0.12), .Carry, .Rest(0.08), .Up, .Rest(0.35)]
+        .Zoom => if s.at.is_empty() { [.Zoom] } else { [.Find, .Zoom] }
+        .ZoomOut => [.Out]
+        .Camera => [.Camera]
+        .Wait => [.Await]
+        .Mark => [.Mark]
+        .Say => [.Say]
+        .Caption => [.Caption]
+        .Together => []
+    }
+}
+
+fn who(s: Stage, name: str) -> u64 fails { Stuck } {
+    for i in 0..s.cast.len() { if std.text.eq_ignore_ascii_case(s.cast[i].name, name) { return i } }
+    // As the script's first lines put it, such as by its bundle id.
+    for i in 0..std.num.min(s.cast.len(), s.setup.apps.len()) { if std.text.eq_ignore_ascii_case(s.setup.apps[i].app, name) { return i } }
+    fail Stuck { why: "There's no app called $name in this script." }
+}
+
+/// Where the app's window is in the picture.
+fn corner(s: Stage, i: u64) -> Hand { Hand { x: s.r.corners[i].x - s.r.origin.x, y: s.r.corners[i].y - s.r.origin.y } }
+
+/// The middle of a box, or of the part inside a window when they overlap.
+pub fn middle(x: f64, y: f64, w: f64, h: f64, wx: f64, wy: f64, ww: f64, wh: f64) -> rolling.mac.Point {
+    let l = std.f64.max(x, wx)
+    let r = std.f64.min(x + w, wx + ww)
+    let t = std.f64.max(y, wy)
+    let b = std.f64.min(y + h, wy + wh)
+    if r - l < 2.0 || b - t < 2.0 { return rolling.mac.Point { x: x + w / 2.0, y: y + h / 2.0 } }
+    rolling.mac.Point { x: (l + r) / 2.0, y: (t + b) / 2.0 }
+}
+
+/// Looks for a target once. Points need no looking.
+fn look_for(s: Stage, mut a: Act, t: rolling.script.Target) -> Option<Hand> needs { rolling.mac.C, std.Unsafe } {
+    // Points are given as the window will look, whose contents may be drawn larger than that.
+    let k = s.setup.dense
+    let nudge = Hand { x: t.dx * k, y: t.dy * k }
+    if t.pointer { return .Some(Hand { x: a.hand.x + nudge.x, y: a.hand.y + nudge.y }) }
+    if t.spot {
+        let c = corner(s, a.who)
+        return .Some(Hand { x: c.x + t.x * k + nudge.x, y: c.y + t.y * k + nudge.y })
+    }
+    // The window first, then menus, sheets and anything else the app has open.
+    let f = rolling.ax.search(s.cast[a.who].window, t.what)
+    if f.is_none() { f = rolling.ax.search(s.cast[a.who].app, t.what) }
+    let .Some(got) = f else { return .None }
+    for old in a.found { old.close() }
+    a.found = [got]
+    // The middle of the part you can see: a long list reaches far below its window.
+    let c = corner(s, a.who)
+    let seen = middle(got.x - s.r.origin.x, got.y - s.r.origin.y, got.w, got.h, c.x, c.y, s.r.windows[a.who].width, s.r.windows[a.who].height)
+    .Some(Hand { x: seen.x + nudge.x, y: seen.y + nudge.y })
+}
+
+/// Asks the app itself, since macOS's own answer is only as new as the last turn of the run loop.
+fn in_front(p: Player) -> bool needs { rolling.mac.C, std.Unsafe } {
+    let answer = rolling.ax.attribute(p.app, "AXFrontmost")
+    if answer.raw == 0 { return false }
+    defer rolling.mac.C.cf_release(answer)
+    rolling.mac.C.get_bool(answer, rolling.mac.C.sel(c"boolValue"))
+}
+
+/// Puts an app and its window in front, unless the script asked to be quiet. Real keys go to
+/// whatever is in front, so for them there is no way around it.
+pub fn Stage.front(s: Stage, i: u64) needs { rolling.mac.C, std.Unsafe } {
+    if s.setup.mouse == "quiet" && !s.real_keys() { return }
+    let p = s.cast[i]
+    if p.window.raw != 0 { rolling.ax.raise(p.window) }
+    if in_front(p) { return }
+    let _ = rolling.mac.C.ax_set(p.app, rolling.mac.string("AXFrontmost"), rolling.mac.yes())
+    rolling.helper.bring_forward(p.pid)
+}
+
+const LEFT_DOWN: u32 = 1
+const LEFT_UP: u32 = 2
+const RIGHT_DOWN: u32 = 3
+const RIGHT_UP: u32 = 4
+const MOVED: u32 = 5
+const DRAGGED: u32 = 6
+
+/// Sends a real mouse event at a place in the picture.
+fn mouse(s: Stage, h: Hand, kind: u32, presses: i64) needs { rolling.mac.C } {
+    let e = rolling.mac.C.mouse_event(0, kind, rolling.mac.Point { x: h.x + s.r.origin.x, y: h.y + s.r.origin.y }, if kind == RIGHT_DOWN || kind == RIGHT_UP { 1 } else { 0 })
+    // Which click of a double click this is.
+    if presses > 0 { rolling.mac.C.event_note(e, 1, presses) }
+    rolling.mac.C.post(0, e)
+    rolling.mac.C.cf_release(e)
+}
+
+/// Addresses an event to one window of one app and sends it there, past the pointer and whatever
+/// covers the window.
+fn send(s: Stage, who: u64, to: rolling.capture.Under, h: Hand, e: rolling.mac.Obj) needs { rolling.mac.C } {
+    let x = h.x + s.r.origin.x
+    let y = h.y + s.r.origin.y
+    rolling.mac.C.event_move(e, rolling.mac.Point { x, y })
+    rolling.mac.C.event_place(e, rolling.mac.Point { x: x - to.x, y: y - to.y })
+    for f in [51u32, 91u32, 92u32] { rolling.mac.C.event_note(e, f, to.id.to_i64()) }
+    rolling.mac.C.post_to(s.cast[who].pid, e)
+}
+
+/// The mouse of a list: the real one, or one only the app hears of.
+fn click(s: Stage, a: Act, kind: u32, presses: i64) needs { rolling.mac.C } {
+    let .Some(to) = a.straight else { mouse(s, a.hand, kind, presses); return }
+    let e = rolling.mac.C.mouse_event(0, kind, rolling.mac.Point { x: 0.0, y: 0.0 }, if kind == RIGHT_DOWN || kind == RIGHT_UP { 1 } else { 0 })
+    if presses > 0 { rolling.mac.C.event_note(e, 1, presses) }
+    send(s, a.who, to, a.hand, e)
+    rolling.mac.C.cf_release(e)
+}
+
+fn window_under(s: Stage, a: Act) -> Option<rolling.capture.Under> needs { rolling.mac.C, std.Unsafe } {
+    rolling.capture.under(s.cast[a.who].pid, a.hand.x + s.r.origin.x, a.hand.y + s.r.origin.y)
+}
+
+fn Stage.real_keys(s: Stage) -> bool { s.setup.keys == "real" }
+
+/// Takes the Mac's one keyboard and pointer for a list. `false` while another has them.
+fn take(mut s: Stage, lane: u64) -> bool {
+    if s.holds != 0 { return s.holds == lane + 1 }
+    s.holds = lane + 1
+    s.moved = false
+    true
+}
+
+/// Borrows the real mouse. `false` while another list has it.
+fn borrow(mut s: Stage, lane: u64) -> bool needs { rolling.mac.C } {
+    if !take(mut s, lane) { return false }
+    if s.moved { return true }
+    s.moved = true
+    let e = rolling.mac.C.event_new(0)
+    s.mine = rolling.mac.C.event_at(e)
+    rolling.mac.C.cf_release(e)
+    true
+}
+fn give_back(mut s: Stage, lane: u64) needs { rolling.mac.C } {
+    if s.holds != lane + 1 { return }
+    s.holds = 0
+    if s.moved && s.setup.mouse != "real" { let _ = rolling.mac.C.warp(s.mine) }
+}
+
+/// Every key goes to `pid`, or to the whole Mac when that is 0, as from a real keyboard.
+const WHOLE_MAC: i32 = 0
+
+fn post_key(pid: i32, code: u16, flags: u64, down: bool, again: bool = false) needs { rolling.mac.C } {
+    let e = rolling.mac.C.key_event(0, code, down)
+    let real = pid == WHOLE_MAC
+    rolling.mac.C.key_flags(e, if real { flags | rolling.keys.marks(code) } else { flags })
+    // A repeat says that it is one. Straight to an app, macOS drops those that do.
+    if again && real { rolling.mac.C.event_note(e, 8, 1) }
+    if real { rolling.mac.C.post(0, e) } else { rolling.mac.C.post_to(pid, e) }
+    rolling.mac.C.cf_release(e)
+    // Hands take a moment, and some programs only look at the keyboard now and then.
+    if real && !again { let _ = rolling.mac.C.usleep(9000) }
+}
+
+/// The modifiers in the order a hand presses them. Some apps only see a shortcut when each
+/// arrives as a key of its own.
+const MODIFIERS: [(u64, u16); 5] = [(0x80_0000, 63), (0x4_0000, 59), (0x8_0000, 58), (0x2_0000, 56), (0x10_0000, 55)]
+
+fn key_down(pid: i32, c: rolling.keys.Chord) needs { rolling.mac.C } {
+    let held: u64 = 0
+    for m in MODIFIERS { if c.flags & m.0 != 0 { held |= m.0; post_key(pid, m.1, held, true) } }
+    if c.code != rolling.keys.ONLY_MODIFIERS { post_key(pid, c.code, c.flags, true) }
+}
+
+fn key_up(pid: i32, c: rolling.keys.Chord) needs { rolling.mac.C } {
+    if c.code != rolling.keys.ONLY_MODIFIERS { post_key(pid, c.code, c.flags, false) }
+    let held = c.flags
+    for i in 0..5u64 {
+        let m = MODIFIERS[4 - i]
+        if c.flags & m.0 != 0 { held -= m.0; post_key(pid, m.1, held, false) }
+    }
+}
+
+fn press(pid: i32, code: u16, flags: u64) needs { rolling.mac.C } {
+    let c = rolling.keys.Chord { code, flags }
+    key_down(pid, c)
+    key_up(pid, c)
+}
+
+/// Where a list's keys go.
+fn Stage.reach(s: Stage, who: u64) -> i32 { if s.real_keys() { WHOLE_MAC } else { s.cast[who].pid } }
+
+/// A shortcut as it is on this Mac's keyboard.
+fn chord_here(mut s: Stage, text: str) -> Option<rolling.keys.Chord> needs { rolling.mac.C, rolling.board.Native, std.Unsafe } {
+    if s.board.is_empty() { s.board = rolling.board.read() }
+    match rolling.keys.holdable(text) { .Some(c) => .Some(rolling.board.settle(s.board, c)), .None => .None }
+}
+
+/// Types one character: with its own key when real keys are asked for and there is one, or else as
+/// text, whatever the keyboard.
+fn letter(mut s: Stage, pid: i32, c: u32) needs { rolling.mac.C, rolling.board.Native, std.Unsafe } {
+    if c == 10 { press(pid, 36, 0); return }
+    if c == 9 { press(pid, 48, 0); return }
+    if pid == WHOLE_MAC {
+        if s.board.is_empty() { s.board = rolling.board.read() }
+        if rolling.board.find(s.board, c) is .Some(k) { press(pid, k.code, k.flags); return }
+    }
+    let units = rolling.mac.C.calloc(1, 8)
+    let n: u64 = 1
+    if c < 0x1_0000 {
+        rolling.mac.poke<u16>(units, c.to_u16())
+    } else {
+        rolling.mac.poke<u16>(units, (0xD800 + (c - 0x1_0000) / 1024).to_u16())
+        rolling.mac.poke<u16>(units + 2, (0xDC00 + (c - 0x1_0000) % 1024).to_u16())
+        n = 2
+    }
+    for down in [true, false] {
+        let e = rolling.mac.C.key_event(0, 0, down)
+        rolling.mac.C.key_flags(e, 0)
+        rolling.mac.C.key_text(e, n, units)
+        if pid == WHOLE_MAC { rolling.mac.C.post(0, e) } else { rolling.mac.C.post_to(pid, e) }
+        rolling.mac.C.cf_release(e)
+    }
+    rolling.mac.C.free(units)
+}
+
+/// How far along a glide is, `u` of the way through its time.
+pub fn eased(curve: str, u: f64) -> f64 {
+    if curve == "linear" { return u }
+    if curve == "ease-in" || curve == "easein" { return u * u * u }
+    if curve == "ease-out" || curve == "easeout" || curve == "snap" { return 1.0 - (1.0 - u) * (1.0 - u) * (1.0 - u) }
+    if curve == "jump" || curve == "cut" { return 1.0 }
+    if curve == "spring" { return motion.sample(motion.Spring { duration: 0.6, bounce: 0.25 }, 0.0, 0.0, 1.0, u.to_f32()).x.to_f64() }
+    // The way a hand reaches: off gently, quick in the middle, and settling in.
+    u * u * u * (u * (u * 6.0 - 15.0) + 10.0)
+}
+
+/// Works on the current part. `true` when it's finished.
+fn work(mut s: Stage, mut a: Act, p: Part, t: f64) -> bool needs { rolling.mac.C, rolling.board.Native, std.Unsafe } fails { Stuck } {
+    let fresh = a.began < 0.0
+    if fresh { a.began = t; a.looked = -9.0 }
+    let age = (t - a.began) * s.setup.speed
+    match p {
+        .Rest(seconds) => age >= seconds
+        .Find | .FindEnd => {
+            if t - a.looked < 0.15 { return false }
+            let what = if p is .Find { a.step.at.clone() } else { a.step.to.clone() }
+            if look_for(s, mut a, what) is .Some(h) {
+                if p is .Find { a.to = h } else { a.end = h }
+                return true
+            }
+            // Apps take time to show things, so it gets a few seconds.
+            a.looked = s.r.clock()
+            if a.looked - a.began > 3.0 { fail Stuck { why: "Couldn't find anything ${what.name()} in ${s.cast[a.who].name}." } }
+            false
+        }
+        .Glide | .Carry => {
+            if fresh {
+                if p is .Carry { a.to = a.end }
+                a.from = a.hand
+                let far = std.f64.hypot(a.to.x - a.from.x, a.to.y - a.from.y)
+                a.long = if a.step.seconds >= 0.0 { a.step.seconds } else { std.f64.clamp(0.22 + far / 1500.0, 0.28, 1.0) }
+                if far < 1.0 && a.step.seconds < 0.0 { a.long = 0.0 }
+                // A hand moves in a slight arc.
+                let side = (s.chance() - 0.5) * std.f64.min(far * 0.16, 60.0)
+                if far > 1.0 { a.bend = Hand { x: (a.from.y - a.to.y) / far * side, y: (a.to.x - a.from.x) / far * side } } else { a.bend = Hand { x: 0.0, y: 0.0 } }
+            }
+            let u = if a.long <= 0.0 { 1.0 } else { std.f64.min(1.0, age / a.long) }
+            let e = eased(a.step.curve, u)
+            let arc = 4.0 * e * (1.0 - e)
+            a.hand = Hand { x: a.from.x + (a.to.x - a.from.x) * e + a.bend.x * arc, y: a.from.y + (a.to.y - a.from.y) * e + a.bend.y * arc }
+            if p is .Carry { click(s, a, DRAGGED, 0) } else if s.setup.mouse == "real" && s.cast.len() > 0 { mouse(s, a.hand, MOVED, 0) }
+            u >= 1.0
+        }
+        .Down => {
+            a.presses += 1
+            let named = !a.step.right && !a.step.twice && a.step.does is .Click && a.found.len() > 0
+            if fresh { a.straight = .None }
+            let page = fresh && named && s.setup.mouse != "real" && rolling.ax.in_chrome(a.found[0].element)
+            // The first click on a window behind only wakes it, so what is there is pressed instead.
+            if fresh && s.setup.mouse == "quiet" && a.found.is_empty() && a.step.does is .Click && !a.step.right && !a.step.twice && press_at(s, a) { a.quiet = true; a.down = true; return true }
+            if s.setup.mouse == "quiet" || page { a.straight = window_under(s, a) }
+            if fresh && named && s.setup.mouse != "real" && !page {
+                let e = a.found[0].element
+                // Plain text claims to take a press, then does nothing with it.
+                let _ = rolling.mac.C.ax_patience(e, 0.4)
+                // Some fields take a press and don't move the cursor there, so they are asked for it.
+                if !a.found[0].plain && is_field(e) && takes_cursor(e) { a.quiet = true; a.down = true; return true }
+                let code = if a.found[0].plain { -25206i32 } else { rolling.mac.C.ax_do(e, rolling.mac.string("AXPress")) }
+                // A menu that opens holds up the answer until it closes; that is still a press.
+                a.quiet = code == 0 || code == -25204
+                if a.quiet { a.down = true; return true }
+            }
+            if a.straight.is_some() {
+                click(s, a, MOVED, 0)
+                let _ = rolling.mac.C.usleep(12_000)
+                click(s, a, if a.step.right { RIGHT_DOWN } else { LEFT_DOWN }, a.presses)
+                a.quiet = false
+                a.down = true
+                return true
+            }
+            if s.setup.mouse == "quiet" { fail Stuck { why: "${s.cast[a.who].name} has no window at that spot." } }
+            if !borrow(mut s, a.lane) { a.presses -= 1; return false }
+            if !in_front(s.cast[a.who]) {
+                s.front(a.who)
+                let tries: u64 = 0
+                while !in_front(s.cast[a.who]) && tries < 40 { let _ = rolling.mac.C.usleep(10_000); tries += 1 }
+                let _ = rolling.mac.C.usleep(60_000)
+            }
+            mouse(s, a.hand, MOVED, 0)
+            let _ = rolling.mac.C.usleep(12_000)
+            mouse(s, a.hand, if a.step.right { RIGHT_DOWN } else { LEFT_DOWN }, a.presses)
+            a.quiet = false
+            a.down = true
+            true
+        }
+        .Hold(seconds) => age >= seconds
+        .Up => {
+            a.down = false
+            if a.quiet { a.quiet = false; return true }
+            click(s, a, if a.step.right { RIGHT_UP } else { LEFT_UP }, a.presses)
+            if a.straight.is_some() { return true }
+            let last = a.presses >= if a.step.twice { 2 } else { 1 }
+            // The app has to see it before the mouse goes home.
+            if last { let _ = rolling.mac.C.usleep(30_000); give_back(mut s, a.lane) }
+            true
+        }
+        .Front => {
+            if s.real_keys() {
+                if !take(mut s, a.lane) { a.began = -1.0; return false }
+                if in_front(s.cast[a.who]) { return true }
+                if fresh { s.front(a.who) }
+                // Never typed on the off chance: it would land in whatever is there instead.
+                if t - a.began > 3.0 { fail Stuck { why: "${s.cast[a.who].name} wouldn't come to the front, which `keys: 'real'` needs. Nothing was typed." } }
+                return false
+            }
+            // Typing goes straight to the app, but some only listen while they are in front.
+            if fresh && !in_front(s.cast[a.who]) && a.lane == 0 { s.front(a.who) }
+            s.setup.mouse == "quiet" || a.lane > 0 || in_front(s.cast[a.who]) || age > 0.6
+        }
+        .Letters => {
+            if fresh { a.letters = letters(a.step.text); a.typed = 0; a.long = 0.0 }
+            if a.typed >= a.letters.len() { give_back(mut s, a.lane); return true }
+            if age < a.long { return false }
+            still_front(s, a.who)?
+            let c = a.letters[a.typed]
+            letter(mut s, s.reach(a.who), c)
+            s.r.track.typing.push(t)
+            a.typed += 1
+            let slow = c == ' ' || c == ',' || c == '.'
+            a.long += 1.0 / a.step.cps * (0.65 + s.chance() * 0.7) * if slow { 1.4 } else { 1.0 }
+            false
+        }
+        .Chord | .Press => {
+            let .Some(c) = chord_here(mut s, a.step.text) else { fail Stuck { why: "There's no key called ${a.step.text}." } }
+            let pid = s.reach(a.who)
+            still_front(s, a.who)?
+            s.r.track.keys.push(rolling.track.Key { t, text: rolling.keys.written(a.step.text) })
+            key_down(pid, c)
+            if p is .Press { a.holding = .Some(c) } else { key_up(pid, c); give_back(mut s, a.lane) }
+            true
+        }
+        // A key kept down goes again and again, as fast as this Mac is set to.
+        .Repeat(seconds) => {
+            let events = rolling.mac.C.class(c"NSEvent")
+            if fresh { a.long = std.f64.clamp(rolling.mac.C.get_f64(events, rolling.mac.C.sel(c"keyRepeatDelay")), 0.1, 2.0) }
+            still_front(s, a.who)?
+            let since = t - a.began
+            if since * s.setup.speed >= seconds { return true }
+            if since >= a.long {
+                a.long = since + std.f64.clamp(rolling.mac.C.get_f64(events, rolling.mac.C.sel(c"keyRepeatInterval")), 0.015, 1.0)
+                if a.holding is .Some(c) { if c.code != rolling.keys.ONLY_MODIFIERS { post_key(s.reach(a.who), c.code, c.flags, true, true) } }
+            }
+            false
+        }
+        .Release => {
+            if a.holding is .Some(c) { key_up(s.reach(a.who), c) }
+            a.holding = .None
+            give_back(mut s, a.lane)
+            true
+        }
+        .Turn => {
+            if fresh {
+                a.straight = if s.setup.mouse == "quiet" { window_under(s, a) } else { .None }
+                if s.setup.mouse != "quiet" {
+                    if !borrow(mut s, a.lane) { a.began = -1.0; return false }
+                    if !in_front(s.cast[a.who]) { s.front(a.who); let _ = rolling.mac.C.usleep(150_000) }
+                    mouse(s, a.hand, MOVED, 0)
+                }
+                a.scrolled = Hand { x: 0.0, y: 0.0 }
+                a.long = if a.step.seconds > 0.0 { a.step.seconds } else { 0.7 }
+            }
+            let u = std.f64.min(1.0, age / a.long)
+            let e = eased(if a.step.curve.is_empty() { "ease-out" } else { a.step.curve }, u)
+            // Whole pixels, with what is left over carried on.
+            let dy = std.f64.round(a.step.dy * e - a.scrolled.y)
+            let dx = std.f64.round(a.step.dx * e - a.scrolled.x)
+            if dx != 0.0 || dy != 0.0 {
+                a.scrolled = Hand { x: a.scrolled.x + dx, y: a.scrolled.y + dy }
+                let ev = rolling.mac.C.scroll_event(0, 0, 2, (0.0 - dy).to_i32(), (0.0 - dx).to_i32(), 0)
+                if a.straight is .Some(to) { send(s, a.who, to, a.hand, ev) } else if s.setup.mouse != "quiet" { rolling.mac.C.post(0, ev) }
+                rolling.mac.C.cf_release(ev)
+                let n = s.r.track.turns.len()
+                if n == 0 || t - s.r.track.turns[n - 1] > 0.25 { s.r.track.turns.push(t) }
+            }
+            if u >= 1.0 { let _ = rolling.mac.C.usleep(20_000); give_back(mut s, a.lane); return true }
+            false
+        }
+        .Await => {
+            if t - a.looked < 0.15 { return false }
+            let there = look_for(s, mut a, a.step.at.clone()).is_some()
+            a.looked = s.r.clock()
+            let met = if a.step.gone { !there } else if a.step.value.is_empty() { there } else { there && a.found.len() > 0 && rolling.ax.holds(a.found[0].element, a.step.value) }
+            if met { return true }
+            if a.looked - a.began > a.step.timeout {
+                let name = a.step.at.name()
+                fail Stuck { why: if a.step.gone { "Something $name was still there after ${lasting(a.step.timeout)}." } else if a.step.value.is_empty() { "Nothing $name appeared within ${lasting(a.step.timeout)}." } else { "What is $name didn't come to say ${a.step.value} within ${lasting(a.step.timeout)}." } }
+            }
+            false
+        }
+        .Zoom => { zoom(mut s, mut a, t); true }
+        .Out => { zoomed_out(mut s, t); true }
+        .Camera => { rolling.path.steer(mut s.r.track.cams, t, a.step.words) catch { rolling.path.Bad { why } => fail Stuck { why } }; true }
+        .Mark => { s.r.track.marks.push(rolling.track.Mark { t, name: a.step.text.clone() }); true }
+        .Caption => {
+            let n = s.r.track.captions.len()
+            if n > 0 && s.r.track.captions[n - 1].end > t { s.r.track.captions[n - 1].end = t }
+            // Long enough to read: a beat, plus a share per letter.
+            let long = if a.step.seconds > 0.0 { a.step.seconds } else { 1.4 + a.step.text.len().to_f64() * 0.055 }
+            s.r.track.captions.push(rolling.track.Caption { start: t, end: t + long, text: a.step.text.clone(), place: a.step.place.clone() })
+            true
+        }
+        .Say => {
+            // One voice at a time.
+            if a.long >= 0.0 && fresh { a.long = -1.0 }
+            if a.long < 0.0 {
+                if t < s.quiet_at { return false }
+                if s.said >= s.ready.len() { return true }
+                let r = s.ready[s.said].clone()
+                s.said += 1
+                s.r.track.lines.push(rolling.track.Line { t, text: r.text.clone(), voice: r.voice.clone(), file: r.file.clone(), seconds: r.spoken.seconds })
+                for c in rolling.voice.captions(r.text, r.spoken, t, a.step.place) { s.r.track.captions.push(c.clone()) }
+                s.quiet_at = t + r.spoken.seconds + 0.15
+                if a.step.overlap { return true }
+                a.long = t + r.spoken.seconds + s.setup.tail
+            }
+            t >= a.long
+        }
+    }
+}
+
+fn is_field(e: rolling.mac.Obj) -> bool needs { rolling.mac.C, std.Unsafe } {
+    let role = rolling.ax.words(e, "AXRole")
+    role == "AXTextField" || role == "AXTextArea" || role == "AXComboBox"
+}
+
+/// Presses whatever an app has at the spot a list points at. `false` when nothing there can be, or
+/// when only a click will do.
+fn press_at(s: Stage, a: Act) -> bool needs { rolling.mac.C, std.Unsafe } {
+    let slot = rolling.mac.C.calloc(1, 8)
+    defer rolling.mac.C.free(slot)
+    if rolling.mac.C.ax_at(s.cast[a.who].app, (a.hand.x + s.r.origin.x).to_f32(), (a.hand.y + s.r.origin.y).to_f32(), slot) != 0 { return false }
+    let e = rolling.mac.peek<rolling.mac.Obj>(slot)
+    if e.raw == 0 { return false }
+    defer rolling.mac.C.cf_release(e)
+    if rolling.ax.in_chrome(e) { return false }
+    if is_field(e) { return takes_cursor(e) }
+    // The words in a field are a thing of their own, inside it.
+    let around = rolling.ax.attribute(e, "AXParent")
+    for i in 0..3u64 {
+        if around.raw == 0 { break }
+        if is_field(around) {
+            let went = takes_cursor(around)
+            rolling.mac.C.cf_release(around)
+            return went
+        }
+        let next = rolling.ax.attribute(around, "AXParent")
+        rolling.mac.C.cf_release(around)
+        around = next
+    }
+    if around.raw != 0 { rolling.mac.C.cf_release(around) }
+    let _ = rolling.mac.C.ax_patience(e, 0.4)
+    let code = rolling.mac.C.ax_do(e, rolling.mac.string("AXPress"))
+    code == 0 || code == -25204
+}
+
+/// Puts the typing cursor in a field, and says whether it went.
+fn takes_cursor(e: rolling.mac.Obj) -> bool needs { rolling.mac.C, std.Unsafe } {
+    if rolling.mac.C.ax_set(e, rolling.mac.string("AXFocused"), rolling.mac.yes()) != 0 { return false }
+    for i in 0..10u64 {
+        let there = rolling.ax.attribute(e, "AXFocused")
+        if there.raw != 0 {
+            let yes = rolling.mac.C.get_bool(there, rolling.mac.C.sel(c"boolValue"))
+            rolling.mac.C.cf_release(there)
+            if yes { return true }
+        }
+        let _ = rolling.mac.C.usleep(10_000)
+    }
+    false
+}
+
+fn letters(text: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for c in text.chars() { let unit: u32 = c; out.push(unit) }
+    out
+}
+
+/// A zoom with no end stays in until `zoom out`, another zoom or the end of the take.
+const OPEN: f64 = 9_000_000.0
+
+fn zoomed_out(mut s: Stage, t: f64) {
+    let n = s.r.track.zooms.len()
+    if n > 0 && s.r.track.zooms[n - 1].end > t { s.r.track.zooms[n - 1].end = t }
+}
+
+fn zoom(mut s: Stage, mut a: Act, t: f64) needs { rolling.mac.C } {
+    zoomed_out(mut s, t)
+    let q = a.step
+    let z = rolling.track.Zoom { start: t, end: if q.seconds > 0.0 { t + q.seconds } else { OPEN }, scale: if q.scale > 0.0 { q.scale } else { 1.8 }, aim: .Pointer, time: q.time, curve: rolling.look.curve_number(q.curve) }
+    if !q.at.is_empty() && !q.follow {
+        z.aim = .Spot
+        z.x = a.to.x
+        z.y = a.to.y
+        if q.track && a.found.len() > 0 {
+            z.aim = .Thing
+            z.path = s.r.track.paths.len()
+            s.r.track.paths.push(rolling.track.Path { samples: [rolling.track.Sample { t, x: a.to.x, y: a.to.y, down: false }] })
+            s.following.push(Following { path: z.path, element: rolling.mac.C.retain(a.found[0].element), until: z.end, looked: t })
+        } else if q.track {
+            // A bare place has no element to ask, so the movie is searched for it afterwards.
+            z.aim = .Thing
+            z.path = s.r.chase(t, a.to.x, a.to.y, q.box * s.setup.dense)
+        }
+    }
+    s.r.track.zooms.push(z)
+}
+
+/// Notes where the things the camera follows have got to.
+fn Stage.follow(mut s: Stage, t: f64) needs { rolling.mac.C, std.Unsafe } {
+    for f in mut s.following {
+        if t > f.until || t - f.looked < 0.05 { continue }
+        f.looked = t
+        let b = rolling.ax.frame(f.element)
+        if b.w < 1.0 { continue }
+        s.r.track.paths[f.path].samples.push(rolling.track.Sample { t, x: b.x + b.w / 2.0 - s.r.origin.x, y: b.y + b.h / 2.0 - s.r.origin.y, down: false })
+    }
+}
+
+/// Moves a list of steps on by a moment.
+fn Act.turn(mut a: Act, mut s: Stage, t: f64) needs { rolling.mac.C, rolling.board.Native, std.Unsafe } fails { Stuck } {
+    // Several short parts can finish in one go.
+    loop {
+        if a.done { return }
+        if a.at >= a.parts.len() {
+            if a.next >= a.steps.len() { a.done = true; return }
+            a.step = a.steps[a.next].clone()
+            a.next += 1
+            a.parts = split(a.step)
+            a.at = 0
+            a.began = -1.0
+            a.presses = 0
+            for f in a.found { f.close() }
+            a.found = []
+            if !a.step.app.is_empty() { a.who = who(s, a.step.app)? }
+            continue
+        }
+        let p = a.parts[a.at]
+        let over = work(mut s, mut a, p, t) catch { Stuck { why } => fail Stuck { why: if a.step.line > 0 { "Line ${a.step.line}: $why" } else { why } } }
+        if !over { return }
+        a.at += 1
+        a.began = -1.0
+    }
+}
+
+/// A length in words: `1 second`, `2.5 seconds`.
+pub fn lasting(v: f64) -> str {
+    if v == 1.0 { return "1 second" }
+    if v == std.f64.round(v) { "${v.to_u64()} seconds" } else { "${rolling.look.short(v)} seconds" }
+}
+
+/// Stops a script whose app has lost its place in front, before a real key goes somewhere else.
+fn still_front(s: Stage, who: u64) needs { rolling.mac.C, std.Unsafe } fails { Stuck } {
+    if s.real_keys() && !in_front(s.cast[who]) { fail Stuck { why: "${s.cast[who].name} was no longer in front, so the keys stopped there." } }
+}
+
+/// Runs lists of steps side by side until they are all done, or filming has to end.
+pub fn play(mut s: Stage, mut acts: Vec<Act>) needs { rolling.mac.C, rolling.board.Native, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Stuck } {
+    let trouble = try { played(mut s, mut acts)?; "" } catch { Stuck { why } => why }
+    // Stopped half way through a click or a drag, the button would stay down.
+    for a in mut acts {
+        if a.down && !a.quiet { click(s, a, if a.step.right { RIGHT_UP } else { LEFT_UP }, 1) }
+        a.down = false
+        if a.holding is .Some(c) { key_up(s.reach(a.who), c) }
+        a.holding = .None
+    }
+    if !trouble.is_empty() { fail Stuck { why: trouble } }
+}
+
+fn played(mut s: Stage, mut acts: Vec<Act>) needs { rolling.mac.C, rolling.board.Native, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Stuck } {
+    while s.ended.is_empty() {
+        let pool = rolling.mac.C.pool_push()
+        defer rolling.mac.C.pool_pop(pool)
+        s.r.watch()
+        let left = false
+        for a in mut acts {
+            let was = a.down
+            a.turn(mut s, s.r.clock())?
+            let sample = rolling.track.Sample { t: s.r.clock(), x: a.hand.x, y: a.hand.y, down: a.down || was }
+            if a.lane == 0 { s.r.track.samples.push(sample) } else { s.r.track.others[a.lane - 1].samples.push(sample) }
+            if !a.done { left = true }
+            // One pointer's steps are enough to follow.
+            if a.lane == 0 && a.next != a.told { a.told = a.next; rolling.control.doing(a.step.doing()) }
+        }
+        s.follow(s.r.clock())
+        let warning = ""
+        s.ended = s.guard.check(s.r, mut warning)
+        if !warning.is_empty() { std.sys.Stdio.eprintln(warning); rolling.control.report(s.status, "~$warning"); rolling.control.announce(warning, false) }
+        if s.r.clock() - s.checked > 0.1 {
+            s.checked = s.r.clock()
+            for raw in rolling.control.taken(rolling.mac.C.my_pid().to_i64()) {
+                let o = rolling.control.read(raw)
+                if o.what == "stop" { s.ended = "you stopped it" } else { s.r.obey(o, s.r.clock()) }
+            }
+            match s.ears.asked() {
+                .Nothing => {}
+                .Stop => s.ended = "you stopped it"
+                .Quit => { s.ended = "you stopped it"; s.quit = true }
+            }
+        }
+        if s.r.clock() - s.saved > rolling.capture.rest(s.saved) {
+            s.saved = s.r.clock()
+            s.r.so_far()
+            rolling.take.so_far(s.folder, s.r.track) catch { std.sys.IoError { .. } => {
+                // Filming goes on; what this loses is only being able to recover from a crash.
+                rolling.control.report(s.status, "~Couldn't save the notes of the recording so far. Is the disk full?")
+            } }
+        }
+        if !left { break }
+        let _ = rolling.mac.C.usleep(7000)
+    }
+}
+
+fn rest(mut s: Stage, seconds: f64, x: f64, y: f64) -> (f64, f64) needs { rolling.mac.C, rolling.board.Native, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Stuck } {
+    if seconds > 0.0 { let one: Vec<Act> = [act([rolling.script.Step { does: .Pause, seconds: seconds * s.setup.speed }], 0, 0, x, y)]; play(mut s, mut one)? }
+    (x, y)
+}
+
+/// Settles the pointer before the first step.
+pub fn begin(mut s: Stage) needs { rolling.mac.C, rolling.board.Native, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Stuck } {
+    let c = corner(s, 0)
+    s.x = c.x + s.r.windows[0].width * 0.62
+    s.y = c.y + s.r.windows[0].height * 0.7
+    let _ = rest(mut s, s.setup.preroll, s.x, s.y)?
+}
+
+/// Lets the end be seen. A last line that overlaps the steps is heard out first.
+pub fn finish(mut s: Stage) needs { rolling.mac.C, rolling.board.Native, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Stuck } {
+    let _ = rest(mut s, std.f64.max(0.0, s.quiet_at - s.r.clock()) + s.setup.postroll, s.x, s.y)?
+}
+
+/// Looks something up in an app for a script written as a program, and answers in JSON: a list of
+/// what fits, best first, with places counted from the window's top left.
+pub fn answer(s: Stage, asks: str) -> str needs { rolling.mac.C, std.Unsafe } fails { Stuck } {
+    let want = rolling.ax.Wanted {}
+    let app = ""
+    let all = false
+    try {
+        let c = std.json.Cursor.new(std.bytes.of_str(asks))
+        app = c.field("app")?.as_str()?
+        all = c.field("all")?.as_bool()?
+        want = rolling.ax.Wanted { text: c.field("text")?.as_str()?, role: c.field("role")?.as_str()?, id: c.field("id")?.as_str()?, index: c.field("index")?.as_u64()? }
+    } catch { std.json.Bad { .. } => fail Stuck { why: "What the script looks for has to be a name, or { text, role, id, index }." } }
+    let i = if app.is_empty() { s.who } else { who(s, app)? }
+    let found: Vec<rolling.ax.Thing> = []
+    if all {
+        for t in rolling.ax.list(s.cast[i].window) {
+            if !rolling.ax.role_fits("AX${t.role}", want.role) || !want.id.is_empty() && t.id != want.id { continue }
+            if want.text.is_empty() || rolling.ax.fits(t.label, want.text) > 0 || rolling.ax.fits(t.value, want.text) > 0 { found.push(t.clone()) }
+        }
+    } else {
+        // The window first, then menus, sheets and anything else the app has open.
+        let f = rolling.ax.search(s.cast[i].window, want)
+        if f.is_none() { f = rolling.ax.search(s.cast[i].app, want) }
+        if f is .Some(got) { found.push(got.thing()); got.close() }
+    }
+    let c = s.r.corners[i]
+    let out: Vec<str> = []
+    for t in found { out.push("{\"text\":${std.json.encode(t.label)},\"value\":${std.json.encode(t.value)},\"role\":${std.json.encode(t.role)},\"id\":${std.json.encode(t.id)},\"x\":${rolling.look.short(std.f64.round(t.place.x + t.place.w / 2.0 - c.x))},\"y\":${rolling.look.short(std.f64.round(t.place.y + t.place.h / 2.0 - c.y))},\"width\":${rolling.look.short(t.place.w)},\"height\":${rolling.look.short(t.place.h)}}") }
+    "[${std.text.join(out, ",")}]"
+}
+
+/// Plays steps into the recording, from where the last ones left off.
+pub fn perform(mut s: Stage, steps: Vec<rolling.script.Step>) needs { rolling.mac.C, rolling.board.Native, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Stuck } {
+    let x = s.x
+    let y = s.y
+    let who = s.who
+    // Runs of ordinary steps go as one list; `together` is several.
+    let run: Vec<rolling.script.Step> = []
+    for step in steps {
+        if !(step.does is .Together) { run.push(step.clone()); continue }
+        if run.len() > 0 {
+            let one: Vec<Act> = [act(run, 0, who, x, y)]
+            play(mut s, mut one)?
+            x = one[0].hand.x
+            y = one[0].hand.y
+            who = one[0].who
+            run = []
+        }
+        let many: Vec<Act> = []
+        for i in 0..step.lists.len() {
+            let own = who
+            if step.lists[i].len() > 0 && !step.lists[i][0].app.is_empty() { own = rolling.actor.who(s, step.lists[i][0].app)? }
+            let at = corner(s, own)
+            if i > 0 { while s.r.track.others.len() < i { s.r.track.others.push(rolling.track.Hand { samples: [] }) } }
+            many.push(if i == 0 { act(step.lists[i], 0, own, x, y) } else { act(step.lists[i], i, own, at.x + s.r.windows[own].width * 0.5, at.y + s.r.windows[own].height * 0.6) })
+        }
+        play(mut s, mut many)?
+        x = many[0].hand.x
+        y = many[0].hand.y
+        who = many[0].who
+    }
+    if run.len() > 0 {
+        let one: Vec<Act> = [act(run, 0, who, x, y)]
+        play(mut s, mut one)?
+        x = one[0].hand.x
+        y = one[0].hand.y
+        who = one[0].who
+    }
+    s.x = x
+    s.y = y
+    s.who = who
+}
+
+/// Tidies up after a script, however it ended.
+pub fn Stage.close(mut s: Stage) needs { rolling.mac.C, std.Unsafe } {
+    let t = s.r.clock()
+    for z in mut s.r.track.zooms { if z.end > t { z.end = t } }
+    rolling.path.stop(mut s.r.track.cams, t)
+    for f in s.following { rolling.mac.C.release(f.element) }
+    if s.holds > 0 { let lane = s.holds - 1; give_back(mut s, lane) }
+}
+
+/// Hands the recorder back so the movie can be finished.
+pub fn into_recorder(move s: Stage) -> rolling.capture.Recorder { s.r }

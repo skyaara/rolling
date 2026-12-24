@@ -1,0 +1,236 @@
+/// Newer versions of Rolling: finding out about one, and putting it in place of this one.
+///
+/// A small file on the web says what the newest version is and where to get it. What comes down is
+/// only used when it is signed by whoever signed this copy, and is newer.
+namespace rolling.update
+
+/// What the file on the web says. `app/release.sh` writes it.
+@derive(Eq, std.Json)
+pub struct Release {
+    pub version: str = ""
+    pub url: str = ""
+    pub sha256: str = ""
+    pub size: u64 = 0
+    /// The oldest macOS it runs on.
+    pub needs: str = ""
+    pub notes: Vec<str> = []
+}
+
+/// What was found the last time, kept so that it is known without asking again.
+@derive(Eq, std.Json)
+pub struct Found {
+    /// When, in seconds since 1970. 0 is never.
+    pub checked: i64 = 0
+    pub release: Release = Release {}
+}
+
+@derive(Show)
+pub struct Failed { pub why: str }
+
+pub const DAY: i64 = 86400
+/// Larger than any version will be, so a wrong file can't fill the disk.
+const MOST: u64 = 500_000_000
+
+fn file() -> str needs { std.sys.Env } { std.path.join(rolling.settings.home(), "update.json") }
+
+pub fn found() -> Found needs { std.sys.Env, std.sys.Fs } {
+    let raw = std.sys.Fs.read_text(file()) ?? ""
+    if raw.is_empty() { return Found {} }
+    std.json.decode<Found>(raw) catch { std.json.Bad { .. } => Found {} }
+}
+
+/// Whether version `a` comes after `b`: 1.10 after 1.9, and 2.0.1 after 2.0.
+pub fn is_newer(a: str, b: str) -> bool {
+    let x = a.trim().split(".")
+    let y = b.trim().split(".")
+    let after = false
+    let same = true
+    for i in 0..std.num.max(x.len(), y.len()) {
+        let p: i64 = if i < x.len() { std.num.parse_i64(x[i]) ?? -1 } else { 0 }
+        let q: i64 = if i < y.len() { std.num.parse_i64(y[i]) ?? -1 } else { 0 }
+        // Something that isn't a version is never newer.
+        if p < 0 || q < 0 { return false }
+        if same && p != q { after = p > q; same = false }
+    }
+    after
+}
+
+/// Only addresses nobody on the way can change, or this same Mac, for trying things out.
+pub fn is_safe(url: str) -> bool {
+    for b in std.bytes.of_str(url) { if b <= 32 || b >= 127 || b == '@' || b == 92 { return false } }
+    url.starts_with("https://") || url.starts_with("http://127.0.0.1:") || url.starts_with("http://localhost:")
+}
+
+/// Whether what the web says is something that could be put in place.
+pub fn Release.is_good(r: Release) -> bool { is_newer(r.version, "0") && is_safe(r.url) && r.sha256.len() == 64 && r.size > 0 && r.size <= MOST }
+
+/// The version waiting, if there is one newer than this.
+pub fn waiting(f: Found) -> Option<Release> { if f.release.is_good() && is_newer(f.release.version, rolling.VERSION) { .Some(f.release.clone()) } else { .None } }
+
+/// The app this program is inside of, or empty.
+pub fn home() -> str needs { std.sys.Process } {
+    let me = std.sys.Process.self_path() ?? ""
+    let end = me.find(".app/Contents/MacOS/") ?? 0
+    if end == 0 { "" } else { me[0..end + 4].clone() }
+}
+
+fn run(program: str, args: Vec<str>) -> (bool, str) needs { std.sys.Process } {
+    let c = std.sys.command(program)
+    c.args = args.clone()
+    let o = std.sys.Process.run_status(c) catch { std.sys.IoError { .. } => return (false, "") }
+    (match o.status { .Code { code } => code == 0, _ => false }, o.stdout)
+}
+
+fn info(app: str, key: str) -> str needs { std.sys.Process } {
+    let (good, said) = run("/usr/bin/plutil", ["-extract", key.clone(), "raw", "-o", "-", "$app/Contents/Info.plist"])
+    if good { said.trim().clone() } else { "" }
+}
+
+/// Where to ask. Empty when this copy doesn't update itself.
+fn feed(app: str) -> str needs { std.sys.Env, std.sys.Process } {
+    let named = std.sys.Env.var("ROLLING_UPDATES") ?? ""
+    if !named.is_empty() { named } else { info(app, "RollingUpdates") }
+}
+
+/// Whether this copy is one that can be updated at all.
+pub fn can() -> bool needs { std.sys.Env, std.sys.Process } { let app = home(); !app.is_empty() && !feed(app).is_empty() }
+
+fn fetching(url: str, to: str, most: u64) -> Vec<str> {
+    let ways = if url.starts_with("https://") { "=https" } else { "=http,https" }
+    // `-q` leaves out whatever the person has set up for their own use of curl.
+    [
+        "-q", "--silent", "--location", "--max-redirs", "5", "--proto", ways.clone(), "--proto-redir", ways, "--connect-timeout", "20", "--max-time", "1800"
+        "--max-filesize", "$most", "--write-out", "%{http_code}", "--output", to.clone(), "--url", url.clone()
+    ]
+}
+
+/// Asks the web what the newest version is, and keeps the answer.
+pub fn check() -> Found needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Failed } {
+    let app = home()
+    if app.is_empty() { fail Failed { why: "This copy of Rolling isn't inside an app, so it can't update itself." } }
+    let from = feed(app)
+    if from.is_empty() { fail Failed { why: "This copy of Rolling doesn't say where its updates are." } }
+    if !is_safe(from) { fail Failed { why: "The address for updates isn't a safe one." } }
+    std.sys.Fs.make_dir_all(rolling.settings.home()) ?? ()
+    let part = std.path.join(rolling.settings.home(), "update.${std.sys.Process.pid()}.part")
+    let (good, code) = run("/usr/bin/curl", fetching(from, part, 200_000))
+    let raw = std.sys.Fs.read_text(part) ?? ""
+    std.sys.Fs.remove(part) ?? ()
+    if !good { fail Failed { why: "Couldn't reach the web to look for updates." } }
+    let f = Found { checked: rolling.mac.C.wall(0) }
+    // Nothing there means nothing has come out yet.
+    if code.trim() != "404" {
+        if code.trim() != "200" { fail Failed { why: "The place that keeps updates answered with an error (${code.trim()}). Try again later." } }
+        f.release = std.json.decode<Release>(raw) catch { std.json.Bad { .. } => fail Failed { why: "What it says about updates can't be read. Try again later." } }
+        if !f.release.is_good() { fail Failed { why: "What it says about updates doesn't make sense. Try again later." } }
+        let mac = run("/usr/bin/sw_vers", ["-productVersion"]).1.trim().clone()
+        // One this Mac can't run isn't offered.
+        if is_newer(f.release.needs, mac) { f.release = Release {} }
+    }
+    std.sys.Fs.write_atomic(file(), std.bytes.of_str(std.json.encode(f))) catch { std.sys.IoError { .. } => fail Failed { why: "Couldn't keep what was found about updates." } }
+    f
+}
+
+/// What macOS says a copy signed by the same maker has to look like. Empty when nobody vouches for it.
+fn maker(app: str) -> str needs { std.sys.Process } {
+    let (good, said) = run("/usr/bin/codesign", ["-d", "-r-", app.clone()])
+    if !good { return "" }
+    for l in said.lines() {
+        if l.starts_with("designated => ") && l.contains("anchor apple") { return l[14..l.len()].trim().clone() }
+    }
+    ""
+}
+
+const HEX: str = "0123456789abcdef"
+fn hash(path: str) -> str needs { std.sys.Fs } {
+    let raw = std.sys.Fs.read(path) ?? []
+    let out = ""
+    for b in std.crypto.sha256(raw) { out.push(HEX[(b / 16).to_u64()..(b / 16).to_u64() + 1]); out.push(HEX[(b % 16).to_u64()..(b % 16).to_u64() + 1]) }
+    out
+}
+
+/// Gets a version, makes sure of it, and puts it where this app is. `progress` hears how much is
+/// here, from 0 to 100, and says whether to go on. Returns the app's path.
+pub fn install(r: Release, progress: |u64| -> bool) -> str needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.Unsafe } fails { Failed } {
+    let app = home()
+    if app.is_empty() { fail Failed { why: "This copy of Rolling isn't inside an app, so it can't update itself." } }
+    if app.contains("/AppTranslocation/") || app.starts_with("/Volumes/") { fail Failed { why: "Move Rolling to your Applications folder first, then update it." } }
+    if !r.is_good() || !is_newer(r.version, rolling.VERSION) { fail Failed { why: "There's no newer version to put in." } }
+    let who = maker(app)
+    if who.is_empty() { fail Failed { why: "This copy of Rolling isn't signed, so an update can't be checked against it. Get the new version yourself instead." } }
+
+    // Beside the app, so that the last step is only a change of name.
+    let folder = std.path.parent(app) ?? "/"
+    let room = std.path.join(folder, "$ROOM${std.sys.Process.pid()}")
+    for e in std.sys.Fs.list(folder) ?? [] { if is_left(e.name) { std.sys.Fs.remove_tree(std.path.join(folder, e.name)) ?? () } }
+    std.sys.Fs.create_dir_mode(room, 448) catch { std.sys.IoError { .. } => fail Failed { why: "Rolling isn't allowed to change the folder it is in ($folder). Put the new version there yourself." } }
+    defer std.sys.Fs.remove_tree(room) ?? ()
+    let zip = std.path.join(room, "new.zip")
+    fetch(r, zip, progress)?
+    if hash(zip) != std.text.ascii_lower_str(r.sha256) { fail Failed { why: "The new version didn't come down whole. Try again." } }
+
+    let open = std.path.join(room, "new")
+    if !run("/usr/bin/ditto", ["-x", "-k", zip, open.clone()]).0 { fail Failed { why: "The new version couldn't be unpacked. Check there's room on the disk." } }
+    let apps = (std.sys.Fs.list(open) ?? []).filter { e => e.name.ends_with(".app") }
+    if apps.len() != 1 { fail Failed { why: "There's no app in what came down." } }
+    let new = std.path.join(open, apps[0].name)
+    if !run("/usr/bin/codesign", ["--verify", "--strict", "--deep", "-R=$who", new.clone()]).0 { fail Failed { why: "The new version isn't signed by the maker of this one, so it wasn't used." } }
+    // Read only now, since the signature vouches for it.
+    let version = info(new, "CFBundleShortVersionString")
+    if version != r.version || !is_newer(version, rolling.VERSION) { fail Failed { why: "What came down isn't version ${r.version}, so it wasn't used." } }
+    if !progress(100) { fail Failed { why: "" } }
+
+    if trade(new, app) { return app }
+    // A disk that can't do it in one step gets it in two.
+    let old = std.path.join(room, "old.app")
+    std.sys.Fs.rename(app, old) catch { std.sys.IoError { .. } => fail Failed { why: "Couldn't move this version aside." } }
+    std.sys.Fs.rename(new, app) catch { std.sys.IoError { .. } => {
+        // Back to how it was.
+        std.sys.Fs.rename(old, app) ?? ()
+        fail Failed { why: "Couldn't put the new version in place, so this one stays." }
+    } }
+    app
+}
+
+/// Puts two folders in each other's place in one step, so that there is an app there at every
+/// moment, even when the power goes. `false` when the disk can't.
+fn trade(a: str, b: str) -> bool needs { rolling.mac.C } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let raw = rolling.mac.C.sel(c"fileSystemRepresentation")
+    // RENAME_SWAP
+    rolling.mac.C.trade(rolling.mac.C.get_u64(rolling.mac.string(a), raw), rolling.mac.C.get_u64(rolling.mac.string(b), raw), 2) == 0
+}
+
+/// Whether a folder is what an update that was cut off left, and nobody is busy with it.
+fn is_left(name: str) -> bool needs { rolling.mac.C } {
+    if !name.starts_with(ROOM) { return false }
+    let pid = std.num.parse_u64(name[ROOM.len()..name.len()]) ?? 0
+    pid > 1 && pid < 10_000_000 && rolling.mac.C.kill(pid.to_i32(), 0) != 0
+}
+const ROOM: str = ".Rolling update "
+
+fn fetch(r: Release, zip: str, progress: |u64| -> bool) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } fails { Failed } {
+    let args = fetching(r.url, zip, r.size)
+    args.push("--fail")
+    let .Some(job) = rolling.helper.launch("/usr/bin/curl", args, true) else { fail Failed { why: "Couldn't start the download." } }
+    while job.is_running() {
+        let _ = rolling.mac.C.usleep(100_000)
+        let here = try { std.sys.Fs.stat(zip)?.len } catch { std.sys.IoError { .. } => 0 }
+        if !progress(std.num.min(here * 99 / r.size, 99)) {
+            job.kill()
+            while job.is_running() { let _ = rolling.mac.C.usleep(20_000) }
+            fail Failed { why: "" }
+        }
+    }
+    if !job.worked() { fail Failed { why: "The new version couldn't be downloaded. Check you're online and try again." } }
+}
+
+/// Waits for the app that is closing, then opens the one now in its place.
+pub fn reopen(args: Vec<str>) needs { rolling.mac.C, std.sys.Process } {
+    if args.len() < 2 { return }
+    let pid = (std.num.parse_i64(args[0]) catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }).to_i32()
+    if pid <= 1 { return }
+    for _ in 0..600u64 { if rolling.mac.C.kill(pid, 0) != 0 { break }; let _ = rolling.mac.C.usleep(50_000) }
+    let _ = run("/usr/bin/open", ["-n", args[1].clone()])
+}

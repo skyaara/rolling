@@ -1,0 +1,103 @@
+/// Presses everything there is on every page of settings, and looks at what it did.
+namespace rolling.studio
+
+struct Pressed { s: State, got: Vec<Msg> }
+
+/// What pressing there sends.
+fn sent_by(s: State, x: f32, y: f32) -> Vec<Msg> {
+    let shell = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(1024, s.w, s.h)
+    w.prefer(.Instant)
+    for _ in 0..2 { let _ = w.step_with(s, mut shell, Mac {}, draw) }
+    let p = Pressed { s: s.clone(), got: [] }
+    for i in [ui.Input.Move { x, y }, .Down { x, y }, .Up { x, y }] {
+        w.input_with(mut p, i, { p, mut v => draw(p.s, mut v) }, { mut p, move m, move c =>
+            p.got.push(move m)
+            move c
+        })
+    }
+    p.got
+}
+
+/// What only goes on inside this window, so that it can be tried here. The others open something of the
+/// Mac's, start another program or put a file in the Trash.
+fn stays_in(m: Msg) -> bool {
+    match m {
+        .Put(_, _) | .Num(_, _) | .Well(_) | .NoMiddle | .Mix(_, _) | .Square(_, _) | .Colour(_) => true
+        .Shade(_) | .Lay(_) | .Dial(_, _) | .Show(_) | .Drop(_) | .Preset(_) | .ResetPreset | .Type(_) => true
+        .Tidy(_) | .Border(_) | .Asks(_) | .Often(_) | .Sized(_) | .Accent(_) | .Limit(_, _) | .KeepLook | .ForgetLook => true
+        .Remove | .Take(_) | .Auto | .Tune(_, _) | .TitleFont(_) | .FollowPath(_) | .AddStop | .DropStop(_) | .GoStop(_) | .Way(_) => true
+        .Angle(_) | .Stand(_, _) | .Shifting(_) | .ZoomBy(_) | .ZoomAim(_) | .LinePlace(_) | .Pace(_) | .Silence | .Loud(_, _) => true
+        .Crease(_) | .Fold(_) | .Page(_) | .Dismiss | .AddLine | .Exporting => true
+        _ => false
+    }
+}
+
+/// Whether it is told as chosen or as switched off, so that pressing it has nothing to do.
+fn is_settled(d: ui.engine.Decl, i: u64) -> bool {
+    for m in d.marks { if m.node.to_u64() == i && (m.flags & (ui.SELECTED | ui.DISABLED)) != 0 { return true } }
+    false
+}
+
+/// Presses it, and says what is wrong with what came of it.
+fn trying(s: State, move m: Msg) -> str needs { rolling.mac.C, rolling.bar.Native, std.sys.Fs, std.sys.Env, std.sys.Process, std.Unsafe } {
+    let t = s.clone()
+    let was = written(t)
+    on(mut t, move m)
+    if written(t) == was { return "nothing changed" }
+    keep_dragged(mut t)
+    if t.note.bad { return "it says ${t.note.text}" }
+    if t.settings != s.settings && rolling.settings.load() != t.settings { return "it isn't kept" }
+    if t.look.write() != rolling.look.read(t.look.write(), plain_look()).write() { return "the look reads back as another" }
+    ""
+}
+
+/// Everything about a Studio that pressing something in its settings can change.
+fn written(s: State) -> str {
+    let menu = if s.hung.state.open { s.hung.key.clone() } else { "" }
+    "${s.look.write()}|${std.json.encode(s.edit)}|${std.json.encode(s.settings)}|$menu|${s.well}|${s.hue}|${s.saturation}|${s.brightness}|${page_name(s.tab)}|${settings_key(s)}|${s.pick is .Nothing}|${s.typing is .Nothing}|${s.page}|${s.right}|${s.shifting}|${s.saving}|${s.mixing}|${s.sheet is .Nothing}|${s.at}"
+}
+
+test "everything in the settings does something when it is pressed, and what is chosen for Rolling is kept" {
+    provide { std.sys.Host, rolling.mac.C, rolling.bar.Native, std.Unsafe } { provide { std.sys.MemFs } {
+        let idle: Vec<str> = []
+        let tried: u64 = 0
+        for n in 0..SHOWN {
+            if n < 4 { continue }
+            let s = busy(1500.0, 4200.0)
+            s.look.ground = .Colors
+            s.look.window_buttons = true
+            showing(mut s, n)
+            let w = drawn(s)
+            let d = w.slab.v.decl
+            for i in 0..d.len() {
+                if w.slab.shown.alpha[i] <= 0.02 || !(d.kind[i] is ui.engine.Kind.Button) { continue }
+                let r = w.slab.shown.presented[i]
+                // Only the panel, or the card when there is one.
+                if s.sheet is .Nothing && r.x < s.w - s.right_w || r.w <= 0.0 || r.y > 4100.0 || is_settled(d, i) { continue }
+                let label = says(d, i)
+                for share in [0.1f32, 0.85] {
+                    let to = sent_by(s, r.x + r.w * share, r.y + r.h / 2.0)
+                    if to.is_empty() { idle.push("$n nothing sent: $label at ${r.x},${r.y}"); continue }
+                    let last = to[to.len() - 1].clone()
+                    if !stays_in(last) { continue }
+                    if last is .Drop(menu) {
+                        for k in 0..menu.sends.len() {
+                            if k == menu.ticked || !(menu.entries[k] is .Action { .. }) { continue }
+                            tried += 1
+                            let bad = trying(s, menu.sends[k].clone())
+                            if !bad.is_empty() { idle.push("$n $label, line $k: $bad") }
+                        }
+                        continue
+                    }
+                    tried += 1
+                    let bad = trying(s, move last)
+                    if !bad.is_empty() { idle.push("$n $label: $bad") }
+                }
+            }
+        }
+        assert first(idle) == ""
+        // As many as there are, so that a page that is no longer drawn is noticed.
+        assert tried > 1000
+    } }
+}

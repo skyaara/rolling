@@ -1,0 +1,124 @@
+/// The thin line Rolling draws around each window it films. It is never in a recording.
+///
+/// The line sits just above its window in the pile, so whatever covers the window covers the line
+/// too. It follows the window about and goes when the window can't be seen.
+namespace rolling.ring
+
+pub extern service Native {
+    fn clear(o: rolling.mac.Obj, s: rolling.mac.Sel, v: f32) = "objc_msgSend"
+    fn stack(o: rolling.mac.Obj, s: rolling.mac.Sel, how: i64, by: i64) = "objc_msgSend"
+    fn frame(o: rolling.mac.Obj, s: rolling.mac.Sel, move at: rolling.mac.Rect, now: bool) = "objc_msgSend"
+
+}
+
+/// How thick the line is, and the gap between it and the window.
+const LINE: f64 = 1.0
+const GAP: f64 = 1.0
+/// How round macOS's windows are, until this one has been looked at.
+const ROUND: f64 = 16.0
+
+
+/// The line around one window, or around a whole screen when `id` is 0.
+@derive(Copy)
+pub struct Ring { pub id: u32, panel: rolling.mac.Obj, line: rolling.mac.Obj, at: rolling.mac.Rect, seen: bool, hue: u64, round: f64 }
+
+fn paint(hex: u64, a: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let c = kit.rgb(hex)
+    rolling.mac.C.cf_autorelease(rolling.mac.C.color(c.r, c.g, c.b, a))
+}
+
+/// A window with nothing in it that no recording shows.
+fn bare(at: rolling.mac.Rect, level: i64, title: str) -> rolling.mac.Obj needs { rolling.mac.C, rolling.pill.Native } {
+    // 128 is a panel that can be clicked without its program coming forward.
+    let panel = rolling.pill.Native.window(rolling.mac.alloc(c"NSPanel"), rolling.mac.C.sel(c"initWithContentRect:styleMask:backing:defer:"), at, 128, 2, false)
+    let _ = rolling.mac.C.with(panel, rolling.mac.C.sel(c"setTitle:"), rolling.mac.string(title))
+    rolling.mac.C.set_bool(panel, rolling.mac.C.sel(c"setOpaque:"), false)
+    rolling.mac.C.set_bool(panel, rolling.mac.C.sel(c"setHasShadow:"), false)
+    rolling.mac.C.set_bool(panel, rolling.mac.C.sel(c"setHidesOnDeactivate:"), false)
+    rolling.mac.C.set_bool(panel, rolling.mac.C.sel(c"setIgnoresMouseEvents:"), true)
+    // It goes at once rather than shrinking away. 2 is no movement of macOS's own.
+    let _ = rolling.mac.C.set_i64(panel, rolling.mac.C.sel(c"setAnimationBehavior:"), 2)
+    let _ = rolling.mac.C.with(panel, rolling.mac.C.sel(c"setBackgroundColor:"), rolling.mac.C.get(rolling.mac.C.class(c"NSColor"), rolling.mac.C.sel(c"clearColor")))
+    let _ = rolling.mac.C.set_i64(panel, rolling.mac.C.sel(c"setLevel:"), level)
+    // On every Space and over full-screen apps, and never shared.
+    let _ = rolling.mac.C.set_i64(panel, rolling.mac.C.sel(c"setCollectionBehavior:"), 1 + 16 + 64 + 256)
+    let _ = rolling.mac.C.set_i64(panel, rolling.mac.C.sel(c"setSharingType:"), 0)
+    rolling.mac.C.set_bool(rolling.mac.C.get(panel, rolling.mac.C.sel(c"contentView")), rolling.mac.C.sel(c"setWantsLayer:"), true)
+    panel
+}
+
+/// Changes layers at once, without macOS easing them.
+pub fn at_once(on: bool) needs { rolling.mac.C } {
+    let class = rolling.mac.C.class(c"CATransaction")
+    if on {
+        let _ = rolling.mac.C.get(class, rolling.mac.C.sel(c"begin"))
+        rolling.mac.C.set_bool(class, rolling.mac.C.sel(c"setDisableActions:"), true)
+    } else { let _ = rolling.mac.C.get(class, rolling.mac.C.sel(c"commit")) }
+}
+
+/// Where the line goes for a window at `f` on `screen`, and whether it is inside the window's edge
+/// because there is no room outside. Both boxes are measured from the bottom left.
+pub fn outside(f: rolling.mac.Rect, screen: rolling.mac.Rect) -> (rolling.mac.Rect, bool) {
+    let out = LINE + GAP
+    if f.w >= screen.w - out && f.h >= screen.h * 0.8 { return (f, true) }
+    (rolling.mac.Rect { x: f.x - out, y: f.y - out, w: f.w + out * 2.0, h: f.h + out * 2.0 }, false)
+}
+
+/// A line around a window, or around `whole` when `id` is 0.
+pub fn around(id: u32, whole: rolling.mac.Rect) -> Ring needs { rolling.mac.C, Native, rolling.pill.Native } {
+    // A whole screen's goes above the menu bar. A window's goes among the other windows.
+    let panel = bare(whole, if id == 0 { 1000 } else { 0 }, "Rolling's border")
+    let line = rolling.mac.make(c"CALayer")
+    let _ = rolling.mac.C.set_f64(line, rolling.mac.C.sel(c"setBorderWidth:"), LINE)
+    let _ = rolling.mac.C.with(line, rolling.mac.C.sel(c"setCornerCurve:"), rolling.mac.string("continuous"))
+    Native.clear(line, rolling.mac.C.sel(c"setOpacity:"), 0.0)
+    let _ = rolling.mac.C.with(rolling.mac.C.get(rolling.mac.C.get(panel, rolling.mac.C.sel(c"contentView")), rolling.mac.C.sel(c"layer")), rolling.mac.C.sel(c"addSublayer:"), line)
+    Ring { id, panel, line, at: rolling.mac.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, seen: false, hue: 0, round: -2.0 }
+}
+
+/// Moves the line to where its window is now, and says whether it moved. `tall` is the main
+/// display's height. With `look` it also makes sure that it is right above its window.
+pub fn Ring.follow(mut g: Ring, screen: rolling.mac.Rect, tall: f64, hue: u64, round: f64, look: bool, still: bool) -> bool needs { rolling.mac.C, Native, std.Unsafe } {
+    let box = screen
+    let there = true
+    if g.id != 0 {
+        there = false
+        if rolling.capture.seen_at(g.id) is .Some(f) { there = true; box = rolling.mac.Rect { x: f.x, y: tall - f.y - f.h, w: f.w, h: f.h } }
+    }
+    let moved = there && (box.x != g.at.x || box.y != g.at.y || box.w != g.at.w || box.h != g.at.h)
+    if there && (moved || round != g.round) {
+        g.at = box
+        g.round = round
+        let (at, inside) = if g.id == 0 { (box, true) } else { outside(box, screen) }
+        Native.frame(g.panel, rolling.mac.C.sel(c"setFrame:display:"), at, false)
+        at_once(true)
+        rolling.mac.C.put_rect(g.line, rolling.mac.C.sel(c"setFrame:"), rolling.mac.Rect { x: 0.0, y: 0.0, w: at.w, h: at.h })
+        let _ = rolling.mac.C.set_f64(g.line, rolling.mac.C.sel(c"setCornerRadius:"), if g.id == 0 { 0.0 } else { bend(round, inside) })
+        at_once(false)
+    }
+    if hue != g.hue {
+        g.hue = hue
+        let _ = rolling.mac.C.with(g.line, rolling.mac.C.sel(c"setBorderColor:"), paint(hue, 1.0))
+    }
+    if there && (look || !g.seen) {
+        // 1 is above.
+        if g.id == 0 || !g.seen || rolling.capture.just_above(g.id) != rolling.mac.C.get_i64(g.panel, rolling.mac.C.sel(c"windowNumber")) { Native.stack(g.panel, rolling.mac.C.sel(c"orderWindow:relativeTo:"), 1, g.id.to_i64()) }
+    }
+    if there != g.seen {
+        g.seen = there
+        // By itself macOS eases how clear the line is.
+        if still { at_once(true) }
+        Native.clear(g.line, rolling.mac.C.sel(c"setOpacity:"), if there { 1.0 } else { 0.0 })
+        if still { at_once(false) }
+    }
+    moved
+}
+
+/// How round the line's outer edge is around a window whose corners are `round`, or below 0 when
+/// that isn't known yet.
+pub fn bend(round: f64, inside: bool) -> f64 {
+    let own = if round < 0.0 { ROUND } else { round }
+    if inside || own == 0.0 { own } else { own + LINE + GAP }
+}
+
+pub fn Ring.close(g: Ring) needs { rolling.mac.C } { let _ = rolling.mac.C.with(g.panel, rolling.mac.C.sel(c"orderOut:"), rolling.mac.NIL) }

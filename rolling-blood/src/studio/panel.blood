@@ -1,0 +1,592 @@
+/// The settings down the right: how the scene looks, how the camera moves, what is said, and how
+/// the video is saved.
+namespace rolling.studio
+
+/// What each page has for a symbol. The camera's and the words' are those of their lanes.
+const SIGNS: [str; 4] = ["photo", "rotate.3d", "cursorarrow.motionlines", "text.bubble"]
+const TABS: [(str, Tab); 4] = [("Scene", .Scene), ("Camera", .Camera), ("Motion", .Motion), ("Words", .Words)]
+
+fn page_name(t: Tab) -> str {
+    for x in TABS { if x.1 == t { return "${x.0} page" } }
+    ""
+}
+
+/// A group of settings under its name.
+@inline
+fn section(mut v: ui.View<Msg>, name: str, body: |mut ui.View<Msg>| -> ()) {
+    let key = name.clone()
+    kit.group(mut v, key, true) { mut v =>
+        kit.group_name(mut v, name) { mut _v => }
+        body(mut v)
+    }
+}
+
+/// Whether what is chosen on the timeline has the settings to itself. Turning to a page puts it aside.
+fn alone(s: State) -> bool {
+    if s.aside == s.pick { return false }
+    match s.pick {
+        .Clip(i) => i < s.clips.len() && i < s.spans.len()
+        .Zoom(i) => i < s.edit.zooms.len()
+        .Title(i) => i < s.edit.titles.len()
+        .Music(i) => i < s.edit.music.len()
+        _ => false
+    }
+}
+
+/// Whether the settings are wide enough for two columns.
+fn doubled(s: State) -> bool { s.right_w >= TWO && !alone(s) }
+/// How wide a column of settings is, and the panel's own bars over them.
+fn column_w(s: State) -> f32 { if doubled(s) { std.f32.floor((s.right_w - 2.0) / 2.0) } else { s.right_w - 1.0 } }
+fn whole(s: State) -> f32 { s.right_w - EDGE * 2.0 }
+/// How wide things are in a column. Whatever it is dragged out by goes to the controls.
+fn inner(s: State) -> f32 { column_w(s) - EDGE * 2.0 + 1.0 }
+fn field(s: State) -> f32 { inner(s) - kit.NAME }
+fn track(s: State) -> f32 { field(s) - kit.VALUE }
+/// A colour to pick when three share a setting.
+fn well_w(s: State) -> f32 { std.f32.min(80.0, kit.each(field(s), 3)) }
+
+/// One of a few, a row of them or a list. `send` is given which.
+fn choose(s: State, mut v: ui.View<Msg>, key: str, name: str, names: Vec<str>, at: u64, send: |u64| -> Msg) {
+    kit.choice(mut v, key, name, names, at, kit.Room { w: inner(s), open: hangs(s, key) }, { i => send(i) }, { move menu => .Drop(move menu) })
+}
+
+/// A group of settings that opens and closes, and stays as it was left. `usual` is how it comes: a
+/// page's groups closed, so that the page is short, and those of what was just chosen open. `note` says how things stand in it while it is closed.
+@inline
+fn fold(s: State, mut v: ui.View<Msg>, name: str, usual: bool, note: str, body: |mut ui.View<Msg>| -> ()) {
+    let open = usual != s.settings.folds.contains(name)
+    let key = name.clone()
+    kit.group(mut v, key, open) { mut v =>
+        kit.heading(mut v, name, note, open, .Crease(name.clone()))
+        if open { body(mut v) }
+    }
+}
+
+/// The groups of a page in two halves: one under the other, or beside each other when there is room.
+@inline
+fn halves(s: State, mut v: ui.View<Msg>, first: |mut ui.View<Msg>| -> (), second: |mut ui.View<Msg>| -> ()) {
+    let w = column_w(s)
+    let cols: Vec<ui.GridTrack> = if doubled(s) { [.Fixed(w), .Fixed(w)] } else { [.Fixed(w)] }
+    v.grid("halves", ui.Box {}, cols) { mut v =>
+        v.col("first", ui.Box {}) { mut v => first(mut v) }
+        v.col("second", ui.Box {}) { mut v => second(mut v) }
+    }
+}
+
+fn plain_look() -> rolling.look.Look { rolling.look.Look {} }
+
+/// A slider for one of the look's numbers. Clicking it twice puts back what it comes as.
+fn knob(s: State, mut v: ui.View<Msg>, name: str, shown: str, value: f64, usual: f64, low: f64, high: f64, step: f64, which: str) {
+    kit.knob(mut v, name, shown, kit.Slide { value, low, high, step, usual: .Some(usual), width: track(s) }) { x => .Num(which.clone(), x) }
+}
+
+fn switch(mut v: ui.View<Msg>, name: str, on: bool, which: str) {
+    kit.toggle(mut v, name, on, .Put(which.clone(), if on { "off" } else { "on" }))
+}
+
+fn loud_as(v: f64) -> str { if v < 0.005 { "Off" } else { kit.share(v) } }
+
+fn index_of(options: [(str, u64)], v: u64) -> u64 {
+    for i in 0..options.len() { if options[i].1 == v { return i } }
+    options.len()
+}
+
+/// Which preset the whole look was made from, and the way back to it once it has been changed. It is
+/// about every page, so it stands over them.
+fn preset(s: State, mut v: ui.View<Msg>) {
+    let from = s.look.origin(s.presets)
+    let edited = from is .Some((_, true))
+    kit.group(mut v, "preset", true) { mut v =>
+        kit.group_name(mut v, "Preset") { mut v => if edited { kit.slim_button(mut v, "reset", "Reset", .Bare, .Hug, false, .ResetPreset) } }
+        kit.opener(mut v, "which", if from is .Some((i, _)) { s.presets[i].name.clone() } else { "None" }, if edited { "Edited" } else { "" }, whole(s), hangs(s, "presets")) { at => .Unroll(.Presets, at) }
+    }
+}
+
+fn panel(s: State, mut v: ui.View<Msg>) {
+    v.col("panel", ui.Box { w: .Fixed(s.right_w - 1.0), h: .Fill }) { mut v =>
+        bar(mut v, "top", kit.NEAR, EDGE - 1.0, BRIM) { mut v =>
+            let all: Vec<(str, str)> = [(TABS[i].0.clone(), SIGNS[i].clone()) for i in 0..TABS.len()]
+            let at: u64 = 0
+            for i in 0..TABS.len() { if TABS[i].1 == s.tab { at = i } }
+            // None of them is on show while what is chosen has the panel.
+            kit.pages(mut v, "tab", all, if alone(s) { TABS.len() } else { at }, s.right_w - EDGE - BRIM - kit.ROW - kit.NEAR) { i => .Show(TABS[i].1) }
+            kit.icon(mut v, "hide", "Hide settings", "sidebar.right", .Bare, false, .Fold(false))
+        }
+        kit.rule(mut v, "tabs-edge")
+        // What is chosen on the timeline has nothing to do with it.
+        if !alone(s) { preset(s, mut v) }
+        v.scroll(settings_key(s), ui.Box { h: .Fill }) { mut v =>
+            v.col(page_name(s.tab), ui.Box { style: v.style(ui.Style { fade_enter: true, enter_dy: 8.0, transition: .Curve(ui.motion.Spring { duration: 0.28, bounce: 0.0 }) }) }) { mut v =>
+                if alone(s) { chosen(s, mut v); return }
+                match s.tab {
+                    .Scene => scene_page(s, mut v)
+                    .Camera => camera_page(s, mut v)
+                    .Motion => motion_page(s, mut v)
+                    .Words => words_page(s, mut v)
+                }
+            }
+        }
+        export_foot(s, mut v)
+    }
+}
+
+// Scene
+
+const OVER_VIDEO: str = "Shader over the video"
+
+fn scene_page(s: State, mut v: ui.View<Msg>) {
+    let usual = plain_look()
+    halves(s, mut v, { mut v =>
+    fold(s, mut v, "Background", false, if s.look.ground is .Preset { rolling.look.PRESETS[s.look.preset].0.clone() } else { KINDS[kind_at(s)].0.clone() }) { mut v =>
+        ground(s, mut v)
+        if s.look.ground is .Preset || s.look.ground is .Colors {
+            knob(s, mut v, "Angle", "${std.f64.round(s.look.angle).to_u64()}°", s.look.angle, usual.angle, 0.0, 360.0, 5.0, "angle")
+            knob(s, mut v, "Glow", kit.share(s.look.glow), s.look.glow, usual.glow, 0.0, 1.0, 0.01, "glow")
+        } else if s.look.ground is .Picture || s.look.ground is .Wallpaper {
+            knob(s, mut v, "Blur", kit.share(s.look.blur * 10.0), s.look.blur, usual.blur, 0.0, 0.1, 0.001, "blur")
+        }
+        if !(s.look.ground is .Nothing) { knob(s, mut v, "Dim", kit.share(s.look.dim), s.look.dim, usual.dim, 0.0, 0.9, 0.01, "dim") }
+    }
+    let names: Vec<str> = [x.0.clone() for x in rolling.look.SHAPES]
+    let at: u64 = 0
+    for i in 0..names.len() { if rolling.look.SHAPES[i].1 == s.look.shape { at = i } }
+    fold(s, mut v, "Frame", false, names[at]) { mut v =>
+        choose(s, mut v, "shape", "Shape", names, at) { i => .Put("shape", rolling.look.SHAPES[i].0.clone()) }
+        let sizes: Vec<str> = [x.0.clone() for x in SIDES]
+        choose(s, mut v, "side", "Size", sizes, index_of(SIDES, s.look.side)) { i => .Put("side", "${SIDES[i].1}") }
+        knob(s, mut v, "Padding", kit.share(s.look.padding), s.look.padding, usual.padding, 0.0, 0.3, 0.005, "padding")
+    }
+    }, { mut v =>
+    fold(s, mut v, "Window", false, "") { mut v =>
+        knob(s, mut v, "Corners", if s.look.corners < 0.5 { "Square" } else { "${std.f64.round(s.look.corners).to_u64()}" }, s.look.corners, usual.corners, 0.0, 40.0, 1.0, "corners")
+        knob(s, mut v, "Shadow", kit.share(s.look.shadow), s.look.shadow, usual.shadow, 0.0, 1.0, 0.01, "shadow")
+        knob(s, mut v, "Softness", kit.share(s.look.softness / 0.08), s.look.softness, usual.softness, 0.0, 0.08, 0.001, "softness")
+        if s.player.len() > 0 && !s.player[0].track.buttons.is_empty() { switch(mut v, "Window buttons", s.look.window_buttons, "window-buttons") }
+    }
+    effects(s, mut v)
+    fold(s, mut v, OVER_VIDEO, false, if s.look.effect.is_empty() { "None" } else { "On" }) { mut v =>
+        shader_settings(s, mut v, true)
+    }
+    })
+}
+
+/// Whether the colour being mixed belongs to the shader over the video.
+fn mixes_over(s: State) -> bool {
+    for i in inks(s) { if i >= s.laid_from && s.well == dial_well(i) { return true } }
+    false
+}
+
+const KINDS: [(str, str); 6] = [("Gradient", ""), ("Colours", "colours"), ("Shader", "shader"), ("Picture", "picture"), ("Desktop", "desktop"), ("None", "none")]
+
+fn kind_at(s: State) -> u64 { match s.look.ground { .Preset => 0, .Colors => 1, .Shader => 2, .Picture => 3, .Wallpaper => 4, .Nothing => 5 } }
+
+fn ground(s: State, mut v: ui.View<Msg>) {
+    let at = kind_at(s)
+    let kinds: Vec<str> = [g.0.clone() for g in KINDS]
+    choose(s, mut v, "kind", "Type", kinds, at) { i => .Put("background", if i == 0 { rolling.look.PRESETS[s.look.preset].0.clone() } else { KINDS[i].1.clone() }) }
+    match s.look.ground {
+        .Preset => v.col("samples", ui.Box { gap: kit.NEAR, style: v.style(ui.Style { fade_enter: true }) }) { mut v =>
+            let n = kit.across(inner(s), 16, 28.0)
+            let per: u64 = if n >= 16 { 16 } else { 8 }
+            for row in 0..16 / per {
+                v.row_ix(row, ui.Box { justify: .SpaceBetween }) { mut v =>
+                    for i in row * per..row * per + per {
+                        let p = rolling.look.PRESETS[i]
+                        kit.swatch(mut v, p.0, p.1, p.2, s.look.preset == i, kit.each(inner(s), per), .Put("background", p.0.clone()))
+                    }
+                }
+            }
+        }
+        .Colors => {
+        kit.setting(mut v, "Colours") { mut v =>
+            let mid = if s.look.has_middle() { s.look.middle } else { kit.FILL }
+            v.row("wells", ui.Box { gap: kit.NEAR }) { mut v =>
+                kit.swatch(mut v, "First colour", s.look.start, s.look.start, s.well == "start", well_w(s), .Well("start"))
+                kit.swatch(mut v, "Middle colour", mid, mid, s.well == "middle", well_w(s), .Well("middle"))
+                kit.swatch(mut v, "Last colour", s.look.end, s.look.end, s.well == "end", well_w(s), .Well("end"))
+            }
+        }
+        mixer(s, mut v, s.well == "start" || s.well == "middle" || s.well == "end")
+        }
+        .Shader => shader_settings(s, mut v, false)
+        .Picture => v.col("pictures", ui.Box { gap: kit.NEAR, style: v.style(ui.Style { fade_enter: true }) }) { mut v =>
+            let all: Vec<(str, str)> = [(rolling.library.file_name(f), f.clone()) for f in s.pictures]
+            // The one in use is there even when it has been taken off the list.
+            if !s.look.picture.is_empty() && !s.pictures.contains(s.look.picture) { all.insert(0, (rolling.library.file_name(s.look.picture), s.look.picture.clone())) ?? () }
+            if all.len() > 0 { tiles(s, mut v, "tiles", all, s.look.picture) { move to => .Put("background", move to) } }
+            v.row("chosen", ui.Box { h: .Fixed(kit.ROW), align: .Center, gap: kit.NEAR }) { mut v =>
+                picked_name(mut v, if s.look.picture.is_empty() { "No picture" } else { rolling.library.file_name(s.look.picture) }, s.look.picture.is_empty())
+                if !s.look.picture.is_empty() { kit.button(mut v, "forget", "Remove", .Bare, .Hug, false, .Forget(s.look.picture.clone())) }
+                kit.button(mut v, "browse", "Add picture", .Soft, .Hug, false, .Browse)
+            }
+        }
+        .Wallpaper => {}
+        .Nothing => v.row("clear", ui.Box { h: .Fixed(kit.ROW), align: .Center }) { mut v => kit.words(mut v, "say", "Saves a see-through QuickTime movie", kit.TEXT, ui.FACE_REGULAR, kit.SOFT) }
+    }
+}
+
+/// A dial's value in few enough digits to fit, with as many places as its step needs.
+fn reading(x: f64, step: f64) -> str {
+    if step >= 1.0 { return "${std.f64.round(x).to_i64()}" }
+    let sign = if x < -0.0005 { "-" } else { "" }
+    if step >= 0.1 { return "$sign${tenths(std.f64.abs(x))}" }
+    let n = std.f64.round(std.f64.abs(x) * if step < 0.01 { 1000.0 } else { 100.0 }).to_u64()
+    if step < 0.01 { return "$sign${n / 1000}.${n / 100 % 10}${n / 10 % 10}${n % 10}" }
+    "$sign${n / 100}.${n / 10 % 10}${n % 10}"
+}
+
+/// What is chosen, by name, as far as there is room for it.
+fn picked_name(mut v: ui.View<Msg>, text: str, none: bool) {
+    v.text_box("name", text, .Fill, .Hug, v.style(ui.Style { text_trim: .Cap, font: ui.Font.sized(kit.TEXT, ui.FACE_MEDIUM), color: .Some(kit.ink(if none { kit.SOFT } else { kit.INK })), clip_children: true }))
+}
+
+/// Over the ones that were added.
+fn added(mut v: ui.View<Msg>) {
+    v.row("added", ui.Box { h: .Fixed(kit.ROW), align: .Center }) { mut v => kit.words(mut v, "say", "Added by you", kit.TEXT, ui.FACE_REGULAR, kit.SOFT) }
+}
+
+/// Small pictures to pick from, by what to call them and their files. One that was added can be taken
+/// away where it is.
+fn tiles(s: State, mut v: ui.View<Msg>, key: str, all: Vec<(str, str)>, at: str, send: |move str| -> Msg) {
+    v.col(key, ui.Box { gap: kit.NEAR }) { mut v =>
+        let per = kit.across(inner(s), std.num.max(9u64, all.len()), 68.0)
+        let w = kit.each(inner(s), per)
+        let h = std.f32.round(w * 0.63)
+        for row in 0..(all.len() + per - 1) / per {
+            // A row that isn't full keeps its places.
+            v.row_ix(row, ui.Box { gap: (inner(s) - w * per.to_f32()) / std.f32.max(1.0, (per - 1).to_f32()) }) { mut v =>
+                for i in row * per..std.num.min(row * per + per, all.len()) {
+                    let picture = ui.ImageId.none()
+                    for x in s.samples { if x.0 == all[i].1 { picture = x.1 } }
+                    if all[i].1.starts_with("/") { kit.own_thumb(mut v, all[i].0, picture, all[i].1 == at, w, h, send(all[i].1.clone()), .Forget(all[i].1.clone()))
+                    } else { kit.thumb(mut v, all[i].0, picture, all[i].1 == at, w, h, send(all[i].1.clone())) }
+                }
+            }
+        }
+    }
+}
+
+/// The shaders to pick from, then whatever the chosen one lets you change.
+fn shader_settings(s: State, mut v: ui.View<Msg>, over: bool) {
+    let all = shaders(s, over)
+    let id = if over { s.look.effect.clone() } else { s.look.shader.clone() }
+    let shown = if id.is_empty() { "No shader" } else { rolling.library.file_name(id) }
+    for x in all { if x.1 == id { shown = x.0.clone() } }
+    let theirs = [x.clone() for x in all].filter { x => x.1.starts_with("/") }
+    tiles(s, mut v, "shaders", [x.clone() for x in all].filter { x => !x.1.starts_with("/") }, id) { move to => if over { .Lay(move to) } else { .Shade(move to) } }
+    if theirs.len() > 0 {
+        added(mut v)
+        tiles(s, mut v, "own shaders", theirs, id) { move to => if over { .Lay(move to) } else { .Shade(move to) } }
+    }
+    v.row("chosen", ui.Box { h: .Fixed(kit.ROW), align: .Center, gap: kit.NEAR }) { mut v =>
+        picked_name(mut v, shown, id.is_empty())
+        if over && !id.is_empty() { kit.button(mut v, "off", "Take off", .Soft, .Hug, false, .Lay(id.clone())) }
+        if id.starts_with("/") { kit.button(mut v, "forget", "Remove", .Bare, .Hug, false, .Forget(id.clone())) }
+        kit.button(mut v, "file", "Add file", .Soft, .Hug, false, .BrowseShade)
+    }
+    let from = if over { s.laid_from } else { 0 }
+    let to = if over { s.dials.len() } else { std.num.min(s.laid_from, s.dials.len()) }
+    let tints = inks(s).filter { i => i >= from && i < to }
+    if tints.len() > 0 {
+        let each = (field(s) - 8.0 * (tints.len() - 1).to_f32()) / tints.len().to_f32()
+        kit.setting(mut v, "Colours") { mut v =>
+            v.row("wells", ui.Box { gap: kit.NEAR }) { mut v =>
+                for i in 0..tints.len() {
+                    let c = rolling.shade.color_of(dial_text(s, tints[i]))
+                    let name = dial_well(tints[i])
+                    kit.swatch(mut v, s.dials[tints[i]].label, c, c, s.well == name, each, .Well(name.clone()))
+                }
+            }
+        }
+        let mixing = false
+        for i in tints { if s.well == dial_well(i) { mixing = true } }
+        mixer(s, mut v, mixing)
+    }
+    for i in from..to {
+        let d = s.dials[i].clone()
+        let x = d.at(dial_text(s, i))
+        match d.kind {
+            .Color => {}
+            .Slide => kit.knob(mut v, d.label, reading(x, d.step), kit.Slide { value: x, low: d.low, high: d.high, step: d.step, usual: .Some(d.at(d.normal)), width: track(s) }) { to => .Dial(i, to) }
+            .Turn => {
+                let degrees = x * 180.0 / std.f64.PI
+                kit.knob(mut v, d.label, "${std.f64.round(degrees).to_i64()}°", kit.Slide { value: degrees, high: 360.0, step: 1.0, usual: .Some(d.at(d.normal) * 180.0 / std.f64.PI), width: track(s) }) { to => .Dial(i, to * std.f64.PI / 180.0) }
+            }
+            .Toggle => kit.toggle(mut v, d.label, x > 0.5, .Dial(i, 1.0 - x))
+            .Choice => choose(s, mut v, "dial $i", d.label, d.options.clone(), x.to_u64()) { to => .Dial(i, to.to_f64()) }
+        }
+    }
+}
+
+/// How tall the mixer is, up to the colours used lately: the square, the hues and the row under them.
+const MIXER: f32 = kit.SQUARE + kit.ROW * 2.0 + kit.NEAR * 3.0
+
+/// Right under the colours it changes: a square of every shade of a hue, the hue itself, its number, a dropper, and colours used lately.
+fn mixer(s: State, mut v: ui.View<Msg>, open: bool) {
+    kit.unfold(mut v, "mixer", open, if s.settings.colors.is_empty() { MIXER } else { MIXER + kit.ROW + kit.NEAR }) { mut v =>
+        let w = inner(s)
+        kit.shades(mut v, w, s.hue, s.saturation, s.brightness, well_color(s), { x, y => .Square(x, y) }, { x => .Mix(0, x) })
+        v.spacer("after hue", .Fill, .Fixed(kit.NEAR))
+        v.row("hexes", ui.Box { h: .Fixed(kit.ROW), gap: kit.NEAR, align: .Center }) { mut v =>
+            if s.typing is .Hex { kit.field(mut v, "field", "Colour number", s.field, .Fixed(92.0)) { move c => .Typed(move c) }
+            } else { kit.button(mut v, "hex", kit.hex_text(well_color(s)), .Soft, .Fixed(92.0), false, .Type(.Hex)) }
+            kit.icon(mut v, "dropper", "Pick a colour from the screen", "eyedropper", .Soft, false, .Dropper)
+            v.space()
+            if s.well == "middle" { kit.button(mut v, "no middle", "Remove", .Bare, .Hug, false, .NoMiddle) }
+            kit.button(mut v, "done", "Done", .Bare, .Hug, false, .Well(s.well.clone()))
+        }
+        v.spacer("after hex", .Fill, .Fixed(kit.NEAR))
+        v.row("recent", ui.Box { h: .Fixed(kit.ROW), gap: kit.NEAR }) { mut v =>
+            for i in 0..std.num.min(8u64, s.settings.colors.len()) {
+                let c = s.settings.colors[i]
+                kit.swatch(mut v, "Recent ${kit.hex_text(c)}", c, c, c == well_color(s), kit.each(w, 8), .Colour(c))
+            }
+        }
+    }
+}
+
+// Motion
+
+fn motion_page(s: State, mut v: ui.View<Msg>) {
+    let usual = plain_look()
+    halves(s, mut v, { mut v =>
+    fold(s, mut v, "Zoom", false, if s.look.zoom < 1.01 { "Off" } else if s.edit.auto { "On clicks" } else { "" }) { mut v =>
+        kit.toggle(mut v, "Zoom in on clicks", s.edit.auto, .Auto)
+        knob(s, mut v, "Amount", if s.look.zoom < 1.01 { "Off" } else { "${tenths(s.look.zoom)}×" }, s.look.zoom, usual.zoom, 1.0, 4.0, 0.1, "zoom")
+        knob(s, mut v, "Stay in", "${tenths(s.look.stay)} s", s.look.stay, usual.stay, 0.4, 6.0, 0.1, "stay")
+        knob(s, mut v, "Move time", "${tenths(s.look.move_time)} s", s.look.move_time, usual.move_time, 0.3, 3.0, 0.1, "move-time")
+        curves(s, mut v, .None)
+        knob(s, mut v, "Motion blur", kit.share(s.look.smear), s.look.smear, usual.smear, 0.0, 1.0, 0.01, "smear")
+    }
+    }, { mut v =>
+    fold(s, mut v, "Pointer", false, if s.look.pointer < 0.05 { "Hidden" } else { "" }) { mut v =>
+        knob(s, mut v, "Size", if s.look.pointer < 0.05 { "Hidden" } else { "${tenths(s.look.pointer)}×" }, s.look.pointer, usual.pointer, 0.0, 4.0, 0.1, "pointer")
+        knob(s, mut v, "Smoothing", if s.look.smoothing < 0.005 { "Off" } else { kit.share(s.look.smoothing) }, s.look.smoothing, usual.smoothing, 0.0, 1.0, 0.01, "smoothing")
+        switch(mut v, "Light up clicks", s.look.clicks, "clicks")
+        switch(mut v, "Hide while it rests", s.look.resting, "resting")
+    }
+    fold(s, mut v, "Shortcuts", false, if s.look.keys { "Shown" } else { "Hidden" }) { mut v =>
+        switch(mut v, "Show keys as they are pressed", s.look.keys, "keys")
+        if s.look.keys { knob(s, mut v, "Size", kit.share(s.look.key_size / 0.036), s.look.key_size, usual.key_size, 0.015, 0.09, 0.001, "key-size") }
+    }
+    fold(s, mut v, "Time", false, if s.look.speed == 1.0 { "" } else { "${tenths(s.look.speed)}×" }) { mut v =>
+        let names: Vec<str> = [p.0.clone() for p in rolling.look.PAUSES]
+        choose(s, mut v, "pauses", "Pauses", names, match s.look.pauses { .Keep => 0, .Cut => 1, .Hurry => 2 }) { i => .Put("pauses", rolling.look.plain(rolling.look.PAUSES[i].0)) }
+        if !(s.look.pauses is .Keep) { knob(s, mut v, "Longer than", "${tenths(s.look.pause_over)} s", s.look.pause_over, usual.pause_over, 0.8, 6.0, 0.1, "pause-over") }
+        knob(s, mut v, "Speed", "${tenths(s.look.speed)}×", s.look.speed, usual.speed, 0.5, 4.0, 0.1, "speed")
+    }
+    })
+}
+
+/// Eight tiles: how many share a row, and how wide each is.
+fn eighths(s: State) -> (u64, f32) { let per = kit.across(inner(s), 8, 60.0); (per, kit.each(inner(s), per)) }
+
+/// The ways the camera can move, drawn as how far it has got over time. Under the pointer, a dot
+/// makes the move.
+/// `own` is for a camera move, which has a way of its own or 0 for the usual one.
+fn curves(s: State, mut v: ui.View<Msg>, own: Option<u64>) {
+    let chosen: u64 = 0
+    for i in 0..rolling.look.CURVES.len() { if rolling.look.CURVES[i].1 == s.look.curve { chosen = i } }
+    if own is .Some(k) { if k > 0 { chosen = k - 1 } }
+    let (per, tile) = eighths(s)
+    v.col("curves", ui.Box { gap: kit.NEAR }) { mut v =>
+        for row in 0..8 / per {
+            v.row_ix(row, ui.Box { justify: .SpaceBetween }) { mut v =>
+                for i in row * per..row * per + per {
+                    let name = rolling.look.CURVES[i].0
+                    let on = i == chosen
+                    kit.tile(mut v, name, on, tile, if own is .Some(k) { .Tune("cam curve", if k == i + 1 { 0.0 } else { (i + 1).to_f64() }) } else { .Put("curve", rolling.look.plain(name)) }) { mut v, w, h => graph(s, mut v, i, w, h, on) }
+                    v.on_input { move e => match e.kind {
+                        .Move => if s.curious == i { .Pass } else { .Send(.Curious(i)) }
+                        .Leave => .Send(.Curious(99))
+                        _ => .Pass
+                    } }
+                }
+            }
+        }
+    }
+}
+
+fn graph(s: State, mut v: ui.View<Msg>, i: u64, w: f32, h: f32, on: bool) {
+    v.canvas("graph", ui.Size { w, h }) { mut c, _t =>
+        if i >= s.curves.len() { return }
+        let points = s.curves[i]
+        let n = points.len()
+        let pad: f32 = 10.0
+        let line = ui.canvas.StrokeStyle { width: 1.75, ink: kit.ink(if on { kit.INK } else { kit.DIM }) }
+        let across = (w - pad * 2.0) / (n - 1).to_f32()
+        let up = h - pad * 2.0 - 2.0
+        for k in 1..n {
+            c.line(ui.canvas.Pt { x: pad + across * (k - 1).to_f32(), y: h - pad - points[k - 1].to_f32() * up }, ui.canvas.Pt { x: pad + across * k.to_f32(), y: h - pad - points[k].to_f32() * up }, line)
+        }
+        if s.curious == i {
+            // Once through, a rest, and again.
+            let turn = (s.now / 1.5 - std.f64.floor(s.now / 1.5)) * 1.5
+            let k = std.num.min(n - 1, (std.f64.min(1.0, turn) * (n - 1).to_f64()).to_u64())
+            let at = ui.canvas.Pt { x: pad + across * k.to_f32(), y: h - pad - points[k].to_f32() * up }
+            c.arc(at, 2.0, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 4.5, ink: kit.ink(kit.WARN) })
+        }
+    }
+}
+
+// Words
+
+fn words_page(s: State, mut v: ui.View<Msg>) {
+    let usual = plain_look()
+    let speaking = s.talk.is_some()
+    halves(s, mut v, { mut v =>
+    fold(s, mut v, "Narration", false, if s.edit.lines.is_empty() { "" } else { "${s.edit.lines.len()}" }) { mut v =>
+        for i in 0..s.edit.lines.len() {
+            let l = s.edit.lines[i].clone()
+            if s.typing == Typing.Line(i) { writing(s, mut v, "Save") } else {
+                let busy = speaking && (s.talking == "all" || s.talking == "line $i")
+                spoken(mut v, "line $i", plays_at(s, l.t), if busy { "Speaking" } else { l.text }, s.pick == Pick.Line(i), .Take(.Line(i)))
+            }
+        }
+        if s.typing is .Fresh { writing(s, mut v, "Speak") } else if speaking && s.talking == "new" { spoken(mut v, "new line", s.at, "Speaking", false, .Take(.Nothing))
+        } else { kit.button(mut v, "add", "Say something at ${timer(s.at)}", .Soft, .Fixed(inner(s)), speaking, .AddLine) }
+        let voice = "Best voice on this Mac"
+        if rolling.eleven.is_theirs(s.settings.voice) { voice = "An ElevenLabs voice" }
+        for x in s.voices { if x.id == s.settings.voice { voice = x.name.clone() } }
+        kit.setting(mut v, "Voice") { mut v => kit.opener(mut v, "voice", voice, "", field(s), hangs(s, "voices")) { at => .Unroll(.Voices, at) } }
+        if rolling.eleven.is_theirs(s.settings.voice) { hint(mut v, "Your words are sent to ElevenLabs") }
+        kit.knob(mut v, "Pace", "${tenths(s.settings.pace)}×", kit.Slide { value: s.settings.pace, low: 0.6, high: 1.6, step: 0.05, usual: .Some(1.0), width: track(s) }) { x => .Pace(x) }
+        kit.knob(mut v, "Volume", loud_as(if s.look.voice { s.look.voice_level } else { 0.0 }), kit.Slide { value: if s.look.voice { s.look.voice_level } else { 0.0 }, high: 2.0, step: 0.01, usual: .Some(1.0), width: track(s) }) { x => .Loud(2, x) }
+        if s.edit.lines.len() > 0 {
+            v.row("all", ui.Box { h: .Fixed(kit.ROW), gap: kit.NEAR }) { mut v =>
+                kit.button(mut v, "again", if speaking && s.talking == "all" { "Speaking" } else { "Say all again" }, .Soft, .Fill, speaking, .Revoice)
+                kit.button(mut v, "none", "Remove all", .Soft, .Fill, speaking, .Silence)
+            }
+        }
+    }
+    }, { mut v =>
+    chosen(s, mut v)
+    fold(s, mut v, "Captions", false, if s.look.captions { "Shown" } else { "Hidden" }) { mut v =>
+        switch(mut v, "Show captions", s.look.captions, "captions")
+        for i in 0..s.edit.captions.len() {
+            let c = s.edit.captions[i].clone()
+            if rolling.words.is_said(s.edit.lines, c) { continue }
+            if s.typing == Typing.Caption(i) {
+                writing(s, mut v, "Save")
+            } else { spoken(mut v, "caption $i", plays_at(s, c.start), c.text, s.pick == Pick.Caption(i), .Take(.Caption(i))) }
+        }
+        kit.button(mut v, "from sound", if speaking && s.talking == "sound" { "Listening" } else { "Captions from the sound" }, .Soft, .Fixed(inner(s)), speaking, .Hear)
+        hint(mut v, if s.eleven { "The sound is sent to ElevenLabs" } else { "This needs an ElevenLabs key" })
+    }
+    if s.look.captions {
+        fold(s, mut v, "Caption style", false, if s.look.caption_font.is_empty() { "" } else { s.look.caption_font.clone() }) { mut v =>
+            let places: Vec<str> = [p.0.clone() for p in rolling.look.PLACES]
+            choose(s, mut v, "place", "Position", places, match s.look.caption_place { .Bottom => 0, .Top => 1, .Below => 2, .Above => 3, .Spot => 4 }) { i => .Put("caption-place", rolling.look.plain(rolling.look.PLACES[i].0)) }
+            if s.look.caption_place is .Spot { v.row("hint", ui.Box { h: .Fixed(kit.ROW), align: .Center }) { mut v => kit.words(mut v, "say", "Drag on the video to move captions", kit.TEXT, ui.FACE_REGULAR, kit.SOFT) } }
+            knob(s, mut v, "Size", kit.share(s.look.caption_size / 0.034), s.look.caption_size, usual.caption_size, 0.017, 0.08, 0.001, "caption-size")
+            kit.setting(mut v, "Font") { mut v => kit.opener(mut v, "font", if s.look.caption_font.is_empty() { "System" } else { s.look.caption_font }, "", field(s), hangs(s, "caption fonts")) { at => .Unroll(.Fonts, at) } }
+            let weights: Vec<str> = ["Regular", "Medium", "Semi", "Bold", "Heavy"]
+            choose(s, mut v, "weight", "Weight", weights, s.look.caption_weight) { i => .Put("caption-weight", rolling.look.plain(rolling.look.WEIGHTS[i].0)) }
+            kit.setting(mut v, "Colours") { mut v =>
+                v.row("wells", ui.Box { gap: kit.NEAR }) { mut v =>
+                    kit.swatch(mut v, "Words", s.look.caption_color, s.look.caption_color, s.well == "caption-color", well_w(s), .Well("caption-color"))
+                    kit.swatch(mut v, "Word being said", s.look.caption_lit, s.look.caption_lit, s.well == "caption-lit", well_w(s), .Well("caption-lit"))
+                    kit.swatch(mut v, "Plate", s.look.caption_plate, s.look.caption_plate, s.well == "caption-plate", well_w(s), .Well("caption-plate"))
+                }
+            }
+            let mixing = s.well.starts_with("caption")
+            mixer(s, mut v, mixing)
+            knob(s, mut v, "Plate", if s.look.caption_solid < 0.01 { "Off" } else { kit.share(s.look.caption_solid) }, s.look.caption_solid, usual.caption_solid, 0.0, 1.0, 0.01, "caption-solid")
+            knob(s, mut v, "Next words", kit.share(s.look.caption_ahead), s.look.caption_ahead, usual.caption_ahead, 0.0, 1.0, 0.01, "caption-ahead")
+        }
+    }
+    })
+}
+
+/// When a moment plays in the video, or less than nothing when it was cut.
+fn plays_at(s: State, t: f64) -> f64 { if s.player.is_empty() || !s.player[0].time.shows(t) { -1.0 } else { s.player[0].time.video(t) } }
+
+/// A line that is said or shown, and when.
+fn spoken(mut v: ui.View<Msg>, key: str, t: f64, text: str, on: bool, move msg: Msg) {
+    v.stack("$key row", ui.Box { h: .Fixed(kit.ROW) }) { mut v =>
+        let k = ui.clamp01(v.spring("on", if on { 1.0 } else { 0.0 }, kit.touch()))
+        v.rect("chosen", ui.Box { h: .Fill, style: v.style(ui.Style { radius: kit.ROUND, bg: .Some(kit.mix(kit.PIT, kit.HELD, k)) }) })
+        kit.line(mut v, key, text, on, kit.ROW, .None, move msg) { mut v =>
+            kit.column(mut v, "when", if t < 0.0 { "Cut" } else { timer(t) }, 42.0, .Left, kit.SOFT)
+            kit.cut(mut v, "text", text, kit.TEXT, ui.FACE_REGULAR, kit.INK)
+        }
+    }
+}
+
+/// A field for a line's words, with its answers under it.
+fn writing(s: State, mut v: ui.View<Msg>, yes: str) {
+    kit.field(mut v, "field", "Words", s.field, .Fixed(inner(s))) { move c => .Typed(move c) }
+    v.row("field answers", ui.Box { h: .Fixed(kit.ROW), gap: kit.NEAR }) { mut v =>
+        if !(s.typing is .Fresh) { kit.button(mut v, "remove", "Remove", .Soft, .Hug, false, .Remove) }
+        v.space()
+        kit.button(mut v, "leave", "Cancel", .Bare, .Hug, false, .Dismiss)
+        kit.button(mut v, "accept", yes, .Main(s.settings.accent), .Hug, s.typing is .Fresh && s.field.value.trim().is_empty(), .Accept)
+    }
+}
+
+// Export
+
+fn codec_at(s: State) -> u64 { match s.look.codec { .Hevc => 0, .H264 => 1, .Prores => 2 } }
+
+/// What the video comes out as, in a few words.
+fn made_as(s: State) -> str { let (w, h) = s.look.size(s.window_w, s.window_h); "$w × $h, ${s.look.fps} fps" }
+
+/// How the video is made and the button that makes it, at the foot of the settings whatever they
+/// show. The rest of it opens upwards, over at most half of the window.
+fn export_foot(s: State, mut v: ui.View<Msg>) {
+    let open = s.settings.folds.contains(EXPORT)
+    kit.rule(mut v, "foot-edge")
+    v.col("export", ui.Box { gap: kit.NEAR, style: v.style(ui.Style { pad: ui.Insets { left: EDGE - 1.0, top: kit.NEAR, right: EDGE, bottom: EDGE } }) }) { mut v =>
+        kit.heading_with(mut v, EXPORT, made_as(s), open, if open { "chevron.down" } else { "chevron.up" }, .Crease(EXPORT))
+        if open {
+            v.scroll("how", ui.Box { h: .Fixed(export_tall(s)) }) { mut v => v.col("rows", ui.Box { gap: kit.NEAR }) { mut v => export_settings(s, mut v) } }
+        }
+        render_button(s, mut v, whole(s))
+    }
+}
+const EXPORT: str = "Export"
+
+/// All of its rows, or as many as there is room for and half of the next, which says there are more.
+fn export_tall(s: State) -> f32 {
+    let each = kit.ROW + kit.NEAR
+    let all = export_rows(s).to_f32() * each - kit.NEAR
+    let room = std.f32.floor(s.h / 2.0) - BAR * 2.0
+    if all <= room { all } else { std.f32.floor((room - kit.ROW / 2.0) / each) * each + kit.ROW / 2.0 }
+}
+
+fn export_rows(s: State) -> u64 {
+    let n: u64 = 5
+    if !(s.look.codec is .Prores) { n += 1 }
+    if s.look.sound { n += 1 }
+    if s.look.voice { n += if s.look.sound { 2 } else { 1 } }
+    if s.edit.captions.len() > 0 { n += 1 }
+    n
+}
+
+fn export_settings(s: State, mut v: ui.View<Msg>) {
+    let usual = plain_look()
+    if s.look.is_clear() {
+        v.row("clear", ui.Box { h: .Fixed(kit.ROW), align: .Center }) { mut v => kit.words(mut v, "say", "A see-through video is saved as HEVC", kit.TEXT, ui.FACE_REGULAR, kit.SOFT) }
+    } else {
+        let codecs: Vec<str> = [c.0.clone() for c in rolling.look.CODECS]
+        choose(s, mut v, "codec", "Format", codecs, codec_at(s)) { i => .Put("codec", rolling.look.plain(rolling.look.CODECS[i].0)) }
+    }
+    if !(s.look.codec is .Prores) {
+        let qualities: Vec<str> = [q.0.clone() for q in rolling.look.QUALITIES]
+        choose(s, mut v, "quality", "Quality", qualities, s.look.quality - 1) { i => .Put("quality", rolling.look.plain(rolling.look.QUALITIES[i].0)) }
+    }
+    let rates: Vec<str> = [x.0.clone() for x in RATES]
+    choose(s, mut v, "rate", "Frame rate", rates, index_of(RATES, s.look.fps)) { i => .Put("fps", "${RATES[i].1}") }
+    switch(mut v, "App sound", s.look.sound, "sound")
+    if s.look.sound { knob(s, mut v, "App volume", kit.share(s.look.sound_level), s.look.sound_level, usual.sound_level, 0.0, 2.0, 0.01, "sound-level") }
+    switch(mut v, "Narration", s.look.voice, "voice")
+    if s.look.voice {
+        knob(s, mut v, "Voice volume", kit.share(s.look.voice_level), s.look.voice_level, usual.voice_level, 0.0, 2.0, 0.01, "voice-level")
+        if s.look.sound { knob(s, mut v, "App under it", kit.share(s.look.under), s.look.under, usual.under, 0.0, 1.0, 0.01, "under") }
+    }
+    v.row("path", ui.Box { h: .Fixed(kit.ROW), align: .Center, gap: kit.NEAR }) { mut v =>
+        kit.cut(mut v, "file", rolling.library.file_name(rolling.library.video_as(s.chosen, s.look)), kit.TEXT, ui.FACE_REGULAR, kit.INK)
+        kit.button(mut v, "folder", "Open folder", .Soft, .Hug, false, .Folder)
+    }
+    if s.edit.captions.len() > 0 { v.row("subs", ui.Box { h: .Fixed(kit.ROW), align: .Center }) { mut v => kit.words(mut v, "say", "Subtitles are saved beside it", kit.TEXT, ui.FACE_REGULAR, kit.SOFT) } }
+}

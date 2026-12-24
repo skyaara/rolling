@@ -1,0 +1,33 @@
+namespace rolling.clean
+
+fn put(name: str, text: str) needs { std.sys.Fs } { std.sys.write_text("/r/One.take/$name", text) ?? () }
+
+test "only files nothing uses or could bring back are unused" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/r/One.take")?
+        for f in ["say-1.caf", "say-2.caf", "say-3.caf", "in-1.mp4", "in-2.png", "recording.mov", "before.png", "notes-1.caf", ".edit.json.blood-tmp-1-2", "in-x.mp4", "say-4.wav"] { put(f, "sound") }
+        put("track.json", "{\"lines\":[{\"file\":\"say-1.caf\"}]}")
+        put("edit.json", "{\"clips\":[{\"file\":\"in-1.mp4\"}]}")
+        // As it is kept, inside text of its own.
+        put("undo.json", "{\"past\":[{\"edit\":\"{\\\"file\\\":\\\"say-2.caf\\\"}\"}]}")
+        assert unused("/r/One.take", 1_000_000) == [(".edit.json.blood-tmp-1-2", 5), ("in-2.png", 5), ("say-3.caf", 5)]
+        // Just put there, or in a recording that is still being made, nothing is.
+        assert unused("/r/One.take", 599).is_empty()
+        put("filming", "")
+        assert unused("/r/One.take", 1_000_000).is_empty()
+    }
+}
+
+test "nothing is unused when what uses it can't be read" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/r/One.take")?
+        put("say-1.caf", "sound")
+        assert unused("/r/One.take", 1_000_000).is_empty()
+        put("track.json", "{}")
+        assert unused("/r/One.take", 1_000_000).len() == 1
+        std.sys.Fs.write("/r/One.take/edit.json", [0xFFu8, 0xFE])?
+        assert unused("/r/One.take", 1_000_000).is_empty()
+    }
+}
+
+test "how much, in words" { assert weight(0) == "0 KB" && weight(1) == "1 KB" && weight(4_425_608) == "4.4 MB" && weight(2_100_000_000) == "2.1 GB" }

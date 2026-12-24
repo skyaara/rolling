@@ -1,0 +1,139 @@
+/// The 3D camera's paths: reading them, going along them, and sending the camera while filming.
+namespace rolling.path_tests
+
+fn near(a: f64, b: f64, by: f64) -> bool { std.f64.abs(a - b) <= by }
+fn at(share: f64, turn: f64) -> rolling.path.Stop { rolling.path.Stop { at: share, pose: rolling.space.Pose { turn } } }
+fn refused(text: str) -> str { try { let _ = rolling.path.read(text, rolling.space.Pose {})?; "" } catch { rolling.path.Bad { why } => why } }
+
+/// Ten seconds of a window with nothing in it.
+fn film() -> rolling.track.Track {
+    let s: Vec<rolling.track.Sample> = [rolling.track.Sample { t: 0.0, x: 5.0, y: 5.0, down: false }, rolling.track.Sample { t: 10.0, x: 5.0, y: 5.0, down: false }]
+    rolling.track.Track { app: "A", width: 800.0, height: 600.0, seconds: 10.0, samples: s, captions: [] }
+}
+fn shown(cams: Vec<rolling.edit.Cam>, look: rolling.look.Look) -> Vec<rolling.space.Pose> {
+    let e = rolling.edit.Edit { cams: cams.clone() }
+    rolling.motion.poses(cams, rolling.clock.of(film(), e, look), look)
+}
+
+test "a path is read place by place, and what isn't said stays" {
+    let r = rolling.path.read("0 left, 2 turn=10 tilt=20; 4s front size=1.2", rolling.space.Pose {})?
+    assert r.timed && r.stops.len() == 3 && near(r.usual(), 4.0, 0.0001)
+    assert r.stops[1].pose.turn == 10.0 && r.stops[1].pose.tilt == 20.0 && near(r.stops[1].pose.size, 0.95, 0.0001)
+    assert r.stops[2].pose.turn == 0.0 && r.stops[2].pose.size == 1.2
+    let fitted = r.fitted(8.0)?
+    assert near(fitted[1].at, 0.25, 0.0001) && near(fitted[2].at, 0.5, 0.0001)
+    // It starts from where the camera is.
+    assert rolling.path.read("tilt=5, tilt=9", rolling.space.Pose { turn: 12.0 })?.stops[0].pose.turn == 12.0
+}
+
+test "a path without times is spread evenly, and shares are kept" {
+    let r = rolling.path.read("left, above, right", rolling.space.Pose {})?
+    assert !r.timed && r.stops[1].at == 0.5 && near(r.usual(), 3.0, 0.0001)
+    assert near(rolling.path.read("0% left, 30% above, 100% right", rolling.space.Pose {})?.stops[1].at, 0.3, 0.0001)
+}
+
+test "a path that makes no sense says why" {
+    assert refused("left").contains("two places")
+    assert refused("0 left, 5 nowhere").contains("nowhere")
+    assert refused("0 left, right").contains("every place")
+    assert refused("3 left, 2 right").contains("in order")
+    assert refused("0 left, 1 turn=500").contains("turn")
+    assert refused("0 left, 1 spin=5").contains("spin")
+    assert try { let _ = rolling.path.read("0 left, 5 right", rolling.space.Pose {})?.fitted(3.0)?; false } catch { rolling.path.Bad { .. } => true }
+}
+
+test "every ready-made path can be read" {
+    for p in rolling.path.PATHS { assert rolling.path.read(rolling.look.plain(p.0), rolling.space.Pose {})?.stops.len() >= 2 }
+}
+
+test "a path written down reads back the same" {
+    let r = rolling.path.read("0 left, 1.5 turn=10 tilt=-20 roll=3 x=0.1 y=-0.2 lens=50, 4 above", rolling.space.Pose {})?
+    let back = rolling.path.read(rolling.path.written(r.fitted(4.0)?, [s.at for s in r.stops]), rolling.space.Pose {})?
+    assert back.stops == r.stops
+}
+
+test "the camera goes through every place and never past one" (seed: u64, mut random: std.Tape) {
+    let stops: Vec<rolling.path.Stop> = []
+    let n = 2 + random.pick(6)
+    for i in 0..n { stops.push(at(i.to_f64() / (n - 1).to_f64(), random.pick(120).to_f64() - 60.0)) }
+    for how in rolling.path.WAYS {
+        for s in stops { assert near(rolling.path.along(stops, how.1, s.at).turn, s.pose.turn, 0.0001) }
+        for k in 0..n - 1 {
+            let low = std.f64.min(stops[k].pose.turn, stops[k + 1].pose.turn) - 0.0001
+            let high = std.f64.max(stops[k].pose.turn, stops[k + 1].pose.turn) + 0.0001
+            for j in 0..=10u64 { let x = rolling.path.along(stops, how.1, stops[k].at + (stops[k + 1].at - stops[k].at) * j.to_f64() / 10.0).turn; assert x >= low && x <= high }
+        }
+    }
+}
+
+test "a flowing path keeps moving through a place on its way" {
+    let stops: Vec<rolling.path.Stop> = [at(0.0, 0.0), at(0.5, 20.0), at(1.0, 40.0)]
+    assert rolling.path.along(stops, .Flow, 0.51).turn - rolling.path.along(stops, .Flow, 0.49).turn > 0.5
+    assert rolling.path.along(stops, .Rest, 0.51).turn - rolling.path.along(stops, .Rest, 0.49).turn < 0.01
+}
+
+test "the camera is at each place when the path says, with no jumps" {
+    let look = rolling.look.Look { fps: 30, move_time: 0.5, pauses: .Keep }
+    let c = rolling.edit.Cam { start: 3.0, end: 7.0, path: [at(0.0, -30.0), at(0.5, 20.0), at(1.0, 40.0)] }
+    for curve in rolling.look.CURVES {
+        if curve.1 is .Jump { continue }
+        c.curve = rolling.look.curve_number(curve.0)
+        let all = shown([c.clone()], look)
+        assert near(all[90].turn, -30.0, 0.7) && near(all[150].turn, 20.0, 0.1) && near(all[209].turn, 40.0, 0.2)
+        assert all[299].is_flat() && all[60].is_flat()
+        for i in 1..all.len() { assert near(all[i].turn, all[i - 1].turn, 12.0) }
+    }
+}
+
+test "a slowly drifting camera still gets there on an eased curve" {
+    let look = rolling.look.Look { fps: 30, move_time: 0.5, pauses: .Keep }
+    let all = shown([rolling.edit.Cam { start: 2.0, end: 8.0, drift: 10.0, curve: rolling.look.curve_number("natural"), pose: rolling.space.Pose { turn: 30.0 } }], look)
+    // Half a second in it is where it was going, less nearly half the drift.
+    assert near(all[76].turn, 25.9, 0.3) && near(all[150].turn, 30.0, 0.1)
+}
+
+/// What a script has done by its end.
+fn script_of(text: str) -> rolling.script.Script fails { rolling.script.Bad } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } { rolling.program.script(rolling.program.run(rolling.program.Given { text: text.clone(), path: "/s/demo.js" })?)? }
+}
+
+test "camera steps in a script send it on from where it is" {
+    let s = script_of("app('Notes')\ncamera('left', { time: 0.5 })\npause(1)\ncamera({ turn: 30 })\ncamera({ path: '0 front, 2 above', through: 'rest' })\ncameraOut()")?
+    assert s.steps.len() == 5
+    let cams: Vec<rolling.edit.Cam> = []
+    rolling.path.steer(mut cams, 1.0, s.steps[0].words)?
+    rolling.path.steer(mut cams, 2.0, s.steps[2].words)?
+    assert cams.len() == 2 && cams[0].end == 2.0 && cams[0].time == 0.5
+    assert cams[1].pose.turn == 30.0 && cams[1].pose.tilt == 8.0
+    rolling.path.steer(mut cams, 4.0, s.steps[3].words)?
+    assert cams.len() == 4 && cams[2].path.len() == 2 && cams[2].end == 6.0 && cams[2].through is .Rest && cams[3].start == 6.0 && cams[3].pose.tilt == 34.0
+    // Called back half way, the rest of the path is dropped but what was seen stays as it was.
+    let half = cams[2].stands(5.0)
+    rolling.path.steer(mut cams, 5.0, s.steps[4].words)?
+    assert cams.len() == 3 && cams[2].end == 5.0 && near(cams[2].stands(4.9999).tilt, half.tilt, 0.05)
+}
+
+test "a camera step can be a path, and a bad one is caught before filming" {
+    let s = script_of("camera({ path: '0 left, 3 right', for: 5 })\ncamera('above', { tilt: 20 })")?
+    let cams: Vec<rolling.edit.Cam> = []
+    rolling.path.steer(mut cams, 0.0, s.steps[0].words)?
+    assert cams.len() == 1 && cams[0].end == 5.0 && near(cams[0].path[1].at, 0.6, 0.0001)
+    rolling.path.steer(mut cams, 5.0, s.steps[1].words)?
+    assert cams[1].pose.tilt == 20.0
+    for bad in ["camera()", "camera('sideways')", "camera({ turn: 900 })", "camera({ path: 'left' })", "cameraOut({ turn: 3 })"] {
+        assert try { let _ = script_of("app('Notes')\n$bad")?; false } catch { rolling.script.Bad { line, .. } => line == 2 }
+    }
+}
+
+test "a mark sends the camera as a step does" {
+    let o = rolling.control.read("camera path \"0 left, 2 right\"")
+    let cams: Vec<rolling.edit.Cam> = []
+    rolling.path.steer(mut cams, 0.0, o.words)?
+    assert o.what == "camera" && cams.len() == 2 && cams[0].path.len() == 2
+}
+
+test "an edit keeps a camera path" {
+    let e = rolling.edit.Edit { cams: [rolling.edit.Cam { start: 0.0, end: 2.0, through: .Rest, path: [at(0.0, 1.0), at(1.0, 2.0)] }] }
+    let back = std.json.decode<rolling.edit.Edit>(std.json.encode(e))?
+    assert back == e
+}

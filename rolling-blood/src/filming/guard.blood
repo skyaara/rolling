@@ -1,0 +1,141 @@
+/// Knows when a recording should stop by itself.
+namespace rolling.guard
+
+pub struct Guard {
+    limits: rolling.settings.Settings
+    pids: Vec<i32>
+    windows: Vec<u32>
+    folder: str
+    /// When these were last fine, on the Mac's running clock.
+    began: f64
+    unlocked: f64
+    /// The same for each window.
+    seen: Vec<f64>
+    looked: f64
+    /// Both clocks at the last look. The Mac's own stops while it sleeps, and the wall's doesn't.
+    wall: i64
+    warned: bool
+    /// Whether a script is doing the work, so nobody touching the Mac isn't idleness.
+    pub driven: bool
+}
+
+pub fn over(limits: rolling.settings.Settings, r: rolling.capture.Recorder, folder: str, driven: bool) -> Guard needs { rolling.mac.C } {
+    // A film of the whole screen goes on whichever apps come and go.
+    let g = fresh(limits, rolling.mac.C.now(), rolling.mac.C.wall(0), if r.track.whole { 0 } else { r.windows.len() }, driven)
+    g.folder = folder.clone()
+    if !r.track.whole { for w in r.windows { g.pids.push(w.pid); g.windows.push(w.id) } }
+    g
+}
+
+/// One that has just begun, over this many windows.
+pub fn fresh(limits: rolling.settings.Settings, now: f64, wall: i64, windows: u64, driven: bool) -> Guard {
+    Guard { limits: limits.clone(), pids: [], windows: [], folder: "", began: now, unlocked: now, seen: [now for _w in 0..windows], looked: now, wall, warned: false, driven }
+}
+
+/// Bytes free where `folder` is.
+pub fn free(folder: str) -> f64 needs { rolling.mac.C, std.Unsafe } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let files = rolling.mac.C.get(rolling.mac.C.class(c"NSFileManager"), rolling.mac.C.sel(c"defaultManager"))
+    let facts = rolling.mac.C.with_err1(files, rolling.mac.C.sel(c"attributesOfFileSystemForPath:error:"), rolling.mac.string(folder), 0)
+    if facts.raw == 0 { return -1.0 }
+    let v = rolling.mac.C.with(facts, rolling.mac.C.sel(c"objectForKey:"), rolling.mac.string("NSFileSystemFreeSize"))
+    if v.raw == 0 { -1.0 } else { rolling.mac.C.get_i64(v, rolling.mac.C.sel(c"longLongValue")).to_f64() }
+}
+
+const GB: f64 = 1_000_000_000.0
+
+/// Why filming can't start now, or empty.
+pub fn not_yet(folder: str, keep: f64) -> str needs { rolling.mac.C, std.Unsafe } {
+    if locked() { return "The screen is locked, so there's nothing to film. Unlock it first." }
+    no_room(folder, keep)
+}
+
+/// Why there isn't room to start, or empty.
+pub fn no_room(folder: str, keep: f64) -> str needs { rolling.mac.C, std.Unsafe } {
+    let left = free(folder)
+    let need = std.f64.max(2.0, keep + 1.0)
+    if left < 0.0 || left >= need * GB { return "" }
+    "There is ${rolling.look.short(std.f64.floor(left / GB * 10.0) / 10.0)} GB free, and filming needs ${rolling.look.short(need)}. Free some space first."
+}
+
+fn locked() -> bool needs { rolling.mac.C } {
+    let s = rolling.mac.C.session()
+    if s.raw == 0 { return false }
+    let v = rolling.mac.C.with(s, rolling.mac.C.sel(c"objectForKey:"), rolling.mac.string("CGSSessionScreenIsLocked"))
+    let yes = v.raw != 0 && rolling.mac.C.get_bool(v, rolling.mac.C.sel(c"boolValue"))
+    rolling.mac.C.cf_release(s)
+    yes
+}
+
+/// What a look around finds, on the Mac's running clock and the wall's.
+pub struct Facts {
+    pub now: f64
+    pub wall: i64
+    /// Why macOS ended the recording, or empty.
+    pub cut: str = ""
+    pub locked: bool = false
+    /// Seconds since a key, a click or a move of the mouse, and when the app was last heard.
+    pub untouched: f64 = 0.0
+    pub sounded: f64 = 0.0
+    pub quit: bool = false
+    /// Which of the windows are still open, in the guard's order.
+    pub open: Vec<bool> = []
+    /// Bytes free, or below 0 when that can't be told.
+    pub free: f64 = -1.0
+}
+
+/// Looks twice a second. Answers why to stop, or nothing. `warn` is told once, a minute before
+/// the time runs out.
+pub fn Guard.check(mut g: Guard, r: rolling.capture.Recorder, mut warning: str) -> str needs { rolling.mac.C, std.Unsafe } {
+    let now = rolling.mac.C.now()
+    if now - g.looked < 0.5 { return "" }
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let quit = false
+    for p in g.pids { if rolling.mac.C.kill(p, 0) != 0 { quit = true } }
+    let f = Facts {
+        now, wall: rolling.mac.C.wall(0), cut: r.cut(), locked: locked(), untouched: rolling.mac.C.quiet_for(0, 0xFFFF_FFFF), sounded: r.sounded(), quit
+        open: [rolling.capture.exists(w) for w in g.windows], free: free(g.folder)
+    }
+    g.judge(f, mut warning)
+}
+
+/// When every window was last there, or 0 if they all still are.
+pub fn Guard.lasted(g: Guard) -> f64 {
+    let t = g.looked
+    for s in g.seen { t = std.f64.min(t, s) }
+    if t < g.looked { t } else { 0.0 }
+}
+
+/// Decides from what was found.
+pub fn Guard.judge(mut g: Guard, f: Facts, mut warning: str) -> str {
+    let slept = (f.wall - g.wall).to_f64() - (f.now - g.looked)
+    g.looked = f.now
+    g.wall = f.wall
+    if slept > 5.0 { return "the Mac went to sleep" }
+    if !f.cut.is_empty() {
+        // Said in the middle of a sentence, so it can't bring its own full stop.
+        let whole = if f.cut.ends_with(".") { f.cut[0..f.cut.len() - 1].clone() } else { f.cut.clone() }
+        return "macOS ended the recording: $whole"
+    }
+    let l = g.limits.max_length
+    if l > 0.0 {
+        if f.now - g.began >= l { return "it reached ${rolling.settings.spoken(l)}, the longest a recording may be" }
+        if !g.warned && l > 120.0 && f.now - g.began >= l - 60.0 { g.warned = true; warning = "Filming stops in a minute, at ${rolling.settings.spoken(l)}." }
+    }
+    // Any key, click or move of the mouse counts, and so does the app's own sound.
+    let idle = g.limits.idle_stop
+    if !g.driven && idle > 0.0 && f.now - g.began > idle && f.untouched >= idle && f.now - f.sounded >= idle {
+        return "nobody touched the Mac for ${rolling.settings.spoken(idle)}"
+    }
+    if !f.locked { g.unlocked = f.now }
+    if g.limits.lock_stop > 0.0 && f.now - g.unlocked >= g.limits.lock_stop { return "the screen was locked" }
+    if f.quit { return if g.pids.len() > 1 { "one of the apps quit" } else { "the app quit" } }
+    for i in 0..std.num.min(g.seen.len(), f.open.len()) {
+        if f.open[i] { g.seen[i] = f.now }
+        if f.now - g.seen[i] >= 3.0 { return if g.seen.len() > 1 { "one of the windows was closed" } else { "the window was closed" } }
+    }
+    if f.free >= 0.0 && f.free < std.f64.max(0.3, g.limits.keep_free) * GB { return "the disk is nearly full" }
+    ""
+}

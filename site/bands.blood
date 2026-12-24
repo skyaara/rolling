@@ -1,0 +1,85 @@
+/// The strips of the window, from the top down, by which of the lights can be seen in each. The shader has
+/// a pipeline for each such set, with nothing else in it, so that a place costs only what is there.
+namespace site
+
+/// How many strips there are and how large the first pass is, and then for each strip where it begins, where
+/// it ends, in pixels, and its lights.
+const BANDS: u64 = 824
+const STRIPS: u64 = 828
+const MOST_STRIPS: u64 = 16
+const EVERY: u32 = 15
+
+/// Something that is to be seen from `low` to `high`, in points down the window.
+@derive(Copy)
+struct Span { low: f32, high: f32, light: u32 }
+
+fn spans(s: Page, out: [f32]) -> Vec<Span> {
+    let all: Vec<Span> = []
+    let street = LAMPS + STREET * 8
+    let y = out[street + 1]
+    let m = out[street + 3]
+    all.push(Span { low: y - 28.0 * m, high: std.f32.max(y + 40.0, out[street + 5]), light: 1 })
+    if out[street + 2] > 0.0 { all.push(Span { low: y - 1200.0 * m, high: y + 1200.0 * m, light: 1 }) }
+
+    let film = LAMPS + FILM * 8
+    let fy = out[film + 1]
+    let fm = out[film + 3]
+    all.push(Span { low: std.f32.min(fy - 52.0 * fm, out[film + 6]), high: std.f32.max(fy + 52.0 * fm, out[film + 6]), light: 2 })
+    if out[film + 2] > 0.0 {
+        // Where the beam leaves the window is where it is widest.
+        let far = out[film]
+        let end = fy + out[film + 5] / std.f32.max(0.2, std.f32.abs(out[film + 4])) * far
+        let wide = 0.62 * far + 90.0
+        all.push(Span { low: std.f32.min(fy - 90.0, end - wide), high: std.f32.max(fy + 90.0, end + wide), light: 2 })
+    }
+
+    for i in 0..3 {
+        let at = BULBS + i * 8
+        if out[at + 3] < 0.0 { continue }
+        all.push(Span { low: out[at + 5], high: out[at + 1] + 42.0, light: 4 })
+        if out[at + 2] > 0.0 { all.push(Span { low: out[at + 1] - 750.0 * out[at + 6], high: out[at + 1] + 750.0 * out[at + 6], light: 4 }) }
+    }
+
+    let flash = LAMPS + FLASH * 8
+    if out[flash + 2] > 0.0 { all.push(Span { low: out[flash + 1] - 1400.0 * out[flash + 3], high: out[flash + 1] + 1400.0 * out[flash + 3], light: 8 }) }
+    if out[COUNTS] + out[COUNTS + 1] > 0.0 { all.push(Span { low: out[BOUNDS + 1] - 32.0, high: out[BOUNDS + 3] + 32.0, light: 8 }) }
+
+    all
+}
+
+/// Cuts the window wherever something begins or ends, and says what is between.
+fn bands(s: Page, sharp: f32, mut out: [f32]) {
+    let tall = std.f32.round(out[1])
+    let all = spans(s, out)
+    let cuts: Vec<u32> = [0, tall.to_u32()]
+    for a in all {
+        for at in [std.f32.floor(a.low * sharp), std.f32.ceil(a.high * sharp)] {
+            if at > 0.0 && at < tall && !cuts.contains(at.to_u32()) { cuts.push(at.to_u32()) }
+        }
+    }
+    cuts.sort()
+    let n: u64 = 0
+    let last: u32 = 99
+    for i in 1..cuts.len() {
+        let from = cuts[i - 1].to_f32()
+        let to = cuts[i].to_f32()
+        if to <= from { continue }
+        let light: u32 = 0
+        for a in all { if a.low * sharp < to && a.high * sharp > from { light = light | a.light } }
+        // One like the last only makes that longer, and when there is no more room the last has them all.
+        if light == last || n == MOST_STRIPS {
+            out[STRIPS + n * 3 - 2] = to
+            if light != last { out[STRIPS + n * 3 - 1] = EVERY.to_f32(); last = EVERY }
+            continue
+        }
+        out[STRIPS + n * 3] = from
+        out[STRIPS + n * 3 + 1] = to
+        out[STRIPS + n * 3 + 2] = light.to_f32()
+        last = light
+        n += 1
+    }
+    out[BANDS] = n.to_f32()
+    // There is one place more all round, for the outermost pixels to be between two.
+    out[BANDS + 1] = std.f32.ceil(std.f32.round(out[0]) / LESS) + 2.0
+    out[BANDS + 2] = std.f32.ceil(tall / LESS) + 2.0
+}

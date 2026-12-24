@@ -1,0 +1,15 @@
+.blood/
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
+/rolling
+.build/
+.env
+# The recordings that come with Rolling are part of it.
+!app/*.take/recording.mov
+# Left by whichever Rolling has one open.
+app/*.take/studio

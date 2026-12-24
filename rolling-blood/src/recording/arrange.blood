@@ -1,0 +1,123 @@
+/// What can be done to any one thing on the timeline, whoever asks for it: the Studio, a command or a
+/// script. Places are seconds into the video as it plays.
+namespace rolling.arrange
+
+@derive(Copy, Eq, Show)
+pub enum What { Clip, Zoom, Camera, Title, Caption, Line, Music }
+
+/// What each is called in commands and scripts.
+pub const NAMES: [(str, What); 7] = [("clip", .Clip), ("zoom", .Zoom), ("camera", .Camera), ("title", .Title), ("caption", .Caption), ("say", .Line), ("music", .Music)]
+
+fn sooner(a: f64, b: f64) -> std.Ordering { if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+
+/// The moments of one that is kept by its moments.
+fn moments(e: rolling.edit.Edit, what: What, i: u64) -> (f64, f64) {
+    match what {
+        .Zoom => (e.zooms[i].start, e.zooms[i].end)
+        .Camera => (e.cams[i].start, e.cams[i].end)
+        .Title => (e.titles[i].start, e.titles[i].end)
+        .Caption => (e.captions[i].start, e.captions[i].end)
+        _ => (0.0, 0.0)
+    }
+}
+
+/// Where one shows in the video, or nothing when what it is on was left out.
+pub fn place(e: rolling.edit.Edit, time: rolling.clock.Clock, what: What, i: u64) -> Option<rolling.track.Span> {
+    match what {
+        .Clip => if i < time.spans.len() { .Some(time.spans[i]) } else { .None }
+        .Line => if time.shows(e.lines[i].t) { let at = time.video(e.lines[i].t); .Some(rolling.track.Span { from: at, to: at + e.lines[i].seconds }) } else { .None }
+        .Music => if e.music[i].at < time.seconds { .Some(rolling.track.Span { from: e.music[i].at, to: std.f64.min(time.seconds, e.music[i].at + e.music[i].seconds) }) } else { .None }
+        _ => {
+            let (a, b) = moments(e, what, i)
+            let all = time.shown(a, b)
+            if all.is_empty() { .None } else { .Some(all[0]) }
+        }
+    }
+}
+
+/// Moves one to start at `t`, as long as it was. Clips go by their order instead: `Edit.move_clip`.
+pub fn move_to(mut e: rolling.edit.Edit, time: rolling.clock.Clock, what: What, i: u64, t: f64) {
+    if what is .Clip { return }
+    if what is .Line { rolling.words.move_to(mut e, i, time.source(t)); return }
+    if what is .Music { e.music[i].at = t; return }
+    let long = if place(e, time, what, i) is .Some(s) { s.to - s.from } else { let (a, b) = moments(e, what, i); std.f64.max(rolling.edit.LEAST, b - a) }
+    let a = time.source(t)
+    let b = time.until(t, long)
+    match what {
+        .Zoom => { e.zooms[i].start = a; e.zooms[i].end = b }
+        .Camera => { e.cams[i].start = a; e.cams[i].end = b }
+        .Title => { e.titles[i].start = a; e.titles[i].end = b }
+        .Caption => { e.captions[i].start = a; e.captions[i].end = b }
+        _ => {}
+    }
+}
+
+/// Where a copy goes when nobody says: right after the first one, or over it when the video ends there.
+pub fn after(e: rolling.edit.Edit, time: rolling.clock.Clock, what: What, i: u64) -> f64 {
+    let .Some(s) = place(e, time, what, i) else { return 0.0 }
+    if s.to + (s.to - s.from) * 0.5 <= time.seconds { s.to } else { s.from }
+}
+
+/// Puts another one like it in, starting at `t`, and answers its place among its kind. Narration has
+/// to be spoken again, so it isn't done here.
+pub fn copy(mut e: rolling.edit.Edit, time: rolling.clock.Clock, what: What, i: u64, t: f64) -> u64 {
+    let n: u64 = match what {
+        .Clip => { let c = time.clips[i].clone(); e.insert(i + 1, c, time.clips[time.clips.len() - 1].to); return i + 1 }
+        .Zoom => { let x = e.zooms[i]; e.zooms.push(x); e.zooms.len() }
+        .Camera => { let x = e.cams[i].clone(); e.cams.push(x); e.cams.len() }
+        .Title => { let x = e.titles[i].clone(); e.titles.push(x); e.titles.len() }
+        .Caption => { let x = e.captions[i].clone(); e.captions.push(x); e.captions.len() }
+        .Music => { let x = e.music[i].clone(); e.music.push(x); e.music.len() }
+        .Line => return i
+    }
+    move_to(mut e, time, what, n - 1, t)
+    n - 1
+}
+
+/// Whether clip `i` and the next are two halves of one thing with nothing left out between them.
+pub fn meets(clips: Vec<rolling.edit.Clip>, i: u64) -> bool {
+    if i + 1 >= clips.len() { return false }
+    let a = clips[i].clone()
+    let b = clips[i + 1].clone()
+    a.kind == b.kind && a.file == b.file && rolling.edit.space_of(a.from) == rolling.edit.space_of(b.from) && std.f64.abs(b.from - a.to) < 0.02
+}
+
+/// Makes clip `i` and the next one clip again. It keeps the first one's speed, volume and way in.
+pub fn merge(mut e: rolling.edit.Edit, i: u64, seconds: f64) -> bool {
+    let all = e.laid(seconds)
+    if !meets(all, i) { return false }
+    let out: Vec<rolling.edit.Clip> = []
+    for k in 0..all.len() {
+        if k == i + 1 { continue }
+        let c = all[k].clone()
+        if k == i { c.to = all[i + 1].to }
+        out.push(c)
+    }
+    e.clips = out
+    true
+}
+
+/// Puts everything back in the order it comes.
+pub fn sort(mut e: rolling.edit.Edit) {
+    e.zooms.sort_by { a, b => sooner(a.start, b.start) }
+    e.cams.sort_by { a, b => sooner(a.start, b.start) }
+    e.titles.sort_by { a, b => sooner(a.start, b.start) }
+    e.captions.sort_by { a, b => sooner(a.start, b.start) }
+    e.lines.sort_by { a, b => sooner(a.t, b.t) }
+}
+
+/// The row each stretch goes on, from 0: the first one that is free when it starts.
+pub fn rows(all: Vec<rolling.track.Span>) -> Vec<u64> {
+    let order: Vec<u64> = [i for i in 0..all.len()]
+    order.sort_by { a, b => if all[a].from < all[b].from { std.Ordering.Less } else if all[a].from > all[b].from { std.Ordering.Greater } else if a < b { std.Ordering.Less } else { std.Ordering.Greater } }
+    let out: Vec<u64> = [0 for _ in 0..all.len()]
+    let free: Vec<f64> = []
+    for i in order {
+        let best = free.len()
+        for k in 0..free.len() { if free[k] <= all[i].from + 0.01 { best = k; break } }
+        if best == free.len() { free.push(0.0) }
+        out[i] = best
+        free[best] = all[i].to
+    }
+    out
+}

@@ -1,0 +1,139 @@
+/// Undo and redo, held against a plain history: a list of how the take was, and where in it we are.
+///
+/// The proof walks every order of commands, changes in the Studio, undos and redos.
+namespace rolling.cli
+
+/// `line` is how the take was after each command, and `at` where we are in it. `loose` is how the
+/// Studio has left it since, or `NONE`. The first command's step begins the line.
+@derive(Eq, Hash, Show)
+struct Past { line: Vec<u8>, at: u8, loose: u8 }
+const NONE: u8 = 255
+
+@derive(Copy, Eq, Show)
+enum Turn { Command { to: u8 }, Studio { to: u8 }, Undo, Redo }
+
+struct Story { kinds: u8, most: u64 }
+
+fn Past.now(p: Past) -> u8 { if p.loose == NONE { p.line[p.at.to_u64()] } else { p.loose } }
+/// What was undone is forgotten once something new is done.
+fn Past.then(mut p: Past, v: u8) { p.line = p.line.slice(0, p.at.to_u64() + 1); p.line.push(v); p.at += 1 }
+
+impl verify.Model<Past, Turn> for Story {
+    fn init(m: Story, mut out: Vec<Past>) { out.push(Past { line: [0], at: 0, loose: NONE }) }
+    fn actions(m: Story, s: Past, mut out: Vec<Turn>) {
+        for to in 0..m.kinds { out.push(.Command { to }); out.push(.Studio { to }) }
+        out.push(.Undo)
+        out.push(.Redo)
+    }
+    fn step(m: Story, s: Past, a: Turn) -> Option<Past> {
+        let p = s.clone()
+        match a {
+            .Command { to } => {
+                // Nothing changed, so nothing happened.
+                if to == p.now() { return .Some(p) }
+                if p.loose != NONE { let was = p.loose; p.loose = NONE; p.then(was) }
+                p.then(to)
+            }
+            // However many changes are made in the Studio, they are one step here.
+            .Studio { to } => p.loose = if to == p.line[p.at.to_u64()] { NONE } else { to }
+            .Undo => if p.loose != NONE { let was = p.loose; p.loose = NONE; p.then(was); p.at -= 1 } else if p.at == 0 { return .None } else { p.at -= 1 }
+            .Redo => if p.loose != NONE || p.at.to_u64() + 1 >= p.line.len() { return .None } else { p.at += 1 }
+        }
+        if p.line.len() > m.most { .None } else { .Some(p) }
+    }
+    fn check(m: Story, s: Past, mut broken: Vec<verify.FailureId>) {
+        for i in 1..s.line.len() { if s.line[i] == s.line[i - 1] { broken.push(verify.FailureId.invariant("undo", .Custom("a step that changes nothing"))) } }
+    }
+}
+
+impl verify.Named<Turn> for Story {
+    fn action_name(m: Story, a: Turn) -> str { match a { .Command { .. } => "command", .Studio { .. } => "studio", .Undo => "undo", .Redo => "redo" } }
+}
+
+/// The real steps, and the take they are about. `flaw` breaks them on purpose.
+struct Desk { all: Steps, now: u8, most: u64, flaw: u64 }
+
+fn as_step(v: u8) -> Step { Step { edit: "$v", look: "" } }
+fn value(s: Step) -> u8 { (std.num.parse_u64(s.edit) ?? 99).to_u8() }
+
+impl verify.Sut<Past, Turn> for Desk {
+    fn reset(mut d: Desk) { d.all = Steps { left: [as_step(0)] }; d.now = 0 }
+    fn apply(mut d: Desk, a: Turn) fails { verify.Refused } {
+        let was = Steps { past: d.all.past.clone(), future: d.all.future.clone(), left: d.all.left.clone() }
+        let now = d.now
+        match a {
+            .Command { to } => {
+                // 1: as it used to be, a step even when nothing changed.
+                if d.flaw == 1 && to == d.now { d.all.before(as_step(to)) }
+                let _ = d.all.made(as_step(d.now), as_step(to))
+                d.now = to
+            }
+            .Studio { to } => d.now = to
+            .Undo | .Redo => {
+                let again = a is .Redo
+                let .Some(to) = d.all.go(as_step(d.now), again) else { fail verify.Refused {} }
+                d.now = value(to)
+                d.all.left = [to]
+                // 2: what was undone is lost.
+                if d.flaw == 2 && !again { d.all.future = [] }
+            }
+        }
+        // As far as the walk goes, not a rule of the real thing.
+        let kept = d.all.past.len() + d.all.future.len() + 1
+        if kept > d.most { d.all = was; d.now = now; fail verify.Refused {} }
+    }
+    fn observe(d: Desk) -> Past {
+        let line = [value(s) for s in d.all.past]
+        let at = line.len().to_u8()
+        line.push(value(d.all.left[0]))
+        for i in 0..d.all.future.len() { line.push(value(d.all.future[d.all.future.len() - 1 - i])) }
+        Past { line, at, loose: if d.now == value(d.all.left[0]) { NONE } else { d.now } }
+    }
+}
+@derive(Eq)
+struct Kept { past: Vec<Step>, future: Vec<Step>, left: Vec<Step>, now: u8 }
+impl verify.Snapshot<Kept> for Desk {
+    fn save(d: Desk) -> Kept { Kept { past: d.all.past.clone(), future: d.all.future.clone(), left: d.all.left.clone(), now: d.now } }
+    fn restore(mut d: Desk, move k: Kept) { d.all = Steps { past: k.past.clone(), future: k.future.clone(), left: k.left.clone() }; d.now = k.now }
+}
+
+fn story(kinds: u8, most: u64, flaw: u64) -> verify.Proof<Turn> needs { std.test.Asserts } {
+    let sp = verify.spec<Story, Past, Turn>(Story { kinds, most })
+    let found = sp.try_explore(verify.ExploreOptions { name: "undo" })
+    found.verdict.assert_proved()
+    let _ = dbg("undo: ${found.space.states_len()} histories")
+    let d = Desk { all: Steps { left: [as_step(0)] }, now: 0, most, flaw }
+    sp.try_refine(found.space, mut d, verify.RefineOptions { name: "undo" }) { p: Past => p.clone() }
+}
+
+test "undo and redo go through any history of commands and changes in the Studio" { story(3, 5, 0).assert_proved() }
+
+test "the proof of undo notices each kind of mistake" {
+    verify.breaks("a step for nothing", story(3, 3, 1), verify.BreakOptions {}).assert_caught()
+    verify.breaks("nothing to put back", story(3, 3, 2), verify.BreakOptions {}).assert_caught()
+}
+
+test "a take's files go back and forth with its steps" (seed: u64) {
+    let random = std.tape.fresh(seed)
+    provide { std.sys.MemFs } {
+        let dir = "/r/A.take"
+        std.sys.Fs.make_dir_all(dir)?
+        // What it was after each command, worked out here on the side.
+        let line: Vec<Step> = [step_of(dir)]
+        let at: u64 = 0
+        for _n in 0..40 {
+            let what = random.pick(4)
+            if what < 2 {
+                let was = step_of(dir)
+                if random.bool() { std.sys.write_text(rolling.take.changes(dir), "e${random.pick(3)}")? } else { std.sys.write_text(rolling.take.saved_look(dir), "l${random.pick(3)}")? }
+                if done(dir, was) { line = line.slice(0, at + 1); line.push(step_of(dir)); at += 1; if line.len() > 31 { line = line.slice(1, line.len()); at -= 1 } }
+            } else {
+                let all = steps(dir)
+                let to = all.go(step_of(dir), what == 3)
+                if to is .Some(s) { go_to(dir, s)?; leave(dir, mut all) }
+                if what == 2 { assert to.is_some() == (at > 0); if at > 0 { at -= 1 } } else { assert to.is_some() == (at + 1 < line.len()); if at + 1 < line.len() { at += 1 } }
+            }
+            assert step_of(dir) == line[at]
+        }
+    }
+}

@@ -1,0 +1,198 @@
+/// The design system: every size, colour and movement the app is drawn with, each said once. The
+/// controls in `parts.blood` are made of these, and the screens are made of those controls.
+/// The controls follow the examples of Base UI (base-ui.com): one height for them all, an edge that
+/// can be seen, a step lighter under the pointer and another when pressed, and what is chosen drawn
+/// light with dark words. Base UI has no colours of its own, so the greys have the jobs and the
+/// spacing of the twelve in Radix Colors, with a drop of red, and the kinds of layer are Radix's own.
+/// DESIGN.md says when to use which.
+namespace kit
+
+// Space. Tight, so that more of a pane is seen at once. The welcome has the screen to itself, and
+// keeps roomier ones of its own.
+/// Within a control.
+pub const TIGHT: f32 = 4.0
+/// Between things that belong together.
+pub const NEAR: f32 = 6.0
+/// Between a picture or symbol and the words about it.
+pub const CLEAR: f32 = 8.0
+/// Between groups, and from the edge of a pane.
+pub const APART: f32 = 12.0
+/// Inside a card, and between its parts.
+pub const WIDE: f32 = 16.0
+
+// Heights.
+/// Small buttons, inside a row that is about something else.
+pub const SLIM: f32 = 20.0
+/// A line of a menu.
+pub const ITEM: f32 = 24.0
+/// Controls, and the rows they are in.
+pub const ROW: f32 = 26.0
+/// A row with a picture or two lines, and the buttons of a screen that asks one thing.
+pub const HIGH: f32 = 32.0
+/// A line of a card that sets one thing, from rule to rule.
+pub const TALL: f32 = 42.0
+/// A word on a ground of its own.
+pub const TAG: f32 = 14.0
+/// A time over the timeline.
+pub const STAMP: f32 = 16.0
+/// A menu, before it scrolls.
+pub const LIST: f32 = 296.0
+/// A tile with a drawing over its name.
+pub const TILE: f32 = 50.0
+/// The square a colour is picked from.
+pub const SQUARE: f32 = 108.0
+
+/// The room a small symbol gets beside words, whatever its own width.
+pub const BOX: f32 = 16.0
+
+// Corners. What lies in something has rounder things round it.
+/// Pictures, tags, and what is inside a control.
+pub const INNER: f32 = 4.0
+/// Controls and the rows of a list.
+pub const ROUND: f32 = 5.0
+/// Cards, and whatever else floats or holds controls.
+pub const OUTER: f32 = 8.0
+
+// Words.
+/// Under a tile, on the timeline, and in a tag.
+pub const CAPTION: f32 = 10.0
+/// The second line of a row, and choices side by side.
+pub const LABEL: f32 = 11.0
+/// Everything else.
+pub const TEXT: f32 = 12.0
+/// The name of a card.
+pub const TITLE: f32 = 14.0
+/// The time while filming.
+pub const DISPLAY: f32 = 48.0
+
+// Symbols.
+/// The arrow of something that opens.
+pub const ARROW: f32 = 9.0
+/// Beside words.
+pub const SMALL: f32 = 12.0
+/// In a button of its own.
+pub const SYMBOL: f32 = 13.0
+/// In front of two lines of words.
+pub const BOLD: f32 = 16.0
+/// On its own in an empty space.
+pub const LARGE: f32 = 28.0
+
+// The settings' columns: names on the left, what changes them on the right.
+pub const NAME: f32 = 88.0
+/// What a slider's value takes at the end of its row, with the room before it.
+pub const VALUE: f32 = 46.0
+/// The narrowest a control can be with its name beside it. In less, the name goes over it.
+pub const LEAST: f32 = 132.0
+/// The narrowest a button with a word on it gets, and the narrowest a menu does.
+pub const STUB: f32 = 54.0
+pub const MENU: f32 = 164.0
+/// More choices than this are too many to lay side by side, and go into a menu.
+pub const RAIL: u64 = 5
+
+// Greys, with a drop of red in them. Two for grounds, three for controls (at rest, under the
+// pointer, chosen or pressed), three for lines, and four for words and marks.
+/// Behind the video, and wells that hold something.
+pub const PIT: u64 = 0x0C0A0B
+/// Panes, bars and cards.
+pub const SHELL: u64 = 0x171516
+/// What floats over them.
+pub const FLOAT: u64 = 0x1E1B1D
+pub const FILL: u64 = 0x2B2629
+pub const OVER: u64 = 0x373135
+pub const HELD: u64 = 0x463F43
+/// Between panes and groups.
+pub const LINE: u64 = 0x2F2A2D
+/// Round controls, and round what floats.
+pub const EDGE: u64 = 0x544B50
+/// A line under the pointer.
+pub const EDGE_OVER: u64 = 0x7A6F75
+/// What can't be used now.
+pub const FAINT: u64 = 0x7A7076
+/// A drawing that isn't chosen.
+pub const DIM: u64 = 0x8C8288
+/// Words that say what something is.
+pub const SOFT: u64 = 0xB5ADB1
+/// Words that matter.
+pub const INK: u64 = 0xF0EDEE
+
+// The welcome's own, which are the site's: its cards, the one line round each, and its quiet buttons
+// in dried blood, at rest and under the pointer.
+pub const SLATE: u64 = 0x0B0909
+pub const SEAM: u64 = 0x2C2023
+pub const DRIED: u64 = 0x1C0A0E
+pub const WET: u64 = 0x34101A
+pub const CRUST: u64 = 0x6B1B2A
+
+pub const WHITE: u64 = 0xFFFFFF
+pub const BLACK: u64 = 0x000000
+
+/// The accent until another is chosen in Settings, and the others offered there.
+pub const ACCENT: u64 = 0xDC1F3A
+pub const ACCENTS: [(str, u64); 7] = [("Red", ACCENT), ("Orange", 0xE8710A), ("Yellow", 0xD9AD3C), ("Green", 0x2E9E5B), ("Blue", 0x2F6FEB), ("Pink", 0xD6427E), ("White", 0xE4E4E7)]
+/// What went wrong, and what is as it should be.
+pub const WARN: u64 = 0xFF949D
+pub const GOOD: u64 = 0x71D083
+/// The dot and the outline while filming, bright enough to be seen over anyone's window.
+pub const FILMING: u64 = 0xFF453A
+/// What lies on the timeline, each kind in a colour of its own.
+pub const ZOOMS: u64 = 0x0090FF
+pub const CAMERAS: u64 = 0x12A594
+pub const TITLES: u64 = 0xD6409F
+pub const CAPTIONS: u64 = 0xFFC53D
+pub const MUSIC: u64 = 0x46A758
+/// Round the wheel, for picking any colour.
+pub const WHEEL: [u64; 7] = [0xFF0000, 0xFFFF00, 0x00FF00, 0x00FFFF, 0x0000FF, 0xFF00FF, 0xFF0000]
+
+// Depth. What lies nearer has a longer, softer shadow. Everything that casts one has an edge too.
+@derive(Copy)
+pub struct Depth { pub blur: f32, pub drop: f32, pub dark: f32 }
+/// Buttons, and what slides in a rail.
+pub const RAISED: Depth = Depth { blur: 3.0, drop: 1.0, dark: 0.4 }
+/// Menus and messages.
+pub const HANGS: Depth = Depth { blur: 24.0, drop: 8.0, dark: 0.55 }
+/// A card with the window dimmed behind it.
+pub const CARD: Depth = Depth { blur: 48.0, drop: 20.0, dark: 0.65 }
+
+/// Whether dark words read better than white ones on a colour.
+pub fn is_light(c: u64) -> bool {
+    let k = kit.rgb(c)
+    k.r * 0.299 + k.g * 0.587 + k.b * 0.114 > 0.5
+}
+/// What words are drawn in on a colour.
+pub fn over(c: u64) -> u64 { if is_light(c) { PIT } else { WHITE } }
+
+// How things move. Most answer at once and settle without a wobble. Only what is flipped or
+// arrives has a little life in it.
+fn soft(seconds: f32) -> ui.motion.Spring { ui.motion.Spring { duration: seconds, bounce: 0.0 } }
+fn lively(seconds: f32, bounce: f32) -> ui.motion.Spring { ui.motion.Spring { duration: seconds, bounce } }
+/// Something held under the pointer, or a number that changed.
+pub fn follow() -> ui.motion.Token { ui.motion.Token { enter: soft(0.13), exit: soft(0.13) } }
+/// Lighting up under the pointer: quick to come, slower to go.
+pub fn touch() -> ui.motion.Token { ui.motion.Token { enter: soft(0.12), exit: soft(0.28) } }
+pub fn flip() -> ui.motion.Token { ui.motion.Token { enter: lively(0.32, 0.24), exit: lively(0.32, 0.24) } }
+/// A menu: there at once, and gone as fast.
+pub fn pop() -> ui.motion.Token { ui.motion.Token { enter: soft(0.16), exit: soft(0.1) } }
+/// A card: arrives with a little spring, leaves quickly.
+pub fn arrive() -> ui.motion.Token { ui.motion.Token { enter: lively(0.34, 0.2), exit: soft(0.18) } }
+/// Panels and anything large.
+pub fn slide() -> ui.motion.Token { ui.motion.Token { enter: soft(0.4), exit: soft(0.34) } }
+// A highlight's leading edge goes first and the other catches up, so it stretches as it travels.
+fn right_edge() -> ui.motion.Token { ui.motion.Token { enter: soft(0.2), exit: lively(0.36, 0.14) } }
+fn left_edge() -> ui.motion.Token { ui.motion.Token { enter: lively(0.36, 0.14), exit: soft(0.2) } }
+/// A picture that has loaded, or a symbol that takes another's place.
+pub fn appear() -> ui.Transition { .Curve(soft(0.25)) }
+
+pub fn ink(rgb: u64) -> ui.Color { ui.Color.from_rgb(rgb.to_u32(), 1.0) }
+pub fn nothing() -> ui.Color { ui.Color.clear() }
+/// A colour seen through: 0 is not there, 1 is solid.
+pub fn veil(rgb: u64, alpha: f32) -> ui.Color { ui.Color.from_rgb(rgb.to_u32(), ui.clamp01(alpha)) }
+/// Part of the way from one colour to another.
+pub fn mix(a: u64, b: u64, t: f32) -> ui.Color {
+    let k = ui.clamp01(t)
+    ui.Color.srgb(between(a >> 16, b >> 16, k), between(a >> 8, b >> 8, k), between(a, b, k), 1.0)
+}
+/// Every block and button asks for a few of these on every frame, so they are worked out as they
+/// are written, a byte each, and not as light, which takes six powers for each colour.
+fn between(a: u64, b: u64, k: f32) -> u8 { ((a & 255).to_f32() * (1.0 - k) + (b & 255).to_f32() * k + 0.5).to_u8() }
+/// The same between two that are colours already.
+pub fn blend(a: ui.Color, b: ui.Color, t: f32) -> ui.Color { if t <= 0.0 { a } else if t >= 1.0 { b } else { ui.Color.mix_srgb(a, b, t) } }

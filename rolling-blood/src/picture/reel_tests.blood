@@ -1,0 +1,33 @@
+/// Reading a real recording in every order the Studio asks for its pictures.
+namespace rolling.reel
+
+/// The picture for `t`, checked to be the one that shows then and not one beside it.
+fn checked(mut r: Reel, t: f64) needs { rolling.mac.C, std.Unsafe, std.sys.Stdio } fails { Unreadable } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let got = r.picture(t)?
+    let from = r.now
+    for k in r.kept { if k.0 == r.back { from = k.1 } }
+    assert got.raw != 0 && got.raw == rolling.mac.C.sample_image(from).raw
+    assert r.back == showing(r.starts, t)
+    if showing(r.starts, started(from) + 0.001) != r.back { std.sys.Stdio.eprintln("$t: ${r.back} at ${r.at} kept ${r.kept.len()} got ${started(from)} want ${r.starts[r.back]}") }
+    assert showing(r.starts, started(from) + 0.001) == r.back
+    assert r.kept.len() < BACK
+}
+
+test "going back, forth and about gives the picture that shows at each moment" {
+    provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
+        let s = shelf("app/sample.take")?
+        let last = s.film.starts[s.film.starts.len() - 1]
+        // They needn't be stored in the order they are shown.
+        for i in 1..s.film.starts.len() { assert s.film.starts[i] > s.film.starts[i - 1] }
+        // One picture at a time, back from the end and forth again, then by leaps.
+        let n = s.film.starts.len()
+        for i in 0..std.num.min(n, 40u64) { checked(mut s.film, s.film.starts[n - 1 - i])? }
+        for i in 0..std.num.min(n, 40u64) { checked(mut s.film, s.film.starts[i])? }
+        for k in 0..30u64 { checked(mut s.film, last * ((k * 7) % 30).to_f64() / 30.0)? }
+        // Back a little and at once forth, over the same few.
+        for k in 0..24u64 { checked(mut s.film, last * 0.5 + (((k * 5) % 9).to_f64() - 4.0) * 0.04)? }
+        s.close()
+    }
+}

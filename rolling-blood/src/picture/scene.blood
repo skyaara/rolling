@@ -1,0 +1,905 @@
+/// Draws any frame of the finished video. The studio's stage and the export both use this, so
+/// what you see is what you get.
+namespace rolling.scene
+
+/// Seconds the light under a click lasts, and how it opens out.
+const GLOW_SECONDS: f64 = 0.45
+const GLOW: motion.Spring = motion.Spring { duration: 0.32, bounce: 0.0 }
+
+pub struct Scene {
+    look: rolling.look.Look
+    window_w: f64
+    window_h: f64
+    /// The window before filming, and where its buttons are, for hiding macOS's badge.
+    clean: rolling.mac.Obj
+    buttons: Vec<rolling.track.Pane>
+    windows: Vec<(rolling.track.Pane, f64)>
+    w: f64
+    h: f64
+    stage: rolling.camera.Stage
+    time: rolling.clock.Clock
+    views: Vec<rolling.camera.View>
+    /// Each pointer: where it is on every frame, when it clicks, and how it's drawn.
+    hands: Vec<Hand>
+    captions: Vec<rolling.track.Caption>
+    keys: Vec<rolling.track.Key>
+    context: rolling.mac.Obj
+    device: rolling.mac.Obj
+    queue: rolling.mac.Obj
+    space: rolling.mac.Obj
+    /// None or one of each.
+    mends: Vec<Mends>
+    smear: Vec<rolling.smear.Smear>
+    /// What is behind the window. While a look is being changed it is worked out with the rest of
+    /// the frame; drawn a second time, it is kept as finished pictures.
+    base: Plate
+    drawn: u64
+    /// How long what moves by itself has been going, when that isn't how far into the video it is:
+    /// a video shown over and over needn't start its background over too.
+    pub flow: Option<f64> = .None
+    /// The same for each thing put in, by its name.
+    guests: Vec<(str, Plate)>
+    /// What those are made from: the look, with what this recording changes about it.
+    worn: rolling.look.Look
+    /// Where the 3D camera is on every frame, if it is ever anywhere but straight in front.
+    poses: Vec<rolling.space.Pose>
+    /// The last frame of a clip, kept while the next one takes over from it, and which that is.
+    frozen: Vec<(u64, rolling.mac.Obj)>
+    titles: Vec<rolling.edit.Title>
+    /// The titles last drawn, by their place in `titles`.
+    signs: Vec<(u64, rolling.letters.Sign)>
+    /// What draws them, and the moving backgrounds that fill some of them, by name and settings.
+    press: Vec<rolling.letters.Press>
+    inks: Vec<(str, Vec<rolling.look.Setting>, rolling.shade.Shade)>
+    /// What carries one clip into the next, when any needs it.
+    cross: Vec<rolling.cross.Cross>
+    /// When the music beats, in the video's time.
+    beats: Vec<f64>
+    /// The light under a click, made when one first shows.
+    glow: Vec<rolling.image.Sprite>
+    glow_size: f64
+    /// The windows in the recording, when it has several apart.
+    panes: Vec<rolling.track.Pane>
+    near: f64
+    /// How many times larger than the frame what a zoom enlarges is kept.
+    fine: f64
+    /// How many times the recording's own pixels were stretched at most, and when.
+    pub stretched: (f64, f64)
+    /// The caption and shortcut last drawn, since the next frame nearly always shows them again.
+    set: Vec<rolling.caption.Set>
+    caps: Vec<Caps>
+    /// The moving background, when there is one.
+    shade: Vec<rolling.shade.Shade>
+    /// The effects over the whole picture, and the shader over that, when there are any.
+    finish: Vec<rolling.finish.Finish>
+    veil: Vec<rolling.shade.Shade>
+    /// Why there isn't, when there should be.
+    pub trouble: str
+}
+
+/// Where something sits in the frame, and what goes round it: all that is behind it with its shadow
+/// on, the same without, the shadow alone with room round the frame, and its shape. The shadow alone
+/// is there only when the 3D camera needs it.
+@derive(Copy)
+struct Plate { stage: rolling.camera.Stage, behind: rolling.mac.Obj, bare: rolling.mac.Obj, shadow: rolling.mac.Obj, mask: rolling.mac.Obj, rim: rolling.mac.Obj }
+
+fn plate(look: rolling.look.Look, stage: rolling.camera.Stage, panes: Vec<rolling.track.Pane>, corners: f64, deep: bool, w: f64, h: f64) -> Plate needs { rolling.mac.C } {
+    let worn = look.clone()
+    worn.corners = corners
+    Plate {
+        stage, behind: rolling.mac.C.retain(rolling.image.backdrop(worn, stage, panes, w, h)), mask: rolling.mac.C.retain(rolling.image.mask(stage, panes, h, corners))
+        bare: if deep { rolling.mac.C.retain(rolling.image.bare(worn, stage, panes, w, h)) } else { rolling.mac.NIL }
+        shadow: if deep && worn.shadow > 0.0 { rolling.mac.C.retain(rolling.image.shadow(worn, stage, panes, w, h, around(h))) } else { rolling.mac.NIL }
+        rim: if worn.rim > 0.0 { rolling.mac.C.retain(rolling.image.rim(stage, panes, h, corners, worn.rim)) } else { rolling.mac.NIL }
+    }
+}
+
+/// What is in the window, with the line round its edge on.
+fn Plate.edged(p: Plate, screen: rolling.mac.Obj) -> rolling.mac.Obj needs { rolling.mac.C } { if p.rim.raw == 0 { screen } else { rolling.image.over(p.rim, screen) } }
+
+fn Plate.close(p: Plate) needs { rolling.mac.C } { for o in [p.behind, p.bare, p.shadow, p.mask, p.rim] { if o.raw != 0 { rolling.mac.C.release(o) } } }
+
+struct Hand { tips: Vec<rolling.motion.Tip>, clicks: Vec<rolling.track.Click>, arrow: rolling.image.Sprite }
+struct Caps { text: str, sprite: rolling.image.Sprite }
+
+/// The few places where a recorded picture is put right, drawn small and side by side. The rest of
+/// the recording is used as it is, which matters: it can be many times as large as the video.
+struct Mends {
+    /// In the recording's pixels, up from the bottom left, and where each is on the sheet.
+    parts: Vec<(rolling.mac.Rect, f64)>
+    w: u64
+    h: u64
+    /// Taken in turns, since the last can still be being read.
+    sheets: Vec<rolling.mac.Obj>
+    turn: u64
+    /// How large the recording was when these were worked out, and which picture is on the last sheet.
+    scale: f64
+    number: Option<u64>
+}
+
+/// How long a shortcut stays up.
+const KEY_SECONDS: f64 = 1.3
+const KEY_IN: motion.Spring = motion.Spring { duration: 0.3, bounce: 0.35 }
+
+fn new_buffer(w: u64, h: u64) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } {
+    let attrs = rolling.mac.dict()
+    rolling.mac.put(attrs, "IOSurfaceProperties", rolling.mac.dict())
+    let slot = rolling.mac.C.calloc(1, 8)
+    let _ = rolling.mac.C.buffer_new(0, w, h, rolling.mac.BGRA.to_u32(), attrs, slot)
+    let b = rolling.mac.peek<rolling.mac.Obj>(slot)
+    rolling.mac.C.free(slot)
+    b
+}
+
+fn paint_with(context: rolling.mac.Obj, space: rolling.mac.Obj, image: rolling.mac.Obj, into: rolling.mac.Obj, w: f64, h: f64) needs { rolling.mac.C } {
+    rolling.mac.C.render(context, rolling.mac.C.sel(c"render:toCVPixelBuffer:bounds:colorSpace:"), image, into, rolling.mac.Rect { x: 0.0, y: 0.0, w, h }, space)
+}
+
+/// A frame the graphics card is drawing, and the recorded picture it reads if that has to be kept for it.
+@derive(Copy)
+pub struct Job { task: rolling.mac.Obj, mark: rolling.mac.Obj, held: rolling.mac.Obj = rolling.mac.NIL }
+
+/// Whether it is finished, without waiting to see.
+pub fn Job.is_done(j: Job) -> bool needs { rolling.mac.C } {
+    // MTLCommandBufferStatusCompleted, or the one after it, which says it failed.
+    j.mark.raw == 0 || rolling.mac.C.get_u64(j.mark, rolling.mac.C.sel(c"status")) >= 4
+}
+
+/// Waits until it is finished.
+pub fn Job.wait(j: Job) needs { rolling.mac.C } {
+    if j.task.raw != 0 { let _ = rolling.mac.C.with(j.task, rolling.mac.C.sel(c"waitUntilCompletedAndReturnError:"), rolling.mac.NIL)
+    } else if j.mark.raw != 0 { let _ = rolling.mac.C.get(j.mark, rolling.mac.C.sel(c"waitUntilCompleted")) }
+}
+
+/// Waits until it is finished, and lets it go.
+pub fn Job.close(j: Job) needs { rolling.mac.C } {
+    j.wait()
+    if j.task.raw != 0 { rolling.mac.C.release(j.task) }
+    if j.mark.raw != 0 { rolling.mac.C.release(j.mark) }
+    if j.held.raw != 0 { rolling.mac.C.cf_release(j.held) }
+}
+
+/// Starts drawing `image` into a buffer, and comes back at once.
+pub fn Scene.start(s: Scene, image: rolling.mac.Obj, into: rolling.mac.Obj) -> Job needs { rolling.mac.C } {
+    let place = rolling.mac.C.with(rolling.mac.alloc(c"CIRenderDestination"), rolling.mac.C.sel(c"initWithPixelBuffer:"), into)
+    let _ = rolling.mac.C.with(place, rolling.mac.C.sel(c"setColorSpace:"), s.space)
+    let task = rolling.mac.C.begin(s.context, rolling.mac.C.sel(c"startTaskToRender:fromRect:toDestination:atPoint:error:"), image, rolling.mac.Rect { x: 0.0, y: 0.0, w: s.w, h: s.h }, place, rolling.mac.Point { x: 0.0, y: 0.0 }, 0)
+    rolling.mac.C.release(place)
+    let mark = rolling.mac.NIL
+    if s.queue.raw != 0 {
+        // Work on one queue is finished in order, so this is done when the frame is.
+        mark = rolling.mac.C.retain(rolling.mac.C.get(s.queue, rolling.mac.C.sel(c"commandBuffer")))
+        let _ = rolling.mac.C.get(mark, rolling.mac.C.sel(c"commit"))
+    }
+    Job { task: if task.raw == 0 { task } else { rolling.mac.C.retain(task) }, mark }
+}
+
+/// Sets the video up at `wide` by `tall` pixels, which can be smaller than it will be exported.
+/// The card and `clean`, which `clean_of` finds, outlive the scene.
+pub fn open(mut card: rolling.shade.Card, clean: rolling.mac.Obj, track: rolling.track.Track, edit: rolling.edit.Edit, look: rolling.look.Look, wide: u64, tall: u64) -> Scene needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let context = card.context
+    let w = wide.to_f64()
+    let h = tall.to_f64()
+    // Captions beside the window get room of their own.
+    let room = if look.captions { rolling.caption.room(edit.captions, look, w, h) } else { 0.0 }
+    let stage = rolling.camera.stage(track.width, track.height, w, h, look.padding, if look.caption_place is .Above { room } else { 0.0 }, if look.caption_place is .Below { room } else { 0.0 })
+    let time = rolling.clock.of(track, edit, look)
+    let clicks = rolling.track.clicks(track)
+    let views = rolling.motion.plan(track, rolling.motion.views(edit.shots(track, look), clicks, look, stage, w, h), time, look, stage, w, h)
+    // Sprites are drawn at the size they reach at the closest zoom, so they are only ever scaled down.
+    let near: f64 = 1.0
+    for v in views { near = std.f64.max(near, w / v.w) }
+    // As fine as the closest zoom needs, within what the graphics card takes.
+    let fine = std.f64.max(1.0, std.f64.min(std.f64.ceil(near * 4.0 - 0.01) / 4.0, std.f64.min(4.0, 7600.0 / (std.f64.max(w, h) * 1.4))))
+    let size = 20.0 * stage.scale * std.f64.max(look.pointer, 0.1) * near
+    let hands: Vec<Hand> = []
+    if look.pointer > 0.0 {
+        hands.push(Hand { tips: rolling.motion.pointer(track.samples, clicks, time, look), clicks, arrow: rolling.image.arrow(size, 0) })
+        for i in 0..track.others.len() {
+            let own = rolling.track.presses(track, track.others[i].samples)
+            hands.push(Hand { tips: rolling.motion.pointer(track.others[i].samples, own, time, look), clicks: own, arrow: rolling.image.arrow(size, i + 1) })
+        }
+    }
+    let space = rolling.mac.C.retain(rolling.image.space())
+    // A shader that can't be used leaves a plain background, and says why.
+    let worn = look.clone()
+    let trouble = ""
+    let shade: Vec<rolling.shade.Shade> = if look.ground is .Shader {
+        try {
+            if card.is_over(look.shader)? { fail rolling.shade.Broken { why: "That shader goes over the picture: choose it under Effects." } }
+            [card.shade(look.shader, look.tuned, wide, tall)?]
+        } catch { rolling.shade.Broken { why } => { trouble = why; worn.ground = .Preset; [] } }
+    } else { [] }
+    let veil: Vec<rolling.shade.Shade> = if look.effect.is_empty() { [] } else {
+        try {
+            if !card.is_over(look.effect)? { fail rolling.shade.Broken { why: "That shader is a background: it never reads picture(uv)." } }
+            [card.shade(look.effect, look.effect_tuned, wide, tall)?]
+        } catch { rolling.shade.Broken { why } => { trouble = why; [] } }
+    }
+    let finish: Vec<rolling.finish.Finish> = if rolling.finish.wanted(look) { try { [card.finish(wide, tall)?] } catch { rolling.shade.Broken { why } => { trouble = why; [] } } } else { [] }
+    let smear: Vec<rolling.smear.Smear> = if look.smear > 0.0 { try { [card.smear(wide, tall)?] } catch { rolling.shade.Broken { why } => { trouble = why; [] } } } else { [] }
+    let press: Vec<rolling.letters.Press> = if edit.titles.is_empty() { [] } else { try { [card.press(wide, tall)?] } catch { rolling.shade.Broken { why } => { trouble = why; [] } } }
+    let crosses = false
+    for c in time.clips { if rolling.cross.way(c.join).is_some() { crosses = true } }
+    let cross: Vec<rolling.cross.Cross> = if !crosses { [] } else { try { [card.cross(wide, tall)?] } catch { rolling.shade.Broken { why } => { trouble = why; [] } } }
+    let inks: Vec<(str, Vec<rolling.look.Setting>, rolling.shade.Shade)> = []
+    trouble = filled(mut inks, mut card, edit.titles, wide, tall) ?? trouble
+    let corners = if track.whole { std.f64.min(look.corners, 10.0) } else { look.corners }
+    let poses = rolling.motion.poses(edit.cams, time, look)
+    let deep = !poses.is_empty() || any_behind(edit.titles)
+    Scene {
+        look: look.clone(), window_w: track.width, window_h: track.height, clean, buttons: track.buttons.clone(), windows: whole_windows(track), w, h, stage, time, views, hands
+        captions: if look.captions { rolling.words.kept(edit, time) } else { [] }
+        keys: if look.keys { track.keys.clone() } else { [] }
+        context, queue: card.queue, space, panes: track.panes.clone(), drawn: 0, poses, base: plate(worn, stage, track.panes, corners, deep, w, h), guests: [], worn, frozen: [], titles: edit.titles.clone(), signs: [], press, inks, cross, beats: rolling.beat.heard(edit.music, time.seconds)
+        glow: [], glow_size: 92.0 * stage.scale * near, near, fine, stretched: (0.0, 0.0)
+        set: [], caps: [], shade, finish, veil, trouble, smear, device: card.device, mends: []
+    }
+}
+
+/// The window just before filming, for hiding macOS's badge, or nothing. The caller lets it go.
+pub fn clean_of(folder: str, track: rolling.track.Track) -> rolling.mac.Obj needs { rolling.mac.C } {
+    if track.buttons.is_empty() { return rolling.mac.NIL }
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let i = rolling.image.from_file(rolling.take.still(folder))
+    if i.raw == 0 { i } else { rolling.mac.C.retain(i) }
+}
+
+/// Room kept around the frame for a shadow, which can come into view when the window is set back.
+fn around(h: f64) -> f64 { std.f64.round(h * 0.2) }
+
+/// A picture worked out once and kept, in place of one worked out every time.
+fn Scene.settled(s: Scene, was: rolling.mac.Obj, more: f64, fine: f64) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } {
+    if was.raw == 0 { return was }
+    let w = std.f64.ceil((s.w + more) * fine)
+    let h = std.f64.ceil((s.h + more) * fine)
+    let b = new_buffer(w.to_u64(), h.to_u64())
+    paint_with(s.context, s.space, if fine == 1.0 { was } else { rolling.image.place(was, fine, 0.0, 0.0) }, b, w, h)
+    rolling.mac.C.release(was)
+    let now = rolling.mac.C.retain(rolling.image.place(rolling.image.from_buffer(b), 1.0 / fine, 0.0, 0.0))
+    // The picture holds on to it from here.
+    rolling.mac.C.cf_release(b)
+    now
+}
+
+fn Scene.baked(s: Scene, p: Plate) -> Plate needs { rolling.mac.C, std.Unsafe } {
+    // Nothing in a soft shadow is finer than a pixel, however near it is seen.
+    let soft = if s.look.softness >= 0.01 { 1.0 } else { s.fine }
+    Plate { stage: p.stage, behind: s.settled(p.behind, 0.0, s.fine), bare: s.settled(p.bare, 0.0, s.fine), mask: s.settled(p.mask, 0.0, s.fine), shadow: s.settled(p.shadow, around(s.h) * 2.0, soft), rim: s.settled(p.rim, 0.0, s.fine) }
+}
+
+/// Where the 3D camera is on a frame.
+pub fn Scene.pose(s: Scene, n: u64) -> rolling.space.Pose { if s.poses.is_empty() { rolling.space.Pose {} } else { s.poses[std.num.min(n, s.poses.len() - 1)] } }
+
+/// Takes on changes that leave everything already worked out as it was: where the 3D camera goes,
+/// the titles, the effects over the picture, and the shaders' own settings. `false` when the change
+/// needs the scene made again.
+pub fn Scene.retouch(mut s: Scene, mut card: rolling.shade.Card, look: rolling.look.Look, edit: rolling.edit.Edit) -> bool needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let poses = rolling.motion.poses(edit.cams, s.time, look)
+    if poses.is_empty() != s.poses.is_empty() { return false }
+    if s.finish.is_empty() && rolling.finish.wanted(look) { try { s.finish.push(card.finish(s.w.to_u64(), s.h.to_u64())?) } catch { rolling.shade.Broken { why } => s.trouble = why } }
+    if s.smear.is_empty() && look.smear > 0.0 { try { s.smear = [card.smear(s.w.to_u64(), s.h.to_u64())?] } catch { rolling.shade.Broken { why } => s.trouble = why } }
+    s.poses = poses
+    if s.shade.len() > 0 && s.look.tuned != look.tuned { s.shade[0].tune(mut card, look.tuned) catch { rolling.shade.Broken { why } => s.trouble = why } }
+    if s.veil.len() > 0 && s.look.effect_tuned != look.effect_tuned { s.veil[0].tune(mut card, look.effect_tuned) catch { rolling.shade.Broken { why } => s.trouble = why } }
+    if s.titles != edit.titles {
+        // One behind the window needs its shadow apart, which only a new scene has.
+        if any_behind(edit.titles) && s.poses.is_empty() && !any_behind(s.titles) { return false }
+        if s.press.is_empty() { try { s.press.push(card.press(s.w.to_u64(), s.h.to_u64())?) } catch { rolling.shade.Broken { why } => s.trouble = why } }
+        s.trouble = filled(mut s.inks, mut card, edit.titles, s.w.to_u64(), s.h.to_u64()) ?? s.trouble
+        // Only what changed about how one is drawn is drawn again.
+        let kept: Vec<(u64, rolling.letters.Sign)> = []
+        for g in s.signs { if g.0 < edit.titles.len() && s.titles[g.0].as_drawn() == edit.titles[g.0].as_drawn() { kept.push(g.clone()) } else { g.1.close() } }
+        s.signs = kept
+        s.titles = edit.titles.clone()
+    }
+    // The still a transition holds was drawn as things were.
+    for f in s.frozen { rolling.mac.C.cf_release(f.1) }
+    s.frozen = []
+    for c in mut s.cross { c.held = 0 }
+    s.look = look.clone()
+    true
+}
+
+/// Which point of the window is under a point of frame `n`, both as shares of its size for the
+/// frame, and in points for the window.
+pub fn Scene.under(s: Scene, n: u64, x: f64, y: f64) -> (f64, f64) {
+    let v = s.views[std.num.min(n, s.views.len() - 1)]
+    let (px, py) = s.pose(n).plane(s.w, s.h, 0.0).under(x * s.w, s.h - y * s.h)
+    ((v.x + px / s.w * v.w - s.stage.x) / s.stage.scale, (v.y + (1.0 - py / s.h) * v.h - s.stage.y) / s.stage.scale)
+}
+
+pub fn Scene.frames(s: Scene) -> u64 { s.views.len() }
+/// The moment frame `n` shows.
+fn Scene.moment(s: Scene, n: u64) -> f64 { s.time.source(n.to_f64() / s.look.fps.to_f64()) }
+
+/// How much of its size a pointer or its light takes on a frame, against how large it was drawn.
+fn relative(s: Scene, sprite_w: f64, points: f64, k: f64) -> f64 { points * s.stage.scale * k / sprite_w }
+
+/// A picture from the recording with macOS's badge taken off the window's buttons.
+fn unbadged(s: Scene, picture: rolling.mac.Obj, scale: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    if s.clean.raw == 0 { return picture }
+    let i = picture
+    // The badge is a little larger than the buttons it covers.
+    for b in s.buttons {
+        let x = std.f64.floor(std.f64.max(0.0, b.x - 8.0) * scale)
+        let y = std.f64.floor((s.window_h - b.y - b.h - 8.0) * scale)
+        i = rolling.image.unbadged(i, s.clean, x, y, std.f64.round((b.w + 22.0) * scale), std.f64.round((b.h + 16.0) * scale))
+    }
+    i
+}
+
+/// Each window in the picture and how round macOS drew its corners. One that touches another is left
+/// out: what shows at its corners is the other window.
+fn whole_windows(t: rolling.track.Track) -> Vec<(rolling.track.Pane, f64)> {
+    let out: Vec<(rolling.track.Pane, f64)> = []
+    if t.whole { return out }
+    let panes = t.panes.clone()
+    if panes.is_empty() { panes.push(rolling.track.Pane { x: 0.0, y: 0.0, w: t.width, h: t.height }) }
+    for i in 0..std.num.min(panes.len(), t.rounds.len()) {
+        let a = panes[i]
+        let clear = true
+        for j in 0..panes.len() {
+            let b = panes[j]
+            if i != j && a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h { clear = false }
+        }
+        if clear && t.rounds[i] > 0.0 { out.push((a, t.rounds[i])) }
+    }
+    out
+}
+
+/// The picture with macOS's round corners filled in, so a window can be a full rectangle or have
+/// corners of any size, and with its three buttons taken away when they aren't wanted.
+fn squared(s: Scene, picture: rolling.mac.Obj, scale: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let i = picture
+    for w in s.windows {
+        let p = w.0
+        i = rolling.image.squared(i, p.x * scale, (s.window_h - p.y - p.h) * scale, p.w * scale, p.h * scale, w.1 * scale)
+    }
+    if s.look.window_buttons { return i }
+    for b in s.buttons {
+        let x = std.f64.max(1.0, b.x - 4.0)
+        i = rolling.image.wiped(i, x * scale, (s.window_h - b.y - b.h - 3.0) * scale, (b.x + b.w + 4.0 - x) * scale, (b.h + 6.0) * scale)
+    }
+    i
+}
+
+/// Everything that puts a recorded picture right, over all of it.
+fn whole(s: Scene, film: rolling.mac.Obj, scale: f64) -> rolling.mac.Obj needs { rolling.mac.C } { squared(s, unbadged(s, film, scale), scale) }
+
+/// A part of a picture `wide` by `tall`, in whole pixels. At its edge a part goes on a little, so that
+/// it still covers the edge once both have been made smaller.
+fn part(x: f64, y: f64, w: f64, h: f64, wide: f64, tall: f64) -> rolling.mac.Rect {
+    let left = if x < 1.0 { -2.0 } else { std.f64.floor(x) }
+    let low = if y < 1.0 { -2.0 } else { std.f64.floor(y) }
+    let right = if x + w > wide - 1.0 { wide + 2.0 } else { std.f64.ceil(x + w) }
+    let high = if y + h > tall - 1.0 { tall + 2.0 } else { std.f64.ceil(y + h) }
+    rolling.mac.Rect { x: left, y: low, w: right - left, h: high - low }
+}
+
+/// Where that changes anything.
+fn mended(s: Scene, scale: f64) -> Vec<rolling.mac.Rect> {
+    let out: Vec<rolling.mac.Rect> = []
+    let wide = s.window_w * scale
+    let tall = s.window_h * scale
+    for q in s.windows {
+        let p = q.0
+        let (x, y, w, h) = (p.x * scale, (s.window_h - p.y - p.h) * scale, p.w * scale, p.h * scale)
+        let r = std.f64.min(rolling.image.bend(q.1 * scale), std.f64.min(w, h) / 2.0) + 2.0
+        for c in [(x, y), (x + w - r, y), (x, y + h - r), (x + w - r, y + h - r)] { out.push(part(c.0, c.1, r, r, wide, tall)) }
+    }
+    for b in s.buttons {
+        // A badge is taken away with a soft edge, which reaches a little further.
+        if s.clean.raw != 0 { out.push(part((b.x - 8.0) * scale - 14.0, (s.window_h - b.y - b.h - 8.0) * scale - 14.0, (b.w + 22.0) * scale + 28.0, (b.h + 16.0) * scale + 28.0, wide, tall)) }
+        if !s.look.window_buttons { out.push(part((b.x - 4.0) * scale - 1.0, (s.window_h - b.y - b.h - 3.0) * scale - 1.0, (b.w + 8.0) * scale + 2.0, (b.h + 6.0) * scale + 2.0, wide, tall)) }
+    }
+    out
+}
+
+/// A recorded picture put right. `number` says which it is, since a video shows most of them twice.
+fn tidy(mut s: Scene, picture: rolling.mac.Obj, number: u64, scale: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let film = rolling.image.from_buffer(picture)
+    if s.device.raw == 0 { return whole(s, film, scale) }
+    if s.mends.is_empty() || s.mends[0].scale != scale {
+        for m in s.mends { m.close() }
+        let parts: Vec<(rolling.mac.Rect, f64)> = []
+        let w: f64 = 0.0
+        let h: f64 = 1.0
+        for r in mended(s, scale) {
+            parts.push((r, w))
+            w += r.w + 4.0
+            h = std.f64.max(h, r.h)
+        }
+        let fits = !parts.is_empty() && w <= 8192.0 && h <= 8192.0
+        s.mends = [Mends { parts, w: w.to_u64(), h: h.to_u64(), sheets: if fits { [rolling.shade.texture(s.device, w.to_u64(), h.to_u64()) for _ in 0..3u64] } else { [] }, turn: 0, scale, number: .None }]
+    }
+    if s.mends[0].parts.is_empty() { return film }
+    if s.mends[0].sheets.is_empty() { return whole(s, film, scale) }
+    let tall = s.mends[0].h
+    if s.mends[0].number != Option.Some(number) {
+        s.mends[0].number = .Some(number)
+        s.mends[0].turn += 1
+        let from = rolling.mac.C.get(whole(s, film, scale), rolling.mac.C.sel(c"imageByClampingToExtent"))
+        let all = rolling.image.empty()
+        for p in s.mends[0].parts { all = rolling.image.over(rolling.image.place(rolling.image.crop(from, p.0.x, p.0.y, p.0.w, p.0.h), 1.0, p.1 - p.0.x, 0.0 - p.0.y), all) }
+        rolling.shade.into_texture(s.context, s.space, all, s.mends[0].sheets[s.mends[0].turn % 3], s.mends[0].w, tall)
+    }
+    let sheet = rolling.image.from_texture(s.mends[0].sheets[s.mends[0].turn % 3], tall.to_f64())
+    let out = film
+    for p in s.mends[0].parts { out = rolling.image.over(rolling.image.place(rolling.image.crop(sheet, p.1, 0.0, p.0.w, p.0.h), 1.0, p.0.x - p.1, p.0.y), out) }
+    out
+}
+
+fn Mends.close(m: Mends) needs { rolling.mac.C } { for t in m.sheets { if t.raw != 0 { rolling.mac.C.release(t) } } }
+
+/// Frame `n` as an image. The caller holds the pool.
+pub fn Scene.draw(mut s: Scene, n: u64, mut shelf: rolling.reel.Shelf) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } fails { rolling.reel.Unreadable } {
+    s.drawn += 1
+    if s.drawn == 2 { s.base = s.baked(s.base) }
+    let i = std.num.min(n, s.views.len() - 1)
+    let t = i.to_f64() / s.look.fps.to_f64()
+    let at = s.moment(i)
+    if !s.beats.is_empty() {
+        let hit = rolling.beat.hit(s.beats, t)
+        for m in mut s.shade { m.hear(hit) }
+        for m in mut s.veil { m.hear(hit) }
+        for q in mut s.inks { q.2.hear(hit) }
+    }
+    let drawn = s.joined(i, t, mut shelf)?
+    drawn = s.finished(drawn, i, t)
+    drawn = s.titled(false, i, at, drawn)
+    let taken: f64 = 0.0
+    if rolling.track.caption_at(s.captions, at) is .Some(c) {
+        let (with, height) = words(mut s, c, at, drawn)
+        drawn = with
+        taken = height
+    }
+    shortcut(mut s, at, taken, drawn)
+}
+
+/// Frame `n` drawn into memory of its own, which the caller lets go of.
+pub fn Scene.photo(mut s: Scene, n: u64, mut shelf: rolling.reel.Shelf) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } fails { rolling.reel.Unreadable } {
+    let drawn = s.draw(n, mut shelf)?
+    let b = new_buffer(s.w.to_u64(), s.h.to_u64())
+    paint_with(s.context, s.space, drawn, b, s.w, s.h)
+    b
+}
+
+/// How a transition gets under way and comes to rest.
+fn eased(u: f64) -> f64 { std.f64.smoothstep(0.0, 1.0, u) }
+
+/// How long clip `c` takes to come in: what it asks for, as far as it and the one before are long enough.
+fn Scene.joining(s: Scene, c: u64) -> f64 {
+    if c == 0 || c >= s.time.clips.len() || s.time.clips[c].join is .Cut { return 0.0 }
+    let here = s.time.spans[c]
+    let last = s.time.spans[c - 1]
+    std.f64.min(s.time.clips[c].join_time, std.f64.min(here.to - here.from, last.to - last.from) * 0.9)
+}
+
+/// The picture on frame `i`, with one clip taking over from another where they meet.
+fn Scene.joined(mut s: Scene, i: u64, t: f64, mut shelf: rolling.reel.Shelf) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } fails { rolling.reel.Unreadable } {
+    let c = s.time.pieces[s.time.piece(t)].clip
+    let long = s.joining(c)
+    let since = t - s.time.spans[c].from
+    let how = s.time.clips[c].join
+    if long > 0.0 && since < long && !(how is .Fade) {
+        // The frame before the join stays up while this clip comes in over it.
+        if s.frozen.is_empty() || s.frozen[0].0 != c {
+            for f in s.frozen { rolling.mac.C.cf_release(f.1) }
+            s.frozen = []
+            let first = i
+            while first > 0 && s.time.pieces[s.time.piece((first - 1).to_f64() / s.look.fps.to_f64())].clip == c { first -= 1 }
+            if first > 0 {
+                let was = s.window(first - 1, mut shelf)?
+                let b = new_buffer(s.w.to_u64(), s.h.to_u64())
+                paint_with(s.context, s.space, was, b, s.w, s.h)
+                s.frozen.push((c, b))
+            }
+        }
+        let now = rolling.image.crop(s.window(i, mut shelf)?, 0.0, 0.0, s.w, s.h)
+        if s.frozen.is_empty() { return now }
+        let last = rolling.image.from_buffer(s.frozen[0].1)
+        if rolling.cross.way(how) is .Some(kind) {
+            if s.cross.is_empty() { return now }
+            return s.cross[0].draw(s.context, s.space, last, now, c, kind, s.time.clips[c].join_color, since / long, i)
+        }
+        let u = eased(since / long)
+        if how is .Dissolve { return rolling.image.over(rolling.image.fade(last, 1.0 - u), now) }
+        return rolling.image.over(rolling.image.place(now, 1.0, (1.0 - u) * s.w, 0.0), rolling.image.place(last, 1.0, 0.0 - u * s.w, 0.0))
+    }
+    let drawn = s.window(i, mut shelf)?
+    let bright: f64 = 1.0
+    if how is .Fade && long > 0.0 { bright = eased(since / (long / 2.0)) }
+    let next = s.joining(c + 1)
+    if next > 0.0 { if s.time.clips[c + 1].join is .Fade { bright = std.f64.min(bright, eased((s.time.spans[c].to - t) / (next / 2.0))) } }
+    if bright > 0.999 { return drawn }
+    let dim = rolling.image.fade(drawn, bright)
+    if s.look.is_clear() { dim } else { rolling.image.over(dim, rolling.image.plain(0x000000, 1.0, s.w, s.h)) }
+}
+
+/// The frame's own background with nothing on it.
+fn Scene.ground(mut s: Scene, i: u64) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } {
+    let at = s.guests.len()
+    for k in 0..s.guests.len() { if s.guests[k].0.is_empty() { at = k } }
+    if at == s.guests.len() {
+        let look = s.worn.clone()
+        look.shadow = 0.0
+        let p = s.baked(plate(look, s.stage, [], 0.0, false, s.w, s.h))
+        s.guests.push(("", p))
+    }
+    s.moving(s.guests[at].1.behind, i)
+}
+
+/// A backdrop with the moving background on it, when there is one.
+fn Scene.moving(s: Scene, still: rolling.mac.Obj, i: u64) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } {
+    let out = still
+    for m in s.shade {
+        let live = m.close_up(i, s.flow ?? i.to_f64() / s.look.fps.to_f64(), s.views[i])
+        // With no shadow on it and nothing dimmed, there is nothing to go over it.
+        out = if still.raw == s.base.bare.raw && s.look.dim <= 0.0 { rolling.image.crop(live, 0.0, 0.0, s.w, s.h) } else { rolling.image.over(out, live) }
+    }
+    out
+}
+
+/// A picture or video that was put in, in its place in the frame, and what goes round it.
+fn Scene.guest(mut s: Scene, c: rolling.edit.Clip, at: f64, mut shelf: rolling.reel.Shelf) -> (rolling.mac.Obj, Plate) needs { rolling.mac.C, std.Unsafe } fails { rolling.reel.Unreadable } {
+    let i = shelf.guest(c, at)?
+    let e = rolling.image.extent(i)
+    let name = "${c.file} ${c.fill}"
+    for g in s.guests { if g.0 == name { return (put(s, i, e, g.1.stage), g.1) } }
+    let k = std.f64.max(s.w / e.w, s.h / e.h)
+    let stage = if c.fill { rolling.camera.Stage { x: 0.0, y: 0.0, w: s.w, h: s.h, scale: k } } else { rolling.camera.stage(e.w, e.h, s.w, s.h, s.worn.padding) }
+    let look = s.worn.clone()
+    if c.fill { look.shadow = 0.0 }
+    let p = s.baked(plate(look, stage, [], if c.fill { 0.0 } else { look.corners * s.stage.scale / stage.scale }, !s.poses.is_empty(), s.w, s.h))
+    s.guests.push((name, p))
+    (put(s, i, e, stage), p)
+}
+
+/// A picture `e` in size, set in the middle of where it goes.
+fn put(s: Scene, i: rolling.mac.Obj, e: rolling.mac.Rect, stage: rolling.camera.Stage) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let placed = rolling.image.place(i, stage.scale, stage.x + (stage.w - e.w * stage.scale) / 2.0, s.h - stage.y - stage.h + (stage.h - e.h * stage.scale) / 2.0)
+    rolling.image.crop(placed, stage.x, s.h - stage.y - stage.h, stage.w, stage.h)
+}
+
+/// The picture on frame `i` as both cameras see it, with the pointers and the effects, and nothing
+/// written on it.
+fn Scene.window(mut s: Scene, i: u64, mut shelf: rolling.reel.Shelf) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } fails { rolling.reel.Unreadable } {
+    let view = s.views[i]
+    let t = i.to_f64() / s.look.fps.to_f64()
+    let at = s.moment(i)
+    let k = s.w / view.w
+    let clip = s.time.clips[s.time.pieces[s.time.piece(t)].clip].clone()
+    if clip.kind is .Card { let g = s.ground(i); return s.titled(true, i, at, in_view(s, view, g)) }
+    let sits = s.base
+    let screen = rolling.mac.NIL
+    if clip.kind is .Film {
+        let picture = shelf.frame(at)?
+        let px_per_point = rolling.mac.C.buffer_width(picture).to_f64() / s.window_w
+        let near = s.stage.scale * k * s.pose(i).plane(s.w, s.h, 0.0).nearest(s.w, s.h, rolling.space.Part { x0: 0.0, y0: 0.0, x1: s.w, y1: s.h }) / px_per_point
+        if near > s.stretched.0 { s.stretched = (near, t) }
+        screen = rolling.image.place(tidy(mut s, picture, shelf.number(), px_per_point), s.stage.scale / px_per_point, s.stage.x, s.h - s.stage.y - s.stage.h)
+    } else {
+        let (i, p) = s.guest(clip, at, mut shelf)?
+        screen = i
+        sits = p
+    }
+    let pose = s.pose(i)
+    let drawn = screen
+    if pose.is_flat() && !is_behind(s.titles, at) {
+        // The view, stretched over the whole frame.
+        drawn = smeared(s, i, in_view(s, view, rolling.image.masked(sits.edged(screen), s.moving(sits.behind, i), sits.mask)))
+        if clip.kind is .Film { drawn = pointers(mut s, i, at, view, drawn) }
+    } else {
+        drawn = s.titled(true, i, at, in_view(s, view, s.moving(sits.bare, i)))
+        // Where the window is in the frame before the camera turns, with room for a pointer at its edge.
+        let edge = 48.0 * s.stage.scale * k
+        let place = sits.stage
+        let part = rolling.space.Part {
+            x0: (place.x - view.x) * k - edge, x1: (place.x + place.w - view.x) * k + edge
+            y0: s.h - (place.y + place.h - view.y) * k - edge, y1: s.h - (place.y - view.y) * k + edge
+        }
+        if sits.shadow.raw != 0 {
+            // The shadow falls on something behind the window, which shows from the side.
+            let room = around(s.h)
+            let soft = s.h * s.look.softness * 3.0 * k
+            let far = pose.plane(s.w, s.h, s.h * 0.07 * pose.slant())
+            let shade = in_view(s, view, rolling.image.place(sits.shadow, 1.0, 0.0 - room, 0.0 - room))
+            drawn = rolling.image.over(rolling.image.seen(shade, far, wider(s, part, soft)), drawn)
+        }
+        let window = in_view(s, view, rolling.image.masked(sits.edged(screen), rolling.image.empty(), sits.mask))
+        if clip.kind is .Film { window = pointers(mut s, i, at, view, window) }
+        let plane = pose.plane(s.w, s.h, 0.0)
+        drawn = rolling.image.over(rolling.image.seen(window, plane, wider(s, part, 0.0), std.f64.min(3.0, std.f64.ceil(plane.nearest(s.w, s.h, part) * 4.0 - 0.2) / 4.0)), drawn)
+        drawn = smeared(s, i, rolling.image.crop(drawn, 0.0, 0.0, s.w, s.h))
+    }
+    drawn
+}
+
+/// The effects over the whole picture, which titles and captions are laid on after.
+fn Scene.finished(s: Scene, drawn: rolling.mac.Obj, n: u64, t: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    if s.finish.is_empty() || !rolling.finish.wanted(s.look) {
+        for m in s.veil { return m.over(s.context, s.space, drawn, n, t) }
+        return drawn
+    }
+    let done = s.finish[0].draw(s.context, s.space, drawn, s.look, n, t)
+    for m in s.veil { return m.over_texture(done, n, t) }
+    rolling.image.from_texture(done, s.h)
+}
+
+/// How soft the closest zoom drawn so far is, said plainly with what would sharpen it, or nothing
+/// when the recording has the pixels. `dense` is how many times larger the window was filmed.
+pub fn soft(stretched: (f64, f64), dense: f64) -> str {
+    if stretched.0 < 1.2 { return "" }
+    let much = rolling.look.short(std.f64.round(stretched.0 * 10.0) / 10.0)
+    let need = std.f64.ceil(dense * stretched.0 * 2.0 - 0.1) / 2.0
+    let at = rolling.look.short(std.f64.round(stretched.1 * 10.0) / 10.0)
+    let what = if need <= 4.0 { "Film it with --zoomed ${rolling.look.short(need)} to keep it sharp." } else { "Zoom in less there." }
+    "At ${at}s the picture is enlarged $much times past what was recorded, so it is a little soft. $what"
+}
+
+/// Whether any title goes behind the window, and whether one is there now.
+fn any_behind(titles: Vec<rolling.edit.Title>) -> bool { for t in titles { if t.behind { return true } }; false }
+fn is_behind(titles: Vec<rolling.edit.Title>, at: f64) -> bool { for t in titles { if t.behind && at >= t.start && at < t.end { return true } }; false }
+
+/// Gets every moving background that titles are filled with ready to draw.
+fn filled(mut inks: Vec<(str, Vec<rolling.look.Setting>, rolling.shade.Shade)>, mut card: rolling.shade.Card, titles: Vec<rolling.edit.Title>, w: u64, h: u64) -> Option<str> needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    for t in titles {
+        if t.shader.is_empty() { continue }
+        let there = false
+        for k in inks { if k.0 == t.shader && k.1 == t.tuned { there = true } }
+        if there { continue }
+        try {
+            if card.is_over(t.shader)? { fail rolling.shade.Broken { why: "Titles are filled with a background shader; that one goes over the picture." } }
+            inks.push((t.shader.clone(), t.tuned.clone(), card.shade(t.shader, t.tuned, w, h)?))
+        } catch { rolling.shade.Broken { why } => return .Some(why) }
+    }
+    .None
+}
+
+/// Lays the titles showing at a moment over the frame: those in front of the window, or those behind.
+fn Scene.titled(mut s: Scene, behind: bool, i: u64, at: f64, under: rolling.mac.Obj) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } {
+    if s.press.is_empty() { return under }
+    let jobs = s.jobs(behind, i, at)
+    if jobs.is_empty() { return under }
+    rolling.image.over(rolling.image.from_texture(s.press[0].draw(jobs, s.signs, at, s.flow ?? at, rolling.shade.lit(s.look, s.flow ?? at), i, behind), s.h), under)
+}
+
+/// The titles there are on frame `i`, on one side of the window.
+fn Scene.jobs(mut s: Scene, behind: bool, i: u64, at: f64) -> Vec<rolling.letters.Job> needs { rolling.mac.C, std.Unsafe } {
+    let jobs: Vec<rolling.letters.Job> = []
+    let now = i.to_f64() / s.look.fps.to_f64()
+    for k in 0..s.titles.len() {
+        let t = s.titles[k].clone()
+        if at < t.start || at >= t.end || t.behind != behind { continue }
+        let sign = s.sign(k)
+        let rows: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+        if t.space {
+            let v = s.views[i]
+            let near = s.w / v.w
+            rows = s.pose(i).plane(s.w, s.h, 0.0 - t.depth * s.h).rows(near, 0.0 - v.x * near, s.h - (s.h - v.y) * near)
+        }
+        let fill = rolling.mac.NIL
+        for q in s.inks { if q.0 == t.shader && q.1 == t.tuned { fill = q.2.fill(i, s.flow ?? now) } }
+        jobs.push(rolling.letters.Job { title: t, sign, rows, fill, swell: rolling.beat.hit(s.beats, now) })
+    }
+    jobs
+}
+
+/// Frame `n` of a video that is only a moving background, windows seen straight on and titles, as the
+/// welcome is, drawn into a buffer in a single pass. Nothing else that a look can have is drawn.
+pub fn Scene.lay(mut s: Scene, table: rolling.cards.Table, ink: u64, n: u64, mut shelf: rolling.reel.Shelf, into: rolling.mac.Obj) -> Job needs { rolling.mac.C, std.Unsafe } fails { rolling.reel.Unreadable } {
+    let i = std.num.min(n, s.views.len() - 1)
+    let at = s.moment(i)
+    let to = rolling.cards.target(s.device, into, s.w.to_u64(), s.h.to_u64())
+    if to.raw == 0 { return Job { task: rolling.mac.NIL, mark: rolling.mac.NIL } }
+    // Its background can't be drawn, and why is told elsewhere.
+    if s.shade.is_empty() { let drawn = s.draw(n, mut shelf)?; return s.start(drawn, into) }
+    let m = s.pose(i).plane(s.w, s.h, 0.0)
+    let slots: Vec<rolling.cards.Slot> = []
+    for p in s.panes {
+        let (x, y) = s.stage.at(p.x, p.y)
+        let (left, top) = m.at(x, s.h - y)
+        let (right, low) = m.at(x + p.w * s.stage.scale, s.h - y - p.h * s.stage.scale)
+        if right <= 0.0 || left >= s.w || s.h - low <= 0.0 || s.h - top >= s.h { continue }
+        slots.push(rolling.cards.Slot { x: left, y: s.h - top, w: right - left, h: top - low, u: p.x / s.window_w, v: p.y / s.window_h, uw: p.w / s.window_w, vh: p.h / s.window_h })
+    }
+    // With none of it in view, nothing is unpacked either.
+    let film = if slots.is_empty() { rolling.mac.NIL } else { rolling.mac.C.cf_retain(shelf.frame(at)?) }
+    let flow = s.flow ?? at
+    let jobs = if s.press.is_empty() { [] } else { s.jobs(false, i, at) }
+    let work = rolling.mac.C.get(s.queue, rolling.mac.C.sel(c"commandBuffer"))
+    let pen = s.shade[0].begin(work, to, flow)
+    let near = s.stage.scale * s.pose(i).size
+    let soft = s.h * s.look.softness * s.pose(i).size
+    table.lay(pen, slots, rolling.cards.Style { round: s.look.corners * near, line: std.f64.max(1.0, near), ink, soft, drop: soft * 0.62, dark: s.look.shadow }, film, s.w, s.h)
+    if !jobs.is_empty() { s.press[0].lay(pen, jobs, s.signs, at, flow, rolling.shade.lit(s.look, flow)) }
+    let _ = rolling.mac.C.get(pen, rolling.mac.C.sel(c"endEncoding"))
+    let _ = rolling.mac.C.get(work, rolling.mac.C.sel(c"commit"))
+    Job { task: rolling.mac.NIL, mark: rolling.mac.C.retain(work), held: film }
+}
+
+/// Where title `i` is among those laid out, laying it out the first time.
+fn Scene.sign(mut s: Scene, i: u64) -> u64 needs { rolling.mac.C, std.Unsafe } {
+    for k in 0..s.signs.len() { if s.signs[k].0 == i { return k } }
+    s.signs.push((i, rolling.letters.sign(s.press[0], s.context, s.space, s.titles[i], s.w, s.h, s.near)))
+    s.signs.len() - 1
+}
+
+/// The title under a point of frame `n`, given as shares of its size, the top one first.
+pub fn Scene.title_at(mut s: Scene, n: u64, x: f64, y: f64) -> Option<u64> needs { rolling.mac.C, std.Unsafe } {
+    if s.press.is_empty() { return .None }
+    let at = s.moment(n)
+    for k in 0..s.titles.len() {
+        let i = s.titles.len() - 1 - k
+        let t = s.titles[i].clone()
+        if at < t.start || at >= t.end { continue }
+        let p = s.sign(i)
+        let (ax, ay) = (x * s.w, y * s.h)
+        if t.space {
+            // Back through both cameras, to where it lies.
+            let v = s.views[std.num.min(n, s.views.len() - 1)]
+            let (ux, uy) = s.pose(n).plane(s.w, s.h, 0.0 - t.depth * s.h).under(ax, s.h - ay)
+            ax = v.x + ux * v.w / s.w
+            ay = v.y + (s.h - uy) * v.w / s.w
+        }
+        let lean = t.turn * std.f64.PI / 180.0
+        let (dx, dy) = (ax - t.middle(s.signs[p].1.w / s.w) * s.w, ay - t.y * s.h)
+        let across = dx * std.f64.cos(lean) + dy * std.f64.sin(lean)
+        let down = dy * std.f64.cos(lean) - dx * std.f64.sin(lean)
+        if std.f64.abs(across) < s.signs[p].1.w && std.f64.abs(down) < s.signs[p].1.h { return .Some(i) }
+    }
+    .None
+}
+
+/// A part of the frame grown by `by` on every side, and no further out than anything could be seen.
+fn wider(s: Scene, p: rolling.space.Part, by: f64) -> rolling.space.Part {
+    rolling.space.Part { x0: std.f64.max(p.x0 - by, 0.0 - s.w), x1: std.f64.min(p.x1 + by, s.w * 2.0), y0: std.f64.max(p.y0 - by, 0.0 - s.h), y1: std.f64.min(p.y1 + by, s.h * 2.0) }
+}
+
+/// What the flat camera sees of the canvas, stretched over the frame.
+fn in_view(s: Scene, view: rolling.camera.View, i: rolling.mac.Obj) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let k = s.w / view.w
+    rolling.image.place(i, k, 0.0 - view.x * k, 0.0 - (s.h - view.y - view.h) * k)
+}
+
+/// Frame `i` smeared by how far the camera has come since the last one.
+fn smeared(s: Scene, i: u64, drawn: rolling.mac.Obj) -> rolling.mac.Obj needs { rolling.mac.C } {
+    if s.look.smear <= 0.0 || i == 0 || s.look.is_clear() { return drawn }
+    if rolling.clock.is_leap(s.moment(i - 1), s.moment(i)) { return drawn }
+    let view = s.views[i]
+    let last = s.views[i - 1]
+    let k = s.w / view.w
+    let pose = s.pose(i)
+    let before = s.pose(i - 1)
+    let dx = ((last.x + last.w / 2.0 - view.x - view.w / 2.0) * k + (pose.x - before.x) * s.w) * s.look.smear
+    let dy = ((view.y + view.h / 2.0 - last.y - last.h / 2.0) * k + (pose.y - before.y) * s.h) * s.look.smear
+    // A jump is a cut, and a cut doesn't smear.
+    if std.f64.hypot(dx, dy) > s.w * 0.12 { return drawn }
+    let grow = (last.w / view.w * pose.size / before.size - 1.0) * s.look.smear
+    // Without a graphics card of its own to do it, macOS's blurs do.
+    if s.smear.is_empty() { rolling.image.smeared(drawn, dx, dy, grow, s.w / 2.0, s.h / 2.0, s.w, s.h) } else { s.smear[0].draw(s.context, s.space, drawn, dx, dy, grow, i) }
+}
+
+/// Lays the pointers and the light under their clicks over what the flat camera sees.
+fn pointers(mut s: Scene, i: u64, at: f64, view: rolling.camera.View, under: rolling.mac.Obj) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let drawn = under
+    let k = s.w / view.w
+    for hand in s.hands {
+        if s.look.clicks {
+            for c in hand.clicks {
+                // Timed in the recording, so a click is lit however fast the video runs.
+                let age = at - c.t
+                if age < 0.0 || age >= GLOW_SECONDS { continue }
+                if s.glow.is_empty() { s.glow.push(rolling.image.glow(s.glow_size)) }
+                let glow = s.glow[0]
+                let open = motion.sample(GLOW, 0.45, 0.0, 1.0, age.to_f32()).x.to_f64() * relative(s, glow.w, 92.0, k)
+                // Up at once, then away gently.
+                let left = 1.0 - age / GLOW_SECONDS
+                let (cx, cy) = s.stage.at(c.x, c.y)
+                drawn = rolling.image.over(rolling.image.fade(rolling.image.place(glow.image, open, (cx - view.x) * k - glow.ax * open, s.h - (cy - view.y) * k - glow.ay * open), left * left), drawn)
+            }
+        }
+        if i >= hand.tips.len() || hand.tips[i].shown <= 0.01 { continue }
+        let p = hand.tips[i]
+        let size = p.press * relative(s, hand.arrow.w, hand.arrow.w / hand.arrow.h * 26.0 * s.look.pointer, k)
+        let (px, py) = s.stage.at(p.x, p.y)
+        let tip = rolling.image.place(hand.arrow.image, size, (px - view.x) * k - hand.arrow.ax * size, s.h - (py - view.y) * k - hand.arrow.ay * size)
+        if p.shown < 0.99 { tip = rolling.image.fade(tip, p.shown) }
+        drawn = rolling.image.over(tip, drawn)
+    }
+    drawn
+}
+
+/// Lays caption `c` over the frame. Also says how much of the frame's bottom it takes.
+fn words(mut s: Scene, c: u64, at: f64, drawn: rolling.mac.Obj) -> (rolling.mac.Obj, f64) needs { rolling.mac.C } {
+    if s.set.is_empty() || s.set[0].index != c {
+        for old in s.set { old.close() }
+        s.set = [rolling.caption.set(c, s.captions[c], s.look, s.w, s.h)]
+    }
+    let from = s.captions[c].start
+    let to = s.captions[c].end
+    // One straight after another takes its place without a gap; otherwise it rises in and fades.
+    let follows = c > 0 && from - s.captions[c - 1].end < 0.05
+    let leads = c + 1 < s.captions.len() && s.captions[c + 1].start - to < 0.05
+    let shown = std.f64.smoothstep(0.0, 0.22, if follows { 1.0 } else { at - from }) * std.f64.smoothstep(0.0, 0.22, if leads { 1.0 } else { to - at })
+    let plate_w = s.set[0].w
+    let plate_h = s.set[0].h
+    let under = s.h - s.stage.y - s.stage.h
+    let place = s.look.caption_place
+    let spot_x = s.look.caption_x
+    let spot_y = s.look.caption_y
+    if !s.captions[c].place.is_empty() {
+        let own = rolling.look.Look {}
+        own.set("caption-place", s.captions[c].place) catch { rolling.look.Bad { .. } => own.caption_place = place }
+        place = own.caption_place
+        spot_x = own.caption_x
+        spot_y = own.caption_y
+    }
+    let x = s.w / 2.0
+    let low = s.h * 0.055
+    let high = s.h * 0.945 - plate_h
+    let y = match place {
+        .Bottom => low
+        .Top => high
+        // Beside the window while there's room there, else over the edge of the frame.
+        .Below => if under > plate_h * 1.15 { (under - plate_h) / 2.0 } else { low }
+        .Above => if s.stage.y > plate_h * 1.15 { s.h - (s.stage.y + plate_h) / 2.0 } else { high }
+        .Spot => { x = std.f64.clamp(s.w * spot_x, plate_w / 2.0, std.f64.max(plate_w / 2.0, s.w - plate_w / 2.0)); std.f64.clamp(s.h * (1.0 - spot_y) - plate_h / 2.0, 0.0, std.f64.max(0.0, s.h - plate_h)) }
+    }
+    let up = place is .Top || place is .Above
+    let rise = (1.0 - shown) * s.h * 0.012 * if up { -1.0 } else { 1.0 }
+    let (ax, ay) = s.set[0].anchor()
+    let image = rolling.image.place(s.set[0].draw(at - from), 1.0, x - ax, y - rise - ay)
+    if shown < 0.99 { image = rolling.image.fade(image, shown) }
+    (rolling.image.over(image, drawn), if y < s.h * 0.3 { y + plate_h } else { 0.0 })
+}
+
+/// Shows the shortcut last pressed, clear of any caption below it.
+fn shortcut(mut s: Scene, at: f64, taken: f64, drawn: rolling.mac.Obj) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let found: Option<u64> = .None
+    for i in 0..s.keys.len() { if s.keys[i].t <= at && at < s.keys[i].t + KEY_SECONDS { found = .Some(i) } }
+    let .Some(i) = found else { return drawn }
+    let text = s.keys[i].text.clone()
+    if s.caps.is_empty() || s.caps[0].text != text {
+        for old in s.caps { old.sprite.close() }
+        s.caps = [Caps { text: text.clone(), sprite: rolling.caption.keys(text, std.f64.min(s.w, s.h) * s.look.key_size) }]
+    }
+    let age = at - s.keys[i].t
+    let p = s.caps[0].sprite
+    let size = motion.sample(KEY_IN, 0.86, 0.0, 1.0, age.to_f32()).x.to_f64()
+    let shown = std.f64.min(std.f64.smoothstep(0.0, 0.08, age), 1.0 - std.f64.smoothstep(KEY_SECONDS - 0.25, KEY_SECONDS, age))
+    let y = std.f64.max(s.h * 0.05, taken + s.h * 0.018)
+    rolling.image.over(rolling.image.fade(rolling.image.place(p.image, size, s.w / 2.0 - p.ax * size, y - p.ay * size), shown), drawn)
+}
+
+/// Paints an image into plain red, green, blue, alpha bytes, top row first.
+pub fn bytes(context: rolling.mac.Obj, space: rolling.mac.Obj, image: rolling.mac.Obj, w: f64, h: f64, mut into: Vec<u8>) needs { rolling.mac.C, std.Unsafe } {
+    let format = std.ffi.Ptr.from_raw<i32>(rolling.mac.C.rgba8_at().raw()).read()
+    let n = into.len()
+    rolling.mac.C.render_bytes(context, rolling.mac.C.sel(c"render:toBitmap:rowBytes:bounds:format:colorSpace:"), image, mut into.items.slice_mut(0, n), (w * 4.0).to_i64(), rolling.mac.Rect { x: 0.0, y: 0.0, w, h }, format, space)
+}
+pub fn Scene.paint_bytes(s: Scene, image: rolling.mac.Obj, mut into: Vec<u8>) needs { rolling.mac.C, std.Unsafe } { bytes(s.context, s.space, image, s.w, s.h, mut into) }
+
+pub fn Scene.close(mut s: Scene) needs { rolling.mac.C } {
+    rolling.mac.C.release(s.space)
+    s.base.close()
+    for g in s.guests { g.1.close() }
+    for f in s.frozen { rolling.mac.C.cf_release(f.1) }
+    for g in s.signs { g.1.close() }
+    for p in s.press { p.close() }
+    for c in s.cross { c.close() }
+    for q in s.inks { q.2.close() }
+    for g in s.glow { g.close() }
+    for a in s.hands { a.arrow.close() }
+    for c in s.set { c.close() }
+    for k in s.caps { k.sprite.close() }
+    for m in s.shade { m.close() }
+    for m in s.veil { m.close() }
+    for m in s.finish { m.close() }
+    for m in s.mends { m.close() }
+    for m in s.smear { m.close() }
+}

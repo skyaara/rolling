@@ -1,0 +1,459 @@
+/// The page: Rolling's welcome, in a browser. The same three screens, one under the other: what it is,
+/// what it can do, and how to set it up. The browser scrolls, and says how far.
+namespace site
+
+@derive(Copy, Eq)
+pub enum Msg { Go(u32) }
+
+/// What the browser is asked to do, and where some of it leads.
+const GET: u32 = 1
+const BLOOD: u32 = 2
+const SOURCE: u32 = 3
+const COPY: u32 = 4
+const PSYCHO: u32 = 5
+const BUILDER: u32 = 6
+/// The files for agents are the site's own.
+const GUIDE: u32 = 20
+const AGENTS_FILE: u32 = 21
+const LINKS: [(u32, str); 7] = [(GET, "https://github.com/skyaara/rolling/releases/latest"), (BLOOD, "https://blood-lang.org"), (SOURCE, "https://github.com/skyaara/rolling"), (BUILDER, "https://x.com/aak4shreddy"), (PSYCHO, "https://github.com/anomalyco/psychoscript"), (GUIDE, "setup.md"), (AGENTS_FILE, "llms.txt")]
+
+pub struct Page {
+    w: f32 = 0.0
+    h: f32 = 0.0
+    still: bool = false
+    /// How far down the page is.
+    down: f32 = 0.0
+    asked: u32 = 0
+    /// What was copied last, for a moment.
+    copied: u32 = 0
+    /// Which page it is, and its words where they go.
+    view: View = .Home
+    laid: Laid
+    mould: Mould
+    /// When the streetlight was turned on, and the page first drawn and last, in seconds. How long the
+    /// blood has moved.
+    since: f64 = -1.0
+    last: f64 = 0.0
+    flow: f32 = 0.0
+    pours: [Pour; 2] = [Pour {}, Pour {}]
+    luck: u32 = 7
+    /// How far the film light and the bulbs have come on.
+    shone: [f32; 2] = [0.0, 0.0]
+    tube: Tube = Tube {}
+    painted: Painted = Painted {}
+    /// The tube breaking, its pieces and its sparks, and where they were last painted. See smash.blood.
+    smash: Smash = Smash {}
+    shards: Vec<Bit>
+    flecks: Vec<Bit>
+    patches: Vec<Patch>
+    /// The bulbs, and what comes of two of them meeting. See bulbs.blood.
+    bulbs: [Bulb; 3] = [Bulb {}, Bulb {}, Bulb {}]
+    crash: Crash = Crash {}
+    glass: Vec<Bit>
+    sparks: Vec<Bit>
+}
+
+/// What it is, under its name. The second is said more quietly.
+const LINE: str = "An agent-first CLI for Mac app demos."
+const MORE: str = "Ask your agent for a demo and it writes a short script, which Rolling plays out in the real app while it films the window. Most of it can be changed afterwards without filming again."
+
+/// The clips: what each shows, and a few words on it. They are the welcome's own, from its recording.
+const CLIPS: [(str, str); 8] = [
+    ("Agent-first CLI", "Your agent can film, edit and check a whole demo from the terminal, because every edit is a command and the timeline reads back as JSON.")
+    ("Studio", "When you'd rather edit by hand, the same timeline opens in a window, where you can also watch your agent's changes appear as it works.")
+    ("Zoom on every click", "The camera moves in when something is clicked, and it can follow things as they move.")
+    ("3D camera", "Turn the window to one of eight angles, or send the camera on a path between them.")
+    ("Animated titles", "Titles can melt, type or slam in, all at once or a letter at a time.")
+    ("Moving backgrounds", "Put one of ten shaders behind the window, or write your own in WGSL.")
+    ("Custom cuts", "Join clips with a dissolve, a whip or a pour of liquid, for as long as you like.")
+    ("Scripts in Psychoscript", "A script clicks, types and talks its way through your app, reading what's on screen as it goes, and it films the same way every time.")
+]
+/// How wide each is against its height, without the room for words at its foot.
+fn shape(i: u64) -> f32 { if i <= 2 || i == 7 { 732.0 / 280.0 } else { 354.0 / 280.0 } }
+
+/// The agents that look where the skill is put, by their makers' own pages.
+pub const AGENTS: [str; 6] = ["Claude", "Codex", "OpenCode", "Grok Build", "Cursor", "Any other agent"]
+/// How to set it up, a card to each.
+const STEPS: [(str, str); 3] = [
+    ("Let your agent set it up", "Paste the prompt into your agent. It will read our setup guide, install Rolling and film a first demo for you. You need an Apple silicon Mac with macOS 15 or later.")
+    ("Works with", "It works with any AI agent that can run commands and execute scripts.")
+    ("Read the docs", "The docs cover every command and everything a script can do. If your agent is the one reading, send it to /llms.txt, where the same pages are in plain text.")
+]
+
+// The app's own colours, from its kit.
+const DRIED: u32 = kit.DRIED.to_u32()
+const WET: u32 = kit.WET.to_u32()
+const EDGE: u32 = kit.CRUST.to_u32()
+const RULE: u32 = kit.SEAM.to_u32()
+const CARD: u32 = kit.SLATE.to_u32()
+const INK: u32 = kit.INK.to_u32()
+const WHITE: u32 = kit.WHITE.to_u32()
+/// Words between the two, which the app has no use for.
+const SOFTER: u32 = 0xC6BFC2
+const MONO: u8 = ui.FACE_USER
+fn ink(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+
+/// A place on the page, from its top left.
+@derive(Copy)
+pub struct Spot { x: f32, y: f32, w: f32, h: f32 }
+
+/// Where everything is for a window of some size.
+pub struct Plan {
+    brim: f32
+    /// How large each heading's type is, and where its letters start.
+    pub sizes: [f32; 3]
+    pub tops: [f32; 3]
+    clips: Vec<Spot>
+    get: Spot
+    steps: [Spot; 3]
+    foot: Spot
+    pub tall: f32
+}
+
+const CARD_IN: f32 = 26.0
+const BUTTON: f32 = 44.0
+const GET_W: f32 = 190.0
+/// The room over and under the words at a card's foot, and how tall a line of the small ones is.
+const FOOT_IN: f32 = 22.0
+const SMALL: f32 = 15.0
+const LEAD: f32 = 23.0
+const LARGE: f32 = 20.0
+/// A card's title, and how tall its line is.
+const NAME: f32 = 17.0
+const NAMED: f32 = 32.0
+
+fn side_of(w: f32) -> f32 { if w < 500.0 { 20.0 } else { 26.0 } }
+
+
+/// How tall a card's foot is when it is `w` wide.
+fn foot(i: u64, w: f32) -> f32 {
+    FOOT_IN * 2.0 + NAMED + lines(CLIPS[i].1, SMALL, 0.61, w - side_of(w) * 2.0).len().to_f32() * LEAD
+}
+
+/// The room at either side of a page.
+fn brim_of(w: f32) -> f32 { if w < 700.0 { 20.0 } else if w < 1200.0 { 40.0 } else { 72.0 } }
+
+pub fn plan(w: f32, h: f32) -> Plan {
+    let small = w < 700.0
+    let brim = brim_of(w)
+    let wide = std.f32.min(w - brim * 2.0, 1500.0)
+    let gap: f32 = if small { 16.0 } else { 20.0 }
+    let deep = ABOVE + BELOW
+    // The name takes the left half, and all of a phone.
+    let first = if small { wide / 3.45 } else { std.f32.min(h * 0.27, wide * 0.52 / 3.42) }
+    let other = if small { wide / 6.1 } else { std.f32.min(108.0, wide * 0.5 / 6.04) }
+    let clips: Vec<Spot> = []
+    let under = 28.0 + told(wide) + 26.0 + BUTTON
+    let drop: f32 = if small { 56.0 } else { 48.0 }
+    let pair = if small { wide } else { (wide - gap) / 2.0 }
+    let row = pair / shape(0) + std.f32.max(foot(0, pair), foot(1, pair))
+    let top = std.f32.round(std.f32.max(if small { 96.0 } else { 72.0 }, (h - first * deep - under - drop - row) / 2.0))
+    let y = top + first * deep + under + drop
+    let get = Spot { x: brim, y: y - drop - BUTTON, w: GET_W, h: BUTTON }
+    clips.push(Spot { x: brim, y, w: pair, h: row })
+    if small { y += row + gap }
+    clips.push(Spot { x: if small { brim } else { brim + pair + gap }, y, w: pair, h: row })
+    y += row
+
+    let second = std.f32.round(std.f32.max(y + (if small { 112.0 } else { 150.0 }), h + 40.0))
+    y = second + other * deep + (if small { 24.0 } else { 36.0 })
+    if small {
+        for i in 2..8 {
+            let t = wide / shape(i) + foot(i, wide)
+            clips.push(Spot { x: brim, y, w: wide, h: t })
+            y += t + gap
+        }
+        y -= gap
+    } else if w < 1100.0 {
+        // A wide one, two pairs and a wide one.
+        for i in 2..8 {
+            let whole = i == 2 || i == 7
+            let own = if whole { wide } else { pair }
+            let t = own / shape(i) + (if whole { foot(i, own) } else { std.f32.max(foot(3 + (i - 3) / 2 * 2, own), foot(4 + (i - 3) / 2 * 2, own)) })
+            clips.push(Spot { x: if whole || i % 2 == 1 { brim } else { brim + pair + gap }, y, w: own, h: t })
+            if whole || i % 2 == 0 { y += t + gap }
+        }
+        y -= gap
+    } else {
+        // Two rows of a wide one and two narrow ones, as in the welcome.
+        let narrow = (wide - gap * 3.0) / 4.0
+        let long = narrow * 2.0 + gap
+        let x = brim
+        let t = long / shape(2) + std.f32.max(foot(2, long), std.f32.max(foot(3, narrow), foot(4, narrow)))
+        for i in 2..5 { let own = if i == 2 { long } else { narrow }; clips.push(Spot { x, y, w: own, h: t }); x += own + gap }
+        y += t + gap
+        x = brim
+        t = long / shape(2) + std.f32.max(foot(7, long), std.f32.max(foot(5, narrow), foot(6, narrow)))
+        for i in 5..8 { let own = if i == 7 { long } else { narrow }; clips.push(Spot { x, y, w: own, h: t }); x += own + gap }
+        y += t
+    }
+
+    let third = std.f32.round(y + (if small { 112.0 } else { 170.0 }))
+    y = third + other * deep + (if small { 24.0 } else { 36.0 })
+    // Three beside one another, or the first over the other two, or one under the other.
+    let three = w >= 1100.0
+    let card = if small { wide } else if three { (wide - gap * 2.0) / 3.0 } else { pair }
+    let lead_w = if three { card } else { wide }
+    let (a, b, c) = (step_tall(0, lead_w - CARD_IN * 2.0), step_tall(1, card - CARD_IN * 2.0), step_tall(2, card - CARD_IN * 2.0))
+    let both = std.f32.max(b, c)
+    let steps: [Spot; 3] = [Spot { x: brim, y, w: lead_w, h: a }, Spot { x: brim, y: y + a + gap, w: card, h: b }, Spot { x: brim, y: y + a + b + gap * 2.0, w: card, h: c }]
+    if three {
+        for i in 0..3 { steps[i] = Spot { x: brim + (card + gap) * i.to_f32(), y, w: card, h: std.f32.max(a, both) } }
+    } else if !small {
+        for i in 1..3 { steps[i] = Spot { x: brim + (card + gap) * (i - 1).to_f32(), y: y + a + gap, w: card, h: both } }
+    }
+    y = steps[2].y + steps[2].h
+    // Far enough on that the last heading has set by the time the page ends.
+    let tall = footer_tall(w)
+    let foot = Spot { x: 0.0, y: std.f32.round(std.f32.max(y + BEFORE_FOOT, third + h * 0.6 + 74.0 - tall)), w, h: tall }
+    Plan { brim, sizes: [first, other, other], tops: [top, second, third], clips: move clips, get, steps, foot, tall: foot.y + tall }
+}
+
+/// Words cut into lines no longer than `w`. `each` is about how wide a letter is, in type sizes.
+fn lines(text: str, size: f32, each: f32, w: f32) -> Vec<str> {
+    let most = std.num.max(8u64, (w / (size * each)).to_u64())
+    let out: Vec<str> = []
+    let now = ""
+    for word in text.split(" ") {
+        if !now.is_empty() && now.len() + 1 + word.len() > most { out.push(std.mem.take(mut now)) }
+        if !now.is_empty() { now.push(" ") }
+        // A path may be longer than a phone is wide.
+        let rest = word.clone()
+        while rest.len() > most {
+            let at = rest.floor_char_boundary(most)
+            out.push(rest[0..at].clone())
+            rest = rest[at..rest.len()].clone()
+        }
+        now.push(rest)
+    }
+    if !now.is_empty() { out.push(move now) }
+    out
+}
+
+/// How many of the agents' names are beside one another, and how tall all of them are.
+fn abreast(room: f32) -> u64 { if room > 500.0 { 3 } else if room > 262.0 { 2 } else { 1 } }
+fn names_tall(room: f32) -> f32 { (AGENTS.len() / abreast(room)).to_f32() * AGENT }
+/// How tall the line of an agent is, how large its logo, and how much room the last and longest of them needs.
+const AGENT: f32 = 34.0
+const LOGO: f32 = 20.0
+const LONGEST: f32 = 168.0
+
+/// How tall a card of the setup is: its title, what it says, and the names or its buttons.
+fn step_tall(i: u64, room: f32) -> f32 {
+    58.0 + lines(STEPS[i].1, SMALL, 0.61, room).len().to_f32() * LEAD + (if i == 1 { names_tall(room) + 12.0 } else { 22.0 + BUTTON }) + CARD_IN
+}
+
+/// What is said under the name: each part's lines, in at most this much room so that it is easy to read.
+fn lead(wide: f32) -> Vec<str> { lines(LINE, LARGE, 0.61, std.f32.min(wide, 620.0)) }
+fn more(wide: f32) -> Vec<str> { lines(MORE, SMALL, 0.61, std.f32.min(wide, 620.0)) }
+fn told(wide: f32) -> f32 { lead(wide).len().to_f32() * 28.0 + 6.0 + more(wide).len().to_f32() * LEAD }
+
+/// Puts a box at a place on the page.
+fn put(mut v: ui.View<Msg>, key: str, at: Spot, style: ui.Style, body: |mut ui.View<Msg>| -> ()) {
+    v.col(key, ui.Box { h: .Fill, pad: ui.Insets { left: at.x, top: at.y, right: 0.0, bottom: 0.0 }, style: v.style(ui.Style { blocks_input: false }) }) { mut v =>
+        v.col("box", ui.Box { w: .Fixed(at.w), h: .Fixed(at.h), style: v.style(style) }) { mut v => body(mut v) }
+    }
+}
+
+/// Some lines of words from a place down. Answers how tall they are.
+fn say(mut v: ui.View<Msg>, key: str, all: Vec<str>, x: f32, y: f32, w: f32, size: f32, face: u8, rgb: u32, lead: f32) -> f32 {
+    for i in 0..all.len() {
+        put(mut v, "$key $i", Spot { x, y: y + i.to_f32() * lead, w, h: lead }, ui.Style {}) { mut v =>
+            v.text_box("words", all[i], .Fill, .Fill, v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(ink(rgb)) }))
+        }
+    }
+    all.len().to_f32() * lead
+}
+
+fn press(mut v: ui.View<Msg>, key: str, label: str, at: Spot, what: u32) {
+    put(mut v, key, at, ui.Style {}) { mut v =>
+        v.button_box("press", label, .Fill, .Fill, v.style(ui.Style {
+            font: ui.Font.aligned(14.0, MONO, .Center), color: .Some(ink(INK)), radius: 8.0
+            bg: .Some(ink(DRIED)), hover_bg: .Some(ink(WET)), pressed_bg: .Some(ink(EDGE)), border_w: 1.0, border: .Some(ink(EDGE))
+        }), Msg.Go(what))
+    }
+}
+
+/// A button with one of the browser's drawings before its words, both in its middle. Where there is no room for
+/// the words there is only the drawing.
+fn marked(mut v: ui.View<Msg>, key: str, label: str, at: Spot, what: u32, mark: u32, size: f32) {
+    let words = label.len().to_f32() * 14.0 * EACH + 7.0
+    let only = at.w < words + size
+    let from = (at.w - size - (if only { 0.0 } else { words })) / 2.0
+    put(mut v, key, at, ui.Style {}) { mut v =>
+        v.button_box("press", label, .Fill, .Fill, v.style(ui.Style {
+            pad: ui.Insets { left: if only { 0.0 } else { from + size + 7.0 }, top: 0.0, right: 0.0, bottom: 0.0 }
+            font: ui.Font.aligned(14.0, MONO, .Left), color: .Some(if only { ui.Color.clear() } else { ink(INK) }), radius: 8.0
+            bg: .Some(ink(DRIED)), hover_bg: .Some(ink(WET)), pressed_bg: .Some(ink(EDGE)), border_w: 1.0, border: .Some(ink(EDGE))
+        }), Msg.Go(what))
+    }
+    drawn(mut v, "$key mark", mark, Spot { x: at.x + from, y: at.y + (at.h - size) / 2.0, w: size, h: size })
+}
+
+/// One of the browser's drawings: a logo or an arrow.
+fn drawn(mut v: ui.View<Msg>, key: str, mark: u32, at: Spot) {
+    put(mut v, key, at, ui.Style {}) { mut v => v.surface_styled("mark", mark, .Fill, .Fill, v.style(ui.Style {})) }
+}
+
+/// The button that matters. It is a piece of the metal, which the shader pours; here are its words.
+fn pour(mut v: ui.View<Msg>, key: str, label: str, at: Spot, what: u32) {
+    put(mut v, key, at, ui.Style {}) { mut v =>
+        v.button_box("press", label, .Fill, .Fill, v.style(ui.Style {
+            font: ui.Font.aligned(15.0, MONO, .Center), color: .Some(ink(WHITE)), radius: 10.0
+            bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.from_rgb(WHITE, 0.08)), pressed_bg: .Some(ui.Color.from_rgb(0, 0.25))
+        }), Msg.Go(what))
+    }
+}
+
+/// A clip, which the browser plays.
+fn film(mut v: ui.View<Msg>, i: u64) {
+    v.surface_styled("film", i.to_u32() + 1, .Fill, .Fill, v.style(ui.Style { radius: 10.0 }))
+}
+
+pub fn draw(s: Page, mut v: ui.View<Msg>) {
+    let p = plan_of(s)
+    // The whole page, from its top. How far down it is shown from is the browser's, and set in step_surface.
+    v.stack("window", ui.Box { h: .Fill }) { mut v =>
+        v.scroll("page", ui.Box { h: .Fill }) { mut v => v.stack("all", ui.Box { h: .Fixed(p.tall) }) { mut v =>
+            if s.view == .Home { sheet(mut v, s, p) } else { docs(mut v, s, p) }
+            footer(mut v, s, p)
+            pages(mut v, s, p)
+        } }
+        // Said wherever the page is.
+        put(mut v, "builder", builder_at(s), ui.Style { overlay: true }) { mut v =>
+            v.button_box("press", "Built by @aak4shreddy", .Fill, .Fill, v.style(ui.Style {
+                overlay: true, font: ui.Font.aligned(13.0, MONO, .Center), color: .Some(ink(INK)), radius: 8.0
+                bg: .Some(ink(DRIED)), hover_bg: .Some(ink(WET)), pressed_bg: .Some(ink(EDGE)), border_w: 1.0, border: .Some(ink(EDGE))
+            }), Msg.Go(BUILDER))
+        }
+    }
+}
+
+const BUILDER_W: f32 = 196.0
+fn builder_at(s: Page) -> Spot { Spot { x: s.w - BUILDER_W - (if s.w < 700.0 { 16.0 } else { 34.0 }), y: s.h - 50.0, w: BUILDER_W, h: 34.0 } }
+/// What the browser knows the icon by, after the clips. The agents' logos are after that, then GitHub's, and an
+/// arrow for each link that leads away.
+const ICON: u32 = 20
+const OCTOCAT: u32 = 26
+const AWAY: u32 = 27
+/// And the icon again, at the foot.
+const SIGN: u32 = 19
+const ARROW: f32 = 10.0
+/// How wide a letter of the page's type is, in sizes.
+const EACH: f32 = 0.6
+
+/// Where the way to the app is, at the top of every page.
+fn download_at(s: Page, p: Plan) -> Spot {
+    let w: f32 = if s.w < 700.0 { 84.0 } else { 96.0 }
+    Spot { x: s.w - p.brim - w, y: 24.0, w, h: 32.0 }
+}
+
+/// The app's icon at the top left, which the browser draws, and the way to the other pages at the top right.
+fn pages(mut v: ui.View<Msg>, s: Page, p: Plan) {
+    let logo = Spot { x: p.brim, y: 20.0, w: 40.0, h: 40.0 }
+    put(mut v, "logo", logo, ui.Style {}) { mut v => v.surface_styled("icon", ICON, .Fill, .Fill, v.style(ui.Style {})) }
+    put(mut v, "logo press", logo, ui.Style {}) { mut v =>
+        v.button_box("press", "Rolling", .Fill, .Fill, v.style(ui.Style { color: .Some(ui.Color.clear()), bg: .Some(ui.Color.clear()), radius: 9.0 }), Msg.Go(PAGES))
+    }
+    // On a phone there is only just room, and the icon goes home as well.
+    let small = s.w < 700.0
+    let gap: f32 = if small { 6.0 } else { 8.0 }
+    let down = download_at(s, p)
+    put(mut v, "download", down, ui.Style {}) { mut v =>
+        v.button_box("press", "Download", .Fill, .Fill, v.style(ui.Style {
+            font: ui.Font.aligned(14.0, MONO, .Center), color: .Some(ink(WHITE)), radius: 8.0
+            bg: .Some(ink(0xC2142C)), hover_bg: .Some(kit.ink(kit.ACCENT)), pressed_bg: .Some(ink(0x9A0F22))
+        }), Msg.Go(GET))
+    }
+    let w: f32 = if small { 88.0 } else { 96.0 }
+    let x = down.x - gap - w
+    tab(mut v, "scripting", "Scripting", Spot { x, y: 24.0, w, h: 32.0 }, PAGES + 2, s.view == .Scripting)
+    w = if small { 44.0 } else { 52.0 }
+    x -= gap + w
+    tab(mut v, "cli", "CLI", Spot { x, y: 24.0, w, h: 32.0 }, PAGES + 1, s.view == .Cli)
+    if s.view != .Home && !small { x -= 8.0 + 60.0; tab(mut v, "home", "Home", Spot { x, y: 24.0, w: 60.0, h: 32.0 }, PAGES, false) }
+}
+
+/// One of them. The page that is shown is lit.
+fn tab(mut v: ui.View<Msg>, key: str, label: str, at: Spot, what: u32, on: bool) {
+    put(mut v, key, at, ui.Style {}) { mut v =>
+        v.button_box("press", label, .Fill, .Fill, v.style(ui.Style {
+            font: ui.Font.aligned(14.0, MONO, .Center), color: .Some(ink(if on { WHITE } else { INK })), radius: 8.0
+            bg: .Some(ink(if on { EDGE } else { DRIED })), hover_bg: .Some(ink(if on { EDGE } else { WET })), pressed_bg: .Some(ink(EDGE)), border_w: 1.0, border: .Some(ink(EDGE))
+        }), Msg.Go(what))
+    }
+}
+
+fn sheet(mut v: ui.View<Msg>, s: Page, p: Plan) {
+    let wide = s.w - p.brim * 2.0
+    // The headings are the shader's. What is under the name is here.
+    let y = p.tops[0] + p.sizes[0] * (ABOVE + BELOW) + 28.0
+    let done = say(mut v, "line", lead(wide), p.brim, y, wide, LARGE, MONO, INK, 28.0)
+    let _ = say(mut v, "more", more(wide), p.brim, y + done + 6.0, wide, SMALL, MONO, SOFTER, LEAD)
+    pour(mut v, "get", "Download for Mac", p.get, GET)
+    let beside = p.brim + GET_W + 14.0
+    marked(mut v, "github", "GitHub", Spot { x: beside, y: p.get.y, w: if s.w - p.brim - beside < 116.0 { BUTTON } else { 116.0 }, h: BUTTON }, SOURCE, OCTOCAT, 18.0)
+
+    for i in 0..p.clips.len() {
+        let c = p.clips[i]
+        put(mut v, "clip $i", c, ui.Style {}) { mut v => film(mut v, i) }
+        let side = side_of(c.w)
+        let room = c.w - side * 2.0
+        let at = c.y + c.w / shape(i) + FOOT_IN
+        title(mut v, "name $i", CLIPS[i].0, c.x + side, at, room)
+        // The last is about something with a page of its own.
+        if i + 1 == p.clips.len() {
+            let long = CLIPS[i].0.len().to_f32() * NAME * EACH
+            drawn(mut v, "psycho mark", AWAY, Spot { x: c.x + side + long + 9.0, y: at + 7.0, w: ARROW, h: ARROW })
+            put(mut v, "psycho", Spot { x: c.x + side - 8.0, y: at - 4.0, w: long + ARROW + 25.0, h: 32.0 }, ui.Style {}) { mut v =>
+                v.button_box("press", "Psychoscript on GitHub", .Fill, .Fill, v.style(ui.Style {
+                    color: .Some(ui.Color.clear()), radius: 8.0
+                    bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.from_rgb(WHITE, 0.06)), pressed_bg: .Some(ui.Color.from_rgb(WHITE, 0.10))
+                }), Msg.Go(PSYCHO))
+            }
+        }
+        let _ = say(mut v, "what $i", lines(CLIPS[i].1, SMALL, 0.61, room), c.x + side, at + NAMED, room, SMALL, MONO, SOFTER, LEAD)
+    }
+
+    // Its ground is the shader's, so that what follows the pointer can cross it.
+    let card = ui.Style { radius: 10.0, bg: .Some(ink(CARD)), border_w: 1.0, border: .Some(ink(RULE)) }
+    for i in 0..3 {
+        let c = p.steps[i]
+        let x = c.x + CARD_IN
+        let room = c.w - CARD_IN * 2.0
+        put(mut v, "step $i", c, card) { _ => () }
+        title(mut v, "step name $i", STEPS[i].0, x, c.y + 24.0, room)
+        let from = c.y + 58.0 + (if i == 1 { names_tall(room) + 12.0 } else { 0.0 })
+        let _ = say(mut v, "step does $i", lines(STEPS[i].1, SMALL, 0.61, room), x, from, room, SMALL, MONO, SOFTER, LEAD)
+        if i == 1 {
+            let n = abreast(room)
+            let each = if n == 1 { 0.0 } else { std.f32.min(room / n.to_f32(), (room - LONGEST) / (n - 1).to_f32()) }
+            for k in 0..AGENTS.len() {
+                let left = x + (k % n).to_f32() * each
+                let top = c.y + 60.0 + (k / n).to_f32() * AGENT
+                // The browser draws the logos. The last is anyone's, and has a prompt instead.
+                if k + 1 < AGENTS.len() {
+                    drawn(mut v, "agent logo $k", ICON + 1 + k.to_u32(), Spot { x: left, y: top + (LEAD - LOGO) / 2.0, w: LOGO, h: LOGO })
+                } else { let _ = say(mut v, "agent logo $k", [">_"], left, top, LOGO + 4.0, SMALL, MONO, INK, LEAD) }
+                let _ = say(mut v, "agent $k", [AGENTS[k].clone()], left + LOGO + 10.0, top, LONGEST - LOGO - 10.0, SMALL, MONO, INK, LEAD)
+            }
+        }
+        let y = c.y + c.h - CARD_IN - BUTTON
+        let one = Spot { x, y, w: 160.0, h: BUTTON }
+        if i == 0 { press(mut v, "copy", if s.copied == COPY { "Copied" } else { "Copy prompt" }, Spot { w: 130.0, ..one }, COPY) }
+        if i == 2 {
+            press(mut v, "read cli", "CLI docs", Spot { w: 120.0, ..one }, PAGES + 1)
+            press(mut v, "read scripting", "Scripting docs", Spot { x: x + 130.0, w: 150.0, ..one }, PAGES + 2)
+        }
+    }
+}
+
+/// A card's title. The headings' own face is only for the headings.
+fn title(mut v: ui.View<Msg>, key: str, text: str, x: f32, y: f32, room: f32) {
+    let _ = say(mut v, key, [text.clone()], x, y, room, NAME, MONO, WHITE, 24.0)
+}
+
+pub fn on(mut s: Page, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg { Msg.Go(what) => { s.asked = what } }
+    cmds
+}

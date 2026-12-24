@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>Rolling</string>
+  <key>CFBundleDisplayName</key><string>Rolling</string>
+  <key>CFBundleIdentifier</key><string>video.rolling.mac</string>
+  <key>CFBundleExecutable</key><string>rolling</string>
+  <key>CFBundleIconFile</key><string>icon</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <!-- bundle.sh writes the version from main.blood here. -->
+  <key>CFBundleShortVersionString</key><string>0</string>
+  <key>CFBundleVersion</key><string>0</string>
+  <!-- Where the app looks for a newer version. app/release.sh makes the file. -->
+  <key>RollingUpdates</key><string>https://github.com/skyaara/rolling/releases/latest/download/rolling.json</string>
+  <key>LSMinimumSystemVersion</key><string>15.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.video</string>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSScreenCaptureUsageDescription</key>
+  <string>Rolling films the window you pick. Nothing is filmed until you press Film.</string>
+  <key>NSAccessibilityUsageDescription</key>
+  <string>Rolling presses buttons and types for you when you film with a script.</string>
+
+  <!-- A recording is a folder that Finder shows as one file. -->
+  <key>UTExportedTypeDeclarations</key>
+  <array>
+    <dict>
+      <key>UTTypeIdentifier</key><string>video.rolling.mac.take</string>
+      <key>UTTypeDescription</key><string>Rolling recording</string>
+      <key>UTTypeConformsTo</key>
+      <array>
+        <string>com.apple.package</string>
+        <string>public.composite-content</string>
+      </array>
+      <key>UTTypeTagSpecification</key>
+      <dict>
+        <key>public.filename-extension</key>
+        <array><string>take</string></array>
+      </dict>
+    </dict>
+  </array>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key><string>Rolling recording</string>
+      <key>CFBundleTypeRole</key><string>Editor</string>
+      <key>LSHandlerRank</key><string>Owner</string>
+      <key>LSTypeIsPackage</key><true/>
+      <key>LSItemContentTypes</key>
+      <array><string>video.rolling.mac.take</string></array>
+    </dict>
+  </array>
+</dict>
+</plist>

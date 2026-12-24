@@ -1,0 +1,35 @@
+/// The terms and the privacy page. They say what the app and the site do, so when either changes, so must these.
+namespace site
+
+const TERMS: str = "These are the terms for using Rolling and this site. They're short, and there's nothing to sign."
+const PRIVACY: str = "Rolling works on your Mac and keeps your recordings there. It has no account and no analytics, and neither does this site."
+const DATED: str = "Last changed on 24 December 2026."
+
+fn terms() -> Vec<Section> {
+    [
+        Section { name: "The licence", about: "Rolling is free and open source under the MIT licence. You can use it, change it and share it, for work as well, as long as the copyright notice and the licence stay with it. The full text is in the LICENSE file on GitHub, and if it ever disagrees with this page, the licence is what counts.", rows: [] }
+        Section { name: "Your recordings", about: "What you film is yours, and so are the videos you make from it. Please only film apps and content you have the right to show, and ask the people in a recording before you share it.", rows: [] }
+        Section { name: "Scripts and agents", about: "A script clicks and types in real apps on your Mac, and so does an agent that runs Rolling for you. Whatever they do really happens, just as if you had done it yourself. Read a script before you run it, and try it on something you wouldn't mind losing.", rows: [] }
+        Section { name: "No warranty", about: "Rolling comes as it is, without a warranty of any kind. As far as the law allows, the people who make it aren't responsible for anything that goes wrong through using it, lost work and lost recordings included.", rows: [] }
+        Section { name: "Other services", about: "ElevenLabs and your agent are made by other companies and have terms of their own, and the same goes for GitHub, where the app is downloaded from. The names and logos on this site belong to their owners. Showing them means Rolling works with those products, and doesn't mean their makers endorse it.", rows: [] }
+        Section { name: "Changes and questions", about: "If these terms change, the new ones will be on this page. You can ask about them by opening an issue on GitHub. $DATED", rows: [] }
+    ]
+}
+
+fn privacy() -> Vec<Section> {
+    [
+        Section { name: "On your Mac", about: "Your recordings, scripts and settings stay on your Mac, and recordings go in the Rolling folder in Movies. Nobody else can see them unless you send them somewhere. If you delete a recording, there's no other copy of it with us.", rows: [] }
+        Section { name: "What Rolling asks for", about: "macOS will ask you to allow two things, and you can take either of them back in System Settings.", rows: [
+            ("Screen Recording", "Lets Rolling film the window you choose, and it only films when you or your agent start a recording.")
+            ("Accessibility", "Lets a script find buttons, click them and type for you.")
+        ] }
+        Section { name: "When it goes online", about: "Rolling only uses the internet for these.", rows: [
+            ("Updates", "Once a day it asks GitHub whether there's a newer version. You can turn this off in Settings.")
+            ("Narration voice", "The voice runs on your Mac. Some versions download its files from Hugging Face first.")
+            ("ElevenLabs", "If you choose to use it, Rolling sends it the words or the sound it needs for that command. Your key is kept in your Keychain.")
+        ] }
+        Section { name: "Your agent", about: "An agent that runs Rolling can read what Rolling tells it, such as the names of buttons in the app you're filming, and any pictures it asks for. What happens to that is up to the company that makes your agent, so have a look at their privacy policy too.", rows: [] }
+        Section { name: "This site", about: "This site sets no cookies, has no analytics and doesn't ask you for anything. Everything on it comes from the same place as the page itself. As with any site, the company that hosts it may keep a short log of visits, with things like your IP address, to keep it running.", rows: [] }
+        Section { name: "Changes and questions", about: "If any of this changes, this page will say so. You can ask about it by opening an issue on GitHub, but please don't put anything private there, because issues are public. $DATED", rows: [] }
+    ]
+}

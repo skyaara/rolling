@@ -1,0 +1,326 @@
+/// The metal, for the GPU: the pools, from BLOOD in the app's shades.blood, the headings and what runs from
+/// them, and how it all shines. WGSL is all that a GPU in a browser takes, so it is kept here as it is.
+namespace site
+
+/// What it is told, and the shapes there are.
+const SHAPES: str = r#"
+@group(0) @binding(0) var<uniform> u: array<vec4f, TOLD>;
+@group(0) @binding(1) var mould: texture_2d<f32>;
+@group(0) @binding(2) var smooth_: sampler;
+@group(0) @binding(3) var rough: texture_2d_array<f32>;
+// What there is to see of in a strip of the window. Each strip is drawn by a pipeline that has only that
+// in it: see bands.blood, which says where each begins and ends.
+@id(0) override STREET_HERE: bool = true;
+@id(1) override FILM_HERE: bool = true;
+@id(2) override BULBS_HERE: bool = true;
+@id(3) override CRASH_HERE: bool = true;
+
+const DARK = vec3f(0.0353, 0.0275, 0.0314);
+const RED = vec3f(0.8471, 0.0627, 0.1686);
+const SHINE = vec3f(1.0, 0.8314, 0.4784);
+const WILD = 0.6;
+
+// The clips, and then the cards.
+fn card_at(i: i32) -> vec4f { return u[select(AT_CARDS + i, AT_MORE + i - 10, i >= 10)]; }
+
+// How thick the metal is where the liquid was last asked about, in points.
+var<private> thick: f32;
+
+@vertex fn corner(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  return vec4f(f32(i32(i & 1u) * 4 - 1), f32(i32(i >> 1u) * 4 - 1), 0.0, 1.0);
+}
+fn hash12(p: vec2f) -> f32 {
+  var v = vec2u(vec2i(floor(p)) + vec2i(32768)) * 1664525u + 1013904223u;
+  v.x += v.y * 1664525u; v.y += v.x * 1664525u; v ^= v >> vec2u(16u);
+  v.x += v.y * 1664525u; v.y += v.x * 1664525u; v ^= v >> vec2u(16u);
+  return f32(v.x >> 8u) / 16777216.0;
+}
+fn vnoise(p: vec2f) -> f32 {
+  let i = floor(p); let f = p - i;
+  let w = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  return mix(mix(hash12(i), hash12(i + vec2f(1.0, 0.0)), w.x), mix(hash12(i + vec2f(0.0, 1.0)), hash12(i + vec2f(1.0, 1.0)), w.x), w.y);
+}
+fn push(d: vec2f, r4: f32, m: vec2f) -> vec3f {
+  let l = d - vec2f(m.x * d.x + m.y * d.y, m.y * d.x - m.x * d.y);
+  let n = 1.0 / (dot(d, l) + 0.0005);
+  let f = r4 * n * n;
+  return vec3f(f, -4.0 * f * n * l);
+}
+fn thread(p: vec2f, a: vec2f, b: vec2f, r: vec2f) -> vec3f {
+  let l = b - a;
+  let long = max(dot(l, l), 1e-5);
+  let h = clamp(dot(p - a, l) / long, 0.0, 1.0);
+  let w = 2.0 * h - 1.0;
+  let waist = (r.x - r.y) * smoothstep(0.06, 0.30, sqrt(long));
+  let k = r.y + waist * w * w * (3.0 - 2.0 * abs(w));
+  let f = push(p - a - l * h, k * k * k * k, vec2f(0.0));
+  return vec3f(f.x, f.yz + l * (48.0 * f.x * waist * w * (1.0 - abs(w)) / (max(k, 1e-4) * long)));
+}
+fn lane(x: f32, a: f32, b: f32, s: f32, one: f32) -> f32 {
+  let e = max(s, one);
+  return smoothstep(a - e, a + e, x) * (1.0 - smoothstep(b - e, b + e, x));
+}
+fn room(a: f32, side: vec2f, sure: f32, low: f32, top: f32, one: f32) -> f32 {
+  let turn = 0.5 + 0.5 * sure * sin(atan2(side.y, side.x + 0.00001) * 2.0 + 0.9);
+  var v = top;
+  v = mix(v, 0.035, lane(a, 0.62, 9.0, 0.24, one));
+  v += (0.12 + 0.30 * turn + 1.75 * low) * lane(a, 0.94 - 0.05 * low, 1.03 + 0.24 * low, 0.032, one);
+  v += (0.10 + 0.34 * low) * lane(a, 1.22, 1.50, 0.12, one);
+  v += (0.95 * (1.0 - low) * turn + 0.18) * lane(a, 1.60, 1.70, 0.030, one);
+  v += (0.16 + 0.22 * turn) * lane(a, 1.98, 2.46, 0.20, one);
+  v += (0.24 + 0.46 * turn * turn) * lane(a, 2.62, 2.72, 0.030, one);
+  return v;
+}
+// How far out of the pools a place is, 1 at their edge, and how fast that grows.
+fn pools(p: vec2f) -> vec3f {
+  let t = u[0].z + 6.0;
+  let w1 = vec2f(1.9, 4.7); let w2 = vec2f(5.3, -2.3); let w3 = vec2f(-3.7, 10.1); let w4 = vec2f(9.3, 4.1);
+  let a1 = dot(w1, p) + t * 0.16; let a2 = dot(w2, p) - t * 0.13; let a3 = dot(w3, p) + t * 0.18; let a4 = dot(w4, p) + t * 0.15;
+  let h = p + WILD * vec2f(0.090 * sin(a1) + 0.012 * sin(a3), 0.078 * sin(a2) + 0.012 * sin(a4));
+  let bx = vec2f(1.0, 0.0) + WILD * (0.090 * cos(a1) * w1 + 0.012 * cos(a3) * w3);
+  let by = vec2f(0.0, 1.0) + WILD * (0.078 * cos(a2) * w2 + 0.012 * cos(a4) * w4);
+  var f = vec3f(0.0);
+  for (var i = 0; i < 8; i++) {
+    let m = u[37 + i]; let a = u[21 + i * 2]; let b = u[22 + i * 2];
+    f += push(h - a.xy, a.z * a.z * a.z * a.z, m.xy) + push(h - b.xy, b.z * b.z * b.z * b.z, m.zw);
+    let two = u[45 + i / 2];
+    let r = select(two.xy, two.zw, i % 2 == 1);
+    if (r.x > 0.002) { f += thread(h, u[21 + i].xy, u[29 + i].xy, r); }
+  }
+  f = vec3f(f.x, bx * f.y + by * f.z);
+  let q = inverseSqrt(sqrt(f.x));
+  return vec3f(q, -0.25 * q / f.x * f.yz);
+}
+// How far a place is from the edge of a heading, both in sizes of its type.
+fn letters(p: vec2f, i: i32) -> f32 {
+  let c = select(u[4 + i], u[121], i == 3);
+  let at = (p + ROOM) * FINE;
+  let in_ = clamp(at, vec2f(0.5), c.yz - 0.5);
+  return textureSampleLevel(mould, smooth_, (in_ + vec2f(0.0, c.x)) / u[2].yz, 0.0).x + length(at - in_) / FINE;
+}
+fn join(a: f32, b: f32, k: f32) -> f32 {
+  let h = max(k - abs(a - b), 0.0) / k;
+  return min(a, b) - h * h * k * 0.25;
+}
+// One heading, in points. It empties from the top down, running as it goes, and fills from where the
+// streams come in.
+fn word(p: vec2f, i: i32) -> f32 {
+  // While the lamp flashes, the first is now and then in other letters.
+  let shape = select(i, 3, i == 0 && u[121].w < 0.5);
+  let size = u[4 + i].w; let level = u[7 + i];
+  let g = (p - vec2f(u[2].x, level.x)) / size;
+  // Too far off to matter: only roughly how far.
+  if (g.y < -1.5 || g.y > 2.5) { return (abs(g.y - 0.5) - 0.5) * size; }
+  let still = letters(g, shape) - 0.010;
+  if (level.y <= 0.0 && level.z >= 1.0) { return still * size; }
+  let deep = clamp(g.y / 0.96, 0.0, 1.0);
+  let grain = vnoise(vec2f(g.x * 5.0 + 3.0, 1.5)) * 0.65 + vnoise(vec2f(g.x * 13.0, 7.5)) * 0.35;
+  var q = g;
+  let run = level.y * (1.0 - level.y) * 4.0;
+  q.y -= run * 0.45 * grain * grain * smoothstep(-0.1, 1.2, g.y);
+  let left = 0.62 * deep + 0.38 * grain;
+  var gone = smoothstep(left, left + 0.25, level.y * 1.25);
+  if (level.z < 1.0) {
+    // It grows from where each stream lands: down the stroke, and out to either side.
+    var near = 9.0;
+    for (var j = 0; j < 6; j++) { near = min(near, abs(g.x / level.w - f32(j) - 0.5 - APART[(j + i) % 6])); }
+    let late = 0.64 * min(near / 0.8, 1.0) + 0.20 * deep + 0.16 * grain;
+    gone = max(gone, 1.0 - smoothstep(late, late + 0.25, level.z * 1.25));
+  }
+  // Where there is none yet there is nothing at all, not even the shadow it would throw.
+  return (letters(q, shape) - 0.010 + 0.10 * gone + 1.2 * smoothstep(0.75, 1.0, gone)) * size;
+}
+// A stream, in points: how far off it is, and how thick there. Beads run down it.
+fn stream(p: vec2f, i: i32) -> vec2f {
+  let a = u[49 + i * 2]; let b = u[50 + i * 2];
+  let y = clamp(p.y, min(b.y, b.x), b.x);
+  let long = max(a.w - a.z, 1.0);
+  let t = clamp((y - a.z) / long, 0.0, 1.0);
+  let loose = smoothstep(0.0, 90.0, y - a.z) * smoothstep(0.0, 90.0, a.w - y);
+  let sway = sin(y * 0.011 + b.w * 6.0 + u[0].z * 0.5) * 8.0 + sin(y * 0.027 - u[0].z * 0.9 + b.w * 11.0) * 2.5;
+  let x = mix(a.x, a.y, t * t * (3.0 - 2.0 * t)) + sway * loose;
+  let lean = (a.y - a.x) * 6.0 * t * (1.0 - t) / long;
+  var d = length(p - vec2f(x, y));
+  if (y == p.y) { d /= sqrt(1.0 + lean * lean); }
+  if (d > 40.0) { return vec2f(d - b.z, b.z); }
+  let bead = vnoise(vec2f(b.w * 17.0 + 0.5, (y - u[0].z * 170.0) * 0.021));
+  var r = b.z * (0.55 + 1.25 * bead * bead * bead);
+  r += b.z * 1.25 * exp((y - b.x) / 10.0);
+  r *= mix(0.25, 1.0, smoothstep(0.0, 70.0, y - b.y + select(70.0, 0.0, b.y > a.z + 1.0)));
+  return vec2f(d - r, r);
+}
+// All that is liquid but the pools and the button, in points.
+fn liquid(p: vec2f) -> f32 {
+  var d = 900.0; var all = 1e-5; var sum = 6e-5;
+  for (var i = 0; i < 3; i++) {
+    let size = u[4 + i].w; let one = word(p, i);
+    d = join(d, one, 0.07 * size);
+    let w = exp(-one / 4.0); all += w; sum += w * 0.040 * size;
+  }
+  for (var i = 0; i < i32(u[2].w); i++) {
+    let one = stream(p, i);
+    d = join(d, one.x, 8.0);
+    let w = exp(-one.x / 4.0); all += w; sum += w * max(one.y * 0.9, 2.5);
+  }
+  thick = sum / all;
+  return d;
+}
+// How far a place is, in points, from the poured button. Its edge wavers.
+fn button(p: vec2f) -> f32 {
+  let c = u[10]; let slow = u[0].z * 0.10;
+  let wave = vnoise(p * 0.013 + vec2f(slow, 3.0)) + 0.5 * vnoise(p * 0.041 + vec2f(9.0, -slow)) - 0.75;
+  let q = abs(p - c.xy - c.zw * 0.5) - c.zw * 0.5 + 12.0;
+  return length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - 13.0 - 2.0 * wave;
+}
+"#
+
+/// What each pixel comes to.
+const PAINT: str = r#"
+// Where a pixel is in the pools' own measure.
+fn in_pools(px: vec2f) -> vec2f {
+  let res = u[0].xy; let least = min(res.x, res.y);
+  return (vec2f(px.x - 0.5 * res.x, 0.5 * res.y - px.y) / least - vec2f(u[1].x, 0.0)) / u[1].y;
+}
+// Much of the work is on what is smooth: the pools, the mist, what the lights come to, and how far off the
+// blood is where it is far. So that is worked out first, for one place in every LESS pixels each way, and
+// what lies between is read off. The pools are kept as how far from their edge, where a small number is a
+// fine one.
+// Nearer than this to the blood, in points, it has to be exact.
+const NEAR = 44.0;
+struct Rough { @location(0) pool: vec4f, @location(1) light: vec4f, @location(2) shine: vec4f, @location(3) air: vec4f }
+@fragment fn field(@builtin(position) at: vec4f) -> Rough {
+  // There is a place more all round, for the outermost pixels to be between two.
+  let px = (at.xy - 1.0) * LESS; let g = px / u[1].z;
+  // Well under a card there is nothing that is ever read.
+  let deep = 4.0 + 2.0 * LESS / u[1].z;
+  for (var i = 0; i < 12; i++) {
+    let c = card_at(i);
+    if (all(g > c.xy + deep) && all(g < c.xy + c.zw - deep)) { return Rough(vec4f(9.0, 0.0, 0.0, 0.0), vec4f(0.0, 0.0, 0.0, 900.0), vec4f(0.0, 0.0, 0.0, 900.0), vec4f(0.0)); }
+  }
+  var pool = vec3f(9.0, 0.0, 0.0);
+  if (u[121].w > 0.5) { pool = pools(in_pools(px)) - vec3f(1.0, 0.0, 0.0); }
+  lit(g);
+  return Rough(vec4f(pool, mist(g)), vec4f(bright, side, liquid(g)), vec4f(shine, button(g)), airs(g));
+}
+fn roughly(px: vec2f, i: i32) -> vec4f {
+  return textureSampleLevel(rough, smooth_, (px / LESS + 1.0) / vec2f(textureDimensions(rough)), i, 0.0);
+}
+fn metal(px: vec2f) -> vec4f {
+  let res = u[0].xy; let sharp = u[1].z;
+  let least = min(res.x, res.y);
+  let unit = least * u[1].y;
+  let p = in_pools(px);
+
+  // Everything from here is in pixels.
+  let g = px / sharp;
+  let light = roughly(px, 1);
+  var d = light.w * sharp;
+  thick = 1.0;
+  if (light.w < NEAR) { d = liquid(g) * sharp; }
+  var rim = thick * sharp;
+  var slope = vec2f(0.0);
+  if (d < 30.0 * sharp) {
+    let e = 0.75;
+    slope = vec2f(liquid(g + vec2f(e, 0.0)) - liquid(g - vec2f(e, 0.0)), liquid(g - vec2f(0.0, e)) - liquid(g + vec2f(0.0, e))) / (2.0 * e);
+  }
+  var h = 1.0;
+  var most = 9.0;
+  let pool = roughly(px, 0); let far_ = roughly(px, 2); let airs_ = roughly(px, 3);
+  // The pools are only there with the name in its own letters: while it is ローリング there are none.
+  if (u[121].w > 0.5) {
+    let at = pool.xyz + vec3f(1.0, 0.0, 0.0);
+    let steep = max(length(at.yz), 1e-4);
+    let climb = sqrt(steep * steep + 11.0);
+    let gp = at.yz / climb;
+    let dp = (at.x - 1.0) / climb * unit;
+    let near = length(gp) * pow(max(0.5 - 0.5 * at.z / steep, 0.0), 2.2);
+    let k = 26.0 * sharp;
+    h = clamp(0.5 + 0.5 * (dp - d) / k, 0.0, 1.0);
+    d = mix(dp, d, h) - k * h * (1.0 - h);
+    slope = mix(gp, slope, h);
+    rim = mix(min(0.051 * (0.72 + 0.75 * near), 0.90 / climb) * unit, rim, h);
+  }
+  let b = px / sharp;
+  var db = far_.w * sharp;
+  if (far_.w < NEAR) { db = button(b) * sharp; }
+  if (db < d) {
+    let s = 0.7;
+    slope = vec2f(button(b + vec2f(s, 0.0)) - button(b - vec2f(s, 0.0)), button(b - vec2f(0.0, s)) - button(b + vec2f(0.0, s))) / (2.0 * s);
+    d = db; rim = 9.0 * sharp; h = 1.0;
+    // Its label is to be read even as the light surges.
+    most = 1.1;
+  }
+  let s = clamp(-d / rim, 0.0, 1.0);
+  let sure = min(length(slope), 1.0);
+  let out = slope / max(length(slope), 1e-4);
+  let inside = -d / unit;
+  // Far from any blood there is nothing for the lights to fall on.
+  bright = select(0.0, light.x, inside > -0.5); side = light.yz; shine = far_.xyz;
+  let glow = min(bright, most);
+  var c = DARK;
+  var cover = 0.0;
+  let under = inside + 0.055 * out.y * mix(1.0, 0.35, h);
+  let mirror = smoothstep(-0.012, 0.05, under);
+  c = DARK + bright * RED * (0.17 * mirror + 0.05 * smoothstep(0.02, 0.045, under) + 0.055 * exp(-max(-inside, 0.0) * 7.0));
+  c *= 1.0 - 0.75 * exp(-max(-inside, 0.0) * 34.0);
+  c += air(g, airs_, pool.w, light.w);
+  if (d < 1.5) {
+    let near = sure * pow(max(0.5 - 0.5 * out.y, 0.0), 2.2);
+    let lean = pow(1.0 - s, 1.7) * mix(sure, 1.0, smoothstep(0.25, 0.0, s));
+    let sway = vec2f(vnoise(p * 1.7 + vec2f(0.0, 3.0)) - 0.5, vnoise(p * 1.7 + vec2f(9.0, 0.0)) - 0.5);
+    let far = p.x * 1.5 + p.y * 2.6 + sway.x * 2.6 + sway.y * 1.8 + out.y * lean * 1.5;
+    let sheen = 0.5 + 0.5 * sin(far * 1.9);
+    // A heading is there to be read, so its top is never as dark as a pool's may be.
+    let top = max(0.26 + 0.70 * sheen * sheen * (3.0 - 2.0 * sheen) + 0.09 * smoothstep(0.80, 1.0, sheen), 0.72 * h);
+    let blur = 5.3 * pow(1.0 - s, 0.7) / rim;
+    var v = room(3.1416 * lean + 0.10 * sway.x * s, out, sure, near, top, blur);
+    let to = normalize(vec3f(side, 1.535));
+    let n = normalize(vec3f(out * sin(1.5708 * lean) * mix(1.0, sure, h) + sway * 0.30 * s, cos(1.5708 * lean) + 0.02));
+    let faces = dot(n, to);
+    v *= mix(0.52, 1.14, smoothstep(0.10, 0.98, faces)) * glow;
+    let glare = pow(max(2.0 * n.z * faces - to.z, 0.0), 22.0) * smoothstep(0.015, 0.10, lean) * sure * glow;
+    var skin = RED * min(v, 1.06) + RED * RED * 0.06;
+    let hot = clamp((v - 1.06) * 0.95, 0.0, 1.0) + 0.95 * glare;
+    skin = mix(skin, mix(RED * 1.15, shine, 0.30), smoothstep(0.0, 0.30, hot));
+    skin = mix(skin, shine, smoothstep(0.18, 0.72, hot));
+    // What is in a beam catches it, most on the sides that face the light.
+    for (var i = 0; i < 4; i++) {
+      if ((i == STREET && !STREET_HERE) || (i == FILM && !FILM_HERE) || (i == BULB && !BULBS_HERE) || (i == FLASH && !CRASH_HERE)) { continue; }
+      let from_ = lamp(i);
+      if (from_.z <= 0.0) { continue; }
+      var there = beam(i, g) * from_.z;
+      // The pools are behind the film light's beam, not in it.
+      if (i == FILM) { there *= mix(0.25, 1.0, h); }
+      if (there < 0.004) { continue; }
+      let to_it = from_.xy - g;
+      let turned = max(dot(n, normalize(vec3f(to_it.x, -to_it.y, 90.0))), 0.0);
+      skin += (skin * 0.55 + hue(i) * 0.40 * smoothstep(0.75, 1.0, turned) * lean) * min(there * 1.6, 1.4);
+    }
+    if (by_tube(g, 760.0)) { let more = in_metal(g, n) * smoothstep(0.02, 0.12, lean); skin = 1.0 - (1.0 - min(skin, vec3f(1.0))) * (1.0 - min(more, vec3f(1.0))); }
+    cover = smoothstep(1.0, -1.0, d);
+    c = mix(c, skin, cover);
+  }
+  // A light is before the pools, and behind the headings and what runs from them.
+  let f = fixtures(g, sharp);
+  let word_ = cover * smoothstep(0.3, 0.7, h);
+  c = clamp(mix(c, f.rgb / max(f.a, 1e-4), f.a * (1.0 - word_)), vec3f(0.0), vec3f(1.0));
+  // What shines into the eye lies over all of it.
+  var dim = vec3f(1.0);
+  if (STREET_HERE) { dim *= 1.0 - glare(g); }
+  if (FILM_HERE) { dim *= 1.0 - min(filmed(g, airs_.w), vec3f(1.0)) * (1.0 - 0.80 * word_); }
+  if (CRASH_HERE) { dim *= 1.0 - crashed(g); }
+  if (by_tube(g, 300.0)) { dim *= 1.0 - glow_of_gas(g); }
+  c = 1.0 - (1.0 - c) * dim;
+  c = clamp(c, vec3f(0.0), vec3f(1.0)) + (hash12(px) - 0.5) / 255.0;
+  return vec4f(c, 1.0);
+}
+@fragment fn behind(@builtin(position) at: vec4f) -> @location(0) vec4f {
+  // Nothing shows through a card, so there is nothing to work out under one, but for its round corners.
+  let p = at.xy / u[1].z;
+  for (var i = 0; i < 12; i++) {
+    let c = card_at(i);
+    if (all(p > c.xy + 4.0) && all(p < c.xy + c.zw - 4.0)) { return vec4f(0.0, 0.0, 0.0, 1.0); }
+  }
+  return metal(at.xy);
+}
+"#

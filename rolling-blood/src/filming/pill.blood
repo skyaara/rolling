@@ -1,0 +1,429 @@
+/// The small pill that floats on the screen while Rolling films: how long it has been, what is
+/// happening, and a way to stop. When something goes wrong it opens up and says so. It runs as a program of its own, so it goes on moving while the one
+/// filming is busy, and it is left out of every recording.
+///
+/// Without a script it shrinks to a dot and the time after a few seconds, opens again under the pointer, and can be
+/// dragged out of the way.
+namespace rolling.pill
+
+pub extern service Native {
+    fn window(o: rolling.mac.Obj, s: rolling.mac.Sel, move at: rolling.mac.Rect, style: u64, backing: u64, later: bool) -> rolling.mac.Obj = "objc_msgSend"
+    fn next(o: rolling.mac.Obj, s: rolling.mac.Sel, kinds: u64, until: rolling.mac.Obj, mode: rolling.mac.Obj, take: bool) -> rolling.mac.Obj = "objc_msgSend"
+    fn place(o: rolling.mac.Obj, s: rolling.mac.Sel, move at: rolling.mac.Point) = "objc_msgSend"
+    fn point(o: rolling.mac.Obj, s: rolling.mac.Sel) -> rolling.mac.Point = "objc_msgSend"
+}
+
+/// Room for the pill at its widest, and for its shadow.
+const WIDE: f64 = 400.0
+const TALL: f64 = 72.0
+/// The pill itself.
+const HIGH: f64 = 36.0
+const STOP_W: f64 = 64.0
+const STOP_H: f64 = 26.0
+/// Seconds it stays open before it shrinks.
+const GREETS: f64 = 4.0
+/// A name longer than this is cut short.
+const NAME: f64 = 150.0
+const TEXT: f64 = 13.0
+/// Steps have a place of one width, so the pill doesn't jump about as they change.
+const STEP: f64 = 190.0
+/// What went wrong: how wide its rows may be, how far apart, and how many at most.
+const ROW_W: f64 = 314.0
+const ROW_H: f64 = 18.0
+const ROWS: u64 = 5
+/// Seconds that stays, when it ended the recording and when it didn't.
+const LAST_WORD: f64 = 15.0
+const WARNING: f64 = 7.0
+
+const RED: u64 = kit.FILMING
+const GREY: u64 = kit.DIM
+const WHITE: u64 = kit.INK
+
+/// What the pill says.
+@derive(Eq, Show)
+pub struct Words {
+    /// The time, or what is happening when nothing is being filmed.
+    pub main: str
+    pub about: str = ""
+    pub live: bool = false
+    pub can_stop: bool = true
+    /// Too important to shrink away.
+    pub urgent: bool = false
+    /// Room kept for `about`, or 0 to take what it needs.
+    pub room: f64 = 0.0
+}
+
+/// Reads how the recording is going. `at` is the time now, in seconds since 1970.
+pub fn words(n: rolling.control.Now, at: i64, driven: bool, stopping: bool, step: str = "") -> Words {
+    if n.phase == "starting" { return Words { main: "Getting ready", about: n.app.clone(), urgent: true, can_stop: !stopping } }
+    if n.phase == "rendering" { return Words { main: "${n.percent}%", about: "Making the video", can_stop: false, urgent: true, room: 116.0 } }
+    if n.phase != "filming" { return Words { main: "Saving", about: n.app.clone(), urgent: true, can_stop: false } }
+    let secs = std.f64.max(0.0, (at - n.began).to_f64())
+    let time = rolling.studio.clock(secs)
+    if stopping { return Words { main: time, about: "Stopping", urgent: true, can_stop: false } }
+    let left = n.limit - secs
+    // A short recording was asked to be short, so its end is no surprise.
+    if n.limit > 120.0 && left <= 60.0 { return Words { main: time, about: "Stops in ${rolling.studio.clock(std.f64.max(0.0, left))}", live: true, urgent: true } }
+    if driven { return Words { main: time, about: if step.is_empty() { "Script in ${n.app}" } else { step.clone() }, live: true, urgent: true, room: STEP } }
+    Words { main: time, about: n.app.clone(), live: true }
+}
+
+/// Where the pill goes: the first place on `screen` clear of what is filmed, or the top middle.
+/// The second part says whether it is clear. Both boxes are measured from the bottom left.
+pub fn spot(screen: rolling.mac.Rect, filmed: rolling.mac.Rect) -> (rolling.mac.Point, bool) {
+    let left = screen.x
+    let middle = screen.x + (screen.w - WIDE) / 2.0
+    let right = screen.x + screen.w - WIDE
+    let top = screen.y + screen.h - TALL + 8.0
+    let bottom = screen.y - 4.0
+    for p in [(middle, top), (middle, bottom), (right, top), (left, top), (right, bottom), (left, bottom)] {
+        let over = p.0 < filmed.x + filmed.w && p.0 + WIDE > filmed.x && p.1 < filmed.y + filmed.h && p.1 + TALL > filmed.y
+        if !over { return (rolling.mac.Point { x: p.0, y: p.1 }, true) }
+    }
+    (rolling.mac.Point { x: middle, y: top }, false)
+}
+
+fn ink(hex: u64, a: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let c = kit.rgb(hex)
+    rolling.mac.C.cf_autorelease(rolling.mac.C.color(c.r, c.g, c.b, a))
+}
+
+fn typed(words: str, a: f64) -> (rolling.mac.Obj, f64) needs { rolling.mac.C } {
+    // Figures of one width, so the time doesn't shuffle as it counts.
+    let face = rolling.mac.C.set2_f64(rolling.mac.C.class(c"NSFont"), rolling.mac.C.sel(c"monospacedDigitSystemFontOfSize:weight:"), TEXT, 0.23)
+    let (l, w) = rolling.caption.line(words, face, ink(WHITE, a))
+    (rolling.mac.C.cf_autorelease(l), w)
+}
+
+/// Words that fit in `most`, cut short with an ellipsis if they must be.
+fn fitted(text: str, most: f64, a: f64) -> (rolling.mac.Obj, f64) needs { rolling.mac.C } {
+    let all = typed(text, a)
+    if all.1 <= most { return all }
+    let n = text.len()
+    while n > 0 {
+        n = text.floor_char_boundary(n - 1)
+        let l = typed("${text[0..n].trim()}…", a)
+        if l.1 <= most { return l }
+    }
+    typed("…", a)
+}
+
+fn write(ctx: rolling.mac.Obj, l: rolling.mac.Obj, x: f64, middle: f64) needs { rolling.mac.C } {
+    // The capitals of the Mac's font are 0.705 of its size tall.
+    rolling.mac.C.text_position(ctx, x, middle - TEXT * 0.705 / 2.0)
+    rolling.mac.C.draw_line(l, ctx)
+}
+
+fn block(ctx: rolling.mac.Obj, x: f64, y: f64, w: f64, h: f64, r: f64, hex: u64, a: f64) needs { rolling.mac.C } {
+    let c = kit.rgb(hex)
+    let p = rolling.mac.C.round_rect(rolling.mac.Rect { x, y, w, h }, r, r, 0)
+    rolling.mac.C.add_path(ctx, p)
+    rolling.mac.C.fill_color(ctx, c.r, c.g, c.b, a)
+    rolling.mac.C.draw_path(ctx, 0)
+    rolling.mac.C.cf_release(p)
+}
+
+/// How the pill is drawn just now. `open` runs from 0, a dot and the time, to 1.
+struct Pose { open: f64, over_stop: bool, pressed: bool, scale: f64 }
+
+/// Draws the pill in the middle of its window. Returns the picture and how wide the pill came out.
+fn drawn(w: Words, p: Pose) -> (rolling.mac.Obj, f64) needs { rolling.mac.C } {
+    let ctx = rolling.image.canvas((WIDE * p.scale).to_u64(), (TALL * p.scale).to_u64())
+    rolling.mac.C.scale_by(ctx, p.scale, p.scale)
+    let time = typed(w.main, 1.0)
+    let name = fitted(w.about, if w.room > 0.0 { w.room } else { NAME }, 0.75 * p.open)
+    let small = 14.0 + 8.0 + 8.0 + time.1 + 15.0
+    let more = if w.about.is_empty() { 0.0 } else { std.f64.max(name.1, w.room) + 10.0 }
+    let full = small + more + if w.can_stop { STOP_W } else { 0.0 }
+    let wide = small + (full - small) * p.open
+    let x = (WIDE - wide) / 2.0
+    let y = (TALL - HIGH) / 2.0
+    let middle = TALL / 2.0
+
+    let fall = ink(kit.BLACK, 0.4)
+    rolling.mac.C.shadow(ctx, 0.0, -3.0 * p.scale, 10.0 * p.scale, fall)
+    block(ctx, x, y, wide, HIGH, HIGH / 2.0, kit.FLOAT, 1.0)
+    rolling.mac.C.shadow(ctx, 0.0, 0.0, 0.0, ink(kit.BLACK, 0.0))
+    // A light edge, so it shows on something dark.
+    let edge = rolling.mac.C.round_rect(rolling.mac.Rect { x: x + 0.5, y: y + 0.5, w: wide - 1.0, h: HIGH - 1.0 }, HIGH / 2.0 - 0.5, HIGH / 2.0 - 0.5, 0)
+    rolling.mac.C.add_path(ctx, edge)
+    rolling.mac.C.stroke_color(ctx, 1.0, 1.0, 1.0, 0.16)
+    rolling.mac.C.line_width(ctx, 1.0)
+    rolling.mac.C.draw_path(ctx, 2)
+    // Nothing spills out of it while it opens.
+    rolling.mac.C.add_path(ctx, edge)
+    rolling.mac.C.clip(ctx)
+    rolling.mac.C.cf_release(edge)
+
+    block(ctx, x + 14.0, middle - 4.0, 8.0, 8.0, 4.0, if w.live { RED } else { GREY }, 1.0)
+    write(ctx, time.0, x + 30.0, middle)
+    if p.open > 0.01 {
+        write(ctx, name.0, x + 30.0 + time.1 + 10.0, middle)
+        if w.can_stop {
+            let at = x + wide - STOP_W - (HIGH - STOP_H) / 2.0
+            block(ctx, at, middle - STOP_H / 2.0, STOP_W, STOP_H, STOP_H / 2.0, WHITE, p.open * if p.pressed { 0.32 } else if p.over_stop { 0.24 } else { 0.14 })
+            block(ctx, at + 12.0, middle - 4.5, 9.0, 9.0, 2.0, WHITE, p.open)
+            write(ctx, typed("Stop", p.open).0, at + 27.0, middle)
+        }
+    }
+    let picture = rolling.mac.C.bitmap_image(ctx)
+    rolling.mac.C.cf_release(ctx)
+    (picture, wide)
+}
+
+/// Breaks words into at most `ROWS` rows, given how to measure them.
+@inline
+pub fn broken(text: str, most: f64, wide: (str) -> f64) -> Vec<str> {
+    let rows: Vec<str> = []
+    let row = ""
+    for word in text.split(" ") {
+        let more = if row.is_empty() { word.clone() } else { "$row $word" }
+        if !row.is_empty() && rows.len() + 1 < ROWS && wide(more) > most { rows.push(row.clone()); row = word.clone() } else { row = more }
+    }
+    if !row.is_empty() { rows.push(row) }
+    rows
+}
+
+/// Draws what went wrong, under a line that says when. Returns the picture and the size of the
+/// box in it, which has the same room around it as the pill.
+fn told(head: str, text: str, scale: f64) -> (rolling.mac.Obj, rolling.mac.Size) needs { rolling.mac.C } {
+    let title = typed(head, 1.0)
+    let rows: Vec<(rolling.mac.Obj, f64)> = []
+    let parts = broken(text, ROW_W) { t => typed(t, 1.0).1 }
+    for r in parts { rows.push(fitted(r, ROW_W, 0.78)) }
+    let most = title.1
+    for r in rows { most = std.f64.max(most, r.1) }
+    let w = std.f64.ceil(30.0 + most + 16.0)
+    let h = HIGH + rows.len().to_f64() * ROW_H + 4.0
+    let x = (WIDE - w) / 2.0
+    let y = (TALL - HIGH) / 2.0
+    let ctx = rolling.image.canvas((WIDE * scale).to_u64(), ((h + TALL - HIGH) * scale).to_u64())
+    rolling.mac.C.scale_by(ctx, scale, scale)
+    rolling.mac.C.shadow(ctx, 0.0, -3.0 * scale, 10.0 * scale, ink(kit.BLACK, 0.4))
+    block(ctx, x, y, w, h, HIGH / 2.0, kit.FLOAT, 1.0)
+    rolling.mac.C.shadow(ctx, 0.0, 0.0, 0.0, ink(kit.BLACK, 0.0))
+    let edge = rolling.mac.C.round_rect(rolling.mac.Rect { x: x + 0.5, y: y + 0.5, w: w - 1.0, h: h - 1.0 }, HIGH / 2.0 - 0.5, HIGH / 2.0 - 0.5, 0)
+    rolling.mac.C.add_path(ctx, edge)
+    rolling.mac.C.stroke_color(ctx, 1.0, 1.0, 1.0, 0.16)
+    rolling.mac.C.line_width(ctx, 1.0)
+    rolling.mac.C.draw_path(ctx, 2)
+    rolling.mac.C.cf_release(edge)
+    let middle = y + h - HIGH / 2.0
+    block(ctx, x + 14.0, middle - 4.0, 8.0, 8.0, 4.0, kit.WARN, 1.0)
+    write(ctx, title.0, x + 30.0, middle)
+    for i in 0..rows.len() { write(ctx, rows[i].0, x + 30.0, middle - (i + 1).to_f64() * ROW_H - 1.0) }
+    let picture = rolling.mac.C.bitmap_image(ctx)
+    rolling.mac.C.cf_release(ctx)
+    (picture, rolling.mac.Size { w, h })
+}
+
+/// Puts a picture in a layer at once, and lets go of it.
+fn show(layer: rolling.mac.Obj, cg: rolling.mac.Obj) needs { rolling.mac.C } {
+    rolling.ring.at_once(true)
+    let _ = rolling.mac.C.with(layer, rolling.mac.C.sel(c"setContents:"), cg)
+    rolling.ring.at_once(false)
+    rolling.mac.C.cf_release(cg)
+}
+
+/// Shows the pill until whoever started us is done and has nothing left to say. `args` are who is
+/// filming, `script` or `hand`, the box being filmed, from the top left of the main display, and
+/// the windows to draw a line around.
+pub fn run(args: Vec<str>) needs { rolling.mac.C, Native, rolling.ring.Native, std.sys.Env, std.sys.Fs, std.Unsafe } {
+    let driven = args.len() > 0 && args[0] == "script"
+    let box: Vec<f64> = []
+    for i in 1..std.num.min(args.len(), 5) { box.push(rolling.numbers.parse(args[i]) ?? 0.0) }
+    while box.len() < 4 { box.push(0.0) }
+
+    let app = rolling.mac.C.get(rolling.mac.C.class(c"NSApplication"), rolling.mac.C.sel(c"sharedApplication"))
+    // An accessory: no Dock icon and no menu bar.
+    let _ = rolling.mac.C.set_i64(app, rolling.mac.C.sel(c"setActivationPolicy:"), 1)
+    let _ = rolling.mac.C.get(app, rolling.mac.C.sel(c"finishLaunching"))
+    let screens = rolling.mac.C.get(rolling.mac.C.class(c"NSScreen"), rolling.mac.C.sel(c"screens"))
+    if rolling.mac.count(screens) == 0 { return }
+    let tall = rolling.mac.C.get_rect(rolling.mac.item(screens, 0), rolling.mac.C.sel(c"frame")).h
+    let filmed = rolling.mac.Rect { x: box[0], y: tall - box[1] - box[3], w: box[2], h: box[3] }
+    let screen = rolling.mac.item(screens, 0)
+    for i in 0..rolling.mac.count(screens) {
+        let f = rolling.mac.C.get_rect(rolling.mac.item(screens, i), rolling.mac.C.sel(c"frame"))
+        let cx = filmed.x + filmed.w / 2.0
+        let cy = filmed.y + filmed.h / 2.0
+        if filmed.w > 0.0 && cx >= f.x && cx < f.x + f.w && cy >= f.y && cy < f.y + f.h { screen = rolling.mac.item(screens, i) }
+    }
+    let whole = rolling.mac.C.get_rect(screen, rolling.mac.C.sel(c"frame"))
+    let rings: Vec<rolling.ring.Ring> = []
+    for i in 5..std.num.max(args.len(), 5) { rings.push(rolling.ring.around((std.num.parse_u64(args[i]) ?? 0).to_u32(), whole)) }
+    let boss = rolling.mac.C.parent_pid().to_i64()
+    let scale = std.f64.max(1.0, rolling.mac.C.get_f64(screen, rolling.mac.C.sel(c"backingScaleFactor")))
+    let (at, clear) = spot(rolling.mac.C.get_rect(screen, rolling.mac.C.sel(c"visibleFrame")), filmed)
+    // A script clicks where the pill may be, and must reach what is under it.
+    let ghost = driven && !clear
+
+    // 128 is a panel that can be clicked without its program coming forward.
+    let panel = Native.window(rolling.mac.alloc(c"NSPanel"), rolling.mac.C.sel(c"initWithContentRect:styleMask:backing:defer:"), rolling.mac.Rect { x: at.x, y: at.y, w: WIDE, h: TALL }, 128, 2, false)
+    let _ = rolling.mac.C.with(panel, rolling.mac.C.sel(c"setTitle:"), rolling.mac.string("Rolling is filming"))
+    rolling.mac.C.set_bool(panel, rolling.mac.C.sel(c"setOpaque:"), false)
+    rolling.mac.C.set_bool(panel, rolling.mac.C.sel(c"setHasShadow:"), false)
+    rolling.mac.C.set_bool(panel, rolling.mac.C.sel(c"setHidesOnDeactivate:"), false)
+    rolling.mac.C.set_bool(panel, rolling.mac.C.sel(c"setIgnoresMouseEvents:"), true)
+    let _ = rolling.mac.C.with(panel, rolling.mac.C.sel(c"setBackgroundColor:"), rolling.mac.C.get(rolling.mac.C.class(c"NSColor"), rolling.mac.C.sel(c"clearColor")))
+    // 2 is no movement of macOS's own when it goes.
+    let _ = rolling.mac.C.set_i64(panel, rolling.mac.C.sel(c"setAnimationBehavior:"), 2)
+    // Above the menu bar, on every Space and over full-screen apps, and never shared.
+    let _ = rolling.mac.C.set_i64(panel, rolling.mac.C.sel(c"setLevel:"), 1000)
+    let _ = rolling.mac.C.set_i64(panel, rolling.mac.C.sel(c"setCollectionBehavior:"), 1 + 16 + 64 + 256)
+    let _ = rolling.mac.C.set_i64(panel, rolling.mac.C.sel(c"setSharingType:"), 0)
+    let view = rolling.mac.C.get(panel, rolling.mac.C.sel(c"contentView"))
+    let layer = rolling.mac.make(c"CALayer")
+    let _ = rolling.mac.C.set_f64(layer, rolling.mac.C.sel(c"setContentsScale:"), scale)
+    let _ = rolling.mac.C.with(view, rolling.mac.C.sel(c"setLayer:"), layer)
+    rolling.mac.C.set_bool(view, rolling.mac.C.sel(c"setWantsLayer:"), true)
+
+    let shop = rolling.mac.C.get(rolling.mac.C.class(c"NSWorkspace"), rolling.mac.C.sel(c"sharedWorkspace"))
+    let still = rolling.mac.C.get_bool(shop, rolling.mac.C.sel(c"accessibilityDisplayShouldReduceMotion"))
+    let mode = rolling.mac.C.retain(rolling.mac.string("kCFRunLoopDefaultMode"))
+    let open: f64 = 1.0
+    let speed: f64 = 0.0
+    let wide: f64 = 0.0
+    let looked: f64 = -1.0
+    let filming: f64 = 0.0
+    let last = rolling.mac.C.now()
+    let say = Words { main: "" }
+    let shown = Words { main: "" }
+    let pose: (f64, bool, bool) = (-1.0, false, false)
+    let origin = at
+    let stopping = false
+    let pressed = false
+    let drag = false
+    let grip = rolling.mac.Point { x: 0.0, y: 0.0 }
+    let state = rolling.control.Now { pid: boss, app: "", folder: "", began: 0, phase: "" }
+    let words_at: f64 = 0.0
+    let note = ""
+    let fades: f64 = 0.0
+    let final = false
+    // The box of what went wrong, and what is in it.
+    let card = rolling.mac.Size { w: 0.0, h: 0.0 }
+    let carded = ""
+    let lasted = ""
+    let out = false
+    let followed: f64 = 0.0
+    let checked: f64 = -1.0
+    loop {
+        let pool = rolling.mac.C.pool_push()
+        defer rolling.mac.C.pool_pop(pool)
+        let moving = std.f64.abs(speed) > 0.01 || drag || rolling.mac.C.now() - followed < 0.3
+        let until = rolling.mac.C.set_f64(rolling.mac.C.class(c"NSDate"), rolling.mac.C.sel(c"dateWithTimeIntervalSinceNow:"), if moving { 0.008 } else { 0.05 })
+        let event = Native.next(app, rolling.mac.C.sel(c"nextEventMatchingMask:untilDate:inMode:dequeue:"), rolling.mac.EVERY, until, mode, true)
+        let kind = if event.raw == 0 { 0 } else { rolling.mac.C.get_u64(event, rolling.mac.C.sel(c"type")) }
+        let now = rolling.mac.C.now()
+        let step = std.f64.min(0.05, now - last)
+        last = now
+
+        if now - looked > 0.15 {
+            looked = now
+            // Closed first: what it said last was written before it went.
+            let gone = rolling.control.input_closed()
+            if rolling.control.announced(boss) is .Some(w) {
+                if w.at != words_at { words_at = w.at; note = w.text.clone(); final = w.over; fades = now + if w.over { LAST_WORD } else { WARNING } }
+            }
+            let n = rolling.control.now()
+            // Somebody else is filming, with a pill of their own.
+            if n is .Some(x) { if x.pid != boss { return } }
+            let busy = !gone && n.is_some()
+            if gone && note.is_empty() { return }
+            out = !busy
+            if n is .Some(x) { if busy { state = x.clone() } }
+            if state.phase == "filming" && filming == 0.0 { filming = now }
+            if busy {
+                say = words(state, rolling.mac.C.wall(0), driven, stopping, if driven { rolling.control.step() } else { "" })
+                if ghost { say.can_stop = false }
+            }
+            if say.live { lasted = say.main.clone() }
+            if !note.is_empty() && now > fades { note = "" }
+        }
+        // The lines go as soon as there is nothing more to film.
+        if !rings.is_empty() {
+            if out || final || state.phase == "rendering" {
+                for r in rings { r.close() }
+                rings = []
+            } else {
+                let look = now - checked > 0.2
+                if look { checked = now }
+                for i in 0..rings.len() {
+                    let round = if i < state.rounds.len() { state.rounds[i] } else { -1.0 }
+                    if rings[i].follow(whole, tall, if state.phase == "filming" { RED } else { GREY }, round, look, still) { followed = now }
+                }
+            }
+        }
+
+        let mouse = Native.point(rolling.mac.C.class(c"NSEvent"), rolling.mac.C.sel(c"mouseLocation"))
+        if !note.is_empty() {
+            let head = if !final { say.main.clone() } else if lasted.is_empty() { "Couldn't film" } else { "Stopped at $lasted" }
+            let all = "$head $note"
+            if all != carded {
+                let (cg, size) = told(head, note, scale)
+                card = size
+                carded = all
+                show(layer, cg)
+                let y = if origin.y + TALL / 2.0 > whole.y + whole.h / 2.0 { origin.y + TALL - (size.h + TALL - HIGH) } else { origin.y }
+                rolling.ring.Native.frame(panel, rolling.mac.C.sel(c"setFrame:display:"), rolling.mac.Rect { x: origin.x, y, w: WIDE, h: size.h + TALL - HIGH }, false)
+                let _ = rolling.mac.C.get(panel, rolling.mac.C.sel(c"orderFrontRegardless"))
+                pose = (-1.0, false, false)
+            }
+            let f = rolling.mac.C.get_rect(panel, rolling.mac.C.sel(c"frame"))
+            let on = (final || !ghost) && std.f64.abs(mouse.x - f.x - WIDE / 2.0) <= card.w / 2.0 && std.f64.abs(mouse.y - f.y - f.h / 2.0) <= card.h / 2.0
+            rolling.mac.C.set_bool(panel, rolling.mac.C.sel(c"setIgnoresMouseEvents:"), !on)
+            // Nothing is taken away from under a pointer that is on it, until it is clicked.
+            if on { fades = std.f64.max(fades, now + 2.0) }
+            if kind == 1 && on { note = "" } else if event.raw != 0 && kind != 2 { let _ = rolling.mac.C.with(app, rolling.mac.C.sel(c"sendEvent:"), event) }
+            drag = false
+            pressed = false
+            if !note.is_empty() { continue }
+        }
+        if !carded.is_empty() {
+            carded = ""
+            rolling.ring.Native.frame(panel, rolling.mac.C.sel(c"setFrame:display:"), rolling.mac.Rect { x: origin.x, y: origin.y, w: WIDE, h: TALL }, false)
+        }
+        if out {
+            let _ = rolling.mac.C.with(panel, rolling.mac.C.sel(c"orderOut:"), rolling.mac.NIL)
+            wide = 0.0
+            pose = (-1.0, false, false)
+            continue
+        }
+        let mx = mouse.x - origin.x - WIDE / 2.0
+        let my = mouse.y - origin.y - TALL / 2.0
+        let over = !ghost && std.f64.abs(mx) <= wide / 2.0 && std.f64.abs(my) <= HIGH / 2.0
+        let over_stop = over && say.can_stop && open > 0.5 && mx > wide / 2.0 - STOP_W - 6.0
+        rolling.mac.C.set_bool(panel, rolling.mac.C.sel(c"setIgnoresMouseEvents:"), !(over || drag || pressed))
+        if kind == 1 && over {
+            if over_stop { pressed = true } else { drag = true; grip = rolling.mac.Point { x: mouse.x - origin.x, y: mouse.y - origin.y } }
+        } else if kind == 2 {
+            if pressed && over_stop { stopping = true; looked = -1.0; rolling.control.order(boss, "stop") ?? () }
+            pressed = false
+            drag = false
+        } else if event.raw != 0 { let _ = rolling.mac.C.with(app, rolling.mac.C.sel(c"sendEvent:"), event) }
+        if drag {
+            origin = rolling.mac.Point { x: mouse.x - grip.x, y: mouse.y - grip.y }
+            Native.place(panel, rolling.mac.C.sel(c"setFrameOrigin:"), origin)
+        }
+
+        let want = if say.urgent || over || drag || filming > 0.0 && now - filming < GREETS { 1.0 } else { 0.0 }
+        if still { open = want; speed = 0.0 } else {
+            // A spring with no bounce, taken in small steps so it can't run away.
+            for i in 0..5u64 {
+                speed += (420.0 * (want - open) - 41.0 * speed) * step / 5.0
+                open += speed * step / 5.0
+            }
+            if std.f64.abs(want - open) < 0.002 && std.f64.abs(speed) < 0.02 { open = want; speed = 0.0 }
+            open = std.f64.clamp(open, 0.0, 1.0)
+        }
+        if say != shown || pose != (open, over_stop, pressed) {
+            let (cg, w) = drawn(say, Pose { open, over_stop, pressed, scale })
+            show(layer, cg)
+            // Shown only once there is something to see.
+            if wide == 0.0 { let _ = rolling.mac.C.get(panel, rolling.mac.C.sel(c"orderFrontRegardless")) }
+            wide = w
+            shown = say.clone()
+            pose = (open, over_stop, pressed)
+        }
+    }
+}

@@ -1,0 +1,11 @@
+namespace rolling.scene
+
+test "what is mended in a recording is whole pixels, covers what was asked, and goes on past an edge" {
+    let r = part(10.4, 20.6, 30.0, 5.0, 400.0, 300.0)
+    assert r.x == 10.0 && r.y == 20.0 && r.x + r.w == 41.0 && r.y + r.h == 26.0
+    // In a corner, so that nothing of what was there shows once both are drawn smaller.
+    let low = part(0.0, 0.0, 12.0, 12.0, 400.0, 300.0)
+    assert low.x == -2.0 && low.y == -2.0 && low.x + low.w == 12.0
+    let high = part(388.0, 288.0, 12.0, 12.0, 400.0, 300.0)
+    assert high.x == 388.0 && high.x + high.w == 402.0 && high.y + high.h == 302.0
+}

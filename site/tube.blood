@@ -1,0 +1,310 @@
+/// The scrollbar, which is a neon tube at the right edge, as long as the window is of the page. It lights what
+/// is about it: the cards and buttons here, and the liquid in the shader.
+namespace site
+
+/// What there is of it from one moment to the next: how bright it is, where it is held (how far down the lit
+/// part, or -1), whether the pointer is by it, how far down the page was, where the lit part is, and
+/// how bright with its stutter. `jag` is the end that is broken off, 1 for the foot and -1 for the top, and
+/// `wire` how bright the filament is that is then left. Its light is in `lit` with the gas's.
+@derive(Copy)
+pub struct Tube { power: f32 = 0.0, held: f32 = -1.0, near: bool = false, was: f32 = 0.0, top: f32 = 0.0, long: f32 = 0.0, lit: f32 = 0.0, jag: f32 = 0.0, wire: f32 = 0.0 }
+
+/// How it, and its light on the cards, were when they were last painted.
+@derive(Copy)
+pub struct Painted { tube: [f32; 6] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0], cast: [f32; 6] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0] }
+
+/// Where the shader is told of it, and how far it is from the edge and the ends of the window.
+const TUBE: u64 = 12
+const TUBE_IN: f32 = 11.0
+const TUBE_END: f32 = 14.0
+/// How near the edge a press is meant for it.
+const TUBE_REACH: f32 = 20.0
+
+/// Where the lit part starts and how long it is. A phone keeps the scrollbar it has, and so does a page that
+/// is all in sight.
+fn lit_part(s: Page, tall: f32) -> Option<(f32, f32)> {
+    if s.w < 700.0 || tall <= s.h + 1.0 { return .None }
+    let all = s.h - TUBE_END * 2.0
+    let long = std.f32.min(all, std.f32.max(60.0, all * s.h / tall))
+    .Some((TUBE_END + (all - long) * std.f32.clamp(s.down / (tall - s.h), 0.0, 1.0), long))
+}
+
+/// Neon catches with a stutter. `t` is since it was switched on, in seconds.
+fn catches(t: f32) -> f32 {
+    if t < 0.0 { 0.0 } else if t < 0.07 { 0.7 } else if t < 0.20 { 0.04 } else if t < 0.29 { 0.9 } else if t < 0.46 { 0.10 } else { 1.0 }
+}
+
+/// Tells the shader of it.
+fn neon(mut s: Page, p: Plan, now: f64, dt: f32, mut out: [f32]) {
+    watch(mut s, p, dt)
+    let .Some(part_) = lit_part(s, p.tall) else { s.tube.long = 0.0; s.tube.was = s.down; return }
+    // Brighter while it is held or the page moves, so that it is seen to answer.
+    let moves = std.f32.abs(s.down - s.tube.was) > 0.5
+    s.tube.was = s.down
+    let to: f32 = if s.tube.held >= 0.0 { 1.45 } else if moves || s.tube.near { 1.2 } else { 0.85 }
+    s.tube.power = if s.still { to } else { s.tube.power + (to - s.tube.power) * nearing(dt, if to > s.tube.power { 14.0 } else { 2.5 }) }
+    // On the first page it waits for the streetlight.
+    let since = (now - s.since).to_f32() - (if s.view == .Home { CATCHES * 0.85 } else { 0.0 })
+    s.tube.top = part_.0
+    s.tube.long = part_.1
+    let on = s.tube.power * (if s.still { 1.0 } else { catches(since) })
+    let (gas, wire) = broken(mut s, p, dt)
+    s.tube.wire = on * wire
+    s.tube.lit = on * gas + s.tube.wire * WIRE
+    out[TUBE] = s.w - TUBE_IN
+    out[TUBE + 1] = s.tube.top
+    out[TUBE + 2] = s.tube.top + s.tube.long
+    out[TUBE + 3] = s.tube.lit
+}
+
+/// What the pointer does by it: moves (0), presses (1) or lets go (2). Says how far down the page is to go,
+/// or -1 where that is none of its business.
+pub fn tube_at(mut s: Page, what: u32, x: f32, y: f32) -> f32 {
+    let tall = plan_of(s).tall
+    let .Some(part_) = lit_part(s, tall) else { s.tube.held = -1.0; s.tube.near = false; return -1.0 }
+    s.tube.near = x >= s.w - TUBE_REACH && x <= s.w
+    if what == 2 { s.tube.held = -1.0; return -1.0 }
+    if what == 1 && s.tube.near {
+        // Off the lit part, that comes to the pointer by its middle.
+        let on = y - part_.0
+        s.tube.held = if on >= 0.0 && on <= part_.1 { on } else { part_.1 / 2.0 }
+    }
+    if s.tube.held < 0.0 { return -1.0 }
+    std.f32.clamp((y - s.tube.held - TUBE_END) / std.f32.max(1.0, s.h - TUBE_END * 2.0 - part_.1), 0.0, 1.0) * (tall - s.h)
+}
+
+/// The colour the gas shines in, from 0 to 1, and what it is along its middle, where it is too bright for that.
+const GAS: (f32, f32, f32) = (0.16, 1.0, 0.10)
+const BRIGHT: (f32, f32, f32) = (0.84, 1.0, 0.78)
+/// How wide the strip at the edge is that it is painted in, with the glow close about it.
+const TUBE_STRIP: f32 = 44.0
+
+fn between(a: f32, b: f32, k: f32) -> f32 { a + (b - a) * k }
+
+/// How thick the glass is, from its middle.
+const GLASS_R: f32 = 4.2
+
+/// One place of it: how much of each colour and how solid. `x` is from the middle of the glass and `y` down
+/// the window, in points, and `sharp` is how many pixels there are to a point.
+fn painted(t: Tube, x: f32, y: f32, sharp: f32) -> (f32, f32, f32, f32) {
+    let under = in_glass(t, std.f32.max(t.lit - t.wire * WIRE, 0.0), x, y, sharp)
+    if t.wire <= 0.0 { return under }
+    // Where there is glass still, from its sides to where it broke.
+    let past = if t.jag > 0.0 { y - t.top - t.long + teeth(x) } else { t.top + teeth(x) - y }
+    let ends = if t.jag > 0.0 { t.top + GLASS_R - y } else { y - t.top - t.long + GLASS_R }
+    let inside = std.f32.clamp(0.5 - (std.f32.hypot(x, std.f32.max(ends, 0.0)) - GLASS_R + 0.4) * sharp, 0.0, 1.0) * std.f32.clamp(0.5 - past * sharp, 0.0, 1.0)
+    over(dying(t, x, y, inside), under)
+}
+
+/// One colour over another.
+fn over(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> (f32, f32, f32, f32) {
+    let solid = a.3 + b.3 * (1.0 - a.3)
+    if solid <= 0.0 { return b }
+    let k = a.3 / solid
+    (between(b.0, a.0, k), between(b.1, a.1, k), between(b.2, a.2, k), solid)
+}
+
+/// How much light a dying tube gives beside a whole one, and the colours of its end, where the filament
+/// is: a hot green, and nearly white in the middle of that.
+const WIRE: f32 = 0.40
+const HOTTER: (f32, f32, f32) = (0.40, 1.0, 0.22)
+const HOTTEST: (f32, f32, f32) = (0.90, 1.0, 0.82)
+
+/// The dull green in what is left of the glass, and the light that lies about it.
+fn dying(t: Tube, x: f32, y: f32, inside: f32) -> (f32, f32, f32, f32) {
+    // The filament is at the end that is whole. It stays warm while the rest falters.
+    let end = if t.jag > 0.0 { t.top + 7.0 } else { t.top + t.long - 7.0 }
+    let from = std.f32.abs(y - end)
+    let heat = std.f32.sqrt(std.f32.min(t.wire, 1.0))
+    let body = std.f32.min(t.wire, 1.15) * (0.62 + 0.38 * std.f32.exp(0.0 - from / 40.0))
+    let core = std.f32.exp(0.0 - x * x / 3.2)
+    let far = std.f32.hypot(x, std.f32.max(from - 3.0, 0.0))
+    let near = std.f32.max(from - 1.0, 0.0)
+    let warm = heat * std.f32.exp(0.0 - near / 11.0)
+    let hot = heat * std.f32.exp(0.0 - std.f32.pow(near / 7.0, 2.0)) * (0.70 + 0.30 * core)
+    let lit = 0.55 + 0.45 * std.f32.min(body, 1.0)
+    let c = (between(lit * (0.13 + 0.22 * core), HOTTER.0, warm), between(lit * (0.66 + 0.20 * core), HOTTER.1, warm), between(lit * (0.12 + 0.18 * core), HOTTER.2, warm))
+    let gas = (between(c.0, HOTTEST.0, hot), between(c.1, HOTTEST.1, hot), between(c.2, HOTTEST.2, hot), inside * std.f32.min(std.f32.max(body * 1.35, std.f32.max(warm, hot)), 1.0))
+    let along = std.f32.max(std.f32.max(t.top - y, y - t.top - t.long), 0.0)
+    let halo = heat * 0.62 * std.f32.exp(0.0 - far / 7.0) + body * 0.20 * std.f32.exp(0.0 - std.f32.hypot(x, along) / 6.0)
+    over(gas, (GAS.0, GAS.1, GAS.2, std.f32.min(halo * (1.0 - soft(18.0, 32.0, std.f32.hypot(x, along))), 1.0)))
+}
+
+/// The glass, with the gas in it `lit` so much.
+fn in_glass(t: Tube, lit: f32, x: f32, y: f32, sharp: f32) -> (f32, f32, f32, f32) {
+    // A broken end is not round, but goes on to its teeth.
+    let top = if t.jag < 0.0 { t.top - 30.0 } else { t.top }
+    let end = t.top + t.long + (if t.jag > 0.0 { 30.0 } else { 0.0 })
+    let off = std.f32.hypot(x, std.f32.max(std.f32.max(top + GLASS_R - y, y - end + GLASS_R), 0.0))
+    let past = if t.jag > 0.0 { y - t.top - t.long + teeth(x) } else if t.jag < 0.0 { t.top + teeth(x) - y } else { -99.0 }
+    let glow = std.f32.min(0.72 * lit * std.f32.exp(0.0 - off / 6.0) * (1.0 - soft(20.0, 32.0, off)) * (1.0 - soft(-4.0, 16.0, past)), 1.0)
+    let glass = std.f32.clamp(0.5 - (off - GLASS_R) * sharp, 0.0, 1.0) * std.f32.clamp(0.5 - past * sharp, 0.0, 1.0)
+    if glass <= 0.0 { return (GAS.0, GAS.1, GAS.2, glow) }
+    // Too bright for its colour along its middle, and its own towards the glass. Not lit, it is dark glass.
+    let middle = std.f32.exp(0.0 - off * off / 4.4)
+    let shines = std.f32.min(lit, 1.0)
+    // Broken, it can be seen through, but for its sides and where it broke.
+    let sides = std.f32.max(soft(2.2, 4.0, off), soft(-3.0, -0.5, past))
+    if t.jag != 0.0 { glass *= between(0.30 + 0.45 * sides, 1.0, shines) }
+    let more = (if t.jag != 0.0 { 0.07 + 0.30 * sides } else { 0.05 }) * (1.0 - shines) + 0.12 * std.f32.max(lit - 1.0, 0.0)
+    let c: [f32; 3] = [between(GAS.0, BRIGHT.0, middle) * shines + more, between(GAS.1, BRIGHT.1, middle) * shines + more, between(GAS.2, BRIGHT.2, middle) * shines + more]
+    // The glass over the glow.
+    let solid = glass + glow * (1.0 - glass)
+    let k = glass / solid
+    (between(GAS.0, c[0], k), between(GAS.1, c[1], k), between(GAS.2, c[2], k), solid)
+}
+
+fn byte_of(x: f32) -> u8 { (std.f32.clamp(x, 0.0, 1.0) * 255.0 + 0.5).to_u8() }
+
+/// Paints it, `w` by `h` pixels, four bytes to each. Says whether there was anything new to paint.
+pub fn paint_tube(mut s: Page, w: u64, h: u64, sharp: f32, mut out: [u8]) -> bool {
+    let t = s.tube
+    let now: [f32; 6] = [t.top, t.long, t.lit, h.to_f32(), t.jag, t.wire]
+    let same = now[0] == s.painted.tube[0] && now[1] == s.painted.tube[1] && std.f32.abs(now[2] - s.painted.tube[2]) < 0.004 && now[3] == s.painted.tube[3] && now[4] == s.painted.tube[4] && std.f32.abs(now[5] - s.painted.tube[5]) < 0.004
+    if out.len() < w * h * 4 || same { return false }
+    s.painted.tube = now
+    if t.long <= 0.0 { for i in 0..w * h * 4 { out[i] = 0 }; return true }
+    let wide = w * 4
+    // Well away from its ends each row is like the last such one, so that is worked out once.
+    let like: Option<u64> = .None
+    for j in 0..h {
+        let y = (j.to_f32() + 0.5) / sharp
+        let to = j * wide
+        if y < t.top - 34.0 || y > t.top + t.long + 34.0 { for i in 0..wide { out[to + i] = 0 }; continue }
+        let inside = t.jag == 0.0 && y > t.top + 14.0 && y < t.top + t.long - 14.0
+        if inside && like is .Some(row) { for i in 0..wide { out[to + i] = out[row * wide + i] }; continue }
+        for i in 0..w { lay_down(mut out, to + i * 4, painted(t, (i.to_f32() + 0.5) / sharp - (TUBE_STRIP - TUBE_IN), y, sharp)) }
+        if inside { like = .Some(j) }
+    }
+    true
+}
+
+fn lay_down(mut out: [u8], at: u64, c: (f32, f32, f32, f32)) {
+    out[at] = byte_of(c.0)
+    out[at + 1] = byte_of(c.1)
+    out[at + 2] = byte_of(c.2)
+    out[at + 3] = byte_of(c.3)
+}
+
+/// How far from the edge its light on the cards is painted, in points. There is a pixel to each point.
+const CAST: f32 = 300.0
+
+/// How much light falls off by `far`, which is halved at `half`.
+fn falls(far: f32, half: f32) -> f32 { let k = far / half; 1.0 / (1.0 + k * k) }
+
+/// Paints its light on a box: along its edge, most where that faces the tube, in from there, and a little over
+/// the whole of its face.
+fn cast_on(t: Tube, s: Page, box_: Spot, r: f32, mut out: [u8]) {
+    let left = s.w - CAST
+    if box_.w <= 0.0 || box_.x + box_.w <= left { return }
+    let bx = std.f32.round(box_.x) - left
+    let by = std.f32.round(box_.y)
+    let x0 = std.f32.max(bx, 0.0).to_u64()
+    let x1 = std.f32.min(bx + box_.w, CAST).to_u64()
+    let y0 = std.f32.max(std.f32.max(by, 0.0), t.top - 260.0).to_u64()
+    let y1 = std.f32.min(std.f32.min(by + box_.h, s.h), t.top + t.long + 260.0)
+    if y1 <= 0.0 { return }
+    let half_w = box_.w / 2.0
+    let half_h = box_.h / 2.0
+    let tube_x = CAST - TUBE_IN
+    let hue: [u8; 3] = [byte_of(GAS.0), byte_of(GAS.1), byte_of(GAS.2)]
+    // Beside the tube each row's face is lit like the last one's.
+    let fades: Vec<f32> = [1.0 - soft(180.0, 285.0, tube_x - i.to_f32() - 0.5) for i in 0..x1]
+    let face: Vec<f32> = [0.25 * falls(tube_x - i.to_f32() - 0.5, 76.0) * fades[i] for i in 0..x1]
+    for j in y0..y1.to_u64() {
+        let y = j.to_f32() + 0.5
+        let dy = std.f32.max(std.f32.max(t.top - y, y - t.top - t.long), 0.0)
+        for i in x0..x1 {
+            let x = i.to_f32() + 0.5
+            let dx = tube_x - x
+            let fades_ = fades[i]
+            let much = face[i]
+            if dy > 0.0 {
+                let far = std.f32.sqrt(dx * dx + dy * dy)
+                if far >= 285.0 { continue }
+                fades_ = 1.0 - soft(180.0, 285.0, far)
+                much = 0.25 * falls(far, 76.0) * fades_
+            }
+            if fades_ <= 0.0 { continue }
+            // How far in from the edge, round the corners as well, and which way that edge faces.
+            let qx = std.f32.abs(x - bx - half_w) - half_w + r
+            let qy = std.f32.abs(y - by - half_h) - half_h + r
+            let nx: f32 = 0.0
+            let ny: f32 = 0.0
+            let in_: f32 = 0.0
+            if qx > 0.0 && qy > 0.0 {
+                let long = std.f32.max(std.f32.sqrt(qx * qx + qy * qy), 0.001)
+                nx = qx / long
+                ny = qy / long
+                in_ = r - long
+            } else if qx > qy { nx = 1.0; in_ = r - qx } else { ny = 1.0; in_ = r - qy }
+            if in_ <= 0.0 { continue }
+            if in_ < 26.0 {
+                if x < bx + half_w { nx = 0.0 - nx }
+                if y < by + half_h { ny = 0.0 - ny }
+                // The tube is long, so an edge is lit from all along it.
+                let faces: f32 = 0.0
+                for n in 0..5 {
+                    let ty = t.top + t.long * (n.to_f32() + 0.5) / 5.0 - y
+                    let d = std.f32.sqrt(dx * dx + ty * ty)
+                    faces += std.f32.max((nx * dx + ny * ty) / d, 0.0) * falls(d, 110.0) / 5.0
+                }
+                much += faces * (2.8 * std.f32.clamp(1.6 - in_, 0.0, 1.0) + 0.75 * std.f32.exp(0.0 - in_ / 7.0)) * fades_
+            }
+            let at = (j * CAST.to_u64() + i) * 4
+            out[at] = hue[0]
+            out[at + 1] = hue[1]
+            out[at + 2] = hue[2]
+            out[at + 3] = byte_of(std.f32.min(much * t.lit, 0.95))
+        }
+    }
+}
+
+/// Paints its light on the cards and the buttons by it, `h` points down, and says whether there was anything
+/// new to paint.
+pub fn paint_cast(mut s: Page, h: u64, mut out: [u8]) -> bool {
+    let t = s.tube
+    let w = CAST.to_u64()
+    let now: [f32; 6] = [t.top, t.long, t.lit, s.down, s.w, h.to_f32() + (match s.view { .Home => 0.0, .Cli => 0.125, .Scripting => 0.25, .Terms => 0.375, .Privacy => 0.5 })]
+    let same = true
+    for i in 0..6 { if std.f32.abs(now[i] - s.painted.cast[i]) > (if i == 2 { 0.008 } else { 0.0 }) { same = false } }
+    if same || out.len() < w * h * 4 { return false }
+    s.painted.cast = now
+    for i in 0..w * h * 4 { out[i] = 0 }
+    if t.long <= 0.0 || t.lit <= 0.0 { return true }
+    let p = plan_of(s)
+    for c in p.clips { cast_on(t, s, Spot { y: c.y - s.down, ..c }, 10.0, mut out) }
+    for c in p.steps { cast_on(t, s, Spot { y: c.y - s.down, ..c }, 10.0, mut out) }
+    cast_on(t, s, Spot { y: 24.0 - s.down, ..download_at(s, p) }, 8.0, mut out)
+    cast_on(t, s, Spot { y: p.foot.y - s.down, ..p.foot }, 0.0, mut out)
+    // It floats over the rest, so its own light is instead of theirs.
+    cast_on(t, s, builder_at(s), 8.0, mut out)
+    true
+}
+
+/// The light it throws, for the GPU, which is where the liquid is that it falls on.
+const NEON: str = r#"
+// From a place to the nearest of the lit gas.
+fn to_gas(p: vec2f) -> vec2f { let t = u[3]; return vec2f(t.x - p.x, clamp(p.y, t.y + 3.0, t.z - 3.0) - p.y); }
+fn by_tube(p: vec2f, near: f32) -> bool { return u[3].x > 0.0 && u[3].x - p.x < near; }
+fn glow_of_gas(p: vec2f) -> vec3f {
+  let far = length(to_gas(p));
+  return min(GAS * u[3].w * (0.26 * exp(-far / 22.0) + 0.12 * exp(-far / 70.0)) * smoothstep(300.0, 180.0, far), vec3f(1.0));
+}
+// What the metal gives back of it at a place that faces `n`: the tube itself, as in a mirror, and round that a
+// broader shine.
+fn in_metal(p: vec2f, n: vec3f) -> vec3f {
+  let t = u[3]; let to_it = to_gas(p); let far = length(to_it);
+  let fades = t.w * smoothstep(760.0, 120.0, far);
+  let dx = t.x - p.x;
+  // Where the eye is sent on to, off the metal. The tube is some way before it.
+  let r = vec3f(2.0 * n.z * n.x, -2.0 * n.z * n.y, 2.0 * n.z * n.z - 1.0);
+  let across = dot(normalize(r.xz + vec2f(1e-4, 0.0)), normalize(vec2f(dx, 60.0)));
+  let y = p.y + r.y / max(r.x, 0.15) * dx;
+  let ends = smoothstep(t.y - 60.0, t.y + 10.0, y) * smoothstep(t.z + 60.0, t.z - 10.0, y);
+  let line = smoothstep(0.972, 0.997, across) * ends;
+  let broad = pow(max(across, 0.0), 6.0) * mix(0.35, 1.0, ends);
+  let near = fall(far, 95.0);
+  return fades * (mix(GAS, vec3f(1.0), 0.45) * line * (0.50 + 0.50 * near) + GAS * broad * (0.12 + 0.62 * near));
+}
+"#

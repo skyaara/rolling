@@ -1,0 +1,218 @@
+// Runs the page. What is on it, where, and what a press means is all in Blood (surface.wasm); this
+// hands it what the browser knows and shows what comes back.
+import { EV } from './ui/abi.js'
+import { openWindow } from './ui/window.js'
+import { load, renderer } from './ui/render.js'
+import { semantics, ensureOverlayCanvases, ensureHostStyle } from './ui/host.js'
+import { liquid } from './liquid.js'
+
+const SCROLLED = 100, TOOK = 101, TOLD = 884
+// The pictures by their numbers, after the clips: the icon twice, and then these, and past them an arrow each.
+const SIGN = 19, ICON = 20, MARKS = ['claude', 'codex', 'opencode', 'grok', 'cursor', 'github']
+const picture = id => id <= ICON ? 'mark.png' : `marks/${MARKS[id - ICON - 1] ?? 'arrow'}.svg`
+const HOME = 40, PLAIN = 7, TITLE = 8
+const el = id => document.getElementById(id)
+const page = el('page'), access = el('access'), back = el('back'), labels = el('labels'), clips = el('clips')
+const still = matchMedia('(prefers-reduced-motion: reduce)')
+
+async function run() {
+  const { overlayBack, overlayLabels, accessOverlay } = ensureOverlayCanvases(page, access)
+  ensureHostStyle()
+  // Compiled as it comes, where the server says what it is.
+  const compiled = WebAssembly.instantiateStreaming(load('surface.wasm'), {}).catch(async () => WebAssembly.instantiate(await (await load('surface.wasm')).arrayBuffer(), {}))
+  const [made, [, draw]] = await Promise.all([compiled, renderer(back, fail, overlayBack), document.fonts.load('15px OpenMono')])
+  const ui = await openWindow(made, document.documentElement.clientWidth, innerHeight, still.matches)
+  const { exports: e, handle } = ui
+  // Room in Blood's memory, and what a call left there.
+  const from = (n, Kind, call) => {
+    const long = n * Kind.BYTES_PER_ELEMENT, at = e.blood_alloc(long, 16) >>> 0
+    try { call(at, n); return new Kind(e.memory.buffer, at, n).slice() } finally { e.blood_free(at, long) }
+  }
+  const blood = {
+    mould() {
+      let n = 0
+      const [width] = from(1, Uint32Array, across => { n = e.page_mould(handle, 0, 0, across) })
+      const halves = from(n, Uint16Array, (at, n) => from(1, Uint32Array, across => e.page_mould(handle, at, n, across)))
+      return { width, height: n / width, halves }
+    },
+    letters() {
+      const { width, height } = blood.mould()
+      return { width, height, solid: from(width * height, Uint8Array, (at, n) => e.page_letters(handle, at, n)) }
+    },
+    words: what => new TextDecoder().decode(from(e.page_words(handle, what, 0, 0), Uint8Array, (at, n) => e.page_words(handle, what, at, n))),
+    told: TOLD,
+  }
+  const metal = await liquid(blood, el('behind'))
+  const told = e.blood_alloc(TOLD * 4, 16) >>> 0
+
+  // The scrollbar and its light on the cards are painted in Blood, pixel by pixel, and only shown here.
+  const painting = (canvas, call) => {
+    const on = canvas.getContext('2d')
+    let at = 0, room = 0
+    return {
+      size(w, h) {
+        if (canvas.width === w && canvas.height === h) return
+        if (room) e.blood_free(at, room)
+        canvas.width = w; canvas.height = h; room = w * h * 4; at = e.blood_alloc(room, 16) >>> 0
+        // What was in that room before is anyone's guess.
+        new Uint8Array(e.memory.buffer, at, room).fill(0)
+      },
+      draw() {
+        const now = call(canvas, at, room)
+        if (now === 2) this.size(Math.round(300 * scale), Math.round(height * scale))
+        else if (now) on.putImageData(new ImageData(new Uint8ClampedArray(e.memory.buffer, at, room), canvas.width, canvas.height), 0, 0, ...(now.length ? now : [0, 0, canvas.width, canvas.height]))
+      },
+    }
+  }
+  const neon = painting(el('neon'), (c, at, room) => e.page_neon(handle, c.width, c.height, scale, at, room))
+  const cast = painting(el('cast'), (c, at, room) => e.page_cast(handle, c.height, at, room))
+  // What flies off it when it breaks, for which there is only room made once it has. Only what is new is shown.
+  const fresh = e.blood_alloc(16, 16) >>> 0
+  const bits = painting(el('bits'), (c, at, room) => {
+    const now = e.page_bits(handle, c.width, c.height, scale, at, room, fresh, 4)
+    return now === 1 ? [...new Uint32Array(e.memory.buffer, fresh, 4)] : now
+  })
+
+  const ink = labels.getContext('2d'), overlayInk = overlayLabels.getContext('2d')
+  let width = 0, height = 0, scale = 1, sharp = 1, due = true, wake = 0, byPointer = false, down = null, sync = null, again = 0
+  function send(kind = 0, mods = 0, a = 0, b = 0) {
+    const frame = ui.step(performance.now(), kind, mods, a, b)
+    frame.pointerFocus = byPointer
+    draw(frame, width, height, scale, { baseInk: ink, overlayInk, showShapes: true, showLabels: true })
+    sync(frame, kind === EV.down)
+    place(frame.surfaces)
+    clearTimeout(wake)
+    due = frame.wakeup.kind === 'now'
+    if (frame.wakeup.kind === 'at') wake = setTimeout(() => { due = true }, Math.max(0, frame.wakeup.deadline - performance.now()))
+    const asked = e.page_asked(handle)
+    if (asked) act(asked)
+    return frame
+  }
+
+  const doing = [
+    what => scrollTo({ top: e.page_goes(handle, what), behavior: still.matches ? 'auto' : 'smooth' }),
+    what => window.open(blood.words(what), '_blank', 'noopener'),
+    what => navigator.clipboard.writeText(blood.words(what)).then(() => {
+      send(TOOK, 0, what); clearTimeout(again); again = setTimeout(() => send(TOOK, 0, 0), 2000)
+    }, () => prompt('Copy this', blood.words(what))),
+    what => { if (what === shown) return scrollTo({ top: 0, behavior: still.matches ? 'auto' : 'smooth' }); history.pushState(null, '', what === HOME ? location.pathname + location.search : '#' + blood.words(what)); show() },
+  ]
+  const act = what => doing[e.page_does(what)](what)
+
+  // Which page it is goes by the end of the address, so that each has one of its own and Back works.
+  const article = document.querySelector('article'), first = article.innerHTML
+  let shown = HOME
+  function show() {
+    const what = [1, 2, 3, 4].map(i => HOME + i).find(what => '#' + blood.words(what) === location.hash) ?? HOME
+    if (what === shown) return
+    shown = what
+    if (e.page_show(handle, what)) metal.cast()
+    document.title = blood.words(TITLE)
+    if (what === HOME) article.innerHTML = first
+    else article.replaceChildren(Object.assign(document.createElement('pre'), { textContent: blood.words(PLAIN) }))
+    document.body.style.height = `${e.page_tall(handle)}px`
+    scrollTo({ top: 0, behavior: 'instant' })
+    scrolled = -1
+  }
+  addEventListener('popstate', () => show())
+
+  // The clips are the browser's to play. Blood says where they go, and only those in sight run. One is only
+  // asked for when it is in sight, and once the page has moved, when it is less than a window away.
+  const films = new Map()
+  function place(surfaces) {
+    const seen = new Set(), early = scrollY > 0 ? innerHeight : 0
+    for (const s of surfaces) {
+      let v = films.get(s.slotId)
+      if (!v) {
+        v = document.createElement('div')
+        const film = s.slotId >= SIGN ? Object.assign(new Image(), { src: picture(s.slotId), alt: '' }) : Object.assign(document.createElement('video'), { muted: true, loop: true, playsInline: true, preload: 'none' })
+        v.append(film); (s.slotId >= SIGN ? el('marks') : clips).append(v); films.set(s.slotId, v)
+      }
+      const [x, y, w, h] = s.rect
+      v.style.cssText = `transform:translate(${x}px,${y}px);width:${w}px;height:${h}px`
+      const film = v.firstChild
+      if (s.slotId < SIGN && !film.poster && y < innerHeight + early && y + h > -early) {
+        film.poster = `clips/${s.slotId - 1}.jpg`; film.src = `clips/${s.slotId - 1}.mp4`
+        if (!still.matches) film.preload = 'auto'
+      }
+      if (y < innerHeight && y + h > 0) { seen.add(s.slotId); if (film.paused && film.src && !still.matches && s.slotId < SIGN) film.play().catch(() => {}) }
+    }
+    for (const [id, v] of films) if (!seen.has(id)) { v.style.display = 'none'; v.firstChild.pause?.() }
+  }
+
+  function resize() {
+    document.documentElement.classList.toggle('neon', document.documentElement.clientWidth >= 700)
+    // A phone says it is wider than it is while something on the page is too wide for it.
+    width = document.documentElement.clientWidth; height = innerHeight; scale = Math.min(devicePixelRatio || 1, 3)
+    // The liquid is soft, so past some size it is drawn a little coarser and nobody can tell.
+    sharp = Math.min(scale, 2, Math.sqrt(4.2e6 / (width * height)))
+    for (const c of ['back', 'labels', 'overlay', 'overlay-labels'].map(el)) { c.width = Math.round(width * scale); c.height = Math.round(height * scale) }
+    neon.size(Math.round(44 * scale), Math.round(height * scale)); cast.size(300, height)
+    if (el('bits').width) bits.size(Math.round(300 * scale), Math.round(height * scale))
+    // By name: without WebGPU this is no longer the canvas the page came with.
+    const c = el('behind')
+    c.width = Math.round(width * sharp); c.height = Math.round(height * sharp)
+    send(EV.resize, 0, Math.round(width * 16), Math.round(height * 16))
+    document.body.style.height = `${e.page_tall(handle)}px`
+    scrolled = -1
+  }
+  let scrolled = -1
+  sync = semantics(access, accessOverlay, send, () => false, () => byPointer)
+  resize()
+  show()
+  addEventListener('resize', resize)
+
+  const at = ev => [Math.round(ev.clientX * 16), Math.round(ev.clientY * 16)]
+  // The scrollbar is Blood's too: it says where a press on it, or a drag, takes the page.
+  const tube = (what, ev) => {
+    const to = ev.pointerType !== 'touch' ? e.page_tube(handle, what, ev.clientX, ev.clientY) : -1
+    if (to >= 0) scrollTo({ top: to, behavior: 'instant' })
+    return to >= 0
+  }
+  page.addEventListener('pointerdown', ev => { byPointer = true; if (ev.button || !ev.isPrimary) return; if (tube(1, ev)) return page.setPointerCapture(ev.pointerId); down = ev.pointerId; send(EV.down, 0, ...at(ev)) })
+  addEventListener('pointerup', ev => { tube(2, ev); if (ev.pointerId !== down) return; down = null; send(EV.up, 0, ...at(ev)); if (ev.pointerType === 'touch') send(EV.move, 0, -16, -16) })
+  addEventListener('pointercancel', ev => { tube(2, ev); if (ev.pointerId === down) { down = null; send(EV.blur) } })
+  addEventListener('pointermove', ev => { if (tube(0, ev)) return; if (ev.pointerType !== 'touch') send(EV.move, 0, ...at(ev)) })
+  document.documentElement.addEventListener('pointerleave', () => send(EV.move, 0, -16, -16))
+  addEventListener('keydown', () => { byPointer = false }, true)
+  // Only what is in sight can have the keyboard, so past the last button Tab goes on down the page to
+  // the next, and past the first one back up.
+  const next = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
+  const buttons = () => [...access.querySelectorAll('button')].filter(b => b.offsetWidth)
+  const name = b => `${b.getAttribute('aria-label') || b.textContent} ${Math.round(b.getBoundingClientRect().top + scrollY)}`
+  addEventListener('keydown', async ev => {
+    if (ev.key !== 'Tab' || ev.altKey || ev.ctrlKey || ev.metaKey) return
+    const way = ev.shiftKey ? -1 : 1, all = buttons(), last = way > 0 ? all.at(-1) : all[0]
+    const more = () => way > 0 ? scrollY + innerHeight < document.body.offsetHeight - 1 : scrollY > 0
+    if ((all.length && document.activeElement !== last) || !more()) return
+    ev.preventDefault()
+    const had = new Set(all.map(name))
+    while (more()) {
+      scrollBy({ top: way * innerHeight * 0.5, behavior: 'instant' })
+      await next()
+      const found = buttons().filter(b => !had.has(name(b)))
+      if (found.length) return void (way > 0 ? found[0] : found.at(-1)).focus()
+    }
+  })
+
+  let drawn = 0
+  function frame(t) {
+    if (document.hidden) return void requestAnimationFrame(frame)
+    const now = Math.max(0, scrollY)
+    // A screen that shows more than 60 pictures a second has them all while the page moves, and every other
+    // one while it is only the lights and the metal that do.
+    if (now === scrolled && !due && t - drawn < 12) return void requestAnimationFrame(frame)
+    drawn = t
+    if (now !== scrolled) { scrolled = now; send(SCROLLED, 0, Math.round(now * 16)) }
+    else if (due) send()
+    if (e.page_look(handle, performance.now() / 1000, sharp, told, TOLD)) metal.draw(new Float32Array(e.memory.buffer, told, TOLD))
+    neon.draw(); cast.draw(); bits.draw()
+    // Last, so that whatever goes wrong goes wrong once.
+    requestAnimationFrame(frame)
+  }
+  requestAnimationFrame(frame)
+  document.documentElement.classList.add('runs')
+}
+
+function fail(err) { console.error(err); document.documentElement.classList.remove('runs') }
+run().catch(fail)

@@ -1,0 +1,237 @@
+/// Paths for the 3D camera: places it goes through one after another, and how they are written
+/// down. `0 left, 2 turn=10 tilt=20, 4 front size=1.2` is a place at each of three moments.
+namespace rolling.path
+
+@derive(Show)
+pub struct Bad { pub why: str }
+
+/// One place on the way. `at` is a share of the move, from 0 where it starts to 1 where it ends.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Stop { pub at: f64, pub pose: rolling.space.Pose = rolling.space.Pose {} }
+
+/// How it goes through them: in one flowing line, at an even pace from each to the next, or coming
+/// to rest at every one.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Through { Flow, Steady, Rest }
+pub const WAYS: [(str, Through); 3] = [("Flow", .Flow), ("Steady", .Steady), ("Rest", .Rest)]
+
+pub fn way(name: str) -> Option<Through> {
+    for w in WAYS { if std.text.eq_ignore_ascii_case(w.0, name) { return .Some(w.1) } }
+    .None
+}
+
+/// Ready-made paths.
+pub const PATHS: [(str, str); 6] = [
+    ("Orbit", "left, right"), ("Rise", "front tilt=-18 size=0.95, front tilt=32 size=0.95"), ("Push in", "front size=0.85, front turn=-10 tilt=6 size=1.3")
+    ("Pull back", "close, corner size=0.8"), ("Swoop", "corner, front turn=16 tilt=4 size=1.25, front"), ("Sway", "front turn=-14 tilt=6, front turn=0 tilt=12, front turn=14 tilt=6, front turn=0 tilt=0, front turn=-14 tilt=6")
+]
+
+// ---- Along it ----
+
+fn parts(p: rolling.space.Pose) -> [f64; 7] { [p.turn, p.tilt, p.roll, p.x, p.y, p.size, p.lens] }
+
+/// Where the camera is `u` of the way through the move.
+pub fn along(stops: Vec<Stop>, through: Through, u: f64) -> rolling.space.Pose {
+    let n = stops.len()
+    if n == 0 { return rolling.space.Pose {} }
+    if n == 1 || u <= stops[0].at { return stops[0].pose }
+    if u >= stops[n - 1].at { return stops[n - 1].pose }
+    let k: u64 = 0
+    while k + 2 < n && u >= stops[k + 1].at { k += 1 }
+    let (a, b) = (stops[k], stops[k + 1])
+    let long = std.f64.max(1e-9, b.at - a.at)
+    let s = std.f64.clamp((u - a.at) / long, 0.0, 1.0)
+    let from = parts(a.pose)
+    let to = parts(b.pose)
+    let out: Vec<f64> = []
+    for i in 0..7u64 {
+        out.push(match through {
+            .Steady => from[i] + (to[i] - from[i]) * s
+            .Rest => from[i] + (to[i] - from[i]) * s * s * s * (s * (s * 6.0 - 15.0) + 10.0)
+            .Flow => {
+                let m0 = lean(stops, k, i) * long
+                let m1 = lean(stops, k + 1, i) * long
+                let s2 = s * s
+                let s3 = s2 * s
+                (2.0 * s3 - 3.0 * s2 + 1.0) * from[i] + (s3 - 2.0 * s2 + s) * m0 + (3.0 * s2 - 2.0 * s3) * to[i] + (s3 - s2) * m1
+            }
+        })
+    }
+    rolling.space.Pose { turn: out[0], tilt: out[1], roll: out[2], x: out[3], y: out[4], size: out[5], lens: out[6] }
+}
+
+/// How fast one part of the pose is changing as the line goes through a place. It starts and ends
+/// at rest, never overshoots a place, and turns round exactly on one (Fritsch and Butland's way).
+fn lean(stops: Vec<Stop>, k: u64, i: u64) -> f64 {
+    if k == 0 || k + 1 >= stops.len() { return 0.0 }
+    let h0 = std.f64.max(1e-9, stops[k].at - stops[k - 1].at)
+    let h1 = std.f64.max(1e-9, stops[k + 1].at - stops[k].at)
+    let here = parts(stops[k].pose)[i]
+    let d0 = (here - parts(stops[k - 1].pose)[i]) / h0
+    let d1 = (parts(stops[k + 1].pose)[i] - here) / h1
+    if d0 * d1 <= 0.0 { return 0.0 }
+    3.0 * (h0 + h1) / ((2.0 * h1 + h0) / d0 + (h1 + 2.0 * h0) / d1)
+}
+
+// ---- In words ----
+
+/// A path as it was written. The places' times are seconds if `timed`, and otherwise shares.
+pub struct Route { pub stops: Vec<Stop>, pub timed: bool }
+
+fn number(s: str, name: str, low: f64, high: f64) -> f64 fails { Bad } {
+    let v = rolling.numbers.parse(s) ?? low - 1.0
+    if !(v >= low && v <= high) { fail Bad { why: "$name takes a number from ${rolling.look.said(low)} to ${rolling.look.said(high)}, not \"$s\"." } }
+    v
+}
+
+/// Sets one part of where the camera stands. `false` when it has no such part.
+pub fn part(mut p: rolling.space.Pose, name: str, value: str) -> bool fails { Bad } {
+    let most = rolling.space.FURTHEST
+    if name == "turn" { p.turn = number(value, name, 0.0 - most, most)?
+    } else if name == "tilt" { p.tilt = number(value, name, 0.0 - most, most)?
+    } else if name == "roll" { p.roll = number(value, name, -45.0, 45.0)?
+    } else if name == "x" { p.x = number(value, name, -1.0, 1.0)?
+    } else if name == "y" { p.y = number(value, name, -1.0, 1.0)?
+    } else if name == "size" { p.size = number(value, name, 0.2, 4.0)?
+    } else if name == "lens" { p.lens = number(value, name, 16.0, 135.0)?
+    } else { return false }
+    true
+}
+
+pub fn names() -> str { std.text.join([rolling.look.plain(a.0) for a in rolling.space.ANGLES], ", ") }
+
+fn angle(name: str) -> rolling.space.Pose fails { Bad } {
+    let .Some(p) = rolling.space.angle(name) else { fail Bad { why: "There's no camera angle called \"$name\". There are ${names()}." } }
+    p
+}
+
+/// Reads a path, or takes a ready-made one by its name. What a place doesn't say stays as it was at
+/// the place before, and at `from` for the first.
+pub fn read(text: str, from: rolling.space.Pose) -> Route fails { Bad } {
+    let said = text.clone()
+    for p in PATHS { if rolling.look.plain(p.0) == rolling.look.plain(text) { said = p.1.clone() } }
+    let stops: Vec<Stop> = []
+    let pose = from
+    let timed: u64 = 0
+    let shared: u64 = 0
+    for piece in said.replace(";", ",").replace("\n", ",").split(",") {
+        let words = piece.trim().split(" ").filter { w => !w.is_empty() }
+        if words.is_empty() { continue }
+        let at: f64 = -1.0
+        for i in 0..words.len() {
+            let w = words[i].clone()
+            let cut: u64 = w.find("=") ?? 0
+            if cut > 0 {
+                let name = w[0..cut].clone()
+                if !part(mut pose, name, w[cut + 1..w.len()].clone())? { fail Bad { why: "A place on a path has turn, tilt, roll, x, y, size and lens, and no $name." } }
+                continue
+            }
+            if i == 0 {
+                let share = w.ends_with("%")
+                let bare = if w.ends_with("%") || w.ends_with("s") { w[0..w.len() - 1].clone() } else { w.clone() }
+                let v = rolling.numbers.parse(bare) ?? -1.0
+                if v >= 0.0 {
+                    if share { if v > 100.0 { fail Bad { why: "$w is past the end of the path." } }; at = v / 100.0; shared += 1 } else { at = v; timed += 1 }
+                    continue
+                }
+            }
+            pose = angle(w)?
+        }
+        if at >= 0.0 && !stops.is_empty() && at <= stops[stops.len() - 1].at { fail Bad { why: "The places on a path go in order, each later than the one before." } }
+        stops.push(Stop { at, pose })
+    }
+    let n = stops.len()
+    if n < 2 { fail Bad { why: "A path needs two places or more, such as \"0 left, 3 right\", or one of ${std.text.join([rolling.look.plain(p.0) for p in PATHS], ", ")}." } }
+    if timed != n && shared != n && timed + shared > 0 { fail Bad { why: "Give every place on a path a time in seconds, or every one a share like 50%, or none of them." } }
+    if timed + shared == 0 { for i in 0..n { stops[i].at = i.to_f64() / (n - 1).to_f64() } }
+    Route { stops, timed: timed > 0 }
+}
+
+/// How long a path takes when nothing says: its last time, or a second and a half from each place
+/// to the next.
+pub fn Route.usual(r: Route) -> f64 { if r.timed { r.stops[r.stops.len() - 1].at } else { (r.stops.len() - 1).to_f64() * 1.5 } }
+
+/// Its places as shares of a move of `long` seconds.
+pub fn Route.fitted(r: Route, long: f64) -> Vec<Stop> fails { Bad } {
+    if !r.timed { return r.stops.clone() }
+    if r.usual() > long + 0.01 { fail Bad { why: "The path goes on to ${rolling.look.short(r.usual())} seconds, and the move is only ${rolling.look.short(std.f64.round(long * 100.0) / 100.0)} long." } }
+    [Stop { at: s.at / std.f64.max(0.001, long), pose: s.pose } for s in r.stops]
+}
+
+fn hundredth(x: f64) -> str { rolling.look.short(std.f64.round(x * 100.0) / 100.0) }
+
+/// Where it stands, in the words `read` takes.
+pub fn said(p: rolling.space.Pose) -> str {
+    for a in rolling.space.ANGLES { if rolling.space.angle(a.0) is .Some(q) { if q == p { return rolling.look.plain(a.0) } } }
+    let out = "front"
+    let usual = parts(rolling.space.Pose {})
+    let now = parts(p)
+    let all = ["turn", "tilt", "roll", "x", "y", "size", "lens"]
+    for i in 0..all.len() { if std.f64.abs(now[i] - usual[i]) >= 0.005 { out.push(" ${all[i]}=${hundredth(now[i])}") } }
+    out
+}
+
+/// A path as it can be read again, with when it gets to each place in seconds from where it starts.
+pub fn written(stops: Vec<Stop>, times: Vec<f64>) -> str { std.text.join(["${hundredth(std.f64.max(0.0, times[i]))} ${said(stops[i].pose)}" for i in 0..stops.len()], ", ") }
+
+// ---- While filming ----
+
+/// One of the words a camera step is given: a name and its value, or a value alone.
+@derive(Eq, Show, std.Json)
+pub struct Said { pub name: str = "", pub value: str = "" }
+
+/// A move with no end goes on until the next one, or the end of the take.
+pub const OPEN: f64 = 9_000_000.0
+
+/// Has the camera do as a step says from `t` on: go somewhere, follow a path and stay at its end, or
+/// with `out`, go back to where the look has it.
+pub fn steer(mut cams: Vec<rolling.edit.Cam>, t: f64, words: Vec<Said>) fails { Bad } {
+    // What isn't said stays as it is.
+    let pose = rolling.space.Pose {}
+    for c in cams { if t >= c.start && t < c.end { pose = c.stands(t) } }
+    let next = rolling.edit.Cam { start: t, end: OPEN }
+    let long: f64 = 0.0
+    let route = ""
+    let out = false
+    let some = false
+    let after_path = false
+    for w in words {
+        let name = if after_path { "path" } else { std.text.ascii_lower_str(w.name) }
+        after_path = false
+        if name.is_empty() {
+            if w.value == "out" || w.value == "off" || w.value == "back" { out = true } else if w.value == "path" { after_path = true } else { pose = angle(w.value)?; some = true }
+        } else if name == "angle" { pose = angle(w.value)?; some = true
+        } else if name == "path" { route = w.value.clone()
+        } else if name == "for" || name == "duration" || name == "seconds" { long = number(w.value, name, 0.1, 3600.0)?
+        } else if name == "time" { next.time = number(w.value, name, 0.0, 10.0)?
+        } else if name == "drift" { next.drift = number(w.value, name, -60.0, 60.0)?
+        } else if name == "curve" {
+            next.curve = rolling.look.curve_number(w.value)
+            if next.curve == 0 { fail Bad { why: "There's no curve called ${w.value}." } }
+        } else if name == "through" {
+            let .Some(how) = way(w.value) else { fail Bad { why: "A path goes through its places with flow, steady or rest." } }
+            next.through = how
+        } else if part(mut pose, name, w.value)? { some = true } else { fail Bad { why: "The camera has no option called $name." } }
+    }
+    if after_path { fail Bad { why: "Say where the path goes, such as path=\"0 left, 3 right\"." } }
+    if !out && !some && route.is_empty() && next.drift == 0.0 { fail Bad { why: "Say where the camera goes: ${names()}, turn=20 tilt=10, a path, or out." } }
+    let read_route = if route.is_empty() { Route { stops: [], timed: false } } else { read(route, pose)? }
+    if out && (some || !route.is_empty()) { fail Bad { why: "`camera out` goes back, so it takes no place to go." } }
+    let whole = if route.is_empty() { 0.0 } else if long > 0.0 { long } else { read_route.usual() }
+    if !route.is_empty() { next.path = read_route.fitted(whole)? }
+    stop(mut cams, t)
+    if out { return }
+    next.pose = if next.path.is_empty() { pose } else { next.path[0].pose }
+    if next.path.is_empty() { next.end = if long > 0.0 { t + long } else { OPEN }; cams.push(next); return }
+    next.end = t + whole
+    let last = next.path[next.path.len() - 1].pose
+    cams.push(next)
+    // With a time of its own it goes back after. Otherwise it stays where the path left it.
+    if long <= 0.0 { cams.push(rolling.edit.Cam { start: t + whole, end: OPEN, pose: last }) }
+}
+
+/// Ends whatever the camera is doing at `t`, a path wherever it has got to.
+pub fn stop(mut cams: Vec<rolling.edit.Cam>, t: f64) {
+    cams = cams.filter { c => c.start < t }
+    for c in mut cams { if c.end > t { c.cut(t) } }
+}

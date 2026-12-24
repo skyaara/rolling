@@ -1,0 +1,18 @@
+Kokoro Core ML, vendored into Rolling.
+
+Source: https://github.com/mattmireles/kokoro-coreml at
+4b9aee6cb92c6632e63e664f3768c5a4b1fe7fa7, Apache License 2.0 (LICENSE here).
+
+- KokoroPipeline/: swift/Sources/KokoroPipeline; HybridGenerator retries a
+  function that fails to load concurrently, one at a time.
+- KokoroTTS/: swift-tts/Sources/KokoroTTS without the MisakiSwift phonemizer
+  (it needs MLX) and the bundled-resource loader, plus swift/Sources/KokoroG2P
+  (ported by that project from FluidAudio v0.17.4, Apache-2.0) as the English
+  front end. Rolling's changes are marked "Rolling" in the code:
+  - KokoroTTS loads with a g2p folder and uses KokoroEnglishFrontend for
+    American and British voices;
+  - any voice whose file is in the voices folder can be used;
+  - KokoroTimings.swift (new) times each spoken word.
+
+The models and voices are downloaded at first use from
+https://huggingface.co/mattmireles/kokoro-coreml (Kokoro-82M, Apache-2.0).

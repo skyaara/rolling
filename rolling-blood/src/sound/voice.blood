@@ -1,0 +1,177 @@
+/// Speaks lines of narration, with Kokoro's voices when their files are here and with the Mac's
+/// own, and knows when each word is said.
+namespace rolling.voice
+
+@derive(Show)
+pub struct Mute { pub why: str }
+
+@derive(std.Json)
+pub struct Voice { pub id: str, pub name: str, pub language: str, pub quality: i64 }
+
+/// The voices on this Mac, best first: Kokoro's, then the Mac's own, the ones in your language
+/// ahead of the rest.
+pub fn all() -> Vec<Voice> needs { rolling.mac.C, std.Unsafe } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let mine = rolling.mac.text(rolling.mac.C.get(rolling.mac.C.class(c"AVSpeechSynthesisVoice"), rolling.mac.C.sel(c"currentLanguageCode")))
+    let list = rolling.mac.C.get(rolling.mac.C.class(c"AVSpeechSynthesisVoice"), rolling.mac.C.sel(c"speechVoices"))
+    let out: Vec<Voice> = []
+    for i in 0..rolling.mac.count(list) {
+        let v = rolling.mac.item(list, i)
+        let id = rolling.mac.text(rolling.mac.C.get(v, rolling.mac.C.sel(c"identifier")))
+        // The joke voices from the nineties.
+        if id.starts_with("com.apple.speech.synthesis") { continue }
+        out.push(Voice { id, name: rolling.mac.text(rolling.mac.C.get(v, rolling.mac.C.sel(c"name"))), language: rolling.mac.text(rolling.mac.C.get(v, rolling.mac.C.sel(c"language"))), quality: rolling.mac.C.get_i64(v, rolling.mac.C.sel(c"quality")) })
+    }
+    out.sort_by { a, b => rank(b, mine).cmp(rank(a, mine)) }
+    let first = [ours(id) for id in rolling.kokoro.voices()]
+    for v in out { first.push(v.clone()) }
+    first
+}
+
+/// Better than the best of the Mac's own, which are 3.
+const NEURAL: i64 = 4
+
+fn ours(id: str) -> Voice {
+    let (name, language) = rolling.kokoro.called(id)
+    Voice { id: id.clone(), name, language, quality: NEURAL }
+}
+
+fn rank(v: Voice, mine: str) -> i64 {
+    let near = if v.language == mine { 200 } else if mine.len() >= 2 && v.language.starts_with(mine[0..2]) { 100 } else { 0 }
+    // Of the plain voices, these are the ones that sound least like a machine.
+    let nice = if v.name == "Samantha" || v.name == "Daniel" { 5 } else if v.id.contains("eloquence") { -5 } else { 0 }
+    near + v.quality * 10 + nice
+}
+
+/// A voice by name or id. Nothing asked for is the best one.
+pub fn find(wanted: str) -> Voice needs { rolling.mac.C, std.Unsafe } fails { Mute } {
+    let list = all()
+    if list.is_empty() { fail Mute { why: "This Mac has no voices installed." } }
+    if wanted.is_empty() { return list[0].clone() }
+    for v in list { if v.id == wanted || std.text.eq_ignore_ascii_case(v.name, wanted) { return v.clone() } }
+    // "Ava" for "Ava (Premium)".
+    for v in list { if std.text.ascii_lower_str(v.name).starts_with(std.text.ascii_lower_str(wanted)) { return v.clone() } }
+    if rolling.eleven.is_theirs(wanted) { return rolling.eleven.voice(wanted) }
+    if rolling.kokoro.is_ours(wanted) { fail Mute { why: "${rolling.kokoro.called(wanted).0} is one of Kokoro's voices, and its files aren't in ${rolling.kokoro.folder()}. Choose another: `rolling voices` lists them." } }
+    fail Mute { why: "There's no voice called $wanted. `rolling voices` lists them." }
+}
+
+/// A line once spoken: how long it is, and when each of its words starts.
+pub struct Spoken { pub seconds: f64, pub beats: Vec<f64> }
+
+/// Speaks `text` into a file at `path`. `pace` is 1 for the voice's usual speed.
+pub fn speak(text: str, voice: Voice, pace: f64, path: str) -> Spoken needs { std.sys.Fs, std.sys.Env, rolling.mac.C, std.Unsafe } fails { Mute } {
+    if rolling.eleven.is_theirs(voice.id) { return rolling.eleven.speak(text, voice.id, pace, path)? }
+    if rolling.kokoro.is_ours(voice.id) { return rolling.kokoro.speak(text, voice.id, pace, path)? }
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let line = rolling.mac.C.with(rolling.mac.C.class(c"AVSpeechUtterance"), rolling.mac.C.sel(c"speechUtteranceWithString:"), rolling.mac.string(text))
+    let who = rolling.mac.C.with(rolling.mac.C.class(c"AVSpeechSynthesisVoice"), rolling.mac.C.sel(c"voiceWithIdentifier:"), rolling.mac.string(voice.id))
+    let _ = rolling.mac.C.with(line, rolling.mac.C.sel(c"setVoice:"), who)
+    // Half is the usual speed; the scale runs away above that.
+    let rate = if pace > 1.0 { 0.5 + (pace - 1.0) * 0.14 } else { 0.5 * pace }
+    rolling.mac.C.put_f32(line, rolling.mac.C.sel(c"setRate:"), rate.to_f32())
+    let mouth = rolling.mac.make(c"AVSpeechSynthesizer")
+    let (sound, marks) = rolling.mac.listeners(rolling.mac.file_url(path))
+    rolling.mac.C.speak(mouth, rolling.mac.C.sel(c"writeUtterance:toBufferCallback:toMarkerCallback:"), line, sound, marks)
+    // The answers come through this thread's run loop.
+    let until = rolling.mac.C.now() + 60.0
+    let mode = rolling.mac.string("kCFRunLoopDefaultMode")
+    while rolling.mac.peek<u64>(sound.raw + rolling.mac.ENDED) == 0 && rolling.mac.C.now() < until { let _ = rolling.mac.C.turn(mode, 0.05, true) }
+    let hz = rolling.mac.peek<f64>(sound.raw + rolling.mac.RATE)
+    let frames = rolling.mac.peek<u64>(sound.raw + rolling.mac.LENGTH)
+    let file = rolling.mac.peek<rolling.mac.Obj>(sound.raw + 32)
+    // Letting go of the file is what finishes writing it.
+    if file.raw != 0 { rolling.mac.C.release(file) }
+    rolling.mac.C.release(mouth)
+    if frames == 0 || hz <= 0.0 { fail Mute { why: "${voice.name} couldn't say that line." } }
+    let at = rolling.mac.peek<u64>(marks.raw + 32)
+    let count = rolling.mac.peek<u64>(marks.raw + rolling.mac.LENGTH)
+    let heard: Vec<(u64, f64)> = []
+    let each: f64 = 4.0
+    for i in 0..count { heard.push((rolling.mac.peek<u64>(at + i * 16), rolling.mac.peek<u64>(at + i * 16 + 8).to_f64() / each / hz)) }
+    rolling.mac.C.free(at)
+    let seconds = frames.to_f64() / hz
+    Spoken { seconds, beats: matched(text, heard, seconds) }
+}
+
+/// When each word of `text` starts, given where in the text (in UTF-16 units) the voice was at
+/// each moment. A voice may split or join words, so any it didn't mention are spread between.
+pub fn matched(text: str, heard: Vec<(u64, f64)>, seconds: f64) -> Vec<f64> {
+    let starts: Vec<u64> = []
+    let unit: u64 = 0
+    let gap = true
+    for c in text.chars() {
+        let blank = c == 32 || c == 10 || c == 9 || c == 13
+        if !blank && gap { starts.push(unit) }
+        gap = blank
+        unit += if c > 0xFFFF { 2 } else { 1 }
+    }
+    let out: Vec<f64> = []
+    for i in 0..starts.len() {
+        let end = if i + 1 < starts.len() { starts[i + 1] } else { unit }
+        let at: f64 = -1.0
+        for h in heard { if at < 0.0 && h.0 >= starts[i] && h.0 < end { at = h.1 } }
+        out.push(at)
+    }
+    spread(out, seconds)
+}
+
+/// Fills in the words nobody knows the start of, which are below 0, between the ones they do.
+pub fn spread(known: Vec<f64>, seconds: f64) -> Vec<f64> {
+    let out = known.clone()
+    if out.len() > 0 && out[0] < 0.0 { out[0] = 0.0 }
+    let i: u64 = 0
+    while i < out.len() {
+        if out[i] >= 0.0 { i += 1; continue }
+        let j = i
+        while j < out.len() && out[j] < 0.0 { j += 1 }
+        let next = if j < out.len() { out[j] } else { seconds }
+        let last = out[i - 1]
+        for k in i..j { out[k] = last + (next - last) * (k - i + 1).to_f64() / (j - i + 1).to_f64() }
+        i = j
+    }
+    out
+}
+
+pub const LONGEST: u64 = 80
+pub const MOST_WORDS: u64 = 16
+
+/// The words of a line, whatever space is between them.
+pub fn words_of(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in text.replace("\n", " ").replace("\t", " ").replace("\r", " ").split(" ") { if !w.is_empty() { out.push(w.clone()) } }
+    out
+}
+
+/// Splits a spoken line into captions of a readable length, breaking at sentences first. Each
+/// shows from just before its first word until just after its last.
+pub fn captions(text: str, spoken: Spoken, at: f64, place: str) -> Vec<rolling.track.Caption> {
+    let words = words_of(text)
+    let out: Vec<rolling.track.Caption> = []
+    let from: u64 = 0
+    for i in 0..words.len() {
+        let line = std.text.join(words.slice(from, i + 1), " ")
+        let last = i + 1 == words.len()
+        let ends = words[i].ends_with(".") || words[i].ends_with("!") || words[i].ends_with("?")
+        let long = !last && (line.len() + 1 + words[i + 1].len() > LONGEST || i + 1 - from >= MOST_WORDS)
+        if !last && !ends && !long { continue }
+        let begin = if from < spoken.beats.len() { spoken.beats[from] } else { 0.0 }
+        let stop = if last || i + 1 >= spoken.beats.len() { spoken.seconds + 0.4 } else { spoken.beats[i + 1] - 0.1 }
+        let start = std.f64.max(0.0, at + begin - 0.1)
+        out.push(rolling.track.Caption {
+            start, end: std.f64.max(start + 0.2, at + stop), text: line, place: place.clone()
+            beats: [std.f64.max(0.0, at + b - start) for b in spoken.beats.slice(std.num.min(from, spoken.beats.len()), std.num.min(i + 1, spoken.beats.len()))]
+        })
+        from = i + 1
+    }
+    out
+}
+
+/// The name of the next sound file for a take.
+pub fn fresh(dir: str) -> str needs { std.sys.Fs } {
+    let n: u64 = 1
+    while std.sys.Fs.exists(std.path.join(dir, "say-$n.caf")) ?? false { n += 1 }
+    "say-$n.caf"
+}

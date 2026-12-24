@@ -1,0 +1,156 @@
+/// What the shader is told each frame: the pools, how full each heading is, and what runs between them.
+namespace site
+
+/// How far a heading has poured into the next, how fast it is going, and whether it is to.
+@derive(Copy)
+pub struct Pour { at: f32 = 0.0, rate: f32 = 0.0, on: bool = false }
+
+/// How many numbers the shader is told, and where each part of them starts.
+pub const TOLD: u64 = 884
+const WORDS: u64 = 16
+const LEVELS: u64 = 28
+const BUTTONS: u64 = 40
+const CARDS: u64 = 44
+/// The last two cards, for which there is no room by the rest.
+const SPARE: u64 = 876
+const POOLS: u64 = 84
+const STREAMS: u64 = 196
+const OPENS: u64 = 484
+const LAMPS: u64 = 488
+/// How long the streetlight takes to catch, in seconds: slow enough to read what each flash shows.
+const CATCHES: f32 = 2.8
+/// Blood finds a way or two and the rest trickles: how thick each stream is, against the usual.
+const HEAVY: [f32; 6] = [0.55, 1.75, 0.7, 0.45, 1.35, 0.6]
+
+fn part(x: f32, a: f32, b: f32) -> f32 { std.f32.clamp((x - a) / (b - a), 0.0, 1.0) }
+/// How full the next heading is: it starts as the first stream lands, and settles gently.
+fn taken(k: f32) -> f32 { let x = 1.0 - part(k, 0.48, 1.0); 1.0 - std.f32.pow(x, 1.5) }
+fn nearing(dt: f32, rate: f32) -> f32 { 1.0 - std.f32.exp(0.0 - dt * rate) }
+
+/// How far down the page a heading lets go: when the next is in sight, to be seen filling.
+fn lets_go(p: Plan, i: u64, h: f32) -> f32 { std.f32.max(p.tops[i], p.tops[i + 1] - h * 0.9) }
+
+/// Takes a pour on. Scrolling only sets it off: then it runs by itself, in one go, for about two
+/// seconds. A little way back up the page it returns, and quicker.
+fn poured(mut o: Pour, down: f32, from: f32, h: f32, dt: f32) {
+    if down > from { o.on = true }
+    if down < std.f32.max(from - h * 0.05, from * 0.5) { o.on = false }
+    o.rate += ((if o.on { 0.52 } else { -1.1 }) - o.rate) * nearing(dt, 5.0)
+    o.at += o.rate * dt
+    if o.at <= 0.0 || o.at >= 1.0 { o.at = std.f32.clamp(o.at, 0.0, 1.0); o.rate = 0.0 }
+}
+
+fn chance(mut s: Page) -> f32 { s.luck = (s.luck.to_u64() * 48271 % 2147483647).to_u32(); (s.luck % 10000).to_f32() / 10000.0 }
+
+/// The streams from heading `i` to the next, `k` of the way through. Each falls as one body: its end
+/// lets go while its head is still on the way, and follows it down as it fell.
+fn streams(s: Page, p: Plan, i: u64, k: f32, mut out: [f32], mut n: u64) {
+    if k <= 0.0 || k >= 1.0 { return }
+    let from = lets_go(p, i, s.h)
+    for j in 0..RUNS {
+        let seed = j.to_f32() + i.to_f32() * 7.0
+        let late = 0.08 * (1.0 - HEAVY[(j + i * 2) % RUNS] / 1.75)
+        let ahead = std.f32.pow(part(k, late, 0.50 + late), 1.5)
+        let behind = std.f32.pow(part(k, 0.36 + late, 0.86 + late), 1.5)
+        if ahead <= 0.0 || behind >= 1.0 { continue }
+        let foot = s.mould.feet[i * RUNS + j]
+        let head = s.mould.heads[(i + 1) * RUNS + j]
+        // From a heading that is long gone it comes in at the top of the window.
+        let top = std.f32.max(p.tops[i] + (foot.1 - 0.03) * p.sizes[i], from - 80.0) - s.down
+        let end = p.tops[i + 1] + (head.1 + 0.04) * p.sizes[i + 1] - s.down
+        let to = top + (end - top) * ahead
+        let since = top + (end - top) * behind
+        if to < -60.0 || since > s.h + 60.0 { continue }
+        let at = STREAMS + n * 8
+        out[at] = p.brim + foot.0 * p.sizes[i]
+        out[at + 1] = p.brim + head.0 * p.sizes[i + 1]
+        out[at + 2] = top
+        out[at + 3] = end
+        out[at + 4] = to
+        out[at + 5] = since
+        out[at + 6] = std.f32.clamp(p.sizes[i + 1] * 0.042, 2.8, 4.4) * HEAVY[(j + i * 2) % RUNS]
+        out[at + 7] = seed
+        n += 1
+    }
+}
+
+/// Goes on to `now`, in seconds, and says how it looks for a picture of `sharp` pixels to a point.
+pub fn look(mut s: Page, now: f64, sharp: f32, mut out: [f32]) -> u32 {
+    if out.len() < TOLD || s.w <= 0.0 { return 0 }
+    let p = plan_of(s)
+    if s.since < 0.0 {
+        s.since = now
+        s.last = now
+        for i in 0..2 { if s.down > lets_go(p, i, s.h) { s.pours[i] = Pour { at: 1.0, on: true } } }
+    }
+    let dt = std.f64.clamp(now - s.last, 0.0, 0.05).to_f32()
+    // A pour keeps up with the page however few frames there are.
+    let real = std.f64.clamp(now - s.last, 0.0, 0.5).to_f32()
+    s.last = now
+    if !s.still { s.flow += dt }
+    for i in 0..TOLD { out[i] = 0.0 }
+
+    for i in 0..2 { poured(mut s.pours[i], s.down, lets_go(p, i, s.h), s.h, real) }
+    let a = s.pours[0].at
+    let b = s.pours[1].at
+    // Asked for less motion, each heading is simply there.
+    let drained: [f32; 3] = if s.still { [0.0, 0.0, 0.0] } else { [part(a, 0.0, 0.46), part(b, 0.0, 0.46), 0.0] }
+    let filled_: [f32; 3] = if s.still { [1.0, 1.0, 1.0] } else { [1.0, taken(a), taken(b)] }
+
+    let least = std.f32.min(s.w, s.h)
+    let edge = s.w / least / 2.0
+    // To the right of the name, so that it is never behind the words. The less room, the smaller.
+    let words = (p.brim + std.f32.max(if s.view == .Home { 470.0 } else { 640.0 }, p.sizes[0] * (s.mould.casts[word_of(s, 0)].wide + 0.1))) / least - edge
+    let large = std.f32.clamp((edge - words) * 1.6, 0.6, 1.2)
+    let aside = std.f32.clamp(words + large * 0.52, 0.42, 1.0)
+    let lit = started(s, now)
+    out[0] = s.w * sharp
+    out[1] = s.h * sharp
+    out[2] = s.flow
+    out[4] = aside
+    out[5] = large
+    out[6] = sharp
+    out[8] = p.brim
+    out[9] = s.mould.w.to_f32()
+    out[10] = s.mould.h.to_f32()
+    for i in 0..3 {
+        let y = p.tops[i] - s.down
+        out[WORDS + i * 4] = s.mould.casts[word_of(s, i)].top.to_f32()
+        out[WORDS + i * 4 + 1] = s.mould.casts[word_of(s, i)].w.to_f32()
+        out[WORDS + i * 4 + 2] = s.mould.casts[word_of(s, i)].h.to_f32()
+        out[WORDS + i * 4 + 3] = p.sizes[i]
+        out[LEVELS + i * 4] = y
+        out[LEVELS + i * 4 + 1] = drained[i]
+        out[LEVELS + i * 4 + 2] = filled_[i]
+        out[LEVELS + i * 4 + 3] = s.mould.casts[word_of(s, i)].wide / RUNS.to_f32()
+    }
+    lights(mut s, p, now, dt, mut out)
+    neon(mut s, p, now, real, mut out)
+    let opening = s.mould.casts[OPENING]
+    out[OPENS] = opening.top.to_f32()
+    out[OPENS + 1] = opening.w.to_f32()
+    out[OPENS + 2] = opening.h.to_f32()
+    out[OPENS + 3] = if own_letters(lit) { 1.0 } else { 0.0 }
+    out[BUTTONS] = p.get.x
+    out[BUTTONS + 1] = p.get.y - s.down
+    out[BUTTONS + 2] = p.get.w
+    out[BUTTONS + 3] = p.get.h
+    // The clips, then the cards, and the footer. There is nothing to draw under them.
+    for i in 0..12 {
+        let c = if i < 8 { p.clips[i] } else if i < 11 { p.steps[i - 8] } else { p.foot }
+        let y = c.y - s.down
+        if y > s.h || y + c.h < 0.0 { continue }
+        let at = if i < 10 { CARDS + i * 4 } else { SPARE + (i - 10) * 4 }
+        out[at] = c.x
+        out[at + 1] = y
+        out[at + 2] = c.w
+        out[at + 3] = c.h
+    }
+    pools(Pools { aside, size: large, edge_x: edge, edge_y: s.h / least / 2.0 }, s.flow, mut out, POOLS)
+
+    let ran: u64 = 0
+    if !s.still { streams(s, p, 0, a, mut out, mut ran); streams(s, p, 1, b, mut out, mut ran) }
+    out[11] = ran.to_f32()
+    bands(s, sharp, mut out)
+    TOLD.to_u32()
+}

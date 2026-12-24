@@ -1,0 +1,107 @@
+/// Updates: which version comes after which, what may be fetched and from where, and that there is
+/// always an app in its place.
+namespace rolling.update
+
+/// Every version of up to three numbers from 0 to 4.
+fn versions() -> Vec<str> {
+    let out: Vec<str> = []
+    for a in 0..5u64 { out.push("$a"); for b in 0..5u64 { out.push("$a.$b"); for c in 0..5u64 { out.push("$a.$b.$c") } } }
+    out
+}
+
+fn worth(v: str) -> u64 { let n: u64 = 0; let x = v.split("."); for i in 0..3u64 { n = n * 10 + if i < x.len() { std.num.parse_u64(x[i]) ?? 0 } else { 0 } }; n }
+
+test "of any two versions one comes after the other, or they are the same" {
+    let all = versions()
+    assert all.len() == 155
+    for a in all { for b in all {
+        let after = is_newer(a, b)
+        let before = is_newer(b, a)
+        assert !(after && before)
+        // The first number counts the most.
+        assert after == (worth(a) > worth(b))
+        // The same but for noughts at the end.
+        let x = a.split(".")
+        let y = b.split(".")
+        let same = true
+        for i in 0..3u64 { if (if i < x.len() { x[i].clone() } else { "0" }) != (if i < y.len() { y[i].clone() } else { "0" }) { same = false } }
+        assert same == (!after && !before)
+    } }
+}
+
+test "a version after one that is after a third is after that too" {
+    let all = versions().filter { v => v.len() != 3 || v.byte(0) < '3' }
+    let next: Vec<Vec<bool>> = [[is_newer(a, b) for b in all] for a in all]
+    let n: u64 = 0
+    for a in 0..all.len() { for b in 0..all.len() { if !next[a][b] { continue }; for c in 0..all.len() { if next[b][c] { n += 1; assert next[a][c] } } } }
+    assert n > 100_000
+}
+
+const BITS: [str; 24] = ["https://", "http://", "127.0.0.1", "localhost", ":", ":80", "/", "@", " ", "\t", "\r", "\n", "\\", "é", "example.com", "file://", "HTTPS://", ".", "1", "-", "x", "?", "#", "%00"]
+fn soup(mut t: std.Tape, most: u64) -> str { let out = ""; for _i in 0..t.pick(most) { out.push(BITS[t.pick(BITS.len())]) }; out }
+
+test "only addresses nobody on the way can change are asked" {
+    verify.property(verify.TrialOptions { seed: 71, trials: 40000, name: "addresses" }) { mut t =>
+        let url = soup(mut t, 8)
+        if !is_safe(url) { return true }
+        for b in std.bytes.of_str(url) { if b <= 32 || b >= 127 || b == '@' || b == '\\' { return false } }
+        if url.starts_with("https://") { return true }
+        // Where a plain address leads, up to its first colon or slash.
+        let rest = url[7..url.len()].clone()
+        let end = std.num.min(rest.find(":") ?? rest.len(), rest.find("/") ?? rest.len())
+        url.starts_with("http://") && (rest[0..end] == "127.0.0.1" || rest[0..end] == "localhost")
+    }
+}
+
+test "whatever the web answers, only something newer and whole is ever offered" {
+    verify.property(verify.TrialOptions { seed: 72, trials: 20000, name: "offers" }) { mut t =>
+        let version = ["", "0", "1.0", "99.0.0", "99", "-1", "99.x", " 99.1 ", "999999999999999999999"][t.pick(9)].clone()
+        let sum = ""
+        for _i in 0..[0u64, 63, 64, 65][t.pick(4)] { sum.push("a") }
+        let r = Release { version, url: if t.bool() { "https://example.com/a.zip" } else { soup(mut t, 6) }, sha256: sum, size: [0u64, 1, MOST, MOST + 1, std.u64.MAX][t.pick(5)] }
+        // It goes through the file it is kept in.
+        let f = std.json.decode<Found>(std.json.encode(Found { release: r.clone() })) catch { std.json.Bad { .. } => return false }
+        if f.release != r { return false }
+        match waiting(f) {
+            .Some(w) => w == r && is_newer(w.version, rolling.VERSION) && is_safe(w.url) && w.sha256.len() == 64 && w.size > 0 && w.size <= MOST
+            .None => true
+        }
+    }
+}
+
+test "an answer that is cut short or scrambled is refused, not half believed" {
+    let whole = std.json.encode(Found { checked: 5, release: Release { version: "99.0.0", url: "https://example.com/a.zip", sha256: "aa", size: 5, needs: "15.0", notes: ["é 🎬", "b"] } })
+    for n in 0..whole.len() {
+        if !whole.is_char_boundary(n) { continue }
+        let refused = false
+        let _ = std.json.decode<Found>(whole[0..n]) catch { std.json.Bad { .. } => { refused = true; Found {} } }
+        assert refused
+    }
+}
+
+test "an app and its update trade places in one step" {
+    provide { std.sys.Host, rolling.mac.C } {
+        let dir = std.r#test.TempDir.with_prefix("trade")?
+        let a = std.path.join(dir.path(), "Rolling é.app")
+        let b = std.path.join(dir.path(), "new.app")
+        for p in [(a.clone(), "old"), (b.clone(), "new")] { std.sys.Fs.make_dir_all(p.0) ?? (); std.sys.write_text(std.path.join(p.0, "it"), p.1) ?? () }
+        let done = trade(b, a)
+        let now = std.sys.Fs.read_text(std.path.join(a, "it")) ?? ""
+        let other = std.sys.Fs.read_text(std.path.join(b, "it")) ?? ""
+        // Without a new one, the old one isn't touched.
+        let missing = trade(std.path.join(dir.path(), "none.app"), a)
+        let still = std.sys.Fs.read_text(std.path.join(a, "it")) ?? ""
+        dir.close()?
+        assert done && now == "new" && other == "old"
+        assert !missing && still == "new"
+    }
+}
+
+test "only what a dead update left is cleared away" {
+    provide { std.sys.Host, rolling.mac.C } {
+        // 1 is always running, and so is this.
+        for name in ["Rolling.app", ".Rolling update ", ".Rolling update 1", ".Rolling update x", ".Rolling update -1", ".Rolling update 99999999999", ".Rolling update ${std.sys.Process.pid()}", "x.Rolling update 999999"] { assert !is_left(name) }
+        // Numbers of programs stop at 99,999.
+        assert is_left(".Rolling update 999999")
+    }
+}
