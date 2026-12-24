@@ -1,0 +1,163 @@
+/// The 3D camera: where it stands around the window, and where that puts each point of the
+/// picture. Pure arithmetic, no graphics.
+///
+/// Points here are pixels of the frame counted from its bottom left, as Core Image counts them.
+namespace rolling.space
+
+/// Where the camera stands. All of it at rest is the window seen straight on.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Pose {
+    /// Degrees round to the right, and up above.
+    pub turn: f64 = 0.0
+    pub tilt: f64 = 0.0
+    /// Degrees the camera leans over.
+    pub roll: f64 = 0.0
+    /// How far the window sits from the middle, right and up, as shares of the frame.
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    /// How large the window looks. 1 is its usual size.
+    pub size: f64 = 1.0
+    /// The lens in millimetres, as on a full-frame camera. Short ones bend perspective more.
+    pub lens: f64 = 35.0
+}
+
+/// How far round and above it can go. Past this a window is a sliver.
+pub const FURTHEST: f64 = 65.0
+
+/// Ready-made places to stand.
+pub const ANGLES: [(str, f64, f64, f64, f64, f64); 8] = [
+    ("Front", 0.0, 0.0, 0.0, 1.0, 35.0), ("Left", -28.0, 8.0, 0.0, 0.95, 35.0), ("Right", 28.0, 8.0, 0.0, 0.95, 35.0), ("Above", 0.0, 34.0, 0.0, 0.95, 35.0)
+    ("Below", 0.0, -26.0, 0.0, 0.95, 28.0), ("Corner", -34.0, 26.0, 6.0, 0.9, 50.0), ("Lean", 18.0, 12.0, -7.0, 0.95, 35.0), ("Close", -20.0, 10.0, 0.0, 1.5, 28.0)
+]
+
+/// The ready-made place called `name`.
+pub fn angle(name: str) -> Option<Pose> {
+    for a in ANGLES { if std.text.eq_ignore_ascii_case(a.0, name) { return .Some(Pose { turn: a.1, tilt: a.2, roll: a.3, size: a.4, lens: a.5 }) } }
+    .None
+}
+
+/// Whether the window is seen just as it would be with no 3D camera. The lens alone changes nothing.
+pub fn Pose.is_flat(p: Pose) -> bool {
+    std.f64.abs(p.turn) < 0.01 && std.f64.abs(p.tilt) < 0.01 && std.f64.abs(p.roll) < 0.01 && std.f64.abs(p.x) < 0.0001 && std.f64.abs(p.y) < 0.0001 && std.f64.abs(p.size - 1.0) < 0.0005
+}
+
+/// The nearest place to `p` that the camera can stand.
+pub fn Pose.kept(p: Pose) -> Pose {
+    Pose {
+        turn: std.f64.clamp(p.turn, 0.0 - FURTHEST, FURTHEST), tilt: std.f64.clamp(p.tilt, 0.0 - FURTHEST, FURTHEST), roll: std.f64.clamp(p.roll, -45.0, 45.0)
+        x: std.f64.clamp(p.x, -1.0, 1.0), y: std.f64.clamp(p.y, -2.0, 2.0), size: std.f64.clamp(p.size, 0.2, 4.0), lens: std.f64.clamp(p.lens, 16.0, 135.0)
+    }
+}
+
+/// How far from straight on the camera is, from 0 to 1. What only shows at an angle comes in with it.
+pub fn Pose.slant(p: Pose) -> f64 { std.f64.smoothstep(0.0, 24.0, std.f64.hypot(p.turn, p.tilt)) }
+
+/// What the camera does to a flat picture: each point goes to (a x + b y + c, d x + e y + f), over (g x + h y + i).
+@derive(Copy, Show)
+pub struct Plane { a: f64, b: f64, c: f64, d: f64, e: f64, f: f64, g: f64, h: f64, i: f64, pub depth: f64 }
+
+/// How near the camera a point may come, as a share of how far away the window is.
+const NEAREST: f64 = 0.2
+
+/// The picture as seen from `p` in a frame of `w` by `h`. `behind` sets it back that many pixels.
+pub fn Pose.plane(p: Pose, w: f64, h: f64, behind: f64) -> Plane {
+    let turn = p.turn * std.f64.PI / 180.0
+    let tilt = p.tilt * std.f64.PI / 180.0
+    let roll = p.roll * std.f64.PI / 180.0
+    let k = p.size
+    // A full-frame picture is 24 mm tall, so a lens that long stands one frame's height away.
+    let far = h * p.lens / 24.0
+    let (st, ct) = (std.f64.sin(turn), std.f64.cos(turn))
+    let (sp, cp) = (std.f64.sin(tilt), std.f64.cos(tilt))
+    let (sr, cr) = (std.f64.sin(roll), std.f64.cos(roll))
+    // Each row says how a point (x, y, 1) of the picture ends up: across, up, and towards the camera.
+    let across: (f64, f64, f64) = (ct * k, 0.0, st * behind * k)
+    let up: (f64, f64, f64) = (0.0 - st * sp * k, cp * k, ct * sp * behind * k)
+    let near: (f64, f64, f64) = (st * cp * k, sp * k, 0.0 - ct * cp * behind * k)
+    let bottom: (f64, f64, f64) = (0.0 - near.0, 0.0 - near.1, far - near.2)
+    let mid_x = w * (0.5 + p.x)
+    let mid_y = h * (0.5 + p.y)
+    let first: (f64, f64, f64) = (far * (across.0 * cr + up.0 * sr) + mid_x * bottom.0, far * (across.1 * cr + up.1 * sr) + mid_x * bottom.1, far * (across.2 * cr + up.2 * sr) + mid_x * bottom.2)
+    let second: (f64, f64, f64) = (far * (up.0 * cr - across.0 * sr) + mid_y * bottom.0, far * (up.1 * cr - across.1 * sr) + mid_y * bottom.1, far * (up.2 * cr - across.2 * sr) + mid_y * bottom.2)
+    // The picture is counted from its corner, but turned about the frame's middle.
+    let (ox, oy) = (w / 2.0, h / 2.0)
+    Plane {
+        a: first.0, b: first.1, c: first.2 - first.0 * ox - first.1 * oy
+        d: second.0, e: second.1, f: second.2 - second.0 * ox - second.1 * oy
+        g: bottom.0, h: bottom.1, i: bottom.2 - bottom.0 * ox - bottom.1 * oy
+        depth: far
+    }
+}
+
+/// The nine numbers of the plane, for a picture first zoomed by `k` and moved by (`x`, `y`).
+pub fn Plane.rows(m: Plane, k: f64, x: f64, y: f64) -> [f64; 9] {
+    [m.a * k, m.b * k, m.a * x + m.b * y + m.c, m.d * k, m.e * k, m.d * x + m.e * y + m.f, m.g * k, m.h * k, m.g * x + m.h * y + m.i]
+}
+
+/// Whether it only makes the picture larger or smaller, and moves it.
+pub fn Plane.is_straight(m: Plane) -> bool {
+    std.f64.abs(m.b) + std.f64.abs(m.d) + std.f64.abs(m.a - m.e) < 0.0000001 * std.f64.abs(m.i) && std.f64.abs(m.g) + std.f64.abs(m.h) < 0.0000000001 * std.f64.abs(m.i)
+}
+
+/// Where a point of the picture is seen.
+pub fn Plane.at(m: Plane, x: f64, y: f64) -> (f64, f64) {
+    let low = m.g * x + m.h * y + m.i
+    ((m.a * x + m.b * y + m.c) / low, (m.d * x + m.e * y + m.f) / low)
+}
+
+/// Which point of the picture is seen at a place in the frame: `at`, the other way round.
+pub fn Plane.under(m: Plane, x: f64, y: f64) -> (f64, f64) {
+    let a = m.a - x * m.g
+    let b = m.b - x * m.h
+    let c = x * m.i - m.c
+    let d = m.d - y * m.g
+    let e = m.e - y * m.h
+    let f = y * m.i - m.f
+    let all = a * e - b * d
+    if std.f64.abs(all) < 0.000000001 { return (x, y) }
+    ((c * e - b * f) / all, (a * f - c * d) / all)
+}
+
+/// How many times larger the picture gets where the camera is nearest to it, in a frame of `w` by `h`.
+pub fn Plane.nearest(m: Plane, w: f64, h: f64, part: Part) -> f64 {
+    let most: f64 = 1.0
+    for i in 0..=4u64 {
+        for j in 0..=4u64 {
+            let (x, y) = m.under(w * i.to_f64() / 4.0, h * j.to_f64() / 4.0)
+            if x < part.x0 || x > part.x1 || y < part.y0 || y > part.y1 || m.g * x + m.h * y + m.i <= m.depth * NEAREST { continue }
+            let (ax, ay) = m.at(x, y)
+            let (bx, by) = m.at(x + 1.0, y)
+            let (cx, cy) = m.at(x, y + 1.0)
+            most = std.f64.max(most, std.f64.max(std.f64.hypot(bx - ax, by - ay), std.f64.hypot(cx - ax, cy - ay)))
+        }
+    }
+    most
+}
+
+/// A part of the picture: from (`x0`, `y0`) to (`x1`, `y1`).
+@derive(Copy, Show)
+pub struct Part { pub x0: f64, pub y0: f64, pub x1: f64, pub y1: f64 }
+
+/// As much of `part` as is in front of the camera. What is left out would be far outside the frame.
+pub fn Plane.ahead(m: Plane, part: Part) -> Part {
+    let out = part
+    // Each side is drawn in, a little at a time, while a corner on it is too near.
+    for _ in 0..60u64 {
+        let least = m.depth * NEAREST
+        let worst: f64 = least
+        let which: u64 = 9
+        let corners = [(out.x0, out.y0), (out.x1, out.y0), (out.x0, out.y1), (out.x1, out.y1)]
+        for i in 0..4u64 {
+            let low = m.g * corners[i].0 + m.h * corners[i].1 + m.i
+            if low < worst { worst = low; which = i }
+        }
+        if which == 9 { break }
+        let by_x = (out.x1 - out.x0) * 0.04
+        let by_y = (out.y1 - out.y0) * 0.04
+        // Whichever direction brings it nearer is the one to give way.
+        if std.f64.abs(m.g) * (out.x1 - out.x0) >= std.f64.abs(m.h) * (out.y1 - out.y0) {
+            if which == 0 || which == 2 { out.x0 += by_x } else { out.x1 -= by_x }
+        } else if which < 2 { out.y0 += by_y } else { out.y1 -= by_y }
+    }
+    out
+}

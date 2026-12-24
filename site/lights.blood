@@ -1,0 +1,67 @@
+/// The lights on the page: where each stands, which way it faces, and how bright it is just now. The
+/// shader draws them and lights the blood by them. Every place is in points of the window.
+namespace site
+
+/// The streetlight over the name, the film light on the second heading, and the bulbs by the third. The
+/// last is the flash of two bulbs breaking, and goes with them.
+const STREET: u64 = 0
+const FILM: u64 = 1
+const BULB: u64 = 2
+const FLASH: u64 = 3
+/// How far the streetlight has got with starting, 1 once it has.
+fn started(s: Page, now: f64) -> f32 { if s.still || s.view != .Home { 1.0 } else { (now - s.since).to_f32() / CATCHES } }
+
+/// One light: its place, brightness and size, and four numbers that are its own.
+fn light(mut out: [f32], i: u64, x: f32, y: f32, power: f32, size: f32, own: (f32, f32, f32, f32)) {
+    let at = LAMPS + i * 8
+    out[at] = x
+    out[at + 1] = y
+    out[at + 2] = power
+    out[at + 3] = size
+    out[at + 4] = own.0
+    out[at + 5] = own.1
+    out[at + 6] = own.2
+    out[at + 7] = own.3
+}
+
+/// How far one of the lights further down has come on, `y` being how far down the window it is. It starts once
+/// it is a tenth of the way up from the foot, and is off again when it has gone back under it.
+fn shines(mut s: Page, i: u64, y: f32, dt: f32) -> f32 {
+    if s.still { return 1.0 }
+    if y < s.h * 0.9 { s.shone[i] = std.f32.min(1.0, s.shone[i] + dt / 0.3) } else if y > s.h { s.shone[i] = std.f32.max(0.0, s.shone[i] - dt / 0.3) }
+    soft(0.0, 1.0, s.shone[i])
+}
+
+/// All of them.
+fn lights(mut s: Page, p: Plan, now: f64, dt: f32, mut out: [f32]) {
+    let small = s.w < 700.0
+    let lit = started(s, now)
+
+    // Between the name and the pools, clear of the words under the name, with its foot behind the cards. A
+    // phone has room for its pole only in the margin.
+    let size = p.sizes[0]
+    let much = std.f32.clamp(size / 190.0, 0.62, 1.15)
+    let after = std.f32.max(p.brim + s.mould.casts[word_of(s, 0)].wide * size + size * 0.20, p.brim + 644.0)
+    let pole = if small { p.brim * 0.45 } else { std.f32.min(after, s.w - p.brim) }
+    let high = p.tops[0] - s.down + (if small { -46.0 } else { size * 0.02 })
+    let ends = p.clips[0].y - s.down + (if small { 40.0 } else { 220.0 })
+    light(mut out, STREET, pole + 13.0 * much, high, lamp(lit), much, (pole, ends, 0.0, 0.0))
+
+    // Beside the second heading, on a stand behind the cards. A phone has no room there, so it is hung
+    // over it from the card above.
+    let two = p.sizes[1]
+    let wide = s.mould.casts[1].wide * two
+    let top = p.tops[1] - s.down
+    let x = if small { s.w - p.brim - 26.0 } else { p.brim + wide + two * 1.75 }
+    let y = if small { top - 52.0 } else { top + two * 0.10 }
+    let to = (p.brim + wide * 0.42 - x, top + two * 0.60 - y)
+    let far = std.f32.hypot(to.0, to.1)
+    let foot = if small { top - 120.0 } else { p.clips[2].y - s.down + 8.0 }
+    let struck = shines(mut s, 0, y, dt)
+    light(mut out, FILM, x, y, struck, std.f32.clamp(two / 100.0, 0.62, 1.08), (to.0 / far, to.1 / far, foot, 0.0))
+
+    hanging(mut s, p, now, dt, small, mut out)
+
+    // What is left when every light is off. While the streetlight is starting there is next to nothing.
+    out[3] = 0.10 + 0.28 * soft(0.72, 1.0, lit)
+}

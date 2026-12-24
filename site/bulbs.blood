@@ -1,0 +1,282 @@
+/// The three bulbs by the last heading. The third swings out from behind the cards above and into the
+/// second: both burst, their glass falls, and what is left of them throws sparks. The second is knocked into
+/// the first, which stays lit, and its light and the shadows swing with it until it has settled.
+namespace site
+
+/// A bulb on its cord: how far it hangs from straight down, how fast that changes, and whether it is whole.
+@derive(Copy)
+pub struct Bulb { turn: f32 = 0.0, spin: f32 = 0.0, whole: bool = true }
+
+/// A piece of glass or a spark. Its place is on the page, so that it scrolls with it. `size` is a spark's
+/// heat, and `left` how many seconds it has.
+@derive(Copy)
+pub struct Bit { x: f32, y: f32, vx: f32, vy: f32, turn: f32, spin: f32, size: f32, left: f32, long: f32 }
+
+/// How it stands with the bulbs: how long they have been lit, how long ago two of them broke (less than
+/// nothing if they have not), and where; and the arc at a broken one, where to, and when the next is due.
+@derive(Copy)
+pub struct Crash { lit: f32 = 0.0, ago: f32 = -1.0, x: f32 = 0.0, y: f32 = 0.0, arc: f32 = 0.0, which: u64 = 1, to_x: f32 = 0.0, to_y: f32 = 0.0, next: f32 = 0.0 }
+
+/// Where in what the shader is told each part of this starts, and how many pieces there is room for.
+const BULBS: u64 = 528
+const BOLTS: u64 = 552
+const GLASS: u64 = 576
+const SPARKS: u64 = 656
+const HEATS: u64 = 784
+const BOUNDS: u64 = 816
+const COUNTS: u64 = 820
+const PIECES: u64 = 20
+const HOT: u64 = 32
+
+/// How hard everything is pulled down, in points, and the third bulb's place behind the cards.
+const PULL: f32 = 1300.0
+const BACK: f32 = 1.55
+/// How fast it is already coming when it is let go.
+const THROWN: f32 = -3.2
+/// How long they are lit before the third comes, in seconds.
+const CALM: f32 = 0.12
+/// How far from its middle a whole bulb reaches, and a broken one.
+const WHOLE: f32 = 9.5
+const BROKEN: f32 = 4.5
+const ROUND: f32 = 6.2832
+
+/// Has them all whole again, the third held back.
+fn mend(mut s: Page) {
+    s.bulbs = [Bulb {}, Bulb {}, Bulb { turn: if s.still { 0.0 } else { BACK }, spin: if s.still { 0.0 } else { THROWN } }]
+    s.crash = Crash {}
+    s.glass = []
+    s.sparks = []
+}
+
+fn spark(mut s: Page, x: f32, y: f32, most: f32) {
+    if s.sparks.len() >= HOT { return }
+    let way = chance(mut s) * ROUND
+    let speed = most * (0.25 + 0.75 * chance(mut s))
+    let long = 0.45 + 0.75 * chance(mut s)
+    s.sparks.push(Bit { x, y, vx: cos(way) * speed, vy: sin(way) * speed - most * 0.35, turn: 0.0, spin: 0.0, size: 1.0, left: long, long })
+}
+
+/// Two bulbs meet at `x`, `y`, the one that came going `vx`.
+fn burst(mut s: Page, x: f32, y: f32, vx: f32, k: f32) {
+    s.crash.ago = 0.0
+    s.crash.x = x
+    s.crash.y = y
+    s.crash.next = 0.55
+    for i in 0..PIECES {
+        let way = chance(mut s) * ROUND
+        let speed = 40.0 + 230.0 * chance(mut s)
+        let side = if i % 2 == 0 { 9.0 * k } else { -9.0 * k }
+        let long = 4.5 + 2.0 * chance(mut s)
+        s.glass.push(Bit { x: x + side + cos(way) * 7.0 * k, y: y + sin(way) * 7.0 * k, vx: cos(way) * speed + vx * 0.32 * chance(mut s), vy: sin(way) * speed - 70.0, turn: way, spin: (chance(mut s) - 0.5) * 26.0, size: (2.6 + 4.6 * chance(mut s)) * k, left: long, long })
+    }
+    for _ in 0..24 { spark(mut s, x, y, 430.0) }
+}
+
+/// The top of the next card under a place, or of the footer.
+fn ground(p: Plan, x: f32, y: f32) -> f32 {
+    let next = p.foot.y
+    for c in p.clips { if x > c.x && x < c.x + c.w && c.y > y && c.y < next { next = c.y } }
+    for c in p.steps { if x > c.x && x < c.x + c.w && c.y > y && c.y < next { next = c.y } }
+    next
+}
+
+/// Takes the pieces on. They bounce where they land, each time less.
+fn fly(all: Vec<Bit>, p: Plan, dt: f32, thick: f32, bounce: f32) -> Vec<Bit> {
+    let kept: Vec<Bit> = []
+    for one in all {
+        let b = one
+        b.left -= dt
+        if b.left <= 0.0 { continue }
+        let floor = ground(p, b.x, b.y) - thick
+        let above = b.y <= floor + 2.0
+        b.vy += PULL * dt
+        b.vx *= std.f32.exp(0.0 - dt * thick)
+        b.x += b.vx * dt
+        b.y += b.vy * dt
+        b.turn += b.spin * dt
+        if above && b.y > floor {
+            b.y = floor
+            b.vy = if b.vy > 60.0 { 0.0 - b.vy * bounce } else { 0.0 }
+            b.vx *= 0.6
+            b.spin *= 0.45
+        }
+        if b.y < p.tall + 60.0 { kept.push(b) }
+    }
+    kept
+}
+
+fn swing(mut b: Bulb, long: f32, push: f32, dt: f32) {
+    b.spin += (push - PULL / long * sin(b.turn) - b.spin * 0.75) * dt
+    b.turn += b.spin * dt
+}
+
+/// The first bulb falters as the others go, and comes back.
+fn falter(ago: f32) -> f32 {
+    if ago < 0.0 { return 1.0 }
+    1.0 - 0.80 * soft(0.02, 0.07, ago) * (1.0 - soft(0.20, 0.34, ago)) - 0.45 * soft(0.46, 0.52, ago) * (1.0 - soft(0.62, 1.05, ago))
+}
+
+/// Bulb `i` and the one to its right push one another apart where they touch, and lose some of it.
+fn knock(mut s: Page, i: u64, gap: f32, k: f32) {
+    let a = s.bulbs[i]
+    let b = s.bulbs[i + 1]
+    let room = ((if a.whole { WHOLE } else { BROKEN }) + (if b.whole { WHOLE } else { BROKEN })) * k
+    if gap >= room || b.spin >= a.spin { return }
+    // A broken one is only a socket, and weighs less.
+    let ma: f32 = if a.whole { 1.0 } else { 0.75 }
+    let mb: f32 = if b.whole { 1.0 } else { 0.75 }
+    let both = (a.spin * ma + b.spin * mb) / (ma + mb)
+    let off = 0.75 * (a.spin - b.spin) / (ma + mb)
+    s.bulbs[i].spin = both - off * mb
+    s.bulbs[i + 1].spin = both + off * ma
+}
+
+fn bolt(mut out: [f32], i: u64, a: (f32, f32), b: (f32, f32), power: f32, seed: f32) {
+    let at = BOLTS + i * 8
+    out[at] = a.0
+    out[at + 1] = a.1
+    out[at + 2] = b.0
+    out[at + 3] = b.1
+    out[at + 4] = power
+    out[at + 5] = seed
+}
+
+/// All of it for a moment.
+fn hanging(mut s: Page, p: Plan, now: f64, dt: f32, small: bool, mut out: [f32]) {
+    let three = p.sizes[2]
+    let k = std.f32.clamp(three / 100.0, 0.7, 1.08)
+    let from = p.tops[2] - (if small { 118.0 } else { 176.0 })
+    let long = p.tops[2] - three * 0.10 - from
+    let apart = 84.0 * k
+    // The third comes in on a curve. Its cord is as much longer as brings it level with the second as they meet.
+    let last = std.f32.hypot(apart - WHOLE * 2.0 * k, long)
+    let longs: [f32; 3] = [long, long, last]
+    let hook = p.brim + s.mould.casts[2].wide * three + (if small { three * 0.45 } else { three * 0.80 })
+    let low = from + long - s.down
+    let warm = shines(mut s, 1, low, dt)
+    if !s.still && warm <= 0.0 && (s.crash.lit > 0.0 || s.bulbs[2].turn == 0.0) { mend(mut s) }
+
+    // It waits until there is someone to see it.
+    let seen = low > 0.0
+    if warm > 0.6 && (seen || s.crash.lit > CALM) { s.crash.lit += dt }
+    let loose = s.still || s.crash.lit > CALM
+    if !s.still {
+        let steps = std.f32.max(1.0, std.f32.ceil(dt / 0.004))
+        let some = dt / steps
+        for _ in 0..steps.to_u64() {
+            for i in 0..3 {
+                if i == 2 && !loose { continue }
+                let one = s.bulbs[i]
+                swing(mut one, longs[i], 0.30 * sin(s.flow * 1.9 + i.to_f32() * 2.1), some)
+                s.bulbs[i] = one
+            }
+            if s.crash.ago < 0.0 && loose {
+                let x1 = hook + apart + long * sin(s.bulbs[1].turn)
+                let y1 = from + long * cos(s.bulbs[1].turn)
+                let x2 = hook + 2.0 * apart + last * sin(s.bulbs[2].turn)
+                let y2 = from + last * cos(s.bulbs[2].turn)
+                if x2 - x1 < WHOLE * 2.0 * k {
+                    let came = s.bulbs[2].spin
+                    s.bulbs[1].spin += came * 0.95
+                    s.bulbs[2].spin = came * 0.20
+                    s.bulbs[1].whole = false
+                    s.bulbs[2].whole = false
+                    burst(mut s, (x1 + x2) * 0.5, (y1 + y2) * 0.5, came * long, k)
+                }
+            }
+            if s.crash.ago >= 0.0 {
+                for i in 0..2 {
+                    let left = longs[i] * sin(s.bulbs[i].turn)
+                    knock(mut s, i, apart + longs[i + 1] * sin(s.bulbs[i + 1].turn) - left, k)
+                }
+            }
+        }
+    }
+    let at: [(f32, f32); 3] = [(0.0, 0.0), (0.0, 0.0), (0.0, 0.0)]
+    let power: [f32; 3] = [warm * falter(s.crash.ago), 0.0, 0.0]
+    for i in 0..3 {
+        let one = s.bulbs[i]
+        let x = hook + i.to_f32() * apart
+        at[i] = (x + longs[i] * sin(one.turn), from + longs[i] * cos(one.turn))
+        if i > 0 && one.whole { power[i] = warm }
+        let to = BULBS + i * 8
+        out[to] = at[i].0
+        out[to + 1] = at[i].1 - s.down
+        out[to + 2] = power[i]
+        out[to + 3] = if i == 2 && !loose { -1.0 } else if one.whole { 1.0 } else { 0.0 }
+        out[to + 4] = x
+        out[to + 5] = from - s.down
+        out[to + 6] = k
+    }
+    light(mut out, BULB, at[0].0, at[0].1 - s.down, power[0], k, (hook, from - s.down, 0.0, 0.0))
+
+    let ago = s.crash.ago
+    if ago < 0.0 {
+        light(mut out, FLASH, at[1].0, at[1].1 - s.down, power[1] * 0.6, k, (0.0, 0.0, 0.0, 0.0))
+        return
+    }
+    s.crash.ago += dt
+    // The ends of the two sockets, where the current still comes out.
+    let ends: [(f32, f32); 3] = at
+    for i in 1..3 { ends[i] = (at[i].0 - 6.0 * k * sin(s.bulbs[i].turn), at[i].1 - 6.0 * k * cos(s.bulbs[i].turn)) }
+    s.crash.arc *= std.f32.exp(0.0 - dt * 8.0)
+    s.crash.next -= dt
+    if s.crash.next <= 0.0 {
+        // Often at first, and later only now and then.
+        s.crash.next = if ago < 3.0 { 0.22 + 0.30 * chance(mut s) } else { 0.8 + 1.4 * chance(mut s) }
+        s.crash.which = if chance(mut s) < 0.5 { 1 } else { 2 }
+        let way = 0.4 + 2.3 * chance(mut s)
+        let far = (20.0 + 20.0 * chance(mut s)) * k
+        s.crash.to_x = cos(way) * far
+        s.crash.to_y = sin(way) * far
+        s.crash.arc = 1.0
+        for _ in 0..8 { spark(mut s, ends[s.crash.which].0, ends[s.crash.which].1, 210.0) }
+    }
+    s.glass = fly(s.glass, p, dt, 1.2, 0.34)
+    s.sparks = fly(s.sparks, p, dt, 1.6, 0.42)
+
+    let seed = std.f32.floor(std.f32.fract(now.to_f32() / 4.0) * 84.0)
+    let jump = 1.0 - soft(0.25, 0.62, ago)
+    if jump > 0.01 { bolt(mut out, 0, (ends[1].0, ends[1].1 - s.down), (ends[2].0, ends[2].1 - s.down), jump, seed) }
+    let end = ends[s.crash.which]
+    let arc = if s.crash.arc > 0.01 { s.crash.arc } else { 0.0 }
+    if arc > 0.03 { bolt(mut out, 1, (end.0, end.1 - s.down), (end.0 + s.crash.to_x, end.1 + s.crash.to_y - s.down), arc, seed + 31.0) }
+
+    // What it throws on everything about: one flare, and then a little with each arc.
+    let flare = if ago < 1.2 { 2.3 * std.f32.exp(0.0 - ago / 0.14) } else { 0.0 }
+    let first = ago < 0.7
+    let place = if first { (s.crash.x, s.crash.y) } else { end }
+    light(mut out, FLASH, place.0, place.1 - s.down, flare + 0.45 * jump + 0.42 * arc, k, (soft(0.03, 0.16, ago), 0.0, 0.0, 0.0))
+
+    let low: (f32, f32) = (1.0e6, 1.0e6)
+    let high: (f32, f32) = (-1.0e6, -1.0e6)
+    let n: u64 = 0
+    for g in s.glass {
+        let to = GLASS + n * 4
+        out[to] = g.x
+        out[to + 1] = g.y - s.down
+        out[to + 2] = g.turn
+        out[to + 3] = g.size * std.f32.min(1.0, g.left)
+        low = (std.f32.min(low.0, g.x), std.f32.min(low.1, g.y))
+        high = (std.f32.max(high.0, g.x), std.f32.max(high.1, g.y))
+        n += 1
+    }
+    let m: u64 = 0
+    for h in s.sparks {
+        let to = SPARKS + m * 4
+        out[to] = h.x
+        out[to + 1] = h.y - s.down
+        out[to + 2] = h.vx * 0.020
+        out[to + 3] = h.vy * 0.020
+        out[HEATS + m] = h.left / h.long
+        low = (std.f32.min(low.0, h.x), std.f32.min(low.1, h.y))
+        high = (std.f32.max(high.0, h.x), std.f32.max(high.1, h.y))
+        m += 1
+    }
+    out[BOUNDS] = low.0
+    out[BOUNDS + 1] = low.1 - s.down
+    out[BOUNDS + 2] = high.0
+    out[BOUNDS + 3] = high.1 - s.down
+    out[COUNTS] = n.to_f32()
+    out[COUNTS + 1] = m.to_f32()
+}

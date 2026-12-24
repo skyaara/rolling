@@ -1,0 +1,185 @@
+/// Two programs that want to film, someone who asks for a stop, and a crash at any moment.
+///
+/// The first half is a model of how they talk through files, a step for each thing they do to the
+/// disk, since anything can happen between two of those. The second half has the real functions do
+/// the same things in random orders.
+namespace rolling.control
+
+/// Where a program has got to.
+@derive(Copy, Eq, Hash, Show)
+enum Phase { Waiting, Locked, Wiped, Cleared, Filming, Stopping, Leaving, Over }
+
+/// Where the one who asks has got to, and about which program.
+@derive(Copy, Eq, Hash, Show)
+enum Asker { Idle, Saw(u8), Told(u8), Sure(u8) }
+
+@derive(Copy, Eq, Hash, Show)
+struct World {
+    first: Phase
+    second: Phase
+    /// Who holds the lock, and who `now.json` is about. 0 is nobody.
+    lock: u8
+    word: u8
+    /// Orders lying there, a bit for each program they were meant for.
+    orders: u8
+    asker: Asker
+    /// Whether one stopped for an order that was meant for the other.
+    wrong: bool
+}
+
+@derive(Copy, Eq, Show)
+enum Move { Lock { p: u8 }, Wipe { p: u8 }, Clear { p: u8 }, Tell { p: u8 }, Hear { p: u8 }, Tire { p: u8 }, Unsay { p: u8 }, Unlock { p: u8 }, Crash { p: u8 }, Look, Send, Watch }
+
+/// `named` is whether orders say who they are for, and whether what the last one left is wiped
+/// before anything else. Without it this is how it used to be.
+struct Set { named: bool }
+
+fn World.of(w: World, p: u8) -> Phase { if p == 1 { w.first } else { w.second } }
+fn World.to(mut w: World, p: u8, to: Phase) { if p == 1 { w.first = to } else { w.second = to } }
+/// What `now` answers: who is filming, as far as anyone can tell.
+fn World.now(w: World) -> u8 { if w.lock == 0 { 0 } else { w.word } }
+
+impl verify.Model<World, Move> for Set {
+    fn init(m: Set, mut out: Vec<World>) { out.push(World { first: .Waiting, second: .Waiting, lock: 0, word: 0, orders: 0, asker: .Idle, wrong: false }) }
+    fn actions(m: Set, s: World, mut out: Vec<Move>) {
+        for p in 1u8..3 { for a in [Move.Lock { p }, Move.Wipe { p }, Move.Clear { p }, Move.Tell { p }, Move.Hear { p }, Move.Tire { p }, Move.Unsay { p }, Move.Unlock { p }, Move.Crash { p }] { out.push(a) } }
+        for a in [Move.Look, Move.Send, Move.Watch] { out.push(a) }
+    }
+    fn step(m: Set, s: World, a: Move) -> Option<World> {
+        let w = s
+        match a {
+            .Lock { p } => { if w.of(p) != .Waiting || w.lock != 0 { return .None }; w.lock = p; w.to(p, if m.named { .Locked } else { .Wiped }) }
+            .Wipe { p } => { if w.of(p) != .Locked { return .None }; w.word = 0; w.to(p, .Wiped) }
+            .Clear { p } => { if w.of(p) != .Wiped { return .None }; w.orders = 0; w.to(p, .Cleared) }
+            .Tell { p } => { if w.of(p) != .Cleared { return .None }; w.word = p; w.to(p, .Filming) }
+            .Hear { p } => {
+                if w.of(p) != .Filming { return .None }
+                let mine = if m.named { w.orders & p } else { w.orders }
+                if mine == 0 { return .None }
+                if mine & p == 0 { w.wrong = true }
+                w.orders = 0
+                w.to(p, .Stopping)
+            }
+            .Tire { p } => { if w.of(p) != .Filming { return .None }; w.to(p, .Stopping) }
+            .Unsay { p } => { if w.of(p) != .Stopping { return .None }; w.word = 0; w.to(p, .Leaving) }
+            .Unlock { p } => { if w.of(p) != .Leaving { return .None }; w.lock = 0; w.to(p, .Over) }
+            // macOS lets go of the lock. What was written stays.
+            .Crash { p } => { if w.lock != p { return .None }; w.lock = 0; w.to(p, .Over) }
+            .Look => { if w.asker != .Idle || w.now() == 0 { return .None }; w.asker = .Saw(w.now()) }
+            .Send => match w.asker { .Saw(p) => { w.orders |= p; w.asker = .Told(p) }, _ => return .None }
+            .Watch => match w.asker {
+                .Told(p) => { if if m.named { w.now() == p } else { w.now() != 0 } { return .None }; w.asker = .Sure(p) }
+                _ => return .None
+            }
+        }
+        .Some(w)
+    }
+    fn check(m: Set, s: World, mut broken: Vec<verify.FailureId>) {
+        let on = 0u64
+        for p in [s.first, s.second] { if p != .Waiting && p != .Over { on += 1 } }
+        if on > 1 { broken.push(verify.FailureId.invariant("filming", .Custom("two film at once"))) }
+        if s.wrong { broken.push(verify.FailureId.invariant("filming", .Custom("one stopped for the other's order"))) }
+        if s.asker is .Sure(p) { if s.of(p) != .Over && s.of(p) != .Leaving && s.of(p) != .Stopping { broken.push(verify.FailureId.invariant("filming", .Custom("said to be over while it goes on"))) } }
+    }
+}
+impl verify.Named<Move> for Set {
+    fn action_name(m: Set, a: Move) -> str {
+        match a { .Lock { p } => "lock $p", .Wipe { p } => "wipe $p", .Clear { p } => "clear $p", .Tell { p } => "tell $p", .Hear { p } => "hear $p", .Tire { p } => "tire $p", .Unsay { p } => "unsay $p", .Unlock { p } => "unlock $p", .Crash { p } => "crash $p", .Look => "look", .Send => "send", .Watch => "watch" }
+    }
+}
+
+@derive(Copy, Eq, Show)
+enum That { Asked, Answered }
+@derive(Copy, Eq, Show)
+enum Duty { First, Second, Asking }
+
+impl verify.Temporal<World, Move, That, Duty> for Set {
+    fn holds(m: Set, p: That, s: World) -> bool { match p { .Asked => s.asker is .Told(_), .Answered => s.asker is .Sure(_) } }
+    // Each program carries on, and so does whoever asked. Nobody has to crash, tire, or ask.
+    fn law(m: Set, a: Move) -> Option<Duty> {
+        match a {
+            .Wipe { p } | .Clear { p } | .Tell { p } | .Hear { p } | .Unsay { p } | .Unlock { p } => .Some(if p == 1 { .First } else { .Second })
+            .Watch => .Some(.Asking)
+            _ => .None
+        }
+    }
+    fn law_bit(m: Set, law: Duty) -> u8 { match law { .First => 0, .Second => 1, .Asking => 2 } }
+    fn properties(m: Set, mut props: Vec<verify.Property<That>>, mut fair: Vec<verify.Fairness<Duty>>) {
+        props.push(.LeadsTo { trigger: .Asked, response: .Answered })
+        for d in [Duty.First, Duty.Second, Duty.Asking] { fair.push(.Strong { law: d }) }
+    }
+}
+
+test "only one films, and a stop reaches the one it was meant for" {
+    let sp = verify.spec<Set, World, Move>(Set { named: true })
+    let found = sp.try_explore(verify.ExploreOptions { name: "filming" })
+    let _ = dbg("filming: ${found.space.states_len()} states")
+    found.verdict.assert_proved()
+}
+
+test "a stop is always answered in the end" {
+    let sp = verify.spec<Set, World, Move>(Set { named: true })
+    let space = sp.explore(verify.ExploreOptions { name: "filming" })
+    sp.liveness(space, verify.LivenessOptions { name: "stopping" })
+}
+
+test "the way it used to be is caught" {
+    let sp = verify.spec<Set, World, Move>(Set { named: false })
+    let found = sp.try_explore(verify.ExploreOptions { name: "filming" })
+    match found.verdict { .Violated { id, detail, witness, secondary: _ } => { let _ = dbg("${id.text()}: $detail") }, _ => {} }
+    verify.breaks("orders for nobody in particular", found.verdict, verify.BreakOptions {}).assert_caught()
+}
+
+// ---- The real thing ----
+
+test "orders keep the order they were given in, whatever the clock says" {
+    verify.property(verify.TrialOptions { seed: 7, trials: 3000, name: "order names" }) { mut t =>
+        // From a moment after starting up to some years on.
+        let a = t.uint_span(0, 1 << t.uint_span(1, 50))
+        let b = t.uint_span(0, 1 << t.uint_span(1, 50))
+        let x = order_name(a, 0, t.uint_span(1, 99999).to_i64(), 5)
+        let y = order_name(b, 0, t.uint_span(1, 99999).to_i64(), 5)
+        a == b || (a < b) == (x < y)
+    }
+}
+
+test "real programs take turns, and each hears only its own orders" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        let next: i64 = 100
+        let at: u64 = 99_999_999_990
+        for _round in 0..12u64 {
+            next += 1
+            let me = next
+            // Something left for whoever was there before.
+            if t.bool() { put(at, 7, me - 1, "stop")? }
+            let turn = begin_as(me, "App", "", 0.0, 1)?
+            let waiting: Vec<str> = []
+            let alone = true
+            let right = true
+            for n in 0..20u64 {
+                let what = t.pick(6)
+                if what == 0 {
+                    // Another tries, and is told no.
+                    let got = try { end(begin_as(9999, "Other", "", 0.0, 1)?); true } catch { Busy { .. } => false, std.sys.IoError { .. } => false }
+                    if got { alone = false }
+                } else if what < 5 {
+                    at += t.pick(3)
+                    // Some are for someone who has gone.
+                    let mine = t.bool()
+                    put(at, 7, if mine { me } else { me - 1 }, "marker $n") ?? ()
+                    if mine { waiting.push("marker $n") }
+                } else {
+                    if taken(me) != waiting { right = false }
+                    waiting = []
+                }
+                if (match now() { .Some(w) => w.pid, .None => 0 }) != me { right = false }
+            }
+            // It ends as it should, or crashes and leaves its word behind.
+            if t.bool() { end(move turn) } else { crash(move turn) }
+            assert alone && right
+            assert now().is_none()
+        }
+    }
+}
+fn crash(move t: Turn) needs { std.sys.Fs } { let Turn { fd } = move t; std.sys.Fs.close(move fd) ?? () }

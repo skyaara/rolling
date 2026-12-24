@@ -1,0 +1,11 @@
+Package {
+    name: "site"
+    entry: "site.open_surface"
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.web", source: .Blood }
+        Dep { name: "kit", source: .Path { path: "../rolling-blood/packages/kit" } }
+        Dep { name: "skill", source: .Path { path: "../rolling-blood/packages/skill" } }
+    ]
+    ffi: Ffi { symbols: ["*"] }
+}

@@ -1,0 +1,1339 @@
+/// The timeline under the video: its clips end to end, and lanes for the cameras, titles, words and
+/// music. Everything on it is placed in the video's own time, as it plays.
+namespace rolling.studio
+
+/// What is chosen on the timeline.
+@derive(Copy, Eq)
+enum Pick { Nothing, Clip(u64), Zoom(u64), Auto(u64), Cam(u64), Title(u64), Caption(u64), Line(u64), Music(u64) }
+
+/// What a drag is doing: showing the moment under the pointer, drawing something new out along a
+/// lane, or moving what is chosen, one of its ends, or a place on a camera's path.
+@derive(Copy, Eq)
+enum Grab { Nothing, Seek, Stretch(Lane), Whole, Front, Back, Stop(u64) }
+
+@derive(Copy, Eq)
+enum Lane { Film, Zooms, Cams, Titles, Words, Music }
+const LANES: [Lane; 5] = [.Zooms, .Cams, .Titles, .Words, .Music]
+
+/// Something on a lane. One thing can be in two places when the clip it is on was parted.
+@derive(Eq)
+struct Block { pick: Pick, lane: Lane, from: f64, to: f64, text: str, mine: bool, row: u64 = 0 }
+
+/// The marks beside the lanes sit under the play button, and the lanes start where the time does.
+const GUTTER: f32 = 32.0
+const RULER: f32 = 22.0
+const FILM: f32 = 40.0
+const LANE: f32 = 24.0
+const GAP: f32 = 4.0
+/// How near an edge counts as on it.
+const NEAR: f32 = 7.0
+/// The furthest in the timeline goes: this many times closer than all of it at once.
+const CLOSEST: f64 = 40.0
+
+/// How low and how tall a row can be dragged, and what of the window the video always keeps.
+const ROWS: (f32, f32) = (18.0, 64.0)
+const FILMS: (f32, f32) = (28.0, 112.0)
+const VIDEO: f32 = 160.0
+
+/// Which place in `tall_own` is a lane's, with the film's first.
+fn seat(l: Lane) -> u64 { match l { .Film => 0, .Zooms => 1, .Cams => 2, .Titles => 3, .Words => 4, .Music => 5 } }
+fn own_h(s: State, l: Lane) -> f32 { let i = seat(l); if i < s.tall_own.len() { s.tall_own[i] } else { 0.0 } }
+/// How tall one row of a lane is: as it was dragged, or its share of the room there is.
+fn row_h(s: State, l: Lane) -> f32 {
+    let own = own_h(s, l)
+    if own > 0.0 { return own }
+    if l is .Film { std.f32.min(FILMS.1, FILM + s.grown) } else { std.f32.min(ROWS.1, LANE + s.grown) }
+}
+/// How much taller than usual the rows nobody dragged are, to fill a timeline that was dragged taller.
+fn grown(s: State) -> f32 {
+    if s.low_own <= 0.0 { return 0.0 }
+    let used = RULER + EDGE
+    let free: f32 = 0.0
+    for l in [Lane.Film, .Zooms, .Cams, .Titles, .Words, .Music] {
+        let n = if l is .Film { 1.0f32 } else { rows(s, l).to_f32() }
+        let own = own_h(s, l)
+        used += n * (if own > 0.0 { own } else if l is .Film { FILM } else { LANE })
+        if !(l is .Film) { used += n * GAP }
+        if own <= 0.0 { free += n }
+    }
+    if free == 0.0 { 0.0 } else { std.f32.clamp((s.low_own - used) / free, 0.0, FILMS.1 - FILM) }
+}
+
+/// What an empty lane says it is for.
+fn lane_hint(l: Lane) -> str {
+    match l { .Film => "", .Zooms => "Double-click to add a zoom", .Cams => "Double-click to add a camera move", .Titles => "Double-click to add a title", .Words => "Double-click to add narration", .Music => "Double-click to add music" }
+}
+fn is_bare(s: State, l: Lane) -> bool { for b in s.blocks { if b.lane == l { return false } }; true }
+
+/// What each lane's own colour is, as in the kit.
+fn lane_tint(l: Lane) -> u64 { match l { .Film => kit.SOFT, .Zooms => kit.ZOOMS, .Cams => kit.CAMERAS, .Titles => kit.TITLES, .Words => kit.CAPTIONS, .Music => kit.MUSIC } }
+
+/// How many rows a lane has. Things at the same moment get rows of their own, as many as it takes.
+fn rows(s: State, l: Lane) -> u64 { let n: u64 = 0; for b in s.blocks { if b.lane == l && b.row > n { n = b.row } }; n + 1 }
+
+/// Gives each of a lane's blocks the first row that is free when it starts.
+fn stack_up(mut all: Vec<Block>, l: Lane) {
+    let mine: Vec<u64> = [i for i in 0..all.len() if all[i].lane == l]
+    let rows = rolling.arrange.rows([rolling.track.Span { from: all[i].from, to: all[i].to } for i in mine])
+    for k in 0..mine.len() { all[mine[k]].row = rows[k] }
+}
+
+/// The times and the film stay where they are. The lanes start under them.
+fn top(s: State) -> f32 { RULER + row_h(s, .Film) + GAP }
+/// How much of the timeline a lane takes, with the gap after each of its rows.
+fn lane_h(s: State, l: Lane) -> f32 { (row_h(s, l) + GAP) * rows(s, l).to_f32() }
+
+/// How far down a lane starts, which is less once the lanes have been scrolled up.
+fn lane_y(s: State, l: Lane) -> f32 {
+    if l is .Film { return RULER }
+    let y = top(s) - s.down
+    for x in LANES { if x == l { return y }; y += lane_h(s, x) }
+    y
+}
+
+fn lane_at(s: State, y: f32) -> Lane {
+    if y < top(s) - GAP / 2.0 { return .Film }
+    for l in LANES { let from = lane_y(s, l) - GAP / 2.0; if y >= from && y < from + lane_h(s, l) { return l } }
+    .Film
+}
+
+/// How tall all the lanes are, how much of that is on show, and the timeline with the room under it.
+/// Left alone it takes no more than half of what the video and it have between them, but always
+/// shows one row of each lane. Dragged, it is as tall as it was made while the video has room.
+fn lanes_h(s: State) -> f32 { let y = top(s) - GAP; for l in LANES { y += lane_h(s, l) }; y }
+fn half_h(s: State) -> f32 { std.f32.max(RULER + FILM + (LANE + GAP) * LANES.len().to_f32(), std.f32.floor((deep(s) - BAR * 2.0) * 0.5) - EDGE) }
+fn low_most(s: State) -> f32 { std.f32.max(half_h(s) + EDGE, deep(s) - BAR * 2.0 - VIDEO) }
+/// Room for the film and one row under it, as they are when nothing stretches them.
+fn low_least(s: State) -> f32 { let film = own_h(s, .Film); RULER + (if film > 0.0 { film } else { FILM }) + GAP + LANE + EDGE }
+fn shown_h(s: State) -> f32 {
+    let room = if s.low_own > 0.0 { std.f32.clamp(s.low_own, low_least(s), std.f32.max(low_least(s), low_most(s))) - EDGE } else { half_h(s) }
+    std.f32.min(lanes_h(s), room)
+}
+fn timeline_h(s: State) -> f32 { shown_h(s) + EDGE }
+/// How far the lanes can be scrolled up.
+fn most_down(s: State) -> f32 { std.f32.max(0.0, lanes_h(s) - shown_h(s)) }
+
+/// Scrolls the lanes so that what is chosen is on show.
+fn reach(mut s: State) {
+    for b in s.blocks {
+        if b.pick != s.pick { continue }
+        let y = lane_y(s, b.lane) + (row_h(s, b.lane) + GAP) * b.row.to_f32() + s.down
+        s.down = std.f32.clamp(s.down, std.f32.max(0.0, y + row_h(s, b.lane) - shown_h(s)), std.f32.max(0.0, y - top(s)))
+        return
+    }
+}
+
+/// Where a second of the video is along the timeline, and the other way round.
+fn place(s: State, t: f64, wide: f32) -> f32 { ((t - s.view_from) / s.view_long).to_f32() * wide }
+fn time_at(s: State, x: f32, wide: f32) -> f64 { std.f64.clamp(s.view_from + (x / std.f32.max(1.0, wide)).to_f64() * s.view_long, 0.0, s.seconds) }
+
+/// The recording's moment on the stage.
+fn here(s: State) -> f64 { moment(s, s.at) }
+fn moment(s: State, t: f64) -> f64 { if s.player.is_empty() { 0.0 } else { s.player[0].time.source(t) } }
+
+/// Shows a second of the video.
+fn go(mut s: State, t: f64) needs { rolling.mac.C } {
+    if s.player.is_empty() { s.at = std.f64.clamp(t, 0.0, s.seconds); return }
+    s.player[0].seek(std.f64.clamp(t, 0.0, std.f64.max(0.0, s.seconds - 0.001)))
+    s.at = s.player[0].at
+}
+
+/// Shows where a moment of the recording plays.
+fn go_moment(mut s: State, t: f64) needs { rolling.mac.C } { if !s.player.is_empty() { go(mut s, s.player[0].time.video(t)) } }
+
+/// Works out what is on the timeline and where, after any change to the edit.
+fn lay_out(mut s: State) {
+    if s.player.is_empty() { return }
+    let p = s.player[0].time
+    s.clips = p.clips.clone()
+    s.spans = p.spans.clone()
+    let all: Vec<Block> = []
+    for i in 0..s.autos.len() { for x in p.shown(s.autos[i].start, s.autos[i].end) { all.push(Block { pick: .Auto(i), lane: .Zooms, from: x.from, to: x.to, text: "Click", mine: false }) } }
+    for i in 0..s.edit.zooms.len() {
+        let z = s.edit.zooms[i]
+        for x in p.shown(z.start, z.end) { all.push(Block { pick: .Zoom(i), lane: .Zooms, from: x.from, to: x.to, text: "${tenths(if z.scale > 0.0 { z.scale } else { s.look.zoom })}×", mine: true }) }
+    }
+    for i in 0..s.edit.cams.len() {
+        let c = s.edit.cams[i]
+        for x in p.shown(c.start, c.end) { all.push(Block { pick: .Cam(i), lane: .Cams, from: x.from, to: x.to, text: if c.path.is_empty() { angle_name(c.pose) } else { "" }, mine: true }) }
+    }
+    for i in 0..s.edit.titles.len() {
+        let t = s.edit.titles[i].clone()
+        for x in p.shown(t.start, t.end) { all.push(Block { pick: .Title(i), lane: .Titles, from: x.from, to: x.to, text: rolling.letters.plainly(t).replace("\n", " "), mine: true }) }
+    }
+    for i in 0..s.edit.lines.len() {
+        let l = s.edit.lines[i].clone()
+        // What is said goes on whatever is cut under it.
+        if rolling.words.heard_at(s.edit, p, i) is .Some(at) { all.push(Block { pick: .Line(i), lane: .Words, from: at, to: at + l.seconds, text: l.text, mine: true }) }
+    }
+    for i in 0..s.edit.captions.len() {
+        let c = s.edit.captions[i].clone()
+        // Those said aloud belong to their line.
+        if rolling.words.is_said(s.edit.lines, c) { continue }
+        for x in p.shown(c.start, c.end) { all.push(Block { pick: .Caption(i), lane: .Words, from: x.from, to: x.to, text: c.text.clone(), mine: true }) }
+    }
+    for i in 0..s.edit.music.len() {
+        let m = s.edit.music[i].clone()
+        if m.at < s.seconds { all.push(Block { pick: .Music(i), lane: .Music, from: m.at, to: std.f64.min(s.seconds, m.at + m.seconds), text: m.name, mine: true }) }
+    }
+    for l in LANES { stack_up(mut all, l) }
+    s.blocks = all
+    // Rows that came or went leave the others more room, or less.
+    s.grown = grown(s)
+}
+
+/// The name of the ready-made angle a pose is at, or what it is instead.
+fn angle_name(p: rolling.space.Pose) -> str {
+    for a in rolling.space.ANGLES { if rolling.space.angle(a.0) is .Some(q) { if q == p { return a.0.clone() } } }
+    if p.is_flat() { "Front" } else { "Custom" }
+}
+
+/// Glides the part of the timeline on show to where it should be. `true` while it is on its way.
+fn glide(mut s: State) -> bool {
+    let k = 1.0 - std.f64.exp(-std.f64.clamp(s.now - s.was, 0.001, 0.05) * 17.0)
+    s.down = std.f32.clamp(s.down, 0.0, most_down(s))
+    let foot = foot_h(s)
+    s.foot = toward(s.foot.to_f64(), foot.to_f64(), k, 0.6).to_f32()
+    let tall = timeline_h(s)
+    // An edge that is held stays under the pointer.
+    s.low = if s.lifting { tall } else { toward(s.low.to_f64(), tall.to_f64(), k, 0.6).to_f32() }
+    // An edge stays under the pointer that holds it.
+    if s.grab is .Front || s.grab is .Back { return s.low != tall || s.foot != foot }
+    s.close = std.f64.clamp(s.close, 1.0, std.f64.max(1.0, std.f64.min(CLOSEST, s.seconds)))
+    let long = std.f64.max(0.1, s.seconds / s.close)
+    s.view_long = toward(s.view_long, long, k, long * 0.002)
+    s.view_to = std.f64.clamp(s.view_to, 0.0, std.f64.max(0.0, s.seconds - long))
+    // While playing, the next stretch comes when the needle is nearly at the end of this one.
+    if s.playing && s.close > 1.0 && (s.at > s.view_to + long * 0.94 || s.at < s.view_to) { s.view_to = std.f64.clamp(s.at - long * 0.06, 0.0, std.f64.max(0.0, s.seconds - long)) }
+    s.view_from = toward(s.view_from, s.view_to, k, long * 0.002)
+    s.low != tall || s.foot != foot || s.view_long != long || s.view_from != s.view_to
+}
+
+/// Goes in or out on the timeline, keeping what is `share` of the way along where it is.
+fn closer(mut s: State, to: f64, share: f64) {
+    let at = s.view_to + share * s.seconds / s.close
+    s.close = std.f64.clamp(to, 1.0, std.f64.max(1.0, std.f64.min(CLOSEST, s.seconds)))
+    s.view_to = at - share * s.seconds / s.close
+}
+
+/// A swipe over the timeline goes along it, or up and down when there are more lanes than fit. With
+/// command or option held it goes in and out.
+fn swipe(mut s: State, dx: f32, dy: f32, x: f32, wide: f32, near: bool) {
+    if near { closer(mut s, s.close * std.f64.exp(0.0 - dy.to_f64() * 0.01), (x / std.f32.max(1.0, wide)).to_f64()); return }
+    if most_down(s) > 0.0 && std.f32.abs(dy) >= std.f32.abs(dx) { s.down = std.f32.clamp(s.down + dy, 0.0, most_down(s)); return }
+    let by = if std.f32.abs(dx) > std.f32.abs(dy) { dx } else { dy }
+    s.view_to += (by / std.f32.max(1.0, wide)).to_f64() * s.view_long
+    let most = std.f64.max(0.0, s.seconds - s.seconds / s.close)
+    s.view_to = std.f64.clamp(s.view_to, 0.0, most)
+    // Under the fingers it follows at once.
+    s.view_from = s.view_to
+}
+
+/// Goes along the timeline by the bar under it, which is held where it was taken hold of. Beside its
+/// handle, the handle comes to the pointer.
+fn along(mut s: State, share: f64, first: bool) {
+    let t = share * s.seconds
+    if first { s.along_by = if t >= s.view_from && t <= s.view_from + s.view_long { t - s.view_from } else { s.view_long / 2.0 } }
+    s.view_to = std.f64.clamp(t - s.along_by, 0.0, std.f64.max(0.0, s.seconds - s.seconds / s.close))
+    s.view_from = s.view_to
+}
+
+/// Where the clip before or after this moment starts. Past the last one that is the end. While it
+/// plays, the cut just gone by doesn't count, so that going back twice goes back two.
+fn cut_by(s: State, on_: bool) -> f64 {
+    let gone = if s.playing { 0.6 } else { 0.02 }
+    let to = if on_ { s.seconds } else { 0.0 }
+    for x in s.spans { if on_ { if x.from > s.at + 0.02 { return x.from } } else if x.from < s.at - gone { to = x.from } }
+    to
+}
+fn hop(mut s: State, on_: bool) needs { rolling.mac.C } { let to = cut_by(s, on_); go(mut s, to) }
+
+/// Drags the timeline's top edge (`which` 0), or the top edge of a lane's rows (1 for the film, then
+/// the lanes in order). What is under a lane stays where it is, and the timeline grows with it.
+fn lift(mut s: State, which: u64, y: f32, done: bool) {
+    if s.lift_y < 0.0 {
+        s.lift_y = y
+        s.lift_low = timeline_h(s)
+        s.lift_row = if which == 0 { 0.0 } else { row_h(s, lane_of(which)) }
+    }
+    let by = s.lift_y - y
+    if s.lifting || std.f32.abs(by) >= 2.0 {
+        s.lifting = true
+        if which == 0 { s.low_own = std.f32.max(1.0, s.lift_low + by) } else {
+            let l = lane_of(which)
+            let n = if l is .Film { 1.0f32 } else { rows(s, l).to_f32() }
+            let (least, most) = if l is .Film { FILMS } else { ROWS }
+            let to = std.f32.clamp(std.f32.round(s.lift_row + by / n), least, most)
+            while s.tall_own.len() < LANES.len() + 1 { s.tall_own.push(0.0) }
+            s.tall_own[seat(l)] = to
+            if s.low_own > 0.0 || s.lift_low + (to - s.lift_row) * n > half_h(s) + EDGE { s.low_own = s.lift_low + (to - s.lift_row) * n }
+        }
+        if s.low_own > 0.0 { s.low_own = std.f32.clamp(s.low_own, low_least(s), std.f32.max(low_least(s), low_most(s))) }
+        s.grown = grown(s)
+        // It stops where there is nothing more to show.
+        if s.low_own > timeline_h(s) { s.low_own = timeline_h(s) }
+        s.low = timeline_h(s)
+        s.down = std.f32.clamp(s.down, 0.0, most_down(s))
+    }
+    if done { s.lifting = false; s.lift_y = -1.0 }
+}
+fn lane_of(which: u64) -> Lane { if which < 2 { .Film } else { LANES[std.num.min(which - 2, LANES.len() - 1)] } }
+/// Puts an edge back where it comes.
+fn drop_back(mut s: State, which: u64) {
+    s.lifting = false
+    s.lift_y = -1.0
+    if which == 0 { s.low_own = 0.0 } else if seat(lane_of(which)) < s.tall_own.len() { s.tall_own[seat(lane_of(which))] = 0.0 }
+    s.grown = grown(s)
+}
+
+// ---- What is where ----
+
+/// Which part of something from `from` to `to` is at `x`, if any of it is.
+fn part(s: State, x: f32, wide: f32, from: f64, to: f64, edges: bool) -> Option<Grab> {
+    let a = place(s, from, wide)
+    let b = std.f32.max(place(s, to, wide), a + 12.0)
+    if x < a - 3.0 || x > b + 3.0 { return .None }
+    if edges && b - a > 22.0 {
+        if x < a + NEAR { return .Some(.Front) }
+        if x > b - NEAR { return .Some(.Back) }
+    }
+    .Some(.Whole)
+}
+
+fn hit(s: State, x: f32, y: f32, wide: f32) -> (Pick, Grab) {
+    if y < RULER { return (.Nothing, .Seek) }
+    if y < top(s) - GAP / 2.0 {
+        // The clip already chosen has its edges first, where it meets another.
+        if s.pick is .Clip(i) { if i < s.spans.len() { if part(s, x, wide, s.spans[i].from, s.spans[i].to, true) is .Some(g) { if !(g is .Whole) { return (.Clip(i), g) } } } }
+        for i in 0..s.spans.len() {
+            let c = s.spans[i]
+            if x >= place(s, c.from, wide) && x < place(s, c.to, wide) + if i + 1 == s.spans.len() { 4.0 } else { 0.0 } { return (.Clip(i), part(s, x, wide, c.from, c.to, true) ?? Grab.Whole) }
+        }
+        return (.Nothing, .Seek)
+    }
+    let l = lane_at(s, y)
+    for k in 0..s.blocks.len() {
+        let b = s.blocks[s.blocks.len() - 1 - k].clone()
+        if b.lane != l || rows(s, l) > 1 && std.f32.abs(y - lane_y(s, l) - (row_h(s, l) + GAP) * b.row.to_f32() - row_h(s, l) / 2.0) > (row_h(s, l) + GAP) / 2.0 { continue }
+        let bends = match b.pick { .Line(_) => false, _ => true }
+        if part(s, x, wide, b.from, b.to, bends) is .Some(g) {
+            if g is .Whole && b.pick is .Cam(i) { for n in 0..s.edit.cams[i].path.len() { if std.f32.abs(dot_at(s, b, i, n, wide) - x) < 7.0 { return (b.pick, .Stop(n)) } } }
+            return (b.pick, g)
+        }
+    }
+    (.Nothing, if l is .Film { .Seek } else { .Stretch(l) })
+}
+
+/// How far along a place on a camera's path is drawn, clear of the ends, which drag.
+fn dot_at(s: State, b: Block, i: u64, n: u64, wide: f32) -> f32 {
+    let c = s.edit.cams[i].clone()
+    let a = place(s, b.from, wide)
+    std.f32.clamp(place(s, stop_time(s, c, n), wide), a + 12.0, std.f32.max(a + 12.0, place(s, b.to, wide) - 12.0))
+}
+
+fn press(mut s: State, x: f32, y: f32, clicks: u32, wide: f32) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let t = time_at(s, x, wide)
+    let (pick, grab) = hit(s, x, y, wide)
+    s.typing = .Nothing
+    s.aside = .Nothing
+    // Whatever this drag does is a step of its own.
+    s.last = ""
+    s.grab_x = x
+    s.grab_t = t
+    s.grab_view = s.view_from
+    s.grab_at = s.at
+    s.before = s.edit.clone()
+    s.carry = 0.0
+    if s.playing && s.player.len() > 0 { s.player[0].pause(); s.playing = false }
+    if y < RULER { s.grab = .Seek; go(mut s, t); return }
+    if pick is .Auto(i) && !(s.screen is .Kit) {
+        // A zoom on a click becomes one of your own once you take hold of it.
+        if i < s.autos.len() {
+            let a = s.autos[i]
+            remember(mut s, "own zoom ${s.now}")
+            s.edit.zooms.push(rolling.track.Zoom { start: a.start, end: a.end })
+            settle(mut s)
+            s.before = s.edit.clone()
+            s.pick = .Zoom(s.edit.zooms.len() - 1)
+            s.grab = grab
+            s.tab = .Motion
+        }
+        return
+    }
+    // The kit's timeline is a sample, with no recording behind it to change.
+    if s.screen is .Kit { s.pick = if grab is .Seek { s.pick } else { pick }; s.grab = if grab is .Seek { .Seek } else { .Nothing }; if grab is .Seek { go(mut s, t) }; return }
+    if grab is .Stretch(l) {
+        if clicks >= 2 { add_on(mut s, l, t); s.grab = .Nothing; return }
+        s.pick = .Nothing
+        s.grab_t = snapped(s, t, wide)
+        s.grab = grab
+        go(mut s, s.grab_t)
+        return
+    }
+    s.pick = pick
+    s.grab = grab
+    look_to(mut s, pick)
+    if pick is .Clip(i) { s.grab_end = if grab is .Back { s.spans[i].to } else { s.spans[i].from } }
+    if pick is .Clip(_) && grab is .Whole {
+        go(mut s, t)
+        // With one clip there is nowhere to move it, so dragging looks through it.
+        if s.spans.len() < 2 { s.grab = .Seek }
+    }
+    if grab is .Stop(k) { go_stop(mut s, k) }
+    if clicks >= 2 { match pick { .Title(i) => type_in(mut s, .Title(i)), .Line(i) => type_in(mut s, .Line(i)), .Caption(i) => type_in(mut s, .Caption(i)), _ => {} } }
+}
+
+/// Opens the page that has to do with what was chosen.
+fn look_to(mut s: State, p: Pick) {
+    match p {
+        .Zoom(_) => s.tab = .Motion
+        .Cam(_) => s.tab = .Camera
+        .Line(_) => s.tab = .Words
+        .Caption(_) => s.tab = .Words
+        _ => {}
+    }
+}
+
+/// Puts something new on a lane at a second of the video.
+fn add_on(mut s: State, l: Lane, t: f64) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    go(mut s, t)
+    match l { .Zooms => add_zoom(mut s), .Cams => add_cam(mut s), .Titles => add_title(mut s), .Words => fresh_line(mut s), .Music => s.asked_music = true, _ => {} }
+}
+
+/// Everything worth landing on: the ends, the needle, the cuts, where anything else on the lanes
+/// starts and stops, and the beats of the music. Never what is being dragged. The needle counts
+/// where it was, since it goes along with a drag. An end of a clip takes all after it along, so it
+/// lands on the needle alone.
+fn marks_of(s: State) -> Vec<f64> {
+    let needle = if s.grab is .Nothing { s.at } else { s.grab_at }
+    if s.pick is .Clip(_) && !(s.grab is .Nothing) { return [needle] }
+    let marks: Vec<f64> = [0.0, needle, s.seconds]
+    for x in s.spans { marks.push(x.from) }
+    for b in s.blocks { if b.pick != s.pick { marks.push(b.from); marks.push(b.to) } }
+    for i in 0..s.edit.music.len() {
+        if s.pick == Pick.Music(i) { continue }
+        for x in s.edit.music[i].beats {
+            let t = s.edit.music[i].at + x - s.edit.music[i].from
+            if x >= s.edit.music[i].from && t >= 0.0 && t <= std.f64.min(s.seconds, s.edit.music[i].at + s.edit.music[i].seconds) { marks.push(t) }
+        }
+    }
+    marks
+}
+
+/// The nearest of them, when one is near enough and snapping is on.
+fn snapped(s: State, t: f64, wide: f32) -> f64 {
+    if !s.settings.snap { return t }
+    let best = t
+    let near = 6.0 / std.f32.max(1.0, wide).to_f64() * s.view_long
+    for m in marks_of(s) { let off = std.f64.abs(m - t); if off < near { near = off; best = m } }
+    best
+}
+
+/// How far along something of `long` seconds starts when its start or its end lands on something.
+fn landed(s: State, t: f64, long: f64, wide: f32) -> f64 {
+    let a = snapped(s, t, wide)
+    if a != t { return a }
+    snapped(s, t + long, wide) - long
+}
+
+fn slip(mut s: State, x: f32, y: f32, wide: f32) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let t = time_at(s, x, wide)
+    if s.grab is .Nothing {
+        s.over = t
+        let (over, g) = hit(s, x, y, wide)
+        s.near = over
+        s.cursor = match g { .Front => 3, .Back => 3, .Stop(_) => 3, .Whole => 1, _ => 0 }
+        return
+    }
+    s.over = -1.0
+    s.near = .Nothing
+    if s.grab is .Seek { go(mut s, t); return }
+    if std.f32.abs(x - s.grab_x) < 3.0 && s.carry == 0.0 { return }
+    let by = ((x - s.grab_x) / std.f32.max(1.0, wide)).to_f64() * s.view_long
+    if s.grab is .Stretch(l) { stretch(mut s, l, snapped(s, t, wide)); return }
+    if s.pick is .Clip(i) {
+        if s.grab is .Whole { s.carry = x - s.grab_x; s.drop_at = drop_place(s, i, t) } else { let to = snapped(s, s.grab_end + by, wide); trim(mut s, i, to - s.grab_end) }
+        return
+    }
+    drag(mut s, by, wide)
+}
+
+/// Draws something new out along a lane, from where the drag began to where it is.
+fn stretch(mut s: State, l: Lane, t: f64) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let from = std.f64.min(s.grab_t, t)
+    let long = std.f64.abs(t - s.grab_t)
+    if long < 0.2 || s.player.is_empty() { return }
+    remember(mut s, "new ${s.grab_t}")
+    s.edit = s.before.clone()
+    // Measured before it, as they were when the drag began.
+    settle(mut s)
+    let (a, b) = s.player[0].time.fit(from, long)
+    match l {
+        .Zooms => { s.edit.zooms.push(rolling.track.Zoom { start: a, end: b }); s.pick = .Zoom(s.edit.zooms.len() - 1) }
+        .Cams => { s.edit.cams.push(rolling.edit.Cam { start: a, end: b, pose: usual_pose() }); s.pick = .Cam(s.edit.cams.len() - 1) }
+        .Titles => { s.edit.titles.push(rolling.edit.Title { start: a, end: b, text: "Title" }); s.pick = .Title(s.edit.titles.len() - 1) }
+        _ => { go(mut s, t); return }
+    }
+    look_to(mut s, s.pick)
+    settle(mut s)
+}
+
+/// Which place a clip carried to `t` would take.
+fn drop_place(s: State, i: u64, t: f64) -> u64 {
+    let n: u64 = 0
+    for k in 0..s.spans.len() { if k != i && (s.spans[k].from + s.spans[k].to) / 2.0 < t { n += 1 } }
+    n
+}
+
+/// `x` kept from `low` to `high`, or at `low` when there is nothing between them.
+fn held(x: f64, low: f64, high: f64) -> f64 { std.f64.clamp(x, low, std.f64.max(low, high)) }
+
+/// A clip with one end moved by so many seconds of the video, and how far along that puts its
+/// start. One that is already shorter than the least can only grow.
+fn trimmed(clip: rolling.edit.Clip, back: bool, by: f64, pace: f64, length: f64) -> (rolling.edit.Clip, f64) {
+    let c = clip.clone()
+    let speed = c.speed * pace
+    let base = c.from - rolling.edit.into(c.from)
+    let most = std.f64.max(c.to, base + match c.kind { .Film => length, .Video => if c.long > 0.0 { c.long } else { rolling.edit.into(c.to) }, _ => 3600.0 })
+    let least = rolling.edit.LEAST * speed
+    let short = std.f64.min(c.to, c.from + least)
+    if back { c.to = held(c.to + by * speed, short, most); return (c, 0.0) }
+    if c.kind is .Card || c.kind is .Picture {
+        // A picture is the same all through, so its start takes from its end.
+        let to = held(c.to - by * speed, short, most)
+        let gone = (c.to - to) / speed
+        c.to = to
+        return (c, gone)
+    }
+    let from = held(c.from + by * speed, base, std.f64.max(c.from, c.to - least))
+    let gone = (from - c.from) / speed
+    c.from = from
+    (c, gone)
+}
+
+/// Music with its start or its end moved to a second of the video.
+fn tuned(music: rolling.edit.Music, back: bool, to: f64) -> rolling.edit.Music {
+    let m = music.clone()
+    if back {
+        let most = if m.long > 0.0 { m.long } else { m.from + m.seconds }
+        m.seconds = held(to - m.at, std.f64.min(0.2, m.seconds), std.f64.max(m.seconds, most - m.from))
+        return m
+    }
+    let d = held(to - m.at, std.f64.max(0.0 - m.at, 0.0 - m.from), std.f64.max(0.0, m.seconds - 0.2))
+    m.at += d
+    m.from += d
+    m.seconds -= d
+    m
+}
+
+/// The moments something is on once its start or its end is moved to second `to` of the video.
+/// They play at `at.from` and `at.to` now.
+fn pulled(c: rolling.clock.Clock, was: rolling.track.Span, at: rolling.track.Span, back: bool, to: f64) -> rolling.track.Span {
+    if back {
+        let (low, high) = c.run(at.to - 0.001)
+        // Its start can be on another stretch, when what it is on was parted and moved.
+        let start = if at.from >= low && at.from < at.to { at.from } else { low }
+        let x = held(to, std.f64.min(at.to, start + 0.2), high)
+        return rolling.track.Span { from: was.from, to: c.until(start, x - start) }
+    }
+    let (low, high) = c.run(at.from + 0.001)
+    let end = if at.to <= high && at.to > at.from { at.to } else { high }
+    let x = held(to, low, std.f64.max(at.from, end - 0.2))
+    rolling.track.Span { from: c.source(x), to: was.to }
+}
+
+/// Moves one end of a clip. The other stays where it is.
+fn trim(mut s: State, i: u64, by: f64) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    remember(mut s, "trim ${s.grab_t}")
+    let all = s.before.laid(s.length)
+    if i >= all.len() { return }
+    let (c, gone) = trimmed(all[i], s.grab is .Back, by, s.look.speed, s.length)
+    all[i] = c
+    s.edit = s.before.clone()
+    s.edit.clips = all
+    settle(mut s)
+    s.view_from = s.grab_view - gone
+    s.view_to = s.view_from
+    if i < s.spans.len() { go(mut s, if s.grab is .Back { std.f64.max(s.spans[i].from, s.spans[i].to - 0.02) } else { s.spans[i].from + 0.001 }) }
+}
+
+/// Moves what is chosen on a lane, or one end of it, by so many seconds of the video.
+fn drag(mut s: State, by: f64, wide: f32) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if s.player.is_empty() { return }
+    remember(mut s, "drag ${s.grab_t}")
+    // The clips are as they were when the drag began, so their clock still holds.
+    let c = s.player[0].time
+    let e = s.before.clone()
+    let shows = s.at
+    if s.grab is .Stop(k) {
+        let .Cam(i) = s.pick else { return }
+        if i >= e.cams.len() || k >= e.cams[i].path.len() { return }
+        let m = e.cams[i].clone()
+        let long = std.f64.max(0.001, m.end - m.start)
+        // It stays between the places on either side of it.
+        let low = if k > 0 { m.path[k - 1].at + 0.1 / long } else { 0.0 }
+        let high = if k + 1 < m.path.len() { m.path[k + 1].at - 0.1 / long } else { 1.0 }
+        e.cams[i].path[k].at = std.f64.clamp((c.source(snapped(s, c.video(m.start + m.path[k].at * long) + by, wide)) - m.start) / long, low, std.f64.max(low, high))
+        s.edit = move e
+        settle(mut s)
+        let after = s.edit.cams[i].clone()
+        go(mut s, stop_time(s, after, k))
+        return
+    }
+    if s.pick is .Music(i) {
+        if i >= e.music.len() { return }
+        let m = e.music[i].clone()
+        if s.grab is .Whole { m.at = std.f64.clamp(landed(s, m.at + by, m.seconds, wide), 0.0, std.f64.max(0.0, s.seconds - 0.2))
+        } else if s.grab is .Front { m = tuned(m, false, snapped(s, m.at + by, wide))
+        } else { m = tuned(m, true, snapped(s, std.f64.min(s.seconds, m.at + m.seconds) + by, wide)) }
+        e.music[i] = m
+    } else if s.pick is .Line(i) {
+        if i >= e.lines.len() { return }
+        let at = std.f64.clamp(landed(s, (rolling.words.heard_at(e, c, i) ?? c.video(e.lines[i].t)) + by, e.lines[i].seconds, wide), 0.0, std.f64.max(0.0, s.seconds - 0.1))
+        rolling.words.move_to(mut e, i, c.source(at))
+        shows = at + 0.02
+    } else {
+        let was = match s.pick {
+            .Zoom(i) => if i < e.zooms.len() { (e.zooms[i].start, e.zooms[i].end) } else { return }
+            .Cam(i) => if i < e.cams.len() { (e.cams[i].start, e.cams[i].end) } else { return }
+            .Title(i) => if i < e.titles.len() { (e.titles[i].start, e.titles[i].end) } else { return }
+            .Caption(i) => if i < e.captions.len() { (e.captions[i].start, e.captions[i].end) } else { return }
+            _ => return
+        }
+        let .Some((from, to)) = c.ends(was.0, was.1) else { return }
+        // All of it that plays on from its start.
+        let long = (if to > from { std.f64.min(to, c.run(from + 0.001).1) } else { c.run(from + 0.001).1 }) - from
+        let (a, b): (f64, f64) = if s.grab is .Whole { c.fit(landed(s, from + by, long, wide), long)
+        } else {
+            let back = s.grab is .Back
+            let now = pulled(c, rolling.track.Span { from: was.0, to: was.1 }, rolling.track.Span { from, to }, back, snapped(s, (if back { to } else { from }) + by, wide))
+            (now.from, now.to)
+        }
+        match s.pick {
+            .Zoom(i) => { e.zooms[i].start = a; e.zooms[i].end = b }
+            .Cam(i) => { e.cams[i].start = a; e.cams[i].end = b }
+            .Title(i) => { e.titles[i].start = a; e.titles[i].end = b }
+            .Caption(i) => { e.captions[i].start = a; e.captions[i].end = b }
+            _ => {}
+        }
+        let now = c.shown(a, b)
+        if !now.is_empty() { shows = if s.grab is .Back { now[now.len() - 1].to - 0.02 } else { now[0].from + 0.02 } }
+    }
+    s.edit = e
+    settle(mut s)
+    go(mut s, shows)
+}
+
+fn let_go(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let was = s.grab
+    s.grab = .Nothing
+    if s.asked_music {
+        s.asked_music = false
+        let path = rolling.bar.choose("sound")
+        if !path.is_empty() { add_file(mut s, path) }
+        return
+    }
+    if s.pick is .Clip(i) {
+        if was is .Whole && s.carry != 0.0 && s.drop_at != i {
+            remember(mut s, "move ${s.now}")
+            s.edit.move_clip(i, s.drop_at, s.length)
+            s.pick = .Clip(s.drop_at)
+            settle(mut s)
+            if s.drop_at < s.spans.len() { go(mut s, s.spans[s.drop_at].from) }
+        }
+    }
+    s.carry = 0.0
+    // A click on something shows it.
+    if !(was is .Seek) && s.edit == s.before { bring_up(mut s) }
+    // Whatever was left showing past an end closes up from here.
+    s.view_to = s.view_from
+}
+
+/// Goes to where what is chosen can be seen, unless it can be already.
+fn bring_up(mut s: State) needs { rolling.mac.C } {
+    match s.pick {
+        .Title(i) => show_title(mut s, i)
+        .Cam(i) => show_cam(mut s, i)
+        .Clip(_) => {}
+        .Music(_) => {}
+        _ => {
+            for b in s.blocks { if b.pick == s.pick && s.at >= b.from && s.at < b.to { return } }
+            for b in s.blocks { if b.pick == s.pick { go(mut s, b.from + std.f64.min(s.look.move_time, (b.to - b.from) * 0.6)); return } }
+        }
+    }
+}
+
+// ---- Changing it ----
+
+/// The clip on the stage.
+fn clip_here(s: State) -> u64 { if s.player.is_empty() { 0 } else { s.player[0].time.clip_at(s.at) } }
+
+fn split_here(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if s.player.is_empty() { return }
+    let i = clip_here(s)
+    let at = s.at
+    let e = s.edit.clone()
+    if !e.split(i, here(s), s.length) { return }
+    remember(mut s, "split ${s.now}")
+    s.edit = e
+    s.pick = .Clip(i + 1)
+    settle(mut s)
+    go(mut s, at)
+}
+
+/// What on the timeline is chosen, as what can be done to anything goes by.
+fn thing(p: Pick) -> Option<(rolling.arrange.What, u64)> {
+    match p {
+        .Clip(i) => .Some((.Clip, i))
+        .Zoom(i) => .Some((.Zoom, i))
+        .Cam(i) => .Some((.Camera, i))
+        .Title(i) => .Some((.Title, i))
+        .Music(i) => .Some((.Music, i))
+        .Caption(i) => .Some((.Caption, i))
+        _ => .None
+    }
+}
+
+/// Puts another one like what is chosen right after it.
+fn duplicate(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let .Some(t) = thing(s.pick) else { return }
+    if s.player.is_empty() { return }
+    remember(mut s, "copy ${s.now}")
+    let time = s.player[0].time
+    let at = rolling.arrange.after(s.edit, time, t.0, t.1)
+    let i = rolling.arrange.copy(mut s.edit, time, t.0, t.1, at)
+    choose_new(mut s, match t.0 { .Clip => .Clip(i), .Zoom => .Zoom(i), .Camera => .Cam(i), .Title => .Title(i), .Music => .Music(i), _ => .Caption(i) })
+    if t.0 is .Clip { go(mut s, s.spans[i].from) }
+}
+
+/// Whether the chosen clip and the next were parted and nothing was left out between them.
+fn can_merge(s: State) -> bool { match s.pick { .Clip(i) => rolling.arrange.meets(s.clips, i), _ => false } }
+
+fn merge(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let .Clip(i) = s.pick else { return }
+    let e = s.edit.clone()
+    if !rolling.arrange.merge(mut e, i, s.length) { return }
+    remember(mut s, "merge ${s.now}")
+    s.edit = e
+    settle(mut s)
+}
+
+fn add_zoom(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if s.player.is_empty() { return }
+    remember(mut s, "zoom ${s.now}")
+    let (a, b) = s.player[0].time.fit(s.at, 2.5)
+    s.edit.zooms.push(rolling.track.Zoom { start: a, end: b })
+    choose_new(mut s, .Zoom(s.edit.zooms.len() - 1))
+}
+
+/// What a new camera move starts as, to be seen for what it is.
+fn usual_pose() -> rolling.space.Pose { rolling.space.angle("Left") ?? rolling.space.Pose {} }
+
+fn add_cam(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if s.player.is_empty() { return }
+    remember(mut s, "camera ${s.now}")
+    let (a, b) = s.player[0].time.fit(s.at, 3.0)
+    s.edit.cams.push(rolling.edit.Cam { start: a, end: b, pose: usual_pose() })
+    choose_new(mut s, .Cam(s.edit.cams.len() - 1))
+}
+
+fn add_title(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if s.player.is_empty() { return }
+    remember(mut s, "title ${s.now}")
+    let (a, b) = s.player[0].time.fit(s.at, 3.0)
+    s.edit.titles.push(rolling.edit.Title { start: a, end: b, text: "Title" })
+    let i = s.edit.titles.len() - 1
+    choose_new(mut s, .Title(i))
+    go_moment(mut s, a)
+    // Far enough in for it to be there while it is written.
+    go(mut s, s.at + 0.6)
+    type_in(mut s, .Title(i))
+}
+
+fn add_caption(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if s.player.is_empty() { return }
+    remember(mut s, "caption ${s.now}")
+    let (a, b) = s.player[0].time.fit(s.at, 3.0)
+    s.edit.captions.push(rolling.track.Caption { start: a, end: b, text: "Caption" })
+    let i = s.edit.captions.len() - 1
+    choose_new(mut s, .Caption(i))
+    type_in(mut s, .Caption(i))
+}
+
+fn choose_new(mut s: State, p: Pick) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    s.pick = p
+    s.aside = .Nothing
+    s.right = true
+    look_to(mut s, p)
+    settle(mut s)
+    reach(mut s)
+}
+
+/// Puts a clip in where the video is, and shows it.
+fn put_clip(mut s: State, c: rolling.edit.Clip) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    remember(mut s, "add ${s.now}")
+    let i = rolling.clock.put_in(mut s.edit, c, s.at, s.player[0].track, s.look)
+    choose_new(mut s, .Clip(i))
+    if i < s.spans.len() { go(mut s, s.spans[i].from + 0.001) }
+}
+
+fn add_card(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if s.player.is_empty() { return }
+    let from = s.edit.fresh()
+    put_clip(mut s, rolling.edit.Clip { from, to: from + 3.0, kind: .Card })
+}
+
+/// Puts a picture, a video or a sound file in the video, at the needle.
+fn add_file(mut s: State, path: str) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if s.player.is_empty() { return }
+    let b = rolling.take.bring(s.chosen, path) catch { rolling.take.Unreadable { why } => { warn(mut s, why); return } }
+    if b.kind is .Sound {
+        remember(mut s, "music ${s.now}")
+        s.edit.music.push(rolling.edit.Music { file: b.file.clone(), name: b.name.clone(), at: if s.at > s.seconds - 0.5 { 0.0 } else { s.at }, seconds: b.seconds, long: b.seconds })
+        let b2 = rolling.beat.find(rolling.beat.samples(std.path.join(s.chosen, b.file)))
+        let last = s.edit.music.len() - 1
+        s.edit.music[last].beats = b2.at.clone()
+        s.edit.music[last].bar = b2.bar
+        choose_new(mut s, .Music(s.edit.music.len() - 1))
+        return
+    }
+    let from = s.edit.fresh()
+    let video = b.kind is .Video
+    put_clip(mut s, rolling.edit.Clip { from, to: from + if video { b.seconds } else { 3.0 }, kind: if video { .Video } else { .Picture }, file: b.file.clone(), long: b.seconds })
+}
+
+/// Takes out whatever is chosen on the timeline.
+fn remove(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if s.pick is .Nothing || s.screen is .Kit { return }
+    if s.pick is .Clip(i) {
+        let e = s.edit.clone()
+        if !e.drop(i, s.length) { warn(mut s, "This is the only clip in the video."); return }
+        remember(mut s, "remove ${s.now}")
+        let from = if i < s.spans.len() { s.spans[i].from } else { 0.0 }
+        s.edit = e
+        s.pick = .Nothing
+        settle(mut s)
+        go(mut s, from)
+        return
+    }
+    remember(mut s, "remove ${s.now}")
+    match s.pick {
+        .Zoom(i) => s.edit.zooms = without(s.edit.zooms, i)
+        .Cam(i) => s.edit.cams = without(s.edit.cams, i)
+        .Title(i) => s.edit.titles = without(s.edit.titles, i)
+        .Music(i) => s.edit.music = without(s.edit.music, i)
+        .Caption(i) => s.edit.captions = without(s.edit.captions, i)
+        .Line(i) => if i < s.edit.lines.len() { rolling.words.drop(mut s.edit, i) }
+        _ => {}
+    }
+    s.pick = .Nothing
+    s.typing = .Nothing
+    settle(mut s)
+}
+
+fn without<T: std.Clone>(all: Vec<T>, i: u64) -> Vec<T> {
+    let out: Vec<T> = []
+    for k in 0..all.len() { if k != i { out.push(all[k].clone()) } }
+    out
+}
+
+/// Sets one number of what is chosen, by its name.
+fn tune(mut s: State, name: str, x: f64) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    remember(mut s, "tune $name")
+    let at = s.at
+    match s.pick {
+        .Clip(i) => {
+            let all = s.edit.laid(s.length)
+            if i >= all.len() { return }
+            // A clip's own speed changes how long the rest takes to come; the same moment stays on the stage.
+            if name == "speed" { all[i].speed = std.f64.clamp(x, 0.1, 16.0) }
+            if name == "level" { all[i].level = x }
+            if name == "long" { all[i].to = all[i].from + std.f64.max(0.2, x) }
+            if name == "fill" { all[i].fill = x > 0.5 }
+            if name == "join" { all[i].join = rolling.edit.JOINS[std.num.min(x.to_u64(), rolling.edit.JOINS.len() - 1)].1 }
+            if name == "join time" { all[i].join_time = x }
+            s.edit.clips = all
+            settle(mut s)
+            // The way it comes in is worth seeing once it is chosen.
+            if name.starts_with("join") && i < s.spans.len() { go(mut s, s.spans[i].from + s.edit.clips[i].join_time * 0.4) } else if name == "long" { go(mut s, std.f64.min(at, s.seconds)) }
+            return
+        }
+        .Title(i) => if i < s.edit.titles.len() {
+            let t = s.edit.titles[i].clone()
+            let k = x.to_u64()
+            if name == "size" { t.size = x }
+            if name == "weight" { t.weight = k }
+            if name == "enter" { t.enter = rolling.edit.ENTERS[std.num.min(k, rolling.edit.ENTERS.len() - 1)].1 }
+            if name == "leave" { t.leave = rolling.edit.ENTERS[std.num.min(k, rolling.edit.ENTERS.len() - 1)].1 }
+            if name == "by" { t.by = rolling.edit.BYS[std.num.min(k, rolling.edit.BYS.len() - 1)].1 }
+            if name == "order" { t.order = rolling.edit.ORDERS[std.num.min(k, rolling.edit.ORDERS.len() - 1)].1 }
+            if name == "side" { t.side = rolling.edit.SIDES[std.num.min(k, rolling.edit.SIDES.len() - 1)].1 }
+            if name == "time" { t.time = x }
+            if name == "each" { t.each = x }
+            if name == "creep" { t.creep = x }
+            if name == "beat" { t.beat = x }
+            if name == "spacing" { t.spacing = x }
+            if name == "leading" { t.leading = x }
+            if name == "turn" { t.turn = x }
+            if name == "rough" { t.rough = x }
+            if name == "metal" { t.metal = x }
+            if name == "scatter" { t.scatter = x }
+            if name == "shadow" { t.shadow = x }
+            if name == "depth" { t.depth = x }
+            if name == "space" { t.space = x > 0.5 }
+            if name == "behind" { t.behind = x > 0.5 }
+            if name == "blocked" { t.block = if x > 0.5 { kit.ACCENT } else { rolling.look.NONE }; if x < 0.5 && s.well == "title-block" { s.well = "" } }
+            if name == "shader" { let all = rolling.shade.names(); t.tuned = []; t.shader = if k == 0 || k > all.len() { "" } else { all[k - 1].1.clone() } }
+            if name == "anywhere" { t.seed += 1; t.x = 0.16 + 0.68 * rolling.letters.chance(t.seed, i, 31); t.y = 0.16 + 0.68 * rolling.letters.chance(t.seed, i, 32) }
+            s.edit.titles[i] = t.clone()
+            settle(mut s)
+            // The way it comes or goes is worth seeing once it is chosen.
+            let moves: Vec<str> = ["enter", "by", "order", "each", "time"]
+            if !s.playing && s.player.len() > 0 {
+                let from = s.player[0].time.video(t.start)
+                let long = t.time + if t.by is .All { 0.0 } else { t.each * 4.0 }
+                if moves.contains(name) { go(mut s, from + std.f64.min(long * 0.45, (t.end - t.start) * 0.5)) }
+                if name == "leave" { go(mut s, std.f64.max(from, from + (t.end - t.start) - long * 0.45)) }
+            }
+            return
+        }
+        .Music(i) => if i < s.edit.music.len() {
+            if name == "level" { s.edit.music[i].level = x }
+            if name == "fade" { s.edit.music[i].fade = x > 0.5 }
+            if name == "snap" && s.player.len() > 0 {
+                let beats = rolling.beat.heard(s.edit.music, s.seconds)
+                if beats.len() > 1 { rolling.cli.snap(mut s.edit, s.player[0].track, s.look, beats, true, true, true, true); tell(mut s, "Cuts, titles, cameras and zooms are on the beat", "") }
+            }
+        }
+        .Zoom(i) => if i < s.edit.zooms.len() { if name == "scale" { s.edit.zooms[i].scale = x } }
+        .Cam(i) => if i < s.edit.cams.len() {
+            if name == "drift" { s.edit.cams[i].drift = x }
+            if name == "time" { s.edit.cams[i].time = x }
+            if name == "curve" { s.edit.cams[i].curve = x.to_u64() }
+        }
+        _ => {}
+    }
+    settle(mut s)
+}
+
+// ---- Showing it ----
+
+fn tenths(v: f64) -> str { let n = std.f64.round(v * 10.0).to_u64(); "${n / 10}.${n % 10}" }
+fn timer(v: f64) -> str { "${clock(v)}.${std.f64.floor(std.f64.max(0.0, v) * 10.0 + 0.001).to_u64() % 10}" }
+
+/// The bar over the timeline. `room` is how wide what is in it can be: with less, what the keys and
+/// the pointer do as well goes first.
+fn transport(s: State, mut v: ui.View<Msg>, room: f32) {
+    bar(mut v, "transport", kit.TIGHT, EDGE, EDGE) { mut v =>
+        if room >= 590.0 { kit.icon(mut v, "before", "Previous cut", "backward.end.fill", .Bare, s.at <= 0.0, .Hop(false)) }
+        kit.icon(mut v, "play", if s.playing { "Pause" } else { "Play" }, if s.playing { "pause.fill" } else { "play.fill" }, .Soft, false, .Play)
+        if room >= 590.0 { kit.icon(mut v, "after", "Next cut", "forward.end.fill", .Bare, s.at >= s.seconds - 0.002, .Hop(true)) }
+        kit.choice_icon(mut v, "volume", "Volume", if s.settings.volume < 0.005 { "speaker.slash.fill" } else if s.settings.volume < 0.5 { "speaker.wave.1.fill" } else { "speaker.wave.2.fill" }, .Bare, false, s.mixing, .Mixing)
+        v.spacer("after play", .Fixed(0.0), .Fixed(1.0))
+        kit.column(mut v, "now", timer(s.at), 44.0, .Left, kit.INK)
+        // The ruler says how long it is too.
+        if room >= 430.0 { kit.column(mut v, "whole", timer(s.seconds), 44.0, .Left, kit.SOFT) }
+        v.space()
+        kit.icon(mut v, "undo", "Undo", "arrow.uturn.backward", .Bare, s.past.is_empty(), .Undo)
+        kit.icon(mut v, "redo", "Redo", "arrow.uturn.forward", .Bare, s.future.is_empty(), .Redo)
+        v.spacer("between", .Fixed(kit.TIGHT), .Fixed(1.0))
+        kit.icon(mut v, "snap", if s.settings.snap { "Turn snapping off" } else { "Turn snapping on" }, "arrow.right.and.line.vertical.and.arrow.left", if s.settings.snap { .Soft } else { .Bare }, false, .Snap)
+        kit.icon(mut v, "split", "Split the clip here", "scissors", .Bare, false, .Split)
+        kit.icon(mut v, "remove", "Remove what is chosen", "trash", .Bare, s.pick is .Nothing, .Remove)
+        v.spacer("before add", .Fixed(kit.TIGHT), .Fixed(1.0))
+        kit.button(mut v, "add", "Add", .Soft, .Fixed(54.0), false, .AddMenu)
+        // Without room for it, + and - and pinching still do the same.
+        if room >= 530.0 {
+            v.spacer("before scale", .Fixed(kit.TIGHT), .Fixed(1.0))
+            let most = std.f64.log2(std.f64.max(1.001, std.f64.min(CLOSEST, s.seconds)))
+            let now = std.f64.log2(s.close)
+            let all = room >= 690.0
+            if all { kit.icon(mut v, "further", "Zoom out", "minus.magnifyingglass", .Bare, now <= 0.001, .Closer(now - 0.5)) }
+            kit.slider(mut v, "scale", "Timeline scale", kit.Slide { value: now, high: most, usual: .Some(0.0), width: 96.0 }) { x => .Closer(x) }
+            if all {
+                kit.icon(mut v, "nearer", "Zoom in", "plus.magnifyingglass", .Bare, now >= most - 0.001, .Closer(now + 0.5))
+                kit.icon(mut v, "fit", "Show the whole video", "arrow.left.and.right", .Bare, now <= 0.001, .Closer(0.0))
+            }
+        }
+    }
+}
+
+fn lane_no(l: Lane) -> u64 { match l { .Film => 0, .Zooms => 0, .Cams => 1, .Titles => 2, .Words => 3, .Music => 4 } }
+fn lane_mark(l: Lane) -> str { match l { .Film => "film", .Zooms => "plus.magnifyingglass", .Cams => "rotate.3d", .Titles => "textformat", .Words => "text.bubble", .Music => "music.note" } }
+fn lane_key(l: Lane) -> str { match l { .Film => "film", .Zooms => "zooms", .Cams => "cameras", .Titles => "titles", .Words => "words", .Music => "music" } }
+
+/// What a lane's symbol does when it is pressed: what it is called, and the order for it.
+fn lane_adds(l: Lane) -> (str, str) { match l { .Film => ("Add a picture or video", "add media"), .Zooms => ("Add a zoom here", "add zoom"), .Cams => ("Add a camera move here", "add camera"), .Titles => ("Add a title here", "add title"), .Words => ("Add narration here", "add line"), .Music => ("Add music", "add sound") } }
+
+/// The symbol of a lane, in the lane's own colour. Under the pointer it is a plus, and puts
+/// something on the lane where the needle is.
+fn lane_name(s: State, mut v: ui.View<Msg>, l: Lane, y: f32, tall: f32) {
+    // Clear of the edge over it, which drags, and only while all of it shows.
+    let side = std.f32.min(tall, kit.ROW) - kit.TIGHT
+    let whole = l is .Film || y >= top(s) - 0.5 && y + tall <= shown_h(s) + 0.5
+    kit.put_at(mut v, lane_key(l), 0.0, y + std.f32.floor((tall - side) / 2.0), kit.ROW, side, ui.Style {}) { mut v =>
+        v.stack("both", ui.Box { h: .Fill }) { mut v =>
+            let id = v.scope_id().child("press")
+            let k = ui.clamp01(v.spring("lit", if v.is_hovered(id) { 1.0 } else { 0.0 }, kit.touch()))
+            v.rect("ground", ui.Box { h: .Fill, style: v.style(ui.Style { radius: kit.ROUND, bg: .Some(kit.veil(kit.OVER, k)) }) })
+            for x in [("mark", lane_mark(l), 1.0 - k), ("plus", "plus", k)] {
+                if x.2 < 0.01 { continue }
+                v.col(x.0, ui.Box { h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { opacity: x.2 }) }) { mut v =>
+                    v.decorative()
+                    kit.mark(mut v, "symbol", x.1, kit.SMALL, if x.0 == "plus" { kit.ink(kit.INK) } else { kit.mix(lane_tint(l), kit.INK, 0.25) })
+                }
+            }
+            let (said, order) = lane_adds(l)
+            if whole { kit.press(mut v, "press", said, kit.ROUND, .Order(order)) } else { let _ = move order }
+        }
+    }
+}
+
+/// Whether any of a row that starts at `y` shows under the film.
+fn in_sight(s: State, y: f32, tall: f32) -> bool { y + tall > top(s) && y < shown_h(s) }
+
+/// Lanes that are scrolled up go behind the times and the film, not over them.
+fn covered(s: State, mut v: ui.View<Msg>) {
+    if s.down > 0.0 { v.rect("cover", ui.Box { h: .Fixed(top(s)), style: v.style(ui.Style { bg: .Some(kit.ink(kit.SHELL)) }) }) }
+}
+
+fn timeline(s: State, mut v: ui.View<Msg>, wide: f32) {
+    let w = std.f32.max(80.0, wide - GUTTER)
+    let tall = shown_h(s)
+    v.stack("timeline", ui.Box { h: .Fixed(s.low), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.row("rows", ui.Box { h: .Fill, style: v.style(ui.Style { pad: ui.Insets { left: EDGE, top: 0.0, right: EDGE, bottom: 0.0 } }) }) { mut v =>
+            v.stack("marks", ui.Box { w: .Fixed(GUTTER), h: .Fixed(tall), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                for l in LANES { let (y, h) = (lane_y(s, l), row_h(s, l)); if in_sight(s, y, h) { lane_name(s, mut v, l, y, h) } }
+                covered(s, mut v)
+                lane_name(s, mut v, .Film, RULER, row_h(s, .Film))
+            }
+            v.stack("track", ui.Box { w: .Fixed(w), h: .Fixed(tall), style: v.style(ui.Style { clip_children: true }) }) { mut v => lanes_of(s, mut v, w) }
+        }
+        // What the pointer does is heard over all of it, as wide as the track.
+        kit.put_at(mut v, "over", EDGE + GUTTER, 0.0, w, tall, ui.Style {}) { mut v => v.stack("hears", ui.Box { h: .Fill }) { mut v =>
+            v.rect("glass", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(kit.nothing()) }) })
+            v.on_input { move e => match e.kind {
+                .Down { button, clicks } => if button is .Left { .Send(.Press(e.x, e.y, clicks, e.rect.w)) } else { .Pass }
+                .Move => .Send(.Slip(e.x, e.y, e.rect.w))
+                .Up { button: _ } => .Send(.Let_go)
+                .Cancel => .Send(.Let_go)
+                .Leave => .Send(.Away)
+                .Wheel { dx, dy, precise: _ } => .Send(.Swipe(dx, dy, e.x, e.rect.w, e.mods.cmd || e.mods.opt))
+                _ => .Pass
+            } }
+        } }
+        v.stack("needles", ui.Box { h: .Fill, style: v.style(ui.Style { blocks_input: false }) }) { mut v => v.decorative(); needles(s, mut v, w, EDGE + GUTTER) }
+        going(s, mut v, w, EDGE + GUTTER, tall)
+    }
+}
+
+/// The lanes, the film and the times over them, `w` wide.
+fn lanes_of(s: State, mut v: ui.View<Msg>, w: f32) {
+    for l in LANES {
+        let tall = row_h(s, l)
+        let bare = is_bare(s, l)
+        let from = lane_y(s, l)
+        for k in 0..rows(s, l) {
+            let y = from + (tall + GAP) * k.to_f32()
+            if !in_sight(s, y, tall) { continue }
+            kit.put_at(mut v, "${lane_key(l)} $k", 0.0, y, w, tall, ui.Style { radius: kit.ROUND, bg: .Some(kit.ink(kit.PIT)), pad: ui.Insets.xy(kit.NEAR, 0.0), clip_children: true }) { mut v =>
+                if bare { kit.cut(mut v, "for", lane_hint(l), kit.LABEL, ui.FACE_REGULAR, kit.FAINT) }
+            }
+        }
+    }
+    // Where each lane is, once for all of its blocks.
+    let at = [(lane_y(s, l), row_h(s, l)) for l in LANES]
+    let (from, to) = (top(s), shown_h(s))
+    for i in 0..s.blocks.len() {
+        let b = s.blocks[i]
+        if b.to < s.view_from || b.from > s.view_from + s.view_long { continue }
+        let (y, h) = (at[lane_no(b.lane)].0 + (at[lane_no(b.lane)].1 + GAP) * b.row.to_f32(), at[lane_no(b.lane)].1)
+        if y + h > from && y < to { block(s, mut v, i, w, y, h) }
+    }
+    covered(s, mut v)
+    ruler(s, mut v, w)
+    film_lane(s, mut v, w)
+}
+
+/// The bar along the bottom, once not all of the video is on show: which part of it is.
+const ALONG: f32 = 4.0
+fn going(s: State, mut v: ui.View<Msg>, w: f32, from: f32, tall: f32) {
+    let k = ui.clamp01(v.spring("going", if s.close > 1.001 { 1.0 } else { 0.0 }, kit.touch()))
+    if k < 0.01 { return }
+    let share = std.f64.clamp(s.view_long / std.f64.max(0.1, s.seconds), 0.0, 1.0).to_f32()
+    let long = std.f32.max(24.0, w * share)
+    let x = sharp(s, (w - long) * (s.view_from / std.f64.max(0.001, s.seconds - s.view_long)).to_f32())
+    kit.put_at(mut v, "going", from, tall, w, EDGE, ui.Style { opacity: k }) { mut v => v.stack("bar", ui.Box { h: .Fill }) { mut v =>
+        let id = v.scope_id().child("press")
+        let lit = ui.clamp01(v.spring("lit", if v.is_hovered(id) { 1.0 } else { 0.0 }, kit.touch()))
+        kit.put_at(mut v, "all", 0.0, (EDGE - ALONG) / 2.0, w, ALONG, ui.Style { corners: .Capsule, bg: .Some(kit.ink(kit.PIT)) }) { mut v => v.decorative() }
+        kit.put_at(mut v, "shown", std.f32.clamp(x, 0.0, std.f32.max(0.0, w - long)), (EDGE - ALONG) / 2.0, long, ALONG, ui.Style { corners: .Capsule, bg: .Some(kit.mix(kit.EDGE_OVER, kit.SOFT, lit)) }) { mut v => v.decorative() }
+        kit.press(mut v, "press", "Go along the timeline", 0.0, .Point(0))
+        v.on_drag { e => if e.kind is .Start | .Move { .Some(.Along(ui.clamp01((e.x - e.rect.x) / std.f32.max(1.0, e.rect.w)).to_f64(), e.kind is .Start)) } else { .None } }
+    } }
+}
+
+/// How far apart the times are, and how many parts the marks between them make of that.
+const STEPS: [(f64, u64); 12] = [(0.1, 2), (0.2, 4), (0.5, 5), (1.0, 5), (2.0, 4), (5.0, 5), (10.0, 5), (15.0, 3), (30.0, 6), (60.0, 6), (120.0, 4), (300.0, 5)]
+
+/// The times: a tall mark and its time, and small marks between, each on a whole pixel. They are
+/// drawn on one box, not a box each, since there can be a hundred of them and they move with the view.
+fn ruler(s: State, mut v: ui.View<Msg>, w: f32) {
+    let (step, parts): (f64, u64) = (600.0, 5)
+    for k in 0..STEPS.len() { let x = STEPS[STEPS.len() - 1 - k]; if (x.0 / s.view_long).to_f32() * w >= 64.0 { step = x.0; parts = x.1 } }
+    let small = step / parts.to_f64()
+    let first = std.f64.max(0.0, std.f64.floor(s.view_from / small)).to_u64()
+    let (tall, low) = (kit.ink(kit.EDGE_OVER), kit.ink(kit.EDGE))
+    let thin = hair(s)
+    v.stack("times", ui.Box { h: .Fixed(RULER) }) { mut v =>
+        v.decorative()
+        for n in first..first + (s.view_long / small).to_u64() + 2 {
+            let t = n.to_f64() * small
+            let x = sharp(s, place(s, t, w))
+            // The first can be put a fraction of a point before the edge.
+            if x < -1.0 || x > w - 1.0 || t > s.seconds + 0.001 { continue }
+            let whole = n % parts == 0
+            let high: f32 = if whole { RULER - kit.TIGHT * 2.0 } else { kit.TIGHT }
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, RULER - kit.TIGHT - high, thin, high), fill: if whole { tall } else { low } })
+            if whole && x <= w - 36.0 {
+                let _ = v.paint_text(if step < 1.0 { timer(t) } else { clock(t) }, ui.PaintText { at: ui.Rect.new(x + kit.NEAR, kit.TIGHT - 1.0, 60.0, 10.0), color: kit.ink(kit.SOFT), font: ui.Font.sized(kit.CAPTION, ui.FACE_REGULAR), trim_cap: true })
+            }
+        }
+    }
+}
+
+/// The small picture for a moment of a clip.
+fn face_of(s: State, c: rolling.edit.Clip, t: f64) -> ui.ImageId {
+    if c.kind is .Film {
+        let k = std.num.min(STRIP - 1, (std.f64.max(0.0, t) / s.length * STRIP.to_f64()).to_u64())
+        return if k < s.strip_done { s.strip[k] } else { ui.ImageId.none() }
+    }
+    let file = std.path.join(s.chosen, c.file)
+    let name = face_name(file, c, t)
+    let near = ui.ImageId.none()
+    for f in s.faces {
+        if f.0 == name { return f.1 }
+        // Until its own is there, another from the same file.
+        if near.raw == 0 && f.0.starts_with(file) { near = f.1 }
+    }
+    near
+}
+
+/// How many small pictures there are of a video that was put in.
+const PEEKS: u64 = 12
+fn face_at(c: rolling.edit.Clip, t: f64) -> u64 { if c.long <= 0.0 { 0 } else { std.num.min(PEEKS - 1, (std.f64.max(0.0, rolling.edit.into(t)) / c.long * PEEKS.to_f64()).to_u64()) } }
+fn face_name(file: str, c: rolling.edit.Clip, t: f64) -> str { if c.kind is .Video { "$file#${face_at(c, t)}" } else { file.clone() } }
+
+fn film_lane(s: State, mut v: ui.View<Msg>, w: f32) {
+    let across = kit.crisp(row_h(s, .Film) * std.f64.clamp(s.window_w / s.window_h, 0.6, 2.6).to_f32(), s.settings.zoom.to_f32())
+    let carried = s.grab is .Whole && s.carry != 0.0
+    // The one being carried goes over the others.
+    for turn in 0..2u64 {
+        for i in 0..s.spans.len() {
+            let on = s.pick == Pick.Clip(i)
+            if (on && carried) != (turn == 1) || i >= s.clips.len() { continue }
+            let c = s.clips[i].clone()
+            let by = if on && carried { s.carry } else { 0.0 }
+            let from = sharp(s, place(s, s.spans[i].from, w)) + by + if i > 0 { 1.0 } else { 0.0 }
+            let to = sharp(s, place(s, s.spans[i].to, w)) + by - if i + 1 < s.spans.len() { 1.0 } else { 0.0 }
+            let x0 = std.f32.max(0.0, from)
+            let x1 = std.f32.min(w, to)
+            if x1 - x0 < 1.0 { continue }
+            clip_box(s, mut v, i, c, x0, x1, from, to, across, w, on, on && carried)
+        }
+    }
+    if carried {
+        if s.pick is .Clip(i) {
+            // Where it will go.
+            let k = if s.drop_at >= i { s.drop_at + 1 } else { s.drop_at }
+            let x = if k >= s.spans.len() { place(s, s.seconds, w) } else { place(s, s.spans[k].from, w) }
+            if s.drop_at != i { kit.put_at(mut v, "drop here", std.f32.clamp(x - 1.5, 0.0, w - 3.0), RULER - 2.0, 3.0, row_h(s, .Film) + 4.0, ui.Style { corners: .Capsule, bg: .Some(kit.ink(s.settings.accent)) }) { mut _v => } }
+        }
+    }
+}
+
+fn clip_box(s: State, mut v: ui.View<Msg>, i: u64, c: rolling.edit.Clip, x0: f32, x1: f32, from: f32, to: f32, across: f32, w: f32, on: bool, up: bool) {
+    let wide = x1 - x0
+    let film = row_h(s, .Film)
+    let k = ui.clamp01(v.spring("clip $i on", if on { 1.0 } else { 0.0 }, kit.touch()))
+    let near = ui.clamp01(v.spring("clip $i near", if s.near == Pick.Clip(i) { 1.0 } else { 0.0 }, kit.touch()))
+    kit.put_at(mut v, "clip $i", x0, RULER, wide, film, ui.Style { radius: kit.ROUND, bg: .Some(kit.ink(kit.FILL)), clip_children: true, opacity: if up { 0.85 } else { 1.0 }, shadow_blur: if up { 14.0 } else { 0.0 }, shadow_alpha: if up { 0.5 } else { 0.0 } }) { mut v =>
+        v.stack("inside", ui.Box { w: .Fixed(wide), h: .Fixed(film) }) { mut v =>
+            v.decorative()
+            if !(c.kind is .Card) {
+                // They belong to the clip, so they go along with it. The first may be part gone.
+                let gone = (x0 - from) / across
+                let first = std.f32.floor(gone)
+                let part = across * (1.0 - (gone - first))
+                let n = 1 + std.f32.ceil(std.f32.max(0.0, wide - part) / across).to_u64()
+                v.row("pictures", ui.Box { h: .Fill }) { mut v =>
+                    for j in 0..n {
+                        let mid = std.f32.min((first + j.to_f32() + 0.5) * across / std.f32.max(1.0, to - from), 1.0).to_f64()
+                        let p = face_of(s, c, c.from + (c.to - c.from) * mid)
+                        if j == 0 && part < across - 0.5 {
+                            v.col("p0", ui.Box { w: .Fixed(part), h: .Fill, align: .End, style: v.style(ui.Style { clip_children: true }) }) { mut v => if p.raw != 0 { v.image("cut", ui.Size { w: across, h: film }, p) } }
+                        } else if p.raw != 0 { v.image("p$j", ui.Size { w: across, h: film }, p) } else { v.spacer("p$j", .Fixed(across), .Fill) }
+                    }
+                }
+            }
+            // Another recording goes by its name.
+            let said = match c.kind { .Card => "Card", .Film => "", .Picture => "", .Video => if c.take.is_empty() { "" } else { plain_name(c.take) } }
+            if c.speed != 1.0 { said = if said.is_empty() { "${rolling.look.short(std.f64.round(c.speed * 100.0) / 100.0)}×" } else { said } }
+            said = short_of(mut v, said, wide - 16.0, kit.CAPTION)
+            if !said.is_empty() && wide > 28.0 {
+                kit.put_at(mut v, "tag", kit.NEAR + k * 5.0, film - 22.0, v.measure_text(said, ui.Font.sized(kit.CAPTION, ui.FACE_MEDIUM)) + 10.0, 16.0, ui.Style { radius: kit.INNER, bg: .Some(kit.veil(kit.PIT, 0.92)), pad: ui.Insets.xy(kit.TIGHT, 0.0) }) { mut v => kit.words(mut v, "say", said, kit.CAPTION, ui.FACE_MEDIUM, kit.INK) }
+            }
+            if !(c.join is .Cut) && i > 0 && from >= 0.0 && i < s.spans.len() {
+                // As much of the clip as its coming in takes.
+                let long = std.f64.min(c.join_time, s.spans[i].to - s.spans[i].from)
+                let jw = (long / s.view_long).to_f32() * w
+                v.rect("coming in", ui.Box { w: .Fixed(std.f32.max(4.0, jw)), h: .Fill, style: v.style(ui.Style { gradient: .Some(ui.Gradient { from: kit.veil(kit.PIT, 0.85), to: kit.veil(kit.PIT, 0.0) }) }) })
+            }
+            // A hairline round each, so that a dark clip ends where it ends.
+            if k < 0.99 { v.rect("rim", ui.Box { h: .Fill, style: v.style(ui.Style { radius: kit.ROUND, border_w: 1.0, border: .Some(kit.veil(kit.WHITE, 0.12 + 0.38 * near)) }) }) }
+            if k > 0.01 {
+                v.rect("ring", ui.Box { h: .Fill, style: v.style(ui.Style { radius: kit.ROUND, border_w: 2.0, border: .Some(kit.veil(kit.WHITE, k)) }) })
+                // The ends, which drag to trim.
+                for side in [("front", 0.0f32, from >= 0.0), ("back", wide - 9.0, to <= w + 1.0)] {
+                    if !side.2 || wide < 30.0 { continue }
+                    kit.put_at(mut v, side.0, side.1, 0.0, 9.0, film, ui.Style { bg: .Some(kit.veil(kit.WHITE, k)), pad: ui.Insets.xy(3.5, 0.0) }) { mut v => v.rect("notch", ui.Box { w: .Fixed(2.0), h: .Fixed(14.0), style: v.style(ui.Style { corners: .Capsule, bg: .Some(kit.veil(kit.BLACK, 0.5)) }) }) }
+                }
+            }
+        }
+    }
+}
+
+/// A place along the track, on the nearest whole pixel of the window.
+fn sharp(s: State, x: f32) -> f32 {
+    let from = (if s.left { s.left_w + SEAM } else { 0.0 }) + EDGE + GUTTER
+    kit.crisp(from + x, s.settings.zoom.to_f32()) - from
+}
+/// How wide a hairline is, in whole pixels.
+fn hair(s: State) -> f32 { std.f32.max(0.5, kit.crisp(1.0, s.settings.zoom.to_f32())) }
+
+/// A name cut short to fit, or nothing when hardly any of it would. It is drawn on every frame, so it
+/// takes no longer for a whole paragraph than for what fits of it.
+fn short_of(mut v: ui.View<Msg>, text: str, room: f32, size: f32) -> str {
+    let font = ui.Font.sized(size, ui.FACE_MEDIUM)
+    if room <= 0.0 || text.is_empty() { return "" }
+    // No letter is narrower than a fifth of its height, so more than this can't fit.
+    let most = (room / (size * 0.2)).to_u64() + 1
+    if text.len() <= most && v.measure_text(text, font) <= room { return text.clone() }
+    let left = room - v.measure_text("…", font)
+    let n: u64 = 0
+    for k in 1..=std.num.min(most, text.len()) {
+        if !text.is_char_boundary(k) { continue }
+        let from = text.floor_char_boundary(k - 1)
+        left -= v.measure_text(text[from..k], font)
+        if left < 0.0 { break }
+        n = k
+    }
+    if n < 3 { "" } else { "${text[0..n].trim()}…" }
+}
+
+/// A block on a lane. The ones that aren't yours are Rolling's own.
+fn block(s: State, mut v: ui.View<Msg>, i: u64, w: f32, y: f32, lane: f32) {
+    let b = s.blocks[i].clone()
+    let x0 = sharp(s, std.f32.max(0.0, place(s, b.from, w)))
+    let x1 = sharp(s, std.f32.min(w, place(s, b.to, w)))
+    if x1 - x0 < 0.5 { return }
+    let on = s.pick == b.pick
+    let tint = lane_tint(b.lane)
+    let key = "block $i"
+    let k = ui.clamp01(v.spring("$key on", if on { 1.0 } else { 0.0 }, kit.touch()))
+    v.stack(key, ui.Box { h: .Fill, style: v.style(ui.Style { pad: ui.Insets { left: x0, top: y + 2.0, right: 0.0, bottom: 0.0 } }) }) { mut v =>
+        // Two that meet are a pixel or two apart.
+        let long = std.f32.max(8.0, x1 - x0 - if x1 < w { 1.0 } else { 0.0 })
+        let bends = match b.pick { .Line(_) => false, _ => true }
+        kit.layer(mut v, "take", short_of(mut v, b.text, long - kit.CLEAR * 2.0 - 1.0, kit.LABEL), tint, on, b.mine, s.near == b.pick, bends, long, lane - 4.0, .Take(b.pick))
+        // Where it beats, or only the bars when the beats would run together.
+        if b.pick is .Music(n) { if n < s.edit.music.len() && s.edit.music[n].beats.len() > 1 {
+            let m = s.edit.music[n].clone()
+            let apart = place(s, m.beats[1] - m.beats[0], w) - place(s, 0.0, w)
+            let every: u64 = if apart >= 6.0 { 1 } else if apart * 4.0 >= 6.0 { 4 } else { 16 }
+            for j in 0..m.beats.len() {
+                let first = (j + 64 - m.bar % 4) % 4 == 0
+                if every > 1 && (j + 64 - m.bar % 4) % every != 0 { continue }
+                let x = place(s, m.at + m.beats[j] - m.from, w)
+                if x < x0 + 3.0 || x > x1 - 3.0 { continue }
+                let tall: f32 = if first && every == 1 { 8.0 } else { 4.0 }
+                kit.put_at(mut v, "beat $j", x - x0, lane - 4.0 - tall, 1.0, tall, ui.Style { bg: .Some(kit.veil(kit.INK, if first { 0.7 } else { 0.4 })) }) { mut v => v.decorative() }
+            }
+        } }
+        if b.pick is .Cam(n) {
+            let c = s.edit.cams[n].clone()
+            let now = stop_here(s, c) ?? 99
+            for j in 0..c.path.len() {
+                let x = dot_at(s, b, n, j, w)
+                if x < x0 + 4.0 || x > x1 - 4.0 { continue }
+                let size: f32 = if on && j == now { 10.0 } else { 7.0 }
+                let dot = kit.mix(kit.INK, kit.over(tint), k)
+                kit.put_at(mut v, "place $j", x - x0 - size / 2.0, (lane - 4.0 - size) / 2.0, size, size, ui.Style { corners: .Capsule, bg: .Some(dot) }) { mut v => v.decorative() }
+            }
+        }
+    }
+}
+
+/// What a drag says of itself: where on the timeline, and the time or the length to show there.
+fn dragged(s: State) -> Option<(f64, str)> {
+    if s.grab is .Nothing | .Seek | .Stop(_) || s.pick is .Nothing || s.edit == s.before { return .None }
+    let (a, b): (f64, f64) = (-1.0, 0.0)
+    if s.pick is .Clip(i) { if i < s.spans.len() { a = s.spans[i].from; b = s.spans[i].to }
+    } else { for x in s.blocks { if x.pick == s.pick && a < 0.0 { a = x.from; b = x.to } } }
+    if a < 0.0 { return .None }
+    .Some(match s.grab { .Whole => (a, timer(a)), .Front => (a, "${tenths(b - a)} s"), _ => (b, "${tenths(b - a)} s") })
+}
+
+/// Where what is dragged has landed on something, if it has.
+fn landing_at(s: State) -> Option<f64> {
+    if !s.settings.snap || s.grab is .Nothing | .Seek | .Stop(_) || s.pick is .Nothing | .Clip(_) || s.edit == s.before { return .None }
+    let marks = marks_of(s)
+    for b in s.blocks {
+        if b.pick != s.pick { continue }
+        for m in marks {
+            if !(s.grab is .Back) && std.f64.abs(m - b.from) < 0.0005 { return .Some(m) }
+            if !(s.grab is .Front) && std.f64.abs(m - b.to) < 0.0005 { return .Some(m) }
+        }
+    }
+    .None
+}
+
+/// Where the video is, where the pointer is, and what a drag lands on. They lie over the timeline,
+/// whose track starts `from` along, so that a handle at either end of it is whole.
+fn needles(s: State, mut v: ui.View<Msg>, w: f32, from: f32) {
+    let tall = shown_h(s)
+    let there = place(s, s.at, w)
+    let over = ui.clamp01(v.spring("over", if s.over >= 0.0 && s.grab is .Nothing { 1.0 } else { 0.0 }, kit.touch()))
+    // How far the lanes are scrolled, when there are more than fit.
+    if most_down(s) > 0.0 {
+        let room = tall - top(s)
+        let long = std.f32.max(16.0, room * room / (lanes_h(s) - top(s)))
+        kit.put_at(mut v, "scrolled", from + w + (EDGE - ALONG) / 2.0, top(s) + (room - long) * s.down / most_down(s), ALONG, long, ui.Style { corners: .Capsule, bg: .Some(kit.ink(kit.EDGE_OVER)) }) { mut _v => }
+    }
+    if landing_at(s) is .Some(t) { kit.put_at(mut v, "guide", from + sharp(s, place(s, t, w) - 0.5), RULER, hair(s), tall - RULER, ui.Style { bg: .Some(kit.ink(kit.CAPTIONS)) }) { mut _v => } }
+    if over > 0.01 && s.over >= 0.0 && std.f32.abs(place(s, s.over, w) - there) > 5.0 {
+        let x = sharp(s, place(s, s.over, w) - 0.5)
+        kit.put_at(mut v, "ghost", from + x, RULER - kit.TIGHT, hair(s), tall - RULER + kit.TIGHT, ui.Style { bg: .Some(kit.veil(kit.INK, 0.4 * over)) }) { mut _v => }
+        stamped(s, mut v, "pointer", timer(s.over), false, x, w, from, over)
+    }
+    // A jump glides. While playing it is always where it should be.
+    let x = if s.playing || !(s.grab is .Nothing) || s.view_from != s.view_to { there } else { v.spring("needle", there, kit.follow()) }
+    let held = ui.clamp01(v.spring("held", if s.grab is .Seek { 1.0 } else { 0.0 }, kit.touch()))
+    if x >= -1.0 && x <= w + 1.0 {
+        let at = from + sharp(s, std.f32.clamp(x - 0.5, 0.0, w - 1.0))
+        // A dark edge on each side keeps it clear of a light picture.
+        kit.put_at(mut v, "needle", at - hair(s), HEAD.1, hair(s) * 3.0, tall - HEAD.1, ui.Style { bg: .Some(kit.veil(kit.PIT, 0.55)), pad: ui.Insets.xy(hair(s), 0.0) }) { mut v => v.rect("line", ui.Box { w: .Fixed(hair(s)), h: .Fill, style: v.style(ui.Style { bg: .Some(kit.ink(kit.WHITE)) }) }) }
+        kit.put_at(mut v, "head", at + 0.5 - HEAD.0 / 2.0, kit.TIGHT - 1.0, HEAD.0, HEAD.1, ui.Style { radius: kit.INNER, bg: .Some(kit.ink(kit.WHITE)), border_w: 1.0, border: .Some(kit.ink(kit.SHELL)) }) { mut _v => }
+        if held > 0.01 { stamped(s, mut v, "now", timer(s.at), true, at - from, w, from, held) }
+    }
+    if dragged(s) is .Some(d) { stamped(s, mut v, "dragged", d.1, true, place(s, d.0, w), w, from, 1.0) }
+}
+
+/// How wide and how tall the needle's handle is.
+const HEAD: (f32, f32) = (9.0, 13.0)
+
+/// A time in the ruler, in the middle over `x`, and never past the ends of the timeline.
+fn stamped(s: State, mut v: ui.View<Msg>, key: str, text: str, lit: bool, x: f32, w: f32, from: f32, seen: f32) {
+    let long = kit.stamp_w(mut v, text)
+    kit.put_at(mut v, key, std.f32.clamp(sharp(s, x + 0.5 - long / 2.0) + from, EDGE, from + w + EDGE - long - 2.0), 1.0, long, kit.STAMP, ui.Style {}) { mut v => kit.stamp(mut v, "stamp", text, lit, long, seen) }
+}

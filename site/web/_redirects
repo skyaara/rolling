@@ -1,0 +1,10 @@
+# Where the pages of the site before this one went.
+/controls /#cli 301
+/docs /#cli 301
+/docs/scripts /#scripting 301
+/docs/* /#cli 301
+/recordings / 301
+/cli.txt /cli.md 301
+/llms-full.txt /llms.txt 301
+/download https://github.com/skyaara/rolling/releases/latest 302
+/releases/* https://github.com/skyaara/rolling/releases/latest 302

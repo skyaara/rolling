@@ -1,0 +1,203 @@
+/// Where everything in the picture is, on every frame, for recordings and edits made up at random:
+/// the zoomed view, the 3D camera, the pointer and the window itself.
+namespace rolling.motion
+
+fn some(mut t: std.Tape, low: i64, high: i64, part: f64) -> f64 { t.int_span(low, high).to_f64() / part }
+fn is(x: f64) -> bool { x > -1.0e7 && x < 1.0e7 }
+
+fn a_track(mut t: std.Tape) -> rolling.track.Track {
+    let long = some(mut t, 1, 60, 10.0)
+    let out = rolling.track.Track { app: "A", width: some(mut t, 100, 3000, 1.0), height: some(mut t, 60, 2000, 1.0), seconds: long, samples: [], captions: [] }
+    let at: f64 = 0.0
+    // Pointers leave the window too.
+    for _i in 0..t.pick(30) { at += some(mut t, 0, 40, 100.0); out.samples.push(rolling.track.Sample { t: at, x: some(mut t, -200, 3200, 1.0), y: some(mut t, -200, 2200, 1.0), down: t.pick(4) == 0 }) }
+    if t.pick(3) == 0 { out.paths.push(rolling.track.Path { samples: [rolling.track.Sample { t: at, x: s.x, y: s.y, down: false } for s in out.samples] }) }
+    out
+}
+
+fn a_pose(mut t: std.Tape) -> rolling.space.Pose { rolling.space.Pose { turn: some(mut t, -65, 65, 1.0), tilt: some(mut t, -65, 65, 1.0), roll: some(mut t, -45, 45, 1.0), x: some(mut t, -10, 10, 10.0), y: some(mut t, -10, 10, 10.0), size: some(mut t, 2, 40, 10.0), lens: some(mut t, 16, 135, 1.0) } }
+
+fn an_edit(mut t: std.Tape, k: rolling.track.Track) -> rolling.edit.Edit {
+    let e = rolling.edit.Edit {}
+    let aims = [rolling.track.Aim.Clicks, rolling.track.Aim.Pointer, rolling.track.Aim.Spot, rolling.track.Aim.Thing]
+    for _i in 0..t.pick(4) {
+        let from = some(mut t, 0, 60, 10.0)
+        e.zooms.push(rolling.track.Zoom { start: from, end: from + some(mut t, 1, 40, 10.0), scale: [0.0f64, 1.0, 2.5, 8.0][t.pick(4)], aim: aims[t.pick(4)], x: some(mut t, -100, 3000, 1.0), y: some(mut t, -100, 2000, 1.0), path: t.pick(3), time: [0.0f64, 0.3, 2.0][t.pick(3)], curve: t.pick(12) })
+    }
+    let at: f64 = 0.0
+    for _i in 0..t.pick(4) {
+        at += some(mut t, 0, 20, 10.0)
+        let long = some(mut t, 1, 30, 10.0)
+        let path: Vec<rolling.path.Stop> = if t.bool() { [] } else { [rolling.path.Stop { at: 0.0, pose: a_pose(mut t) }, rolling.path.Stop { at: 0.4, pose: a_pose(mut t) }, rolling.path.Stop { at: 1.0, pose: a_pose(mut t) }] }
+        e.cams.push(rolling.edit.Cam { start: at, end: at + long, pose: a_pose(mut t), drift: some(mut t, -60, 60, 1.0), curve: t.pick(12), time: [0.0f64, 0.5][t.pick(2)], path, through: [rolling.path.Through.Flow, rolling.path.Through.Steady, rolling.path.Through.Rest][t.pick(3)] })
+        at += long
+    }
+    for _i in 0..t.pick(4) { let from = some(mut t, 0, 60, 10.0); e.cut(from, from + some(mut t, 1, 20, 10.0), k.seconds) }
+    if t.pick(3) == 0 { e.insert(t.pick(4), rolling.edit.Clip { from: rolling.edit.SPACE, to: rolling.edit.SPACE + 0.7, kind: .Card }, k.seconds) }
+    if t.pick(3) == 0 { e.move_clip(t.pick(4), t.pick(4), k.seconds) }
+    e
+}
+
+fn a_look(mut t: std.Tape) -> rolling.look.Look {
+    let l = rolling.look.Look { zoom: [1.0f64, 2.0, 5.0][t.pick(3)], fps: [24u64, 30, 60][t.pick(3)], curve: rolling.look.CURVES[t.pick(8)].1, smoothing: [0.0f64, 0.3, 1.0][t.pick(3)] }
+    l.move_time = [0.2f64, 0.9, 4.0][t.pick(3)]
+    l.padding = [0.0f64, 0.08, 0.4][t.pick(3)]
+    l.speed = [1.0f64, 0.25, 8.0][t.pick(3)]
+    l.pauses = [rolling.look.Pauses.Keep, rolling.look.Pauses.Cut, rolling.look.Pauses.Hurry][t.pick(3)]
+    l.resting = t.bool()
+    l
+}
+
+test "the view stays inside the picture on every frame of any video" {
+    verify.property(verify.TrialOptions { seed: 31, trials: 2500, name: "views" }) { mut t =>
+        let k = a_track(mut t)
+        let e = an_edit(mut t, k)
+        let look = a_look(mut t)
+        let (wide, tall) = look.size(k.width, k.height)
+        let (w, h) = (wide.to_f64(), tall.to_f64())
+        let stage = rolling.camera.stage(k.width, k.height, w, h, look.padding)
+        if !(stage.scale > 0.0) || !(stage.x >= -0.5 && stage.y >= -0.5 && stage.x + stage.w <= w + 1.0 && stage.y + stage.h <= h + 1.0) { return false }
+        let time = rolling.clock.of(k, e, look)
+        let all = plan(k, views(e.shots(k, look), rolling.track.clicks(k), look, stage, w, h), time, look, stage, w, h)
+        if all.len() != frames(time, look) { return false }
+        for v in all {
+            if !(v.w > 0.0 && v.w <= w + 0.001 && v.h <= h + 0.001 && v.x >= -0.001 && v.y >= -0.001 && v.x + v.w <= w + 0.001 && v.y + v.h <= h + 0.001) { return false }
+            // The picture is never stretched.
+            if std.f64.abs(v.w / v.h - w / h) > 0.0001 { return false }
+        }
+        true
+    }
+}
+
+test "the pointer and the 3D camera are somewhere on every frame of any video" {
+    verify.property(verify.TrialOptions { seed: 32, trials: 2500, name: "poses" }) { mut t =>
+        let k = a_track(mut t)
+        let e = an_edit(mut t, k)
+        let look = a_look(mut t)
+        let time = rolling.clock.of(k, e, look)
+        let n = frames(time, look)
+        let tips = pointer(k.samples, rolling.track.clicks(k), time, look)
+        if tips.len() != (if k.samples.is_empty() { 0 } else { n }) { return false }
+        for p in tips { if !is(p.x) || !is(p.y) || !(p.shown >= 0.0 && p.shown <= 1.0) || !(p.press > 0.4 && p.press < 1.4) { return false } }
+        let all = poses(e.cams, time, look)
+        if all.len() != (if e.cams.is_empty() { 0 } else { n }) { return false }
+        for p in all { if !is(p.turn) || !is(p.tilt) || !is(p.roll) || !is(p.x) || !is(p.y) || !(p.size >= 0.05 && p.size < 20.0) || !(p.lens >= 12.0 && p.lens < 700.0) { return false } }
+        true
+    }
+}
+
+test "a smooth camera never leaps between two frames of one stretch" {
+    verify.property(verify.TrialOptions { seed: 33, trials: 1500, name: "steady" }) { mut t =>
+        let k = a_track(mut t)
+        let e = an_edit(mut t, k)
+        for z in mut e.zooms { z.curve = 0; z.time = 0.0 }
+        let look = rolling.look.Look { move_time: 0.9, curve: .Smooth, fps: 60 }
+        let stage = rolling.camera.stage(k.width, k.height, 1920.0, 1080.0, 0.08)
+        let time = rolling.clock.of(k, e, look)
+        let all = plan(k, views(e.shots(k, look), rolling.track.clicks(k), look, stage, 1920.0, 1080.0), time, look, stage, 1920.0, 1080.0)
+        for i in 1..all.len() {
+            if rolling.clock.is_leap(time.source((i - 1).to_f64() * (1.0 / 60.0)), time.source(i.to_f64() * (1.0 / 60.0))) { continue }
+            let (a, b) = (all[i - 1], all[i])
+            // Zooming in at an edge carries the middle along by half of what goes out of view.
+            if std.f64.abs(a.x + a.w / 2.0 - b.x - b.w / 2.0) > 1920.0 * 0.09 + std.f64.abs(a.w - b.w) / 2.0 || std.f64.abs(a.w - b.w) > 1920.0 * 0.4 { return false }
+        }
+        true
+    }
+}
+
+test "what the 3D camera does to a point can be undone, in front of it" {
+    verify.property(verify.TrialOptions { seed: 34, trials: 8000, name: "plane" }) { mut t =>
+        let p = a_pose(mut t)
+        let m = p.plane(1920.0, 1080.0, 0.0)
+        let (x, y) = (some(mut t, 0, 1920, 1.0), some(mut t, 0, 1080, 1.0))
+        let part = m.ahead(rolling.space.Part { x0: 0.0, y0: 0.0, x1: 1920.0, y1: 1080.0 })
+        if !(part.x1 >= part.x0 && part.y1 >= part.y0) { return false }
+        if x < part.x0 || x > part.x1 || y < part.y0 || y > part.y1 { return true }
+        let (a, b) = m.at(x, y)
+        // Seen nearly along its edge a picture is a line, with no way back from it.
+        if std.f64.abs(a) > 1.0e5 || std.f64.abs(b) > 1.0e5 { return true }
+        let (c, d) = m.under(a, b)
+        std.f64.hypot(c - x, d - y) < 0.5
+    }
+}
+
+test "every curve sets off from its start and settles at its end" {
+    for c in rolling.look.CURVES {
+        let all = traced(c.1, 240)
+        assert all[0] == 0.0
+        assert std.f64.abs(all[239] - 1.0) < 0.03
+        for x in all { assert x >= -0.001 && x < 1.25 }
+    }
+}
+
+test "the pill and the line around a window go where they can be seen" {
+    verify.property(verify.TrialOptions { seed: 35, trials: 8000, name: "pill" }) { mut t =>
+        let screen = rolling.mac.Rect { x: some(mut t, -3000, 3000, 1.0), y: some(mut t, -2000, 2000, 1.0), w: some(mut t, 1000, 6000, 1.0), h: some(mut t, 600, 3000, 1.0) }
+        let f = rolling.mac.Rect { x: screen.x + some(mut t, -500, 3000, 1.0), y: screen.y + some(mut t, -500, 2000, 1.0), w: some(mut t, 1, 6000, 1.0), h: some(mut t, 1, 3000, 1.0) }
+        let (at, clear) = rolling.pill.spot(screen, f)
+        let (line, inside) = rolling.ring.outside(f, screen)
+        let holds = line.x <= f.x && line.y <= f.y && line.x + line.w >= f.x + f.w && line.y + line.h >= f.y + f.h
+        // On the screen it is for, but for the clear room round its edge.
+        at.x >= screen.x - 0.01 && at.y >= screen.y - 4.01 && at.y < screen.y + screen.h && holds && (!inside || line.w == f.w) && (clear || f.w * f.h > 0.0)
+    }
+}
+
+test "a long message on the pill keeps all its words" {
+    verify.property(verify.TrialOptions { seed: 36, trials: 4000, name: "rows" }) { mut t =>
+        let text = std.text.join([["a", "word", "somethinglonger", "é🎬"][t.pick(4)].clone() for _i in 0..t.pick(20)], " ")
+        let rows = rolling.pill.broken(text, 60.0) { s => s.len().to_f64() * 5.0 }
+        std.text.join(rows, " ") == text
+    }
+}
+
+/// Where a spring is one frame later, worked out exactly rather than in small steps. `bounce` 0
+/// comes straight to rest.
+fn swung(x: f64, v: f64, to: f64, duration: f64, bounce: f64, dt: f64) -> (f64, f64) {
+    let w = 2.0 * std.f64.PI / duration
+    let d = x - to
+    if bounce == 0.0 {
+        let c = v + w * d
+        let fall = std.f64.exp(0.0 - w * dt)
+        return (to + (d + c * dt) * fall, (c - w * (d + c * dt)) * fall)
+    }
+    let z = 1.0 - bounce
+    let q = w * std.f64.sqrt(1.0 - z * z)
+    let b = (v + z * w * d) / q
+    let fall = std.f64.exp(0.0 - z * w * dt)
+    let (s, c) = (std.f64.sin(q * dt), std.f64.cos(q * dt))
+    (to + fall * (d * c + b * s), fall * ((b * q - z * w * d) * c - (d * q + z * w * b) * s))
+}
+
+test "a pointer comes, goes, and is pressed as fast as it should be, on every frame" {
+    verify.property(verify.TrialOptions { seed: 37, trials: 2500, name: "fade" }) { mut t =>
+        let k = rolling.track.Track { app: "A", width: 800.0, height: 600.0, seconds: 12.0, samples: [], captions: [] }
+        // Off the beat of the frames, so that none falls just where something changes.
+        let at = 0.0037 + some(mut t, 0, 40, 10.0)
+        for i in 0..t.uint_span(1, 12) {
+            if at > 11.0 { break }
+            k.samples.push(rolling.track.Sample { t: at, x: 10.0 + i.to_f64() * 20.0, y: 10.0, down: t.pick(4) == 0 })
+            at += [0.1f64, 0.5, 1.7, 2.5][t.pick(4)]
+        }
+        let look = rolling.look.Look { pauses: .Keep, resting: t.bool(), fps: [24u64, 30, 60][t.pick(3)] }
+        let dt = 1.0 / look.fps.to_f64()
+        let clicks = rolling.track.clicks(k)
+        let tips = pointer(k.samples, clicks, rolling.clock.of(k, rolling.edit.Edit {}, look), look)
+        let first = k.samples[0].t
+        let last = k.samples[k.samples.len() - 1].t
+        let shown: (f64, f64) = (1.0, 0.0)
+        let press: (f64, f64) = (1.0, 0.0)
+        for n in 0..tips.len() {
+            let now = n.to_f64() * dt
+            let up = now >= first - 0.3 && now <= last + 1.0
+            if look.resting { up = false; for s in k.samples { if now >= s.t - 0.25 && now < s.t + 1.5 { up = true } } }
+            let down = false
+            for c in clicks { if now >= c.t - 0.07 && now < std.f64.max(c.up, c.t + 0.06) { down = true } }
+            // The video opens with it there or not there, never on its way.
+            if n == 0 { shown = (if up { 1.0 } else { 0.0 }, 0.0) }
+            shown = swung(shown.0, shown.1, if up { 1.0 } else { 0.0 }, 0.45, 0.0, dt)
+            press = if down { swung(press.0, press.1, 0.76, 0.13, 0.0, dt) } else { swung(press.0, press.1, 1.0, 0.36, 0.45, dt) }
+            if std.f64.abs(tips[n].shown - std.f64.clamp(shown.0, 0.0, 1.0)) > 0.005 || std.f64.abs(tips[n].press - press.0) > 0.005 { return false }
+        }
+        true
+    }
+}

@@ -1,0 +1,500 @@
+/// What `rolling help` says.
+namespace rolling.help
+
+const MAIN: str = """
+Rolling films an app's window and turns it into a polished video.
+
+  rolling                          open the Studio; `rolling studio TAKE` opens it at one recording,
+                                   and `rolling welcome` shows what Rolling does
+  rolling kit                      every colour, size and part the app is made of, to look at and press
+  rolling record APP               film what you do in it, until `rolling stop`
+  rolling run SCRIPT               film while a script does the work, then make the video
+  rolling render TAKE              make the video again, with any look you like
+
+  check                            whether macOS lets Rolling film and click
+  windows, displays, elements APP  what can be filmed, and what a script can click
+  stop, status, mark               for a recording being made
+  list, rename, delete, folder     your recordings; recover puts right one a crash cut off, and
+                                   clean moves files nothing uses any more to the Trash
+
+  timeline TAKE                    the video's timeline, drawn; edit TAKE lists all that is on it
+  cut, split, merge                leave part of it out, part a clip in two, make two one again
+  add                              put in a picture, a video, a card or another recording
+  zoom, track, camera              where the cameras go
+  title, caption, say, music       words, narration and sound; beat puts the video on the music
+  change, move, copy, remove       anything on the timeline, by its kind and number: move TAKE title 2 --at 5
+  look TAKE                        how it all looks
+  edit TAKE CHANGES.js             many changes at once; undo, redo
+
+  voices, voice say, sync          narration, and whether a video keeps time with it
+  key elevenlabs                   for captions from sound, and its voices
+  preset, shader, font, settings   looks, moving backgrounds and effects, your own fonts, limits
+  install-cli, skill               a command for the shell, and a page for agents
+  update                           put in the newest version; --check only looks
+
+Learn more with rolling help and one of:
+  record  script  targets  together  edit  title  beat  look  narration  recordings  preset  shader
+  font  settings  agents  all
+
+Exit codes: 0 is done, 1 is that it couldn't be, 2 is a mistake in what was typed.
+
+"""
+
+const RECORD: str = """
+rolling record APP [APP...]        film an app by name, or a window by its number
+  --window TITLE                   part of its window's title, when it has several
+  --capture app|window|display     the window with its menus (app), alone, or the whole screen
+  --display N                      which screen; `rolling displays` numbers them
+  --size WxH                       size the window first
+  --layout row|column|grid|free    how several windows are placed; --gap N between them
+  --for 30s                        stop after this long
+  --no-render                      only film; otherwise the video is made once you stop
+  --video FILE, --force            where the video goes, and to replace one there
+  --sound off, --sound-from A,B    leave the sound out, or hear other apps instead
+  --fps N, --codec hevc|prores     how it is recorded
+  --zoomed 2                       the app draws what is in its window this many times larger than
+                                   usual, so film as many times more pixels of it. With --size
+                                   1200x760 the window is made twice that, on a hidden display if
+                                   no screen has room, and the video treats it as 1200x760
+  --2x                             on a screen that isn't Retina: film the window on a
+                                   hidden display with twice the pixels. You can't see
+                                   it there, so this suits a script better
+  --name NAME, --out FOLDER        where it goes
+  --into TAKE --at 5               film it as part of another recording: put in at a moment, or
+  --into TAKE --over 4-7.5         in place of part of it. `run` takes these too
+  --max, --idle-stop, --lock-stop, --keep-free   this once; see `rolling help settings`
+  and any look option (rolling help look)
+
+While it films, from any terminal:
+  rolling stop
+  rolling status [--json]
+  rolling mark zoom 2 3            zoom in twice as close for three seconds; --time, --curve
+  rolling mark zoom 2 --x 300 --y 200 [--track]   on a place, or on what is there as it moves
+  rolling mark zoom out
+  rolling mark camera left         stand the 3D camera there; or turn=20 tilt=10, --time, --curve
+  rolling mark camera path "0 left, 2 right"      send it through places; rolling help edit
+  rolling mark camera out          back to the front
+  rolling mark say "Text"          narrate this moment; --voice, --pace, --caption top
+  rolling mark NAME                name this moment
+
+"""
+
+const SCRIPT: str = """
+A script is a Psychoscript program, which is written as JavaScript or TypeScript in a .js, .mjs or .ts
+file. Rolling runs it itself, so nothing else has to be installed.
+
+rolling run demo.js [--set NAME=VALUE] [--no-video] [--video FILE] [--force] [--name NAME] [look options]
+rolling check demo.js                       run it without filming, and say what is wrong
+rolling edit TAKE changes.js                change a recording
+rolling run -                               read it from another program
+
+    import { signIn } from './shared.js'    // functions from another script, or a list from .json
+    app('Notes', { size: [1100, 760] })     // first what to film, and how
+    set({ fps: 60, mouse: 'quiet' })
+    render({ background: 'sunset', zoom: 1.8 })
+
+    const names = (args.names ?? 'Ana,Ben').split(',')      // --set names=Ana,Ben
+    for (const name of names) {
+      click('New Note')
+      type(name, { cps: 20 })
+    }
+    wait('Saved')
+    say('There are ' + findAll({ role: 'cell' }).length + ' notes now.')
+
+Steps, with what they can take last:
+  click('Save') doubleClick rightClick move
+  type('Groceries\\n', { cps: 14 })         \\n is Return
+  press('cmd+s')
+  hold('right', 1.5)                        keeps a key down; also 'shift+right', or 'option' alone
+  scroll(400, { at: 'Notes list' })         down; dx goes across
+  drag('First', 'Second')
+  zoom(2, { at: 'Total', duration: 3 })     also follow, track, time, curve
+  zoomOut()
+  camera('left')                            the 3D camera: an angle, or { turn: 20, tilt: 10 }; also
+                                            roll, x, y, size, lens, time, curve, drift, for
+  camera({ path: [[0, 'left'], [1.5, { turn: 5, tilt: 24 }], [3, 'front']] })    through places, at
+                                            seconds from now
+  camera({ path: t => ({ turn: 25 * Math.cos(t) }), for: 4, every: 0.5 })        worked out as it goes
+  cameraOut()                               back to the front
+  wait('Saved')                             until it appears; also wait('Status', { value: 'Done' })
+  waitGone('Loading')
+  pause(1.5)
+  say("Now it's saved.", { overlap: true }) also voice, pace, caption: 'top'
+  caption('Saved everywhere')
+  marker('chapter two')
+  inApp('Safari', () => { ... })            do these there (rolling help together)
+  together(() => { ... }, () => { ... })    do these at the same time
+
+`set` also takes window, size, zoomed, position, layout, gap, capture, display, '2x', sound, soundFrom,
+codec, preroll, postroll, speed, seed, voice, pace, narrationTail, mouse (auto, real or quiet) and keys
+(auto or real).
+
+`mouse: 'quiet'` never moves your pointer or brings the app forward. Clicks, drags and scrolls go to
+its window alone, so you can keep working. The window has to be on the desktop in front, but others
+may cover it. If an app ignores a click that way, use `mouse: 'auto'` for that script.
+
+Keys usually go straight to the app, so it can be behind others and you can type elsewhere.
+`keys: 'real'` presses them as a keyboard does. Use it for shortcuts that belong to the whole Mac,
+such as cmd+space, and for apps that ignore the usual way. The app is kept in front, so leave the
+keyboard alone. If another app comes to the front, the script stops instead of typing into it.
+
+It can look at the app while it is filmed, and decide by what is there:
+  read(target)      what it says or holds; an error when it isn't there
+  has(target)       true or false, at once. Use wait for something still to come
+  find(target)      { text, value, role, id, x, y, width, height } or null; click takes it too
+  findAll(target)   all that fit, as a list
+
+`check` can only go as far as the first of these. What `say` is given after one may not be known before
+filming, so it is spoken then, with a short wait. A line written out in full never waits.
+
+Changing a recording: every change in `rolling help edit` is a function with the same name and options,
+options last: cut split merge add zoom track camera title caption say music beat look change move copy
+remove. What puts something in gives it back, to go on with, whatever its number becomes:
+
+    const t = title(args.title ?? 'Orders', { at: 0.2, for: 1.6 })
+    t.change({ size: 0.12, metal: 1 })      // and t.change('New words')
+    t.move(3)      t.copy(8)      t.remove()
+    const c = split(5)                      // the part after 5 seconds; also c.merge()
+    c.change({ speed: 2 })
+
+video() is what `rolling edit TAKE --json` tells, as the changes so far have left it: clips, zooms,
+cameras, titles, captions, lines, music, clicks and more. What is on its lists can be changed the same way:
+
+    for (const c of video().clicks) zoom({ from: c.at - 0.3, to: c.at + 1, x: c.x, y: c.y, scale: 2 })
+    for (const t of video().titles) if (t.to - t.from < 1) t.change({ for: 1 })
+
+print(...) shows something in the terminal. A program can open only the scripts and .json files it
+imports, and never the network. It has no clock, and Math.random() gives the same numbers each time, so it
+films the same way twice. Psychoscript runs it: github.com/anomalyco/psychoscript.
+
+"""
+
+const TARGETS: str = """
+What a step points at:
+  'Save'                                     by its label: exactly first, then in part
+  { text: 'Save', role: 'button', index: 1 } by role, and which match, from 0
+  { id: 'saveButton' }                       by its accessibility id
+  [240, 300]                                 a point in the window
+  'cursor'                                   wherever the pointer is
+  { text: 'Save', dx: 10, dy: -4 }           a nudge from what was found
+
+`rolling elements APP` lists the labels, roles and places.
+
+"""
+
+const TOGETHER: str = """
+Several apps, and several things at once:
+
+  apps('Terminal', 'Safari')
+  set({ layout: 'row' })
+
+  together(
+    () => inApp('Terminal', () => type('npm run dev\\n')),
+    () => inApp('Safari', () => click('Reload')),
+  )
+
+`inApp` says where the steps in it happen. Each list gets a pointer of its own colour.
+
+"""
+
+const LOOK: str = """
+How the video looks. Use these with render, run, record and preset save:
+  --background B       a named one (dark light slate sand ink midnight ember brass sea rose sunset plum
+                       ocean cobalt mint forest), one to three colours like "#0E4D64,#7FC8B8", a
+                       picture's path, desktop, or none for see-through
+  --shader S           a moving background; --shader.NAME V sets one of its dials
+  --effect E           a shader over the whole picture: lens crt halftone duotone pixels water rush
+                       glitch, or your own; --effect.NAME V sets one of its dials; none takes it off
+  --angle --glow --blur --dim
+  --shape 16:9 4:3 1:1 9:16 21:9 fit     --side 1080 or --size 1920x1080     --fps 24 to 60
+  --padding --corners --shadow --softness     --rim 0.16  a fine light line round the window
+  --window-buttons off  leave out its three buttons, keeping the bar
+  --corners 0          the whole window as a rectangle, macOS's round corners filled in
+  --zoom 1.7           how close clicks are; 1 is off    --move-time --stay
+  --curve smooth snap spring natural linear ease-in ease-out cut     --smear 0 to 1 motion blur
+  --camera left        look at the window in 3D: front left right above below corner lean close
+  --camera-turn 0 --camera-tilt 0 --camera-roll 0   degrees round, above and leaning
+  --camera-x 0 --camera-y 0    how far the window sits from the middle, -1 to 1
+  --camera-size 1 --camera-lens 35   how large it looks; a short lens bends perspective more
+  --tone plain warm cool rich soft mono    the colour of the whole picture
+  --bloom --sweep --edge-blur --vignette --grain    effects over it, 0 to 1: a glow round bright
+                       parts, a light passing across, soft edges, dark corners, film grain
+  --pointer 1          its size; 0 hides it    --smoothing --resting on|off --clicks on|off
+  --keys on|off        show shortcuts    --key-size
+  --pauses keep cut fast    --pause-over 1.4    --speed 1
+  --captions on|off    --caption-place bottom top below above X,Y    --caption-size
+                       --caption-font a family or a font file --caption-weight --caption-color --caption-lit
+                       --caption-ahead --caption-plate --caption-solid (0 is outlined words)
+  --sound on|off --sound-level --voice on|off --voice-level --under
+  --codec hevc h264 prores    --quality 1 to 3
+  --preset NAME        put on a preset whole; what else is given goes over it (rolling help preset)
+
+rolling render [TAKE] [VIDEO] [--force]               the newest recording when none is named
+rolling render TAKE --frame 3 --output frame.png     one moment as a picture
+rolling render TAKE --sheet all.png [--frames 12]    frames from all through it on one picture
+
+"""
+
+const NARRATION: str = """
+rolling voices                          Kokoro's voices if its files are here, then the Mac's own
+rolling voice say "Text" --voice Daniel   how long it takes, and when each word is said
+rolling say TAKE "Text" --at 3.5        add a line; --voice, --pace 0.5 to 2, --caption top
+rolling say TAKE --revoice Daniel       say them all again
+rolling change TAKE say 2 "Other words"     and move, copy, remove; remove TAKE say all
+
+rolling key elevenlabs [--remove]       keep a key in your Keychain; asks for it, or reads what is piped in
+rolling voices --with elevenlabs        the voices that go with it
+rolling say TAKE "Text" --at 3.5 --with elevenlabs --voice NAME
+rolling caption TAKE --from-sound --with elevenlabs    captions for the words in its own sound
+rolling caption TAKE FILE --from-sound --with elevenlabs [--at 0]    or in another file's
+
+ElevenLabs is a paid service. Rolling sends it only the sound, or the words, of a command that names
+it or a voice of its (`eleven:...`), or that speaks when the voice you chose in Settings is one of its. ELEVENLABS_API_KEY is used ahead of the Keychain.
+
+rolling sync TAKE                       listens to the video, and checks each line and the subtitles
+rolling sync TAKE --preview             the same for what the Studio plays, word by word
+rolling sync TAKE --preview --stills FOLDER   also saves a picture of each caption
+
+In a script, `say "Text"` waits until it has been said, or not with `overlap`. Each word lights up as
+it is spoken, and videos come with .srt and .vtt subtitles beside them.
+
+"""
+
+const PRESET: str = """
+rolling preset list [--json]
+rolling preset show NAME
+rolling preset save NAME [look options] [--from TAKE] [--base PRESET] [--force]
+rolling preset set NAME [look options]      change a saved one
+rolling preset apply NAME TAKE...
+rolling preset default NAME                 what new recordings start with; none to undo
+rolling preset delete NAME
+
+A recording remembers the preset its look was made from, also after the look is changed. `rolling look
+TAKE` says which.
+
+"""
+
+const SHADER: str = """
+rolling shader list [--json]           each one, with its dials
+rolling shader new NAME [--from aura]  a copy of your own to change
+rolling shader check NAME [--png FILE] [--time 2] [--size 1280x720] [--on PICTURE]
+rolling shader show NAME
+rolling shader folder
+
+There are two kinds, both WGSL with a function `shade`. One draws a moving background: `--shader`.
+One that calls `picture(uv)` goes over the finished picture, and gives back what is seen there
+instead: `--effect`. uv runs from 0,0 at the top left to 1,1:
+
+    struct Params {
+      // @range(0, 1) step(0.01) default(0.5)
+      amount: f32,
+    }
+    fn shade(uv: vec2f, px: vec2f) -> vec4f {
+      let c = picture(uv);
+      return vec4f(mix(c.rgb, c.bgr, params.amount), c.a);
+    }
+
+What takes long to work out but changes gently from place to place can go in `fn field(px: vec2f) ->
+vec4f`. `shade` then reads field(px), which is worked out on a fine mesh and blended in between.
+
+`frame.time` is the second. A video using a file draws it again as the file changes.
+
+"""
+
+const FONT: str = """
+rolling font [list] [--json]           every family, your own first
+rolling font add FILE...               keep a .ttf, .otf or .ttc for videos, without installing it
+rolling font remove NAME
+rolling font folder
+
+`--caption-font` and a title's `--font` take a family's name, or a font file, which is added.
+
+"""
+
+const SETTINGS: str = """
+rolling settings                       what they are now
+rolling settings max-length 45m        a recording stops by itself at this length
+rolling settings idle-stop 10m         and when nobody touches the Mac for this long
+rolling settings lock-stop 30s         and once the screen has been locked this long
+rolling settings keep-free 2GB         and before the disk has less than this
+rolling settings border off             no line around what is being filmed
+rolling settings clean-up off           files a recording no longer uses stay where they are
+rolling settings permissions off        nothing is said when macOS doesn't allow something
+rolling settings reset
+
+Any of them can be off.
+
+"""
+
+const RECORDINGS: str = """
+rolling list [--json] [--folder DIR]    newest first
+rolling rename TAKE "New name"          its video and subtitles go with it
+rolling delete TAKE...                  to the Trash
+rolling recover [TAKE]                  puts right what a crash or a power cut left unfinished
+rolling folder [set DIR | reset | open]
+rolling clean [TAKE...] [--check]       narration, pictures and sound no video uses any more, and that
+                                        can't be undone back, go to the Trash; --check only lists them.
+                                        It happens by itself too: rolling settings clean-up off
+
+TAKE is a name from the list, a folder, or `last`. `rolling help edit` is about changing one.
+
+"""
+
+const EDIT: str = """
+rolling timeline TAKE                   its timeline, drawn: a row for each kind of thing, more where they overlap
+rolling edit TAKE [--json]              all that is in it, with numbers, and what was clicked and typed when
+rolling edit TAKE CHANGES.js            many changes at once: all, or none when one can't be made
+rolling edit TAKE --do "title('Hi', { at: 1 })"     the same, typed here; - reads them from another program
+rolling undo TAKE     rolling redo TAKE     what was done in the Studio since counts as one step
+
+Clips
+rolling cut TAKE 4.5 7                  leave out a stretch. --start S and --end S keep only what is
+                                        between them. --clear starts over: one recording, with
+                                        nothing cut, split or put in
+rolling split TAKE AT                   part the clip playing then
+rolling merge TAKE N                    make clip N and the next one clip again
+rolling add TAKE FILE [--at S] [--for 3] [--fill] [--join dissolve]     a picture or a video; `card`
+                                        for FILE is a plain background to put a title on
+rolling add TAKE RECORDING --at S       another recording, made to look like this one
+                    --over 4-7.5        in place of that stretch; works with files as well
+
+Cameras
+rolling zoom TAKE --from 2 --to 5 --scale 2 [--x X --y Y] [--on pointer|clicks]
+rolling zoom TAKE --clicks on|off       whether it also goes in on clicks by itself
+rolling track TAKE --at 2 --x 300 --y 200 [--for 6] [--scale 2.2] [--box 80]     follow what is there
+rolling camera TAKE --from S --to S [--angle left] [--turn --tilt --roll --x --y --size --lens]
+               [--drift 8] [--time 1.2] [--curve spring]     move the 3D camera there meanwhile
+rolling camera TAKE --at S --path "0 left, 2 turn=10 tilt=20, 4 front size=1.2" [--through flow]
+               send it through places, each at so many seconds from the start of the move. What a
+               place doesn't say stays as it was at the last one. Without times they are spread
+               evenly over --for. Or a ready-made path: orbit rise push-in pull-back swoop sway.
+               --through flow goes by in one line, steady keeps an even pace, rest stops at each
+
+Words and sound
+rolling title TAKE "Text" --at S [--for 3] [--place 0.5,0.2 | random] [--size 0.085] [--color "#FFFFFF"]
+              [--font F or FILE.ttf] [--weight bold]     `rolling help title` has its letters, how
+              they arrive and leave, blocks, torn edges, shaders in the letters, and depth
+rolling caption TAKE "Text" --at S [--for 3] [--place top]     words nobody says
+rolling caption TAKE --from-sound --with elevenlabs            the words in its sound; `rolling help narration`
+rolling say TAKE "Text" --at S          words said aloud, with their caption; `rolling help narration`
+rolling music TAKE FILE [--at 0] [--from 0] [--for S] [--volume 0.5] [--fade off]
+rolling beat TAKE [--json]              when the music beats; `rolling help beat` puts the video on it
+rolling look TAKE --background aura --bloom 0.4     how it looks from now on; `rolling help look`
+
+Anything that is there: clip zoom camera title caption say music
+rolling change TAKE title 2 ["New words"] --size 0.1     any of the options it can be made with
+rolling change TAKE clip 2 --speed 2 --volume 0 --fill on
+                    --from S --to S, or --for S      which part of the recording or file it plays
+                    --join cut dissolve fade slide liquid dive whip  --join-time 0.5
+                                        how it takes over from the last; liquid pours over the
+                                        picture, in --join-color "#DC1F3A"
+                    --refresh           a clip that is another recording, as that one is now
+rolling move TAKE title 2 --at 5        or --by -0.5; clips go by their order: --to 1
+rolling copy TAKE title 2 [--at 8]      right after the first one, unless you say
+rolling remove TAKE title 2
+A number can be several: 1,3-4, or all. They are as `timeline` and `edit` show them, and may change
+after each change.
+
+Every time is in seconds into the video as it plays now, so cuts and speed count. --x and --y are
+points from the window's top left, as `clicks` in `rolling edit --json` gives them; --place is shares
+of the picture.
+
+To see it: `rolling render TAKE --sheet all.png` lays frames from all through it on one picture, with
+their times; --frames 12 is how many. `--frame 3 --output f.png` is one moment in full.
+
+Filming part of it again: `rolling run part.js --into TAKE --over 4-7.5` films a script and puts it in
+place of that stretch, looking like the rest. It stays a recording of its own: change it like any
+other, then `rolling change TAKE clip N --refresh`.
+
+"""
+
+const TITLE: str = """
+rolling title TAKE "Text" --at S [--for 3], and any of these. `rolling change TAKE title N`
+takes them too.
+
+  --font F             compressed condensed expanded mono (OpenMono), a family's name, or a font file
+  --weight --size --color     --spacing 0.02  between letters     --leading 1.1  between lines
+  --side left          how its lines line up      --hold left  the part of it that is at --place
+  --place 0.5,0.2      or random, with --seed 7 for another place      --turn 8  lean, in degrees
+  --enter W --leave W  rise fade grow still drop slide slam blur flip spin type melt scatter
+  --by letter          what moves on its own: all, line, word or letter
+  --order random       who goes first: first last middle random
+  --time 0.5 --each 0.04      how long each takes, and how long after the one before
+  --scatter 0.4        letters strewn about, from 0 to 1      --creep 0.05  it goes on growing
+  --metal 1            poured in liquid metal, in the title's colour
+  --rough 0.4          torn edges       --block "#DC1F3A"  a torn strip behind each part
+  --shader aura        a moving background fills the letters; --shader.NAME V sets a dial
+  --shadow 0.3 --beat 0.1     swell on each beat of the music
+  --space on           it stands in the scene, and the 3D camera turns round it with the window
+  --depth 0.2          how far in front of the window then, as a share of the video's height
+  --behind on          behind the window
+
+Words can differ inside one title: "made with {font=mono color=#DC1F3A size=1.3: blood}".
+
+"""
+
+const BEAT: str = """
+rolling beat TAKE [--json]             beats a minute, and when each beat and bar falls
+rolling beat TAKE --snap all           moves cuts, titles, cameras and zooms to the nearest beat;
+                                       or one of those by name; --every 2 uses every other beat
+rolling beat TAKE --bpm 120 --first 0.2 [--music N]     says it by hand
+
+Once there is music, any time in an edit can be a beat: `--at b12` is beat 12 and `bar3` the start of
+bar 3, both counted from 0, `b12+0.1` is a little after one, and `--for 2b` lasts two beats. A shader with a dial
+called `beat` pulses with the music by itself, as `blood` and `murk` do.
+
+"""
+
+const AGENTS: str = """
+rolling update [--check]                puts in the newest version, or only says what it is
+rolling install-cli [--dir DIR]         puts a `rolling` command in ~/.local/bin
+rolling install-cli --add-to-path       and adds that folder to your PATH, in your shell's settings, if
+                                        new terminal windows don't look there; --check only says
+rolling uninstall-cli [--dir DIR]
+rolling skill show                      the page that teaches an agent to use Rolling
+rolling skill install [--claude] [--agents] [--dir DIR]
+                                        one you have changed is left alone: --force replaces it, and
+                                        --keep goes on to the next
+
+windows, displays, elements, status, list, edit, settings, voices, preset list, preset show and shader list
+take --json. What went wrong is said on the error output. One recording is made at a time, so look at
+`rolling status --json` first.
+
+"""
+
+const TOPICS: [(str, str); 86] = [
+    ("key", "narration"), ("elevenlabs", "narration")
+    ("", "main"), ("record", "record"), ("stop", "record"), ("status", "record"), ("mark", "record"), ("windows", "record"), ("displays", "record")
+    ("script", "script"), ("scripts", "script"), ("run", "script"), ("text", "script"), ("check", "script"), ("targets", "targets"), ("elements", "targets")
+    ("together", "together"), ("apps", "together"), ("look", "look"), ("looks", "look"), ("render", "look"), ("export", "look")
+    ("narration", "narration"), ("say", "narration"), ("voices", "narration"), ("voice", "narration"), ("sync", "narration"), ("captions", "narration"), ("edit", "edit"), ("editing", "edit"), ("undo", "edit"), ("redo", "edit"), ("caption", "edit"), ("effects", "look")
+    ("recordings", "recordings"), ("list", "recordings"), ("ls", "recordings"), ("rename", "recordings"), ("mv", "recordings"), ("delete", "recordings"), ("rm", "recordings")
+    ("recover", "recordings"), ("folder", "recordings"), ("cut", "edit"), ("timeline", "edit"), ("merge", "edit"), ("change", "edit"), ("move", "edit"), ("copy", "edit"), ("remove", "edit"), ("retake", "edit"), ("clean", "recordings"), ("clean-up", "recordings"), ("clip", "edit"), ("split", "edit"), ("add", "edit"), ("title", "title"), ("titles", "title"), ("beat", "beat"), ("music", "edit"), ("camera", "edit"), ("zoom", "edit"), ("track", "edit"), ("preset", "preset"), ("presets", "preset")
+    ("shader", "shader"), ("shaders", "shader"), ("effect", "shader"), ("font", "font"), ("fonts", "font"), ("path", "edit"), ("settings", "settings"), ("agents", "agents"), ("skill", "agents"), ("installcli", "agents"), ("uninstallcli", "agents"), ("update", "agents")
+    ("program", "script"), ("javascript", "script"), ("js", "script"), ("typescript", "script"), ("psychoscript", "script")
+    ("commands", "main"), ("studio", "main"), ("welcome", "main"), ("all", "all")
+]
+const PAGES: [(str, str); 16] = [
+    ("main", MAIN), ("record", RECORD), ("script", SCRIPT), ("targets", TARGETS), ("together", TOGETHER), ("look", LOOK), ("narration", NARRATION)
+    ("recordings", RECORDINGS), ("edit", EDIT), ("preset", PRESET), ("shader", SHADER), ("font", FONT), ("settings", SETTINGS), ("title", TITLE), ("beat", BEAT), ("agents", AGENTS)
+]
+
+/// Every command, to tell which one a mistyped one may have been.
+pub fn commands() -> Vec<str> {
+    [
+        "studio", "welcome", "kit", "record", "run", "render", "check", "windows", "displays", "elements", "stop", "status", "mark", "list", "rename", "delete", "folder", "recover"
+        "clean", "edit", "timeline", "undo", "redo", "cut", "split", "merge", "add", "zoom", "track", "camera", "title", "caption", "say", "music", "beat", "look", "change", "move", "copy"
+        "remove", "voices", "voice", "sync", "key", "preset", "shader", "font", "settings", "install-cli", "uninstall-cli", "skill", "update", "version", "help"
+    ]
+}
+
+pub fn knows(name: str) -> bool { for t in TOPICS { if t.0 == rolling.script.plain(name) { return true } }; false }
+
+/// The page on a topic or a command. One nobody has heard of gets the first page.
+pub fn topic(name: str) -> str {
+    let page = "main"
+    for t in TOPICS { if t.0 == rolling.script.plain(name) { page = t.1.clone() } }
+    let out = ""
+    for p in PAGES { if p.0 == page || page == "all" { out.push(p.1) } }
+    out
+}

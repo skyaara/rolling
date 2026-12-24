@@ -1,0 +1,143 @@
+/// The command line.
+namespace rolling
+
+pub const VERSION: str = "2.0.0"
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, ui.MacUnsafeHost, rolling.mac.C, rolling.capture.Callbacks, rolling.control.Signals, rolling.follow.Pixels, rolling.bar.Native, rolling.pill.Native, rolling.ring.Native, rolling.display.Native, rolling.board.Native, std.Unsafe } {
+        let status = ""
+        let why = ""
+        let filmed = false
+        let code: u8 = 1
+        try {
+            let args = std.os.args()
+            rolling.own.stand_alone(args)
+            // The app window passes `--status FILE` first and reads progress from it.
+            if args.len() > 2 && args[0] == "--status" {
+                status = args[1].clone()
+                args = args.slice(2, args.len())
+            }
+            // Finder and Xcode can pass settings of their own to an app they open.
+            if !args.is_empty() && (args[0].starts_with("-psn") || args[0].starts_with("-NS") || args[0].starts_with("-Apple")) { args = [] }
+            if args.is_empty() { return rolling.studio.open("", "") }
+            let verb = args[0].clone()
+            let rest = args.slice(1, args.len())
+            filmed = verb == "record" || verb == "run"
+            // What would be left half done if it ended there and then.
+            if filmed || verb == "render" || verb == "export" || verb == "update" { rolling.mac.talk_on() }
+            let asks = rest.len() > 0 && (rest[0] == "--help" || rest[0] == "-h")
+            if verb == "studio" && !asks { return rolling.studio.open(if rest.len() > 0 { rolling.cli.opening(rest[0])? } else { "" }, "") }
+            if verb == "welcome" && !asks { return rolling.studio.open("", "welcome") }
+            if verb == "kit" && !asks { return rolling.studio.open(if rest.len() > 0 { rest[0].clone() } else { "" }, "kit") }
+            // Whether macOS lets Rolling film now, for a copy of it that was told when it opened.
+            if verb == "allowed" { return if rolling.mac.C.may_record() { 0 } else { 1 } }
+            if verb == "glimpses" { rolling.capture.glimpses(rest); return 0 }
+            if verb == "faces" { rolling.stills.save(rest); return 0 }
+            // What floats on the screen while something is filmed.
+            if verb == "pill" { rolling.pill.run(rest); return 0 }
+            // Keeps a hidden display up for as long as a window is filmed on it.
+            if verb == "screen" { rolling.display.run(rest); return 0 }
+            // Opens the app again once an update is in place.
+            if verb == "reopen" { rolling.update.reopen(rest); return 0 }
+            // How the app window has a line spoken without holding itself up.
+            if verb == "words" {
+                why = rolling.talk.run(rest)
+                return if why.is_empty() { 0 } else { 1 }
+            }
+            if verb == "help" || verb == "--help" || verb == "-h" {
+                let what = if rest.len() > 0 { rest[0].clone() } else { "" }
+                if !what.is_empty() && !rolling.help.knows(what) { fail rolling.cli.Usage { why: "There's no help on $what. `rolling help` lists what there is." } }
+                std.sys.Stdio.write_out(rolling.help.topic(what))?
+                return 0
+            }
+            if verb == "version" || verb == "--version" { std.sys.Stdio.write_out("Rolling $VERSION\n")?; return 0 }
+            let w = rolling.cli.read(rest)?
+            if draws(verb, w) { rolling.fonts.ready(rolling.cli.home()) }
+            if w.has("help") { std.sys.Stdio.write_out(rolling.help.topic(verb))?; return 0 }
+            rolling.cli.meant(mut w)?
+            // Said rather than passed over, since it may be a name meant for another command.
+            let bare: Vec<str> = ["windows", "displays", "stop", "status", "list", "ls", "update"]
+            if bare.contains(verb) && w.values.len() > 0 {
+                fail rolling.cli.Usage { why: "`rolling $verb` takes no names, so \"${w.values[0]}\" means nothing here." }
+            }
+            if verb == "windows" { rolling.cli.windows(mut w)?
+            } else if verb == "displays" { rolling.cli.displays(mut w)?
+            } else if verb == "elements" { rolling.cli.elements(mut w)?
+            } else if verb == "record" { let into = rolling.cli.into(mut w)?; let made = rolling.cli.record(mut w, status)?; rolling.cli.put_into(into, made)?
+            } else if verb == "run" || verb == "check" && w.values.len() > 0 {
+                // With no file named, a script can be piped in.
+                let piped = w.values.is_empty() && !std.sys.Stdio.is_tty(0)
+                if w.values.is_empty() && !piped { fail rolling.cli.Usage { why: "Use it like this: rolling run SCRIPT, or rolling run - to read it from another program." } }
+                if w.values.len() > 1 { fail rolling.cli.Usage { why: "One script at a time." } }
+                if verb == "check" { w.options.push(("check", "on")) }
+                let text = if piped || w.values[0] == "-" { rolling.standard_in()? } else { rolling.cli.script(w.values[0])? }
+                let into = rolling.cli.into(mut w)?
+                let made = rolling.cli.run(mut w, text, if piped { "" } else { w.values[0].clone() }, status)?
+                rolling.cli.put_into(into, made)?
+            } else if verb == "check" { rolling.cli.check(w)?
+            } else if verb == "stop" { w.done()?; rolling.cli.stop()?
+            } else if verb == "status" { rolling.cli.status(mut w)?
+            } else if verb == "mark" { rolling.cli.mark(mut w)?
+            } else if verb == "settings" { rolling.cli.settings(mut w)?
+            } else if verb == "render" || verb == "export" { rolling.cli.render(mut w, status)?
+            } else if verb == "sync" { rolling.cli.sync(mut w)?
+            } else if rolling.cli.is_edit(verb) { rolling.cli.change_one(verb, mut w)?
+            } else if verb == "edit" { rolling.cli.edit(mut w)?
+            } else if verb == "timeline" { rolling.cli.timeline(mut w)?
+            } else if verb == "undo" || verb == "redo" { rolling.cli.undo(w, verb == "redo")?
+            } else if verb == "voices" { rolling.cli.voices(mut w)?
+            } else if verb == "voice" { rolling.cli.voice(mut w)?
+            } else if verb == "key" { rolling.cli.key(mut w)?
+            } else if verb == "list" || verb == "ls" { rolling.cli.list(mut w)?
+            } else if verb == "clean" { rolling.cli.clean(mut w)?
+            } else if verb == "recover" { rolling.cli.recover(w)?
+            } else if verb == "rename" || verb == "mv" { rolling.cli.rename(w)?
+            } else if verb == "delete" || verb == "rm" { rolling.cli.delete(w)?
+            } else if verb == "folder" { rolling.cli.folder_of(w)?
+            } else if verb == "preset" || verb == "presets" { rolling.cli.presets(mut w)?
+            } else if verb == "shader" || verb == "shaders" { rolling.cli.shaders(mut w)?
+            } else if verb == "font" || verb == "fonts" { rolling.cli.fonts(mut w)?
+            } else if verb == "install-cli" { rolling.cli.install(mut w)?
+            } else if verb == "uninstall-cli" { rolling.cli.uninstall(mut w)?
+            } else if verb == "update" { rolling.cli.update(mut w, status)?
+            } else if verb == "skill" { rolling.cli.skill(mut w)?
+            } else { fail rolling.cli.Usage { why: "There's no command called $verb.${rolling.cli.nearly(verb, rolling.help.commands(), "")} `rolling help` lists them." } }
+            code = 0
+        } catch {
+            rolling.cli.Usage { why: said } => { why = said; code = 2 }
+            rolling.cli.Oops { why: said } => why = said
+            rolling.control.Busy { why: said } => why = said
+            rolling.direct.Lost { why: said } => why = said
+            rolling.voice.Mute { why: said } => why = said
+            rolling.capture.Failed { why: said } => why = said
+            rolling.export.Failed { why: said } => why = said
+            rolling.shade.Broken { why: said } => why = said
+            rolling.script.Bad { line, why: said } => { why = if line > 0 { "Line $line: $said." } else { "$said." }; code = 2 }
+            std.Malformed { .. } => { why = "That file isn't plain text."; code = 2 }
+            std.sys.IoError { .. } => why = "Couldn't read or write a file. Check the paths and free space."
+        }
+        if !why.is_empty() {
+            rolling.control.report(status, "!$why")
+            std.sys.Stdio.eprintln(why)
+            if filmed { rolling.control.gave_up(why) }
+        }
+        code
+    }
+}
+
+/// Whether a command needs your own fonts at hand, which take longer to get than most commands do.
+fn draws(verb: str, w: rolling.cli.Words) -> bool {
+    for o in w.options { if o.0.ends_with("font") { return true } }
+    let plain: Vec<str> = [
+        "windows", "displays", "elements", "stop", "status", "mark", "list", "ls", "rename", "mv", "delete", "rm", "folder", "recover", "clean", "settings", "undo", "redo", "timeline"
+        "cut", "split", "merge", "add", "zoom", "track", "camera", "title", "caption", "say", "music", "beat", "look", "change", "clip", "move", "copy", "remove", "voices", "key", "shader", "shaders"
+        "preset", "presets", "install-cli", "uninstall-cli", "update", "skill"
+    ]
+    !plain.contains(verb)
+}
+
+fn standard_in() -> str needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let b = std.bytes.Bytes.new()
+    while std.sys.Stdio.read_in(mut b)? > 0 {}
+    b.to_str()?
+}

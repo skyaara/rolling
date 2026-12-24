@@ -1,0 +1,252 @@
+/// How one Rolling tells another what to do. The one filming leaves word of itself in a file and
+/// looks for orders beside it; `rolling stop`, `mark` and the Studio write them.
+namespace rolling.control
+
+@derive(std.Json)
+pub struct Now {
+    pub pid: i64
+    pub app: str
+    pub folder: str
+    /// When filming began, in seconds since 1970.
+    pub began: i64
+    /// Seconds it may last; 0 is no limit.
+    pub limit: f64 = 0.0
+    /// `starting`, `filming`, `saving` or `rendering`.
+    pub phase: str = "filming"
+    /// How much of the video is made, from 0 to 100, while rendering.
+    pub percent: u64 = 0
+    /// How round each filmed window's corners are, in points, once that is known.
+    pub rounds: Vec<f64> = []
+}
+
+/// Something the pill should say: why it ended, or what to look out for.
+@derive(Eq, Show, std.Json)
+pub struct Word {
+    /// Who says it.
+    pub pid: i64
+    /// When, so that the same words said again count as new.
+    pub at: f64
+    pub text: str
+    /// Whether that was the end of it.
+    pub over: bool
+}
+
+fn file() -> str needs { std.sys.Env } { std.path.join(rolling.settings.home(), "now.json") }
+fn word_file() -> str needs { std.sys.Env } { std.path.join(rolling.settings.home(), "word.json") }
+fn step_file() -> str needs { std.sys.Env } { std.path.join(rolling.settings.home(), "step.txt") }
+fn orders() -> str needs { std.sys.Env } { std.path.join(rolling.settings.home(), "orders") }
+/// Locked by whoever is filming. macOS lets go of it however they end, so a crash never looks like
+/// a recording still being made.
+fn lock() -> str needs { std.sys.Env } { std.path.join(rolling.settings.home(), "filming.lock") }
+
+/// Whether someone holds the lock.
+fn is_held() -> bool needs { std.sys.Env, std.sys.Fs } {
+    try {
+        let fd = std.sys.Fs.open(lock(), .ReadWrite)?
+        let held = try { std.sys.Fs.lock(fd, .RangeTestExclusive { start: 0, len: 1 })?; false } catch { std.sys.IoError { .. } => true }
+        std.sys.Fs.close(move fd)?
+        held
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// The recording being made now, if there is one.
+pub fn now() -> Option<Now> needs { std.sys.Env, std.sys.Fs } {
+    if !is_held() { return .None }
+    let raw = std.sys.Fs.read_text(file()) ?? ""
+    let n = std.json.decode<Now>(raw) catch { std.json.Bad { .. } => return .None }
+    .Some(n)
+}
+
+/// Something asked of the one filming. Each kind uses the parts it needs.
+@derive(std.Json)
+pub struct Order {
+    /// `stop`, `marker`, `zoom`, `out`, `camera` or `say`.
+    pub what: str
+    pub text: str = ""
+    pub voice: str = ""
+    pub pace: f64 = 0.0
+    pub place: str = ""
+    pub scale: f64 = 0.0
+    pub seconds: f64 = 0.0
+    pub time: f64 = 0.0
+    pub curve: str = ""
+    pub spot: bool = false
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    /// Whether the camera follows what is at the spot, and about how big that is.
+    pub track: bool = false
+    pub size: f64 = 80.0
+    /// What a camera order says.
+    pub words: Vec<rolling.path.Said> = []
+}
+
+/// Reads an order: one of the above, or plain words like `zoom 2 3`, `zoom out` and `say Hello`.
+pub fn read(text: str) -> Order {
+    if text.starts_with("{") { return std.json.decode<Order>(text) catch { std.json.Bad { .. } => Order { what: "" } } }
+    let cut = text.find(" ") ?? text.len()
+    let o = Order { what: text[0..cut].clone(), text: text[cut..text.len()].trim().clone() }
+    if o.what == "zoom" {
+        if o.text == "out" { o.what = "out"; return o }
+        let parts = o.text.split(" ")
+        o.scale = rolling.numbers.parse(parts[0]) ?? 0.0
+        if parts.len() > 1 { o.seconds = rolling.numbers.parse(parts[1]) ?? 0.0 }
+    }
+    if o.what == "camera" { o.words = rolling.script.said(o.text) }
+    o
+}
+
+/// Has the pill say something.
+pub fn announce(text: str, over: bool) needs { rolling.mac.C, std.sys.Env, std.sys.Fs } {
+    let w = Word { pid: rolling.mac.C.my_pid().to_i64(), at: rolling.mac.C.now(), text: text.clone(), over }
+    std.sys.Fs.write_atomic(word_file(), std.bytes.of_str(std.json.encode(w))) ?? ()
+}
+
+/// The last thing `pid` said, if anything.
+pub fn announced(pid: i64) -> Option<Word> needs { std.sys.Env, std.sys.Fs } {
+    let raw = std.sys.Fs.read_text(word_file()) ?? ""
+    if raw.is_empty() { return .None }
+    let w = std.json.decode<Word>(raw) catch { std.json.Bad { .. } => return .None }
+    if w.pid == pid { .Some(w) } else { .None }
+}
+
+/// Says why it all ended, unless that has been said already.
+pub fn gave_up(why: str) needs { rolling.mac.C, std.sys.Env, std.sys.Fs } {
+    if announced(rolling.mac.C.my_pid().to_i64()) is .Some(w) { if w.over { return } }
+    announce(why, true)
+}
+
+/// Notes which step a script is on. Written often, so it is a plain quick write.
+pub fn doing(step: str) needs { std.sys.Env, std.sys.Fs } { std.sys.write_text(step_file(), step) ?? () }
+pub fn step() -> str needs { std.sys.Env, std.sys.Fs } { std.sys.Fs.read_text(step_file()) ?? "" }
+
+/// Leaves word for the app window. Losing one update is harmless; the next replaces it.
+pub fn report(path: str, word: str) needs { std.sys.Fs } { if !path.is_empty() { std.sys.Fs.write_atomic(path, std.bytes.of_str(word)) ?? () } }
+
+pub extern service Signals {
+    fn next(set: u64, out: u64) -> i32 = "sigwait"
+    fn usual(signal: i32, how: u64) -> u64 = "signal"
+}
+
+/// How a program that is busy hears that it should stop.
+@derive(Copy)
+pub struct Ears {
+    /// The signals held back by `rolling.mac.quit_quietly`.
+    pub hush: u64
+    /// Whether the app window started us, and says stop by closing our input.
+    pub watched: bool
+}
+
+@derive(Copy, Eq, Show)
+pub enum Asked { Nothing, Stop, Quit }
+
+pub fn ears(watched: bool) -> Ears needs { rolling.mac.C, Signals, std.Unsafe } {
+    let e = Ears { hush: rolling.mac.quit_quietly(), watched }
+    // A shell starts what it runs in the background deaf to control-C. 0 is the usual way.
+    let _ = Signals.usual(2, 0)
+    e
+}
+
+/// Whether someone has asked us to stop: with control-C or by closing our input, which is `Stop`,
+/// or by quitting us or closing the terminal, which is `Quit`. Each control-C is heard once.
+pub fn Ears.asked(e: Ears) -> Asked needs { rolling.mac.C, Signals, std.Unsafe } {
+    if rolling.mac.asked_to_quit(e.hush) {
+        let _ = Signals.next(e.hush, e.hush + 4)
+        // SIGINT
+        return if rolling.mac.peek<i32>(e.hush + 4) == 2 { .Stop } else { .Quit }
+    }
+    if e.watched && input_closed() { .Stop } else { .Nothing }
+}
+
+/// Whether whoever started us has closed our input.
+pub fn input_closed() -> bool needs { rolling.mac.C, std.Unsafe } {
+    // struct pollfd { int fd; short events; short revents; }, watching standard input for data.
+    let at = rolling.mac.C.calloc(1, 16)
+    rolling.mac.poke<i16>(at + 4, 1)
+    let stop = rolling.mac.C.poll(at, 1, 0) > 0 && rolling.mac.C.read(0, at + 8, 1) <= 0
+    rolling.mac.C.free(at)
+    stop
+}
+
+@derive(Show)
+pub struct Busy { pub why: str }
+
+/// This program's turn at filming, given back with `end`.
+pub linear struct Turn { fd: std.os.Fd }
+
+/// Says that this program is filming. Only one may at a time.
+pub fn begin(app: str, folder: str, limit: f64) -> Turn needs { rolling.mac.C, std.sys.Env, std.sys.Fs } fails { Busy, std.sys.IoError } {
+    begin_as(rolling.mac.C.my_pid().to_i64(), app, folder, limit, rolling.mac.C.wall(0))?
+}
+
+fn begin_as(pid: i64, app: str, folder: str, limit: f64, at: i64) -> Turn needs { std.sys.Env, std.sys.Fs } fails { Busy, std.sys.IoError } {
+    std.sys.Fs.make_dir_all(orders())?
+    let fd = std.sys.Fs.open(lock(), .ReadWriteCreate)?
+    let mine = try { std.sys.Fs.lock(fd, .RangeExclusive { start: 0, len: 1 })?; true } catch { std.sys.IoError { .. } => false }
+    if !mine {
+        std.sys.Fs.close(move fd) ?? ()
+        let who = if now() is .Some(n) { " ${n.app}" } else { "" }
+        fail Busy { why: "Rolling is already filming$who. Stop that first with `rolling stop`." }
+    }
+    // The last one may have crashed and left word of itself, which now looks like word of this one.
+    // That goes before anything else.
+    std.sys.Fs.remove(file()) ?? ()
+    // Whatever was left for the last one isn't for this one.
+    for e in std.sys.Fs.list(orders()) ?? [] { std.sys.Fs.remove(std.path.join(orders(), e.name)) ?? () }
+    std.sys.Fs.remove(word_file()) ?? ()
+    std.sys.Fs.remove(step_file()) ?? ()
+    tell(Now { pid, app: app.clone(), folder: folder.clone(), began: at, limit, phase: "starting" })
+    Turn { fd: move fd }
+}
+
+/// Leaves word of how it's going. Losing one is harmless; the next replaces it.
+pub fn tell(n: Now) needs { std.sys.Env, std.sys.Fs } { std.sys.Fs.write_atomic(file(), std.bytes.of_str(std.json.encode(n))) ?? () }
+
+/// Leaves word that it has got to `phase`, and which folder it is in once that is known.
+pub fn reached(phase: str, percent: u64 = 0, folder: str = "", rounds: Vec<f64> = []) needs { rolling.mac.C, std.sys.Env, std.sys.Fs } {
+    let .Some(n) = now() else { return }
+    if phase == "filming" { n.began = rolling.mac.C.wall(0) }
+    if !folder.is_empty() { n.folder = folder.clone() }
+    if !rounds.is_empty() { n.rounds = rounds.clone() }
+    n.phase = phase.clone()
+    n.percent = percent
+    tell(n)
+}
+
+pub fn end(move t: Turn) needs { std.sys.Env, std.sys.Fs } {
+    std.sys.Fs.remove(file()) ?? ()
+    let Turn { fd } = move t
+    std.sys.Fs.close(move fd) ?? ()
+}
+
+/// Leaves an order for the one filming with the pid `to`. Each is a file of its own, so none is half
+/// read. It says who it is for, since by the time it is read another may be filming.
+pub fn order(to: i64, text: str) needs { rolling.mac.C, std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    put((rolling.mac.C.now() * 1_000_000.0).to_u64(), rolling.mac.C.my_pid().to_i64(), to, text)?
+}
+
+fn put(at: u64, from: i64, to: i64, text: str) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(orders())?
+    // Two in the same moment are still two.
+    let n: u64 = 0
+    while std.sys.Fs.exists(std.path.join(orders(), order_name(at, n, from, to)))? { n += 1 }
+    std.sys.Fs.write_atomic(std.path.join(orders(), order_name(at, n, from, to)), std.bytes.of_str(text))?
+}
+
+/// What an order's file is called. The moment is always as wide, so names in order are also orders
+/// in order.
+fn order_name(at: u64, n: u64, from: i64, to: i64) -> str { "${wide(at, 20)}-${wide(n, 6)}-$from-for-$to.txt" }
+fn wide(n: u64, digits: u64) -> str { let s = "$n"; while s.len() < digits { s = "0$s" }; s }
+
+/// Takes the orders waiting for `me`, oldest first.
+pub fn taken(me: i64) -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let names: Vec<str> = []
+    for e in std.sys.Fs.list(orders()) ?? [] { if e.name.ends_with("-for-$me.txt") { names.push(e.name.clone()) } }
+    names.sort()
+    let out: Vec<str> = []
+    for n in names {
+        let path = std.path.join(orders(), n)
+        out.push(std.sys.Fs.read_text(path) ?? "")
+        std.sys.Fs.remove(path) ?? ()
+    }
+    out
+}

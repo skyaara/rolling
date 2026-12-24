@@ -1,0 +1,61 @@
+/// The keyboard as it is set up on this Mac: which key makes which character.
+///
+/// A key's code says where it is, not what is printed on it. `a` is the first key of the middle row
+/// on an American keyboard, and `q` is there on a French one.
+namespace rolling.board
+
+pub extern service Native {
+    fn layout() -> rolling.mac.Obj = "TISCopyCurrentKeyboardLayoutInputSource"
+    fn property(source: rolling.mac.Obj, key: rolling.mac.Obj) -> rolling.mac.Obj = "TISGetInputSourceProperty"
+    fn kind() -> u8 = "LMGetKbdType"
+    fn made(layout: u64, code: u16, action: u16, held: u32, kind: u32, options: u32, dead: u64, room: u64, n: u64, out: u64) -> i32 = "UCKeyTranslate"
+    fn bytes(data: rolling.mac.Obj) -> u64 = "CFDataGetBytePtr"
+    @c_symbol("kTISPropertyUnicodeKeyLayoutData") fn data_key_at() -> std.ffi.Ptr<u8>
+}
+
+/// One character, and the key and modifiers that make it.
+@derive(Copy, Eq, Show)
+pub struct Key { pub character: u32, pub code: u16, pub flags: u64 }
+
+pub const SHIFT: u64 = 0x2_0000
+pub const OPTION: u64 = 0x8_0000
+
+/// Every character that one key makes, with shift, option or both. Those that take two presses,
+/// such as an accent and then a letter, are left out.
+pub fn read() -> Vec<Key> needs { rolling.mac.C, Native, std.Unsafe } {
+    let out: Vec<Key> = []
+    let source = Native.layout()
+    if source.raw == 0 { return out }
+    defer rolling.mac.C.cf_release(source)
+    let data = Native.property(source, rolling.mac.peek<rolling.mac.Obj>(Native.data_key_at().raw()))
+    if data.raw == 0 { return out }
+    let layout = Native.bytes(data)
+    let kind = Native.kind().to_u32()
+    let room = rolling.mac.C.calloc(1, 32)
+    defer rolling.mac.C.free(room)
+    // The plainest way to each character comes first, so it is the one that is used.
+    for held in [0u32, 2u32, 8u32, 10u32] {
+        for code in 0..51u64 {
+            if code == 36 || code == 48 { continue }
+            rolling.mac.poke<u32>(room, 0)
+            rolling.mac.poke<u64>(room + 8, 0)
+            if Native.made(layout, code.to_u16(), 0, held, kind, 0, room, 4, room + 8, room + 16) != 0 || rolling.mac.peek<u64>(room + 8) != 1 { continue }
+            let c = rolling.mac.peek<u16>(room + 16).to_u32()
+            if c < 32 || c >= 0xD800 && c < 0xE000 || find(out, c).is_some() { continue }
+            out.push(Key { character: c, code: code.to_u16(), flags: (if held & 2 != 0 { SHIFT } else { 0 }) | if held & 8 != 0 { OPTION } else { 0 } })
+        }
+    }
+    out
+}
+
+pub fn find(all: Vec<Key>, c: u32) -> Option<Key> {
+    for k in all { if k.character == c { return .Some(k) } }
+    .None
+}
+
+/// Where a shortcut's key is on this keyboard: `cmd+a` is the key marked A, wherever that is.
+pub fn settle(all: Vec<Key>, c: rolling.keys.Chord) -> rolling.keys.Chord {
+    let name = rolling.keys.name_of(c.code)
+    if name.len() != 1 { return c }
+    match find(all, name.byte(0).to_u32()) { .Some(k) => if k.flags == 0 { rolling.keys.Chord { code: k.code, flags: c.flags } } else { c }, .None => c }
+}

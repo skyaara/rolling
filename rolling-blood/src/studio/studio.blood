@@ -1,0 +1,2722 @@
+/// The app window: recordings on the left, the video as it will be in the middle with its
+/// timeline, and its look on the right. New recordings are made here too.
+///
+/// This file holds what the window knows and what happens when you do something. `stage`,
+/// `panel` and `sheets` draw it.
+namespace rolling.studio
+
+@derive(Copy, Eq)
+enum Screen { Studio, Choosing, Filming, Hello, Kit }
+
+/// The card over the window, if any.
+@derive(Copy, Eq)
+enum Sheet { Nothing, Naming, Settings, Update, Access }
+
+/// What the updater is doing: nothing, looking because a day went by or because it was asked to, or
+/// putting a version in.
+@derive(Copy, Eq)
+enum Updating { Nothing, Looking, Asked, Installing }
+
+@derive(Copy, Eq)
+enum Menu { Presets, Voices, Fonts, TitleFonts }
+
+@derive(Copy, Eq)
+enum Tab { Scene, Camera, Motion, Words }
+
+/// What is being typed. Keys belong to the field until it's done.
+@derive(Copy, Eq)
+enum Typing { Nothing, Take, Preset, Fresh, Line(u64), Caption(u64), Title(u64), Hex }
+
+/// What a press on the video took hold of.
+@derive(Copy, Eq)
+enum Staged { Nothing, Spot, Title(u64), Camera }
+
+enum Msg {
+    Tick
+    Open(u64), Folder, Rename, Trash, Reveal
+    New, Leave, Choose(u32), Film, FilmThis(u32), Stop, Hearing
+    Play, Step(f64), Leap(f64), Stage(f32, f32, u32), StageDone, StagePull(f32)
+    Render, Cancel
+    Put(str, str), Num(str, f64)
+    Well(str), NoMiddle, Mix(u64, f64), Square(f64, f64), Colour(u64), Dropper
+    Browse, Shade(str), Lay(str), BrowseShade, BrowseScript, Dial(u64, f64)
+    Show(Tab), Unroll(Menu, ui.Rect), Drop(kit.Hung<Msg>), Steer(kit.Steer), NamePreset
+    Preset(u64), ResetPreset, KeepPreset
+    Type(Typing), Typed(ui.FieldChange), Accept, Dismiss
+    Undo, Redo
+    Press(f32, f32, u32, f32), Slip(f32, f32, f32), Let_go, Away
+    Swipe(f32, f32, f32, f32, bool), Closer(f64)
+    /// To the cut before this moment or the one after it, whether things snap, and the bar that goes along the timeline: how far along, and whether it was just taken hold of.
+    Hop(bool), Snap, Along(f64, bool)
+    Split, Merge, Refresh, Copy, Tidy(bool), SweepNow, AddMenu, AddZoom, AddCam, AddTitle, AddLine, Remove, Take(Pick), Auto
+    Tune(str, f64), TitleFont(str), BrowseFont
+    FollowPath(u64), AddStop, DropStop(u64), GoStop(u64), Way(u64)
+    Angle(u64), Stand(u64, f64), Orbit(f32, f32, bool), Shifting(bool)
+    ZoomBy(f64), ZoomAim(u64), LinePlace(u64)
+    Voice(str), Pace(f64), Revoice, Silence
+    /// Captions from the recording's sound, ElevenLabs' voices, and its key: put in, or taken out.
+    Hear, TheirVoices, Key(bool)
+    /// Opens a row of choices, or a group of settings, and closes it again.
+    Crease(str), Exporting, More
+    Fold(bool), Pull(f32, bool), PullTo(f32, bool), Haul(f32, bool), HaulTo(f32, bool), Lift(u64, f32, bool), Settle_back(u64), Point(u32), Accent(u64), Curious(u64)
+    Open_sheet(Sheet), Limit(str, str), PickFolder, KeepLook, ForgetLook, Allow(u64)
+    Hush, Follow
+    LookForUpdate, Update, SkipUpdate, StopUpdate, Often(bool), Border(bool), Asks(bool), Sized(f64)
+    Over(u64), Order(str), Layout(u64)
+    /// Something in the welcome.
+    Hi(Hi)
+    /// Opens a page on the web, given without its https.
+    Link(str)
+    /// Opens the volume card, and sets one of what is on it: the player, the app, the narration, then each piece of music.
+    Mixing, Loud(u64, f64)
+    Sample
+    /// Takes away a picture or a shader, a font or a preset that was added, and turns the settings to a page.
+    Forget(str), DropFont(str), DropSaved(str), Page(u64)
+    /// Something pressed on the pages that show the kit.
+    Kit(kit.gallery.Tap)
+}
+
+const NOBODY: u64 = 999999
+/// The ways to set out several windows: what they are called here, and by `rolling record`.
+const LAYOUTS: [(str, str); 4] = [("Row", "row"), ("Column", "column"), ("Grid", "grid"), ("As they are", "free")]
+/// The narrowest and the widest the list and the settings get, and the least that is left for the video.
+const LEFT: (f32, f32) = (200.0, 360.0)
+const RIGHT: (f32, f32) = (296.0, 760.0)
+const MIDDLE: f32 = 380.0
+/// The line between the list and what is beside it. The settings have theirs within them.
+const SEAM: f32 = 1.0
+/// Settings this wide are set in two columns.
+const TWO: f32 = 640.0
+/// The bars across the top and bottom, which run level through all three panes.
+const BAR: f32 = 40.0
+const EDGE: f32 = kit.APART
+/// The same for a bar that begins or ends with a bare symbol, whose button reaches 8 past it.
+const BRIM: f32 = kit.NEAR
+const SIDES: [(str, u64); 4] = [("720p", 720), ("1080p", 1080), ("1440p", 1440), ("4K", 2160)]
+const RATES: [(str, u64); 3] = [("24", 24), ("30", 30), ("60", 60)]
+/// How many small pictures a recording's film strip has.
+const STRIP: u64 = 20
+const STRIP_H: u64 = 224
+
+/// What undo goes back to.
+struct Moment { look: rolling.look.Look, edit: rolling.edit.Edit }
+
+/// A message along the bottom of the stage.
+struct Note { text: str = "", bad: bool = false, action: str = "", until: f64 = 0.0 }
+
+struct State {
+    screen: Screen = .Studio
+    hello: Hello = Hello {}
+    settings: rolling.settings.Settings = rolling.settings.Settings {}
+    folder: str = ""
+    takes: Vec<rolling.library.Entry> = []
+    /// A small picture of each recording, by its folder.
+    posters: Vec<(str, ui.ImageId)> = []
+    /// The open recording's folder, or empty.
+    chosen: str = ""
+
+    look: rolling.look.Look = rolling.look.Look {}
+    edit: rolling.edit.Edit = rolling.edit.Edit {}
+    kept_look: rolling.look.Look = rolling.look.Look {}
+    kept_edit: rolling.edit.Edit = rolling.edit.Edit {}
+    /// The look on its way to `look`: numbers and colours glide there rather than jump.
+    shown: rolling.look.Look = rolling.look.Look {}
+    shown_w: f64 = 1920.0
+    shown_h: f64 = 1080.0
+    changed: f64 = 0.0
+    past: Vec<Moment> = []
+    future: Vec<Moment> = []
+    /// What was last changed, so that one drag undoes in one go.
+    last: str = ""
+
+    /// The open recording's player, or nothing.
+    player: Vec<rolling.player.Player> = []
+    at: f64 = 0.0
+    playing: bool = false
+    /// How long the video is, and the recording.
+    seconds: f64 = 0.0
+    length: f64 = 1.0
+    clicks: Vec<f64> = []
+    /// Stretches the camera zooms in on clicks by itself.
+    autos: Vec<rolling.track.Zoom> = []
+    window_w: f64 = 16.0
+    window_h: f64 = 10.0
+    /// What is on the timeline: its clips and when they play, and everything on the lanes.
+    clips: Vec<rolling.edit.Clip> = []
+    spans: Vec<rolling.track.Span> = []
+    blocks: Vec<Block> = []
+    /// The part of the video the timeline shows: from when and how long, how many times closer than
+    /// all of it, and where it is gliding to.
+    view_from: f64 = 0.0
+    view_long: f64 = 1.0
+    view_to: f64 = 0.0
+    close: f64 = 1.0
+    /// How tall the timeline is, on its way to what it needs.
+    low: f32 = 148.0
+    /// How much of the bar under it with the button to render is up.
+    foot: f32 = 0.0
+    /// How far the lanes are scrolled up.
+    down: f32 = 0.0
+    strip: Vec<ui.ImageId> = []
+    /// Small pictures of what was put in, by their files.
+    faces: Vec<(str, ui.ImageId)> = []
+    strip_done: u64 = 0
+    /// Who is making small pictures, and what is still to come: its file, its size, and where it goes.
+    cutter: Option<rolling.helper.Job> = .None
+    awaited: Vec<(str, u64, u64, Face)> = []
+    cuts: u64 = 0
+    faces_at: f64 = 0.0
+    /// Draws the small pictures.
+    context: rolling.mac.Obj = rolling.mac.Obj { raw: 0 }
+
+    /// Where frames are drawn, and the one on the stage.
+    wall: rolling.wall.Wall = rolling.wall.Wall {}
+    picture: ui.ImageId = ui.ImageId { raw: 0 }
+    /// The last frame of how it looked before, fading away under the new one.
+    under: ui.ImageId = ui.ImageId { raw: 0 }
+    /// How many times wider than tall that frame is, and the one on show.
+    under_shape: f32 = 0.0
+    picture_shape: f32 = 0.0
+    fades: u64 = 0
+    fade: bool = false
+    busy: bool = false
+    w: f32 = 1280.0
+    h: f32 = 860.0
+    scale: f32 = 2.0
+    /// Whether the window is to get larger, now that the welcome is over, and how far it is.
+    roomier: bool = false
+    growth: Option<Growth> = .None
+
+    left: bool = false
+    /// Whether the volume card is open.
+    mixing: bool = false
+    right: bool = true
+    /// Whether an agent was handed the first request, and what was open then. Its recording is opened
+    /// when it is there, unless something else has been opened since.
+    awaiting: bool = false
+    /// The recording that plays by itself, once the pictures around it are there.
+    soon: str = ""
+    awaited_over: str = ""
+    /// When the newest recording there was then was filmed. The agent's is a later one.
+    awaited_since: i64 = 0
+    /// The icons of the agents' apps.
+    badges: Vec<(str, ui.ImageId)> = []
+    /// Which of the two was put away because the window is too narrow for both, to come back later.
+    tucked_left: bool = false
+    tucked_right: bool = false
+    left_w: f32 = 248.0
+    right_w: f32 = 336.0
+    /// How wide they were dragged, or 0 while they follow the window.
+    left_own: f32 = 0.0
+    right_own: f32 = 0.0
+    /// The same for how tall the timeline and its rows are, the film's row first.
+    low_own: f32 = 0.0
+    tall_own: Vec<f32> = []
+    /// How much taller than usual the other rows are for it.
+    grown: f32 = 0.0
+    /// One of those edges is being dragged: which, from where, and how tall they were then.
+    lifting: bool = false
+    lift_which: u64 = 0
+    lift_y: f32 = -1.0
+    lift_low: f32 = 0.0
+    lift_row: f32 = 0.0
+    /// Music was asked for on its lane, and is chosen once the pointer lets go.
+    asked_music: bool = false
+    /// Whether there is an ElevenLabs key, whether it comes from outside, and whether its voices are in the list.
+    eleven: bool = false
+    eleven_outside: bool = false
+    theirs: bool = false
+    /// Something chosen on the timeline whose settings gave way to a page.
+    aside: Pick = .Nothing
+    /// The settings' edge is being dragged.
+    hauling: bool = false
+    /// Where an edge was taken hold of.
+    held_at: f32 = -1.0
+    pulling: bool = false
+    /// Whether the pointer is held down on the video.
+    staging: bool = false
+    staged: Staged = .Nothing
+    /// Where that press was, what it holds as it was then, and whether it has moved.
+    stage_x: f64 = 0.0
+    stage_y: f64 = 0.0
+    stage_was: rolling.mac.Point = rolling.mac.Point { x: 0.0, y: 0.0 }
+    stage_moved: bool = false
+    /// Where the camera stood when a drag began, and whether dragging moves the window or turns it.
+    orbit: Option<rolling.space.Pose> = .None
+    orbit_id: f64 = 0.0
+    shifting: bool = false
+    /// Where files were dropped.
+    drop_y: f32 = 0.0
+    /// The look and edit files as last read or written, to notice when something else changes them.
+    file_look: str = ""
+    file_edit: str = ""
+    checked_files: f64 = 0.0
+    /// A title's words before it was typed in.
+    was_said: str = ""
+
+    tab: Tab = .Scene
+    /// The menu that is open, or was last.
+    hung: kit.Hung<Msg> = kit.Hung {}
+    /// Whether a name for a preset is being asked for.
+    saving: bool = false
+    presets: Vec<rolling.look.Preset> = []
+    well: str = ""
+    hue: f64 = 0.0
+    saturation: f64 = 0.0
+    brightness: f64 = 0.0
+    /// What the shader `known` lets you change, and small pictures of the shaders to pick from.
+    known: str = ""
+    /// The background shader's settings, then from `laid_from` those of the one over the picture.
+    dials: Vec<rolling.shade.Dial> = []
+    laid_from: u64 = 0
+    /// Small pictures of shaders, by name.
+    samples: Vec<(str, ui.ImageId)> = []
+    /// Shader files of your own, and whether each goes over the picture.
+    own: Vec<(str, bool)> = []
+    /// The pictures that were added, and fonts of your own.
+    pictures: Vec<str> = []
+    own_fonts: Vec<str> = []
+    /// What has been set in the window that shows the kit.
+    tried: Vec<(str, f64)> = []
+    /// Which page the settings are on.
+    page: u64 = 0
+    /// When the shader files in use were last changed.
+    stamps: str = ""
+    curves: Vec<Vec<f64>> = []
+    curious: u64 = 99
+    voices: Vec<rolling.voice.Voice> = []
+    fonts: Vec<str> = []
+
+    sheet: Sheet = .Nothing
+    typing: Typing = .Nothing
+    field: ui.TextField = ui.TextField {}
+    /// Ask for the keyboard once the field is there.
+    focus: bool = false
+
+    pick: Pick = .Nothing
+    grab: Grab = .Nothing
+    /// Where a drag began, and what it moves as it was then.
+    grab_x: f32 = 0.0
+    grab_t: f64 = 0.0
+    /// Where the needle was, and the end of a clip that is dragged, when the drag began.
+    grab_at: f64 = 0.0
+    grab_end: f64 = 0.0
+    /// What on the timeline the pointer is over, and where the bar along it was taken hold of.
+    near: Pick = .Nothing
+    along_by: f64 = 0.0
+    grab_view: f64 = 0.0
+    before: rolling.edit.Edit = rolling.edit.Edit {}
+    /// How far a clip has been carried, and the place it would take.
+    carry: f32 = 0.0
+    drop_at: u64 = 0
+    over: f64 = -1.0
+    cursor: u32 = 0
+    cursor_is: u32 = 0
+    /// Whose menu was asked for with a right click: 1 a recording's, 2 a part of the timeline's, 3 what can be added.
+    /// Whether the window fills the screen, where it has no buttons to leave room for.
+    full: bool = false
+    asking: u64 = 0
+    /// The recording in the list that the pointer is on.
+    over_take: u64 = NOBODY
+    /// Turns waited to give a field the keyboard.
+    patience: u64 = 0
+    /// A file is held over the window.
+    dropping: bool = false
+
+    windows: Vec<rolling.capture.Window> = []
+    glimpses: Vec<(u32, ui.ImageId)> = []
+    /// Who is taking them, where they are put, and which were asked for.
+    looker: Option<rolling.helper.Job> = .None
+    peeks: str = ""
+    asked: Vec<u32> = []
+    /// The windows chosen to be filmed, in the order they were chosen, or `WHOLE` alone.
+    picked: Vec<u32> = []
+    /// How several windows are set out, by its place in `LAYOUTS`.
+    layout: u64 = 0
+    hearing: bool = true
+    app: str = ""
+    may_film: bool = true
+    may_press: bool = true
+
+    job: Option<rolling.helper.Job> = .None
+    /// The recording being filmed or rendered.
+    work: str = ""
+    /// Whether a script is doing what is filmed.
+    scripted: bool = false
+    /// A command that is changing the open recording, and what to say once it has.
+    changer: Option<rolling.helper.Job> = .None
+    changing: str = ""
+    /// The script it came from, when there is one.
+    changes_from: str = ""
+    changes_in: str = ""
+    rendering: bool = false
+    percent: u64 = 0
+    rolling: bool = false
+    began: f64 = 0.0
+    /// The helper speaking a line, and what it is for.
+    talk: Option<rolling.helper.Job> = .None
+    talking: str = ""
+    /// The recording it is for, and how its edit was when it was asked.
+    talk_dir: str = ""
+    /// Words that were to be spoken and weren't, so they needn't be typed again.
+    unsaid: str = ""
+    /// The clips while something else is changing them, and a newer Rolling that is ready to be opened.
+    held: Vec<rolling.edit.Clip> = []
+    held_in: str = ""
+    updated: str = ""
+    /// Whether filming was told to stop, and is being saved.
+    stopping: bool = false
+    talk_from: rolling.edit.Edit = rolling.edit.Edit {}
+    /// The settings as they were last read or saved.
+    set_from: rolling.settings.Settings = rolling.settings.Settings {}
+    /// When saving next, after it didn't work.
+    save_again: f64 = 0.0
+    /// Whether nothing of the window can be seen, so nothing needs drawing.
+    covered: bool = false
+    /// Whether the window has come up.
+    seen: bool = false
+    /// When the window was last drawn without anybody touching it.
+    drawn: f64 = 0.0
+    /// Whether an edge of the window is being dragged.
+    sizing: bool = false
+
+    /// Whether this copy can be updated, and the version waiting to be.
+    can_update: bool = false
+    /// The `rolling` command, which goes in by itself.
+    command: Setup = .Not
+    updater: Option<rolling.helper.Job> = .None
+    updating: Updating = .Nothing
+    news: Option<rolling.update.Release> = .None
+    /// When updates were last looked for, since 1970, and when to try again if that didn't work.
+    checked: i64 = 0
+    today: i64 = 0
+    retry: f64 = 0.0
+    update_percent: u64 = 0
+    /// Set to the app's path once a new version is in place, to close and open it again.
+    reopen: str = ""
+
+    now: f64 = 0.0
+    was: f64 = 0.0
+    listed: f64 = 0.0
+    note: Note = Note {}
+}
+
+pub fn clock(seconds: f64) -> str {
+    let s = std.f64.max(0.0, seconds).to_u64()
+    let tail = s % 60
+    if tail < 10 { "${s / 60}:0$tail" } else { "${s / 60}:$tail" }
+}
+
+fn is_open(s: State) -> bool { !s.chosen.is_empty() }
+
+/// Puts away whatever hangs from a button.
+fn shut(mut s: State) { s.hung.state.close(); s.saving = false; s.mixing = false }
+fn has_panel(s: State) -> bool { s.screen is .Studio && is_open(s) && s.right }
+/// The bar under the timeline that has the button to render, while the settings, which have it at
+/// their foot, are hidden.
+fn foot_h(s: State) -> f32 { if s.screen is .Studio && is_open(s) && !s.right { BAR + 1.0 } else { 0.0 } }
+/// How far down the timeline reaches: to the bottom of the window, or to that bar.
+fn deep(s: State) -> f32 { s.h - s.foot }
+
+/// How wide the list and the settings are in a window `w` wide. They grow with it until they are
+/// dragged (`left_own` and `right_own`, or 0), and always leave the video room to be worked on.
+fn panes(w: f32, list: bool, left_own: f32, right_own: f32) -> (f32, f32) {
+    let first = if left_own > 0.0 { left_own } else { std.f32.clamp(std.f32.round(w * 0.165), LEFT.0, 248.0) }
+    let second = if right_own > 0.0 { right_own } else if w >= 2200.0 { 680.0 } else { std.f32.clamp(std.f32.round(w * 0.225), RIGHT.0, 400.0) }
+    let room = w - MIDDLE - if list { SEAM + LEFT.0 } else { 0.0 }
+    let right = std.f32.clamp(second, RIGHT.0, std.f32.max(RIGHT.0, std.f32.min(RIGHT.1, room)))
+    let left = std.f32.clamp(first, LEFT.0, std.f32.max(LEFT.0, std.f32.min(LEFT.1, w - MIDDLE - SEAM - right)))
+    (left, right)
+}
+/// The narrowest a window can be with the video between both panes.
+const BOTH: f32 = 200.0 + 1.0 + 380.0 + 296.0
+/// The smallest the window gets: narrow enough for half of a small screen.
+const LEAST: (f32, f32) = (720.0, 520.0)
+/// How large its window opens, and how large it does for the welcome, which is four fifths of that.
+const USUAL: (f32, f32) = (1320.0, 860.0)
+const WELCOMING: (f32, f32) = (1056.0, 688.0)
+/// How long the window takes to get from one to the other, in seconds.
+const GROWS: f64 = 0.38
+
+/// The window on its way from the welcome's size to the Studio's.
+@derive(Copy) struct Growth { from: rolling.mac.Rect, to: rolling.mac.Rect, since: f64 }
+
+fn arrange(mut s: State) {
+    let roomy = s.w >= BOTH
+    if roomy && s.tucked_left { s.left = true }
+    if roomy && s.tucked_right { s.right = true }
+    if roomy { s.tucked_left = false; s.tucked_right = false }
+    if !roomy && s.left && has_panel(s) { s.left = false; s.tucked_left = true }
+    let (left, right) = panes(s.w, s.left, s.left_own, s.right_own)
+    s.left_w = left
+    s.right_w = right
+}
+
+/// How large the video is drawn on the stage, in points, when the panes beside it are this wide. It
+/// reaches the edges, and has no room round it but what its look gives it.
+fn fit(s: State, left: f32, right: f32, low: f32) -> (f32, f32) {
+    let room_w = std.f32.max(80.0, s.w - left - right)
+    let room_h = std.f32.max(80.0, deep(s) - BAR * 2.0 - low)
+    let k = std.f32.min(room_w / s.shown_w.to_f32(), room_h / s.shown_h.to_f32())
+    (std.f32.min(room_w, std.f32.ceil(s.shown_w.to_f32() * k)), std.f32.min(room_h, std.f32.ceil(s.shown_h.to_f32() * k)))
+}
+
+/// Says something along the bottom of the stage for a while.
+fn tell(mut s: State, text: str, action: str) { s.note = Note { text: text.clone(), action: action.clone(), until: s.now + 5.0 } }
+/// Says what went wrong, and in which script when it names a line.
+fn blame(mut s: State, why: str, script: str) {
+    if !script.is_empty() && why.starts_with("Line ") { warn(mut s, "$script, line ${why[5..why.len()]}") } else { warn(mut s, why) }
+}
+
+/// Says what went wrong, until something else happens or it is put away.
+fn warn(mut s: State, why: str) { s.note = Note { text: why.clone(), bad: true, until: s.now + 12.0 } }
+
+// Undo
+
+/// Call before changing the look or the edit. Changes of one kind in a row undo together, and so
+/// does all of one drag on the timeline, however long it is held still.
+fn remember(mut s: State, what: str) {
+    let dragging = match s.grab { .Nothing => false, .Seek => false, _ => true }
+    if s.last == what && (dragging || s.now - s.changed < 1.2) { s.changed = s.now; return }
+    s.last = what.clone()
+    s.changed = s.now
+    s.past.push(Moment { look: s.look.clone(), edit: s.edit.clone() })
+    if s.past.len() > 200 { s.past = s.past.slice(50, s.past.len()) }
+    s.future = []
+}
+
+/// Goes to the last thing remembered, or forward again to what was undone.
+fn go_back(mut s: State, forward: bool) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if !step_back(mut s, forward) { return }
+    settle(mut s)
+    read_well(mut s)
+}
+
+/// The part of it that only puts things back. `false` when there is nowhere to go.
+fn step_back(mut s: State, forward: bool) -> bool {
+    let n = if forward { s.future.len() } else { s.past.len() }
+    if n == 0 { return false }
+    let m = if forward { s.future[n - 1].clone() } else { s.past[n - 1].clone() }
+    let here = Moment { look: s.look.clone(), edit: s.edit.clone() }
+    if forward { s.future = s.future.slice(0, n - 1); s.past.push(here) } else { s.past = s.past.slice(0, n - 1); s.future.push(here) }
+    if m.look.ground != s.look.ground || m.look.preset != s.look.preset || m.look.shader != s.look.shader || m.look.picture != s.look.picture { s.fade = true }
+    s.look = m.look.clone()
+    s.edit = m.edit.clone()
+    s.last = ""
+    s.changed = s.now
+    s.pick = .Nothing
+    s.typing = .Nothing
+    true
+}
+
+/// Hands a changed edit to the player, and works out again what follows from it.
+fn settle(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if s.player.is_empty() { return }
+    s.player[0].change(s.edit)
+    s.seconds = s.player[0].time.seconds
+    s.at = s.player[0].at
+    s.autos = s.edit.shots(s.player[0].track, s.look).filter { z => !s.edit.zooms.contains(z) }
+    lay_out(mut s)
+}
+
+// Opening and saving
+
+/// Saves what was changed. What something else has changed since stays changed too.
+fn keep(mut s: State, later: bool = false) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if !is_open(s) || s.look == s.kept_look && s.edit == s.kept_edit { return }
+    if is_gone(s) { s.save_again = s.now + 4.0; warn(mut s, "${plain_name(s.chosen)} isn't in its folder any more, so your changes can't be saved."); return }
+    let fd = std.sys.Fs.open(s.chosen, .Read) catch { std.sys.IoError { .. } => { s.save_again = s.now + 4.0; return } }
+    // A command may be in the middle of changing it. There is time to wait for that, unless this is the last chance.
+    if rolling.take.has_turn(fd, if later { 1 } else { 40 }) || !later { write_down(mut s) } else { s.save_again = s.now + 0.2 }
+    std.sys.Fs.close(move fd) ?? ()
+}
+
+fn write_down(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let was = s.edit.clone()
+    meet(mut s)
+    if s.edit != was { find_again(mut s, was); settle(mut s) }
+    let failed = false
+    if s.look != s.kept_look {
+        let text = s.look.write()
+        let bad = false
+        std.sys.write_text(rolling.take.saved_look(s.chosen), text) catch { std.sys.IoError { .. } => bad = true }
+        if bad { failed = true } else { s.kept_look = s.look.clone(); s.file_look = text }
+    }
+    if s.edit != s.kept_edit {
+        let bad = false
+        rolling.take.save_edit(s.chosen, s.edit) catch { std.sys.IoError { .. } => bad = true }
+        if bad { failed = true } else { s.kept_edit = s.edit.clone(); s.file_edit = std.json.encode(s.edit) }
+    }
+    s.save_again = if failed { s.now + 4.0 } else { 0.0 }
+    if failed { warn(mut s, "Couldn't save your changes beside the recording. Check there's room on the disk.") }
+}
+
+/// Whether the open recording was moved or thrown away by something else.
+fn is_gone(s: State) -> bool needs { std.sys.Fs } { !(std.sys.Fs.exists(rolling.take.movie(s.chosen)) ?? true) }
+
+/// Where `list` has what was at `i` in `old`.
+fn same_as<T: std.Clone + std.Eq>(old: Vec<T>, list: Vec<T>, i: u64) -> Option<u64> {
+    if i >= old.len() { return .None }
+    // Two can be just alike.
+    if i < list.len() { if list[i] == old[i] { return .Some(i) } }
+    for k in 0..list.len() { if list[k] == old[i] { return .Some(k) } }
+    .None
+}
+
+/// The same for a line, which is still the one it was when it says something else at the same moment.
+fn same_line(old: Vec<rolling.track.Line>, list: Vec<rolling.track.Line>, i: u64) -> Option<u64> {
+    if same_as(old, list, i) is .Some(k) { return .Some(k) }
+    if i >= old.len() || old.len() != list.len() { return .None }
+    for k in 0..list.len() { if std.f64.abs(list[k].t - old[i].t) < 0.001 { return .Some(k) } }
+    .None
+}
+
+/// Has what is chosen or being typed stay the same thing when the edit has changed under it.
+fn find_again(mut s: State, was: rolling.edit.Edit) {
+    let e = s.edit.clone()
+    s.pick = match s.pick {
+        .Nothing => .Nothing
+        .Clip(i) => if e.clips == was.clips { .Clip(i) } else { .Nothing }
+        .Zoom(i) => if same_as(was.zooms, e.zooms, i) is .Some(k) { .Zoom(k) } else { .Nothing }
+        .Auto(i) => if e.zooms == was.zooms { .Auto(i) } else { .Nothing }
+        .Cam(i) => if same_as(was.cams, e.cams, i) is .Some(k) { .Cam(k) } else { .Nothing }
+        .Title(i) => if same_as(was.titles, e.titles, i) is .Some(k) { .Title(k) } else { .Nothing }
+        .Caption(i) => if same_as(was.captions, e.captions, i) is .Some(k) { .Caption(k) } else { .Nothing }
+        .Line(i) => if same_line(was.lines, e.lines, i) is .Some(k) { .Line(k) } else { .Nothing }
+        .Music(i) => if same_as(was.music, e.music, i) is .Some(k) { .Music(k) } else { .Nothing }
+    }
+    let now: Typing = match s.typing {
+        .Line(i) => if same_line(was.lines, e.lines, i) is .Some(k) { .Line(k) } else { .Nothing }
+        .Caption(i) => if same_as(was.captions, e.captions, i) is .Some(k) { .Caption(k) } else { .Nothing }
+        .Title(i) => if same_as(was.titles, e.titles, i) is .Some(k) { .Title(k) } else { .Nothing }
+        _ => return
+    }
+    s.typing = now
+}
+
+/// While something else puts a clip in, the clips stay as they are: they are only right as a whole, so
+/// one of the two changes would be lost.
+fn hold_clips(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if s.changer.is_none() || s.chosen != s.held_in || s.edit.clips == s.held { return }
+    s.edit.clips = s.held.clone()
+    settle(mut s)
+    warn(mut s, "The clips can be changed once that is done.")
+}
+
+/// Brings what the recording's files say now together with what has been changed here.
+fn meet(mut s: State) needs { std.sys.Fs } {
+    if is_gone(s) { return }
+    let look_text = std.sys.Fs.read_text(rolling.take.saved_look(s.chosen)) ?? ""
+    if look_text != s.file_look {
+        // It may be made from a preset that wasn't there before.
+        s.presets = rolling.library.presets(s.folder)
+        let theirs = rolling.look.read(look_text, plain_look())
+        s.look = s.look.merged(s.kept_look, theirs)
+        s.kept_look = theirs
+        s.file_look = look_text
+    }
+    let edit_text = std.sys.Fs.read_text(rolling.take.changes(s.chosen)) ?? ""
+    if edit_text != s.file_edit && s.player.len() > 0 {
+        // Half a file is no edit. The rest of it will be there next time.
+        let theirs = if edit_text.is_empty() { rolling.edit.from(s.player[0].track) } else { std.json.decode<rolling.edit.Edit>(edit_text) catch { std.json.Bad { .. } => return } }
+        theirs.folded(s.length)
+        // What a zoom follows is kept with the recording itself.
+        for z in theirs.zooms { if z.aim is .Thing && z.path >= s.player[0].track.paths.len() { s.player[0].track = rolling.take.load(s.chosen) catch { rolling.take.Unreadable { .. } => break }; break } }
+        let added = theirs.clips != s.kept_edit.clips
+        s.edit = s.edit.merged(s.kept_edit, theirs)
+        if added && s.chosen == s.held_in { s.held = s.edit.clips.clone() }
+        s.kept_edit = theirs
+        s.file_edit = edit_text
+    }
+}
+
+/// Takes in what the command line, or anything else, has changed in the open recording. It undoes
+/// like a change made here.
+fn take_in(mut s: State) needs { std.sys.Process, std.sys.Env, rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if s.player.is_empty() || !is_open(s) || s.now - s.checked_files < 0.4 { return }
+    s.checked_files = s.now
+    watch_shaders(mut s)
+    // What is being done here goes first.
+    if s.look != s.kept_look || s.edit != s.kept_edit || !(s.typing is .Nothing) || !(s.grab is .Nothing) || s.staging || s.talk.is_some() || s.changer.is_some() { return }
+    let look = s.look.clone()
+    let edit = s.edit.clone()
+    meet(mut s)
+    if look == s.look && edit == s.edit { return }
+    // It may be in a font that was only just added.
+    rolling.fonts.ready(rolling.library.root())
+    let new_look = std.mem.replace(mut s.look, look)
+    let new_edit = std.mem.replace(mut s.edit, edit)
+    remember(mut s, "from outside ${s.now}")
+    if new_look.ground != s.look.ground || new_look.preset != s.look.preset || new_look.shader != s.look.shader || new_look.picture != s.look.picture || new_look.tone != s.look.tone { s.fade = true }
+    s.look = new_look
+    s.edit = new_edit
+    s.pick = .Nothing
+    settle(mut s)
+    read_well(mut s)
+}
+
+/// Moves what no recording uses to the Trash. What the open one can still undo stays.
+fn sweep_all(mut s: State) needs { rolling.mac.C, std.sys.Fs } {
+    let n: u64 = 0
+    let bytes: u64 = 0
+    for t in s.takes {
+        if t.dir == s.chosen && !(s.past.is_empty() && s.future.is_empty()) { continue }
+        let one = rolling.clean.sweep(t.dir)
+        n += one.0
+        bytes += one.1
+    }
+    tell(mut s, if n == 0 { "There are no unused files" } else { "Moved $n unused ${if n == 1 { "file" } else { "files" }} to the Trash, ${rolling.clean.weight(bytes)}" }, "")
+}
+
+fn close_take(mut s: State) needs { std.Unsafe, rolling.mac.C, std.sys.Fs } {
+    keep(mut s)
+    if !s.chosen.is_empty() { rolling.clean.let_go(s.chosen) }
+    drop_faces(mut s)
+    if s.player.len() > 0 { s.player[0].close() }
+    s.player = []
+    s.chosen = ""
+    s.playing = false
+    s.typing = .Nothing
+    s.sheet = .Nothing
+    shut(mut s)
+    s.pick = .Nothing
+    s.staged = .Nothing
+    s.staging = false
+    s.orbit = .None
+    s.past = []
+    s.future = []
+}
+
+/// Puts on a preset, whole.
+fn wear(mut s: State, i: u64) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if i >= s.presets.len() { return }
+    remember(mut s, "preset ${s.now}")
+    s.look = s.presets[i].look.clone()
+    s.fade = true
+    s.well = ""
+    settle(mut s)
+}
+
+/// Saves the look as a preset, and has the recording be made from it.
+fn keep_preset(mut s: State, name: str) -> bool needs { std.sys.Fs } {
+    let kept = rolling.library.save_preset(s.folder, name, s.look) catch { rolling.library.Refused { why } => { warn(mut s, why); return false } }
+    // As it was written, which is rounded, so that it is the same as the preset.
+    s.look.base = kept.clone()
+    s.look = rolling.look.read(s.look.write(), plain_look())
+    s.presets = rolling.library.presets(s.folder)
+    tell(mut s, "Saved the preset $kept", "")
+    true
+}
+
+fn open_take(mut s: State, dir: str) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } { reopen_take(mut s, dir, [], []) }
+
+/// The same for one that has only moved: what was done to it can still be undone.
+fn reopen_take(mut s: State, dir: str, past: Vec<Moment>, future: Vec<Moment>) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    close_take(mut s)
+    try {
+        let lost = rolling.take.is_damaged(dir)
+        let p = rolling.player.open(dir)?
+        if lost { warn(mut s, rolling.take.LOST) }
+        s.chosen = dir.clone()
+        s.length = std.f64.max(0.05, p.track.seconds)
+        s.window_w = p.track.width
+        s.window_h = p.track.height
+        s.clicks = [c.t for c in rolling.track.clicks(p.track)]
+        s.at = 0.0
+        s.strip_done = 0
+        s.look = rolling.take.look(dir)
+        s.edit = p.edit.clone()
+        for i in 0..s.takes.len() {
+            if s.takes[i].dir != dir || s.takes[i].opened { continue }
+            s.takes[i].opened = true
+            std.sys.write_text(rolling.take.opened(dir), "") ?? ()
+        }
+        s.kept_look = s.look.clone()
+        s.kept_edit = s.edit.clone()
+        s.file_look = std.sys.Fs.read_text(rolling.take.saved_look(dir)) ?? ""
+        s.file_edit = std.sys.Fs.read_text(rolling.take.changes(dir)) ?? ""
+        s.player.push(move p)
+        s.past = past.clone()
+        s.future = future.clone()
+        // When nothing can be undone here yet, what is unused now stays unused.
+        if s.settings.tidy && past.is_empty() && future.is_empty() { let _ = rolling.clean.sweep(dir) }
+        rolling.clean.hold(dir)
+        s.shown = s.look.clone()
+        let (w, h) = s.look.size(s.window_w, s.window_h)
+        s.shown_w = w.to_f64()
+        s.shown_h = h.to_f64()
+        s.fade = s.picture.raw != 0
+        s.last = ""
+        s.well = ""
+        settle(mut s)
+        s.close = 1.0
+        s.view_from = 0.0
+        s.view_to = 0.0
+        s.view_long = std.f64.max(0.1, s.seconds)
+        read_well(mut s)
+    } catch {
+        rolling.take.Unreadable { why } => warn(mut s, why)
+        rolling.reel.Unreadable { why } => warn(mut s, why)
+    }
+}
+
+/// Puts right the recordings a crash or a power cut left unfinished.
+fn mend_all(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.sys.Env, std.Unsafe } {
+    let mended: u64 = 0
+    for dir in rolling.library.unfinished(s.folder) {
+        if rolling.control.now() is .Some(n) { if n.folder == dir { continue } }
+        try { let _ = rolling.take.recover(dir)?; mended += 1 } catch {
+            // Nothing of it was saved. It stays in the folder, and out of the list.
+            rolling.take.Unreadable { .. } => continue
+            std.sys.IoError { .. } => continue
+        }
+    }
+    if mended == 1 { tell(mut s, "Kept a recording that was cut off", "") }
+    if mended > 1 { tell(mut s, "Kept $mended recordings that were cut off", "") }
+}
+
+/// Opens the first recording an agent makes, when one was asked for.
+fn welcome_first(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if !s.awaiting || !(s.screen is .Studio) || s.job.is_some() { return }
+    let later = s.takes.filter { t => t.when > s.awaited_since && !t.sample }
+    if later.is_empty() { return }
+    let new = later[0].clone()
+    s.awaiting = false
+    // Whoever has gone on to something else is only told.
+    if s.chosen == s.awaited_over && s.typing is .Nothing { open_take(mut s, new.dir.clone()) }
+    tell(mut s, "Your agent filmed ${new.app}", "")
+}
+
+fn relist(mut s: State) needs { std.sys.Fs } {
+    s.presets = rolling.library.presets(s.folder)
+    s.takes = rolling.library.list(s.folder, s.takes)
+    let shaders = rolling.library.shaders(s.folder)
+    s.pictures = []
+    for f in s.settings.added {
+        // One that has been moved or thrown away since has nothing to show.
+        if shaders.contains(f) || !(std.sys.Fs.exists(f) ?? false) { continue }
+        if f.ends_with(".wgsl") { shaders.push(f.clone()) } else { s.pictures.push(f.clone()) }
+    }
+    s.own = [(f.clone(), rolling.shade.reads_picture(std.sys.Fs.read_text(f) ?? "")) for f in shaders]
+}
+
+/// Puts a picture or a shader at the head of those that were added.
+fn add_own(mut s: State, path: str) needs { std.sys.Env, std.sys.Fs } {
+    s.settings.added = [f.clone() for f in s.settings.added].filter { f => f != path }
+    s.settings.added.insert(0, path.clone()) ?? ()
+    keep_settings(mut s)
+    relist(mut s)
+}
+
+/// Once, lists what the recordings there are already use, so it can be picked again.
+fn gather(mut s: State) needs { std.sys.Env, std.sys.Fs } {
+    if s.settings.gathered { return }
+    for t in s.takes {
+        s.settings.new_after = std.num.max(s.settings.new_after, t.when)
+        let l = rolling.take.look(t.dir)
+        for f in [l.picture, l.shader, l.effect] { if f.starts_with("/") && !s.settings.added.contains(f) { s.settings.added.push(f.clone()) } }
+    }
+    s.settings.gathered = true
+    keep_settings(mut s)
+    relist(mut s)
+}
+
+/// Whether a recording is still to be opened for the first time.
+fn is_new(s: State, e: rolling.library.Entry) -> bool { !e.opened && !e.sample && e.when > s.settings.new_after }
+
+/// Takes away a picture or a shader that was added. A file in Rolling's own folder goes to the Trash.
+/// Any other is only taken off the list: it belongs to whoever put it there.
+fn forget(mut s: State, path: str) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } {
+    let name = rolling.library.file_name(path)
+    let others: u64 = 0
+    for t in s.takes {
+        if t.dir == s.chosen { continue }
+        let l = rolling.take.look(t.dir)
+        if l.ground is .Picture && l.picture == path || l.ground is .Shader && l.shader == path || l.effect == path { others += 1 }
+    }
+    let ours = (std.path.parent(path) ?? "") == rolling.library.shader_folder(s.folder)
+    // An undo can bring back one whose file has already gone.
+    let there = std.sys.Fs.exists(path) ?? false
+    if ours && there && !rolling.library.discard(path) { warn(mut s, "Couldn't move $name to the Trash."); return }
+    if is_open(s) && (s.look.picture == path || s.look.shader == path || s.look.effect == path) {
+        remember(mut s, "forget $path")
+        let plain = plain_look()
+        // Another of the same kind takes its place, when there is one.
+        if s.look.picture == path {
+            let rest = [f.clone() for f in s.pictures].filter { f => f != path }
+            s.look.picture = if rest.is_empty() { "" } else { rest[0].clone() }
+            if rest.is_empty() && s.look.ground is .Picture { s.look.ground = plain.ground }
+        }
+        if s.look.shader == path { let was = s.look.ground; s.look.shade(plain.shader); s.look.ground = was }
+        if s.look.effect == path { s.look.lay("") }
+        s.fade = true
+    }
+    s.settings.added = [f.clone() for f in s.settings.added].filter { f => f != path }
+    keep_settings(mut s)
+    relist(mut s)
+    if !there { tell(mut s, "Removed $name", "")
+    } else if !ours { tell(mut s, "Removed $name from Rolling. The file is still in ${rolling.library.file_name(std.path.parent(path) ?? "")}", "")
+    } else if others == 0 { tell(mut s, "Moved $name to the Trash", "")
+    } else { tell(mut s, "Moved $name to the Trash. ${if others == 1 { "Another recording uses" } else { "$others other recordings use" }} it", "") }
+}
+
+/// The shaders to pick from, by what to call them and their written names: Rolling's, then yours.
+fn shaders(s: State, over: bool) -> Vec<(str, str)> {
+    let all = if over { rolling.shade.over_names() } else { rolling.shade.names() }
+    for o in s.own { if o.1 == over { let name = rolling.library.file_name(o.0); all.push((name[0..name.len() - 5].clone(), o.0.clone())) } }
+    all
+}
+
+/// Draws again when a shader file in use has been saved since.
+fn watch_shaders(mut s: State) needs { rolling.mac.C, std.sys.Fs } {
+    let now = ""
+    for id in [s.look.shader.clone(), s.look.effect.clone()] {
+        if !id.contains("/") { continue }
+        let when = try { std.sys.Fs.stat(id)?.modified.ns } catch { std.sys.IoError { .. } => 0 }
+        now.push("$id $when\n")
+    }
+    if now == s.stamps { return }
+    let first = s.stamps.is_empty()
+    s.stamps = now
+    if first || s.player.is_empty() { return }
+    for id in [s.look.shader.clone(), s.look.effect.clone()] { if id.contains("/") { s.player[0].reload(id) } }
+    s.samples = s.samples.filter { x => !x.0.contains("/") }
+    s.known = ""
+}
+
+// Colours
+
+/// The shader settings that are colours, by their place in `dials`.
+fn inks(s: State) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..s.dials.len() { if s.dials[i].kind is .Color { out.push(i) } }
+    out
+}
+
+fn dial_text(s: State, i: u64) -> str { (if i < s.laid_from { s.look.tuning(s.dials[i].name) } else { s.look.effect_tuning(s.dials[i].name) }) ?? s.dials[i].normal.clone() }
+fn set_dial(mut s: State, i: u64, to: str) { let name = s.dials[i].name.clone(); if i < s.laid_from { s.look.tune(name, to) } else { s.look.effect_tune(name, to) } }
+fn dial_well(i: u64) -> str { "dial $i" }
+
+/// The colour in the well being changed.
+fn well_color(s: State) -> u64 {
+    if s.well == "start" { return s.look.start }
+    if s.well == "middle" { return if s.look.middle == rolling.look.NONE { s.look.start } else { s.look.middle } }
+    if s.well == "end" { return s.look.end }
+    if s.well == "caption-color" { return s.look.caption_color }
+    if s.well == "caption-lit" { return s.look.caption_lit }
+    if s.well == "caption-plate" { return s.look.caption_plate }
+    if s.well == "title-color" { if s.pick is .Title(i) { if i < s.edit.titles.len() { return s.edit.titles[i].color } } }
+    if s.well == "title-block" { if s.pick is .Title(i) { if i < s.edit.titles.len() { return s.edit.titles[i].block } } }
+    for i in inks(s) { if s.well == dial_well(i) { return rolling.shade.color_of(dial_text(s, i)) } }
+    0x808080
+}
+
+fn read_well(mut s: State) {
+    let (h, sat, b) = kit.to_hsb(kit.rgb(well_color(s)))
+    // A grey has no hue of its own, so the one being mixed stays.
+    if sat > 0.001 && b > 0.001 { s.hue = h }
+    s.saturation = sat
+    s.brightness = b
+}
+
+fn paint(mut s: State, c: u64) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    remember(mut s, "colour ${s.well}")
+    if s.well == "start" { s.look.start = c
+    } else if s.well == "middle" { s.look.middle = c
+    } else if s.well == "end" { s.look.end = c
+    } else if s.well == "caption-color" { s.look.caption_color = c
+    } else if s.well == "caption-lit" { s.look.caption_lit = c
+    } else if s.well == "caption-plate" { s.look.caption_plate = c
+    } else if s.well == "title-color" { if s.pick is .Title(i) { if i < s.edit.titles.len() { s.edit.titles[i].color = c; settle(mut s) } }
+    } else if s.well == "title-block" { if s.pick is .Title(i) { if i < s.edit.titles.len() { s.edit.titles[i].block = c; settle(mut s) } }
+    } else { for i in inks(s) { if s.well == dial_well(i) { set_dial(mut s, i, kit.hex_text(c)) } } }
+}
+
+fn paint_mixed(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let c = kit.packed(kit.from_hsb(s.hue, s.saturation, s.brightness))
+    paint(mut s, c)
+}
+
+/// Keeps a colour to use again, newest first.
+fn recall(mut s: State) needs { std.sys.Env, std.sys.Fs } {
+    if s.well.is_empty() { return }
+    let c = well_color(s)
+    let all: Vec<u64> = [c]
+    for o in s.settings.colors { if o != c && all.len() < 10 { all.push(o) } }
+    if all == s.settings.colors { return }
+    s.settings.colors = all
+    keep_settings(mut s)
+}
+
+fn keep_settings(mut s: State) needs { std.sys.Env, std.sys.Fs } {
+    s.settings.left = s.left_own.to_f64()
+    s.settings.right = s.right_own.to_f64()
+    s.settings.low = s.low_own.to_f64()
+    s.settings.rows = [x.to_f64() for x in s.tall_own]
+    // Something else may have changed others since.
+    s.settings = s.settings.merged(s.set_from, rolling.settings.load())
+    s.set_from = s.settings.clone()
+    rolling.settings.save(s.settings) catch { std.sys.IoError { .. } => warn(mut s, "Couldn't save your settings.") }
+}
+
+/// Saves the settings that are dragged, once they have been let go of.
+fn keep_dragged(mut s: State) needs { std.sys.Env, std.sys.Fs } { if s.settings.pace != s.set_from.pace || s.settings.volume != s.set_from.volume { keep_settings(mut s) } }
+
+/// Finds out what the look's shaders let you change, when they aren't the ones already known.
+fn learn(mut s: State) needs { std.sys.Fs } {
+    let now = "${if s.look.ground is .Shader { s.look.shader } else { "" }}|${s.look.effect}"
+    if s.known == now { return }
+    s.known = now
+    let first: Vec<rolling.shade.Dial> = []
+    if s.look.ground is .Shader { first = rolling.shade.dials(s.look.shader) catch { rolling.shade.Broken { why } => { warn(mut s, why); [] } } }
+    s.laid_from = first.len()
+    if !s.look.effect.is_empty() {
+        let more = rolling.shade.dials(s.look.effect) catch { rolling.shade.Broken { why } => { warn(mut s, why); [] } }
+        for d in more { first.push(d.clone()) }
+    }
+    s.dials = first
+    if s.well.starts_with("dial ") { s.well = "" }
+}
+
+// Helpers in the background
+
+fn status_file(s: State) -> str { std.path.join(s.work, rolling.library.STATUS) }
+
+fn begin(mut s: State, args: Vec<str>) -> bool needs { rolling.mac.C, std.sys.Process, std.sys.Fs, std.Unsafe } {
+    let _ = std.sys.write_text(status_file(s), "") ?? ()
+    let all: Vec<str> = ["--status", status_file(s)]
+    for a in args { all.push(a.clone()) }
+    s.job = rolling.helper.start(all)
+    s.stopping = false
+    if s.job.is_none() { warn(mut s, "Couldn't start. Try opening Rolling again.") }
+    s.job.is_some()
+}
+
+/// Has a line spoken by a copy of the program. The edit comes back with it in.
+fn speak(mut s: State, what: str, rest: Vec<str>) -> bool needs { rolling.mac.C, std.sys.Process, std.sys.Fs, std.Unsafe } {
+    if !is_open(s) { return false }
+    if s.talk.is_some() { warn(mut s, "Wait until the line before it is spoken."); return false }
+    let ask = std.path.join(s.chosen, "say.json")
+    std.sys.write_text(ask, std.json.encode(s.edit)) catch { std.sys.IoError { .. } => { warn(mut s, "Couldn't write beside the recording."); return false } }
+    let args: Vec<str> = ["words", s.chosen.clone(), ask, std.path.join(s.chosen, "said.json")]
+    for r in rest { args.push(r.clone()) }
+    s.talk = rolling.helper.start(args)
+    s.talking = what.clone()
+    s.talk_dir = s.chosen.clone()
+    s.talk_from = s.edit.clone()
+    if s.talk.is_none() { warn(mut s, "Couldn't start. Try opening Rolling again."); return false }
+    true
+}
+
+fn see_key(mut s: State) needs { rolling.mac.C, std.sys.Env, std.Unsafe } { s.eleven_outside = rolling.eleven.from_outside(); s.eleven = rolling.eleven.has_key() }
+
+/// Asks for the ElevenLabs key and keeps it. Whether there is one now.
+fn ask_key(mut s: State) -> bool needs { rolling.mac.C, std.sys.Env, std.Unsafe } {
+    let k = rolling.bar.secret("ElevenLabs key", "It is kept in your Keychain. Rolling sends ElevenLabs only the sound or the words you ask it to, and ElevenLabs charges your account for them.")
+    if k.trim().is_empty() { return false }
+    let why = rolling.eleven.keep(k.trim())
+    if !why.is_empty() { warn(mut s, why); return false }
+    see_key(mut s)
+    s.eleven
+}
+
+/// Whether the line being said again has been taken out since.
+fn is_dropped(s: State, now: rolling.edit.Edit) -> bool {
+    if !s.talking.starts_with("line ") { return false }
+    let i = std.num.parse_u64(s.talking[5..s.talking.len()]) ?? s.talk_from.lines.len()
+    if i >= s.talk_from.lines.len() { return false }
+    let file = s.talk_from.lines[i].file.clone()
+    for l in now.lines { if l.file == file { return false } }
+    true
+}
+
+fn hear_back(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let .Some(job) = s.talk else { return }
+    // What is being dragged is worked out from where it was, so nothing new may come in under it.
+    if job.is_running() || !(s.grab is .Nothing) || s.staging { return }
+    s.talk = .None
+    // Words for a new line come back to be tried again, and only its own success is done with them.
+    let unsaid = if s.talking == "new" { std.mem.take(mut s.unsaid) } else { "" }
+    let dir = s.talk_dir.clone()
+    // It went to the Trash meanwhile.
+    if !(std.sys.Fs.exists(dir) ?? false) { return }
+    let ask = std.path.join(dir, "say.json")
+    let said = std.path.join(dir, "said.json")
+    let raw = std.sys.Fs.read_text(said) ?? ""
+    let _ = std.sys.Fs.remove(ask) ?? ()
+    let _ = std.sys.Fs.remove(said) ?? ()
+    let good = job.worked() && !raw.is_empty()
+    if s.talking == "new" && dir == s.chosen && (!good || raw.starts_with("!")) { s.unsaid = unsaid }
+    if raw.starts_with("!") { warn(mut s, raw[1..raw.len()].clone()) } else if good && s.talking == "voices" {
+        let some = std.json.decode<Vec<rolling.voice.Voice>>(raw) catch { std.json.Bad { .. } => [] }
+        let rest = s.voices.filter { v => !rolling.eleven.is_theirs(v.id) }
+        s.voices = some.clone()
+        for v in rest { s.voices.push(v.clone()) }
+        s.theirs = true
+        if some.is_empty() { warn(mut s, "ElevenLabs has no voices for this key.") } else { tell(mut s, "${some.len()} ElevenLabs voices are at the top of the list", "") }
+    } else if good {
+        let spoken = std.json.decode<rolling.edit.Edit>(raw) catch { std.json.Bad { .. } => { warn(mut s, "Couldn't read what was spoken. Try again."); return } }
+        // What was changed here while it was being spoken stays.
+        if dir == s.chosen {
+            if is_dropped(s, s.edit) { return }
+            remember(mut s, "words ${s.now}")
+            let was = s.edit.clone()
+            s.edit = s.edit.merged(s.talk_from, spoken)
+            rolling.words.resettle(mut s.edit)
+            find_again(mut s, was)
+            settle(mut s)
+        } else {
+            try {
+                let track = rolling.take.load(dir)?
+                let fd = std.sys.Fs.open(dir, .Read)?
+                defer std.sys.Fs.close(move fd) ?? ()
+                let _ = rolling.take.has_turn(fd, 40)
+                let e = rolling.take.edit(dir, track)
+                if is_dropped(s, e) { return }
+                e = e.merged(s.talk_from, spoken)
+                rolling.words.resettle(mut e)
+                rolling.take.save_edit(dir, e)?
+            } catch { rolling.take.Unreadable { why } => warn(mut s, why), std.sys.IoError { .. } => warn(mut s, "Couldn't save what was spoken beside its recording.") }
+        }
+    } else { warn(mut s, "Couldn't speak that. Choose another voice and try again.") }
+}
+
+/// Has a copy of the program look for a newer version, or put in the one that was found.
+fn ask_updater(mut s: State, what: Updating) needs { rolling.mac.C, std.sys.Process, std.sys.Fs, std.Unsafe } {
+    if s.updater.is_some() || !s.can_update { return }
+    let file = std.path.join(s.peeks, "update")
+    std.sys.Fs.make_dir_all(s.peeks) ?? ()
+    std.sys.write_text(file, "") ?? ()
+    let args: Vec<str> = ["--status", file, "update"]
+    if !(what is .Installing) { args.push("--check") }
+    s.updater = rolling.helper.start(args)
+    s.update_percent = 0
+    s.updating = if s.updater.is_some() { what } else { .Nothing }
+}
+
+/// Takes in what is known about newer versions. One that was skipped is only shown when asked for.
+fn learn_news(mut s: State, all: bool) needs { std.sys.Env, std.sys.Fs } {
+    let f = rolling.update.found()
+    s.checked = f.checked
+    s.news = rolling.update.waiting(f)
+    if s.news is .Some(r) { if !all && r.version == s.settings.skipped { s.news = .None } }
+}
+
+fn hear_updater(mut s: State) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    let .Some(job) = s.updater else {
+        // Once a day, when nothing else is going on.
+        let quiet = s.job.is_none() && !s.playing && s.updating is .Nothing
+        if s.can_update && s.settings.updates && quiet && s.now > s.retry && rolling.mac.C.wall(0) - s.checked > rolling.update.DAY {
+            s.retry = s.now + 3600.0
+            ask_updater(mut s, .Looking)
+        }
+        return
+    }
+    let file = std.path.join(s.peeks, "update")
+    let word = std.sys.Fs.read_text(file) ?? ""
+    if s.updating is .Installing { s.update_percent = std.num.max(s.update_percent, std.num.parse_u64(word) ?? s.update_percent) }
+    if job.is_running() { return }
+    let what = s.updating
+    s.updater = .None
+    s.updating = .Nothing
+    std.sys.Fs.remove(file) ?? ()
+    let why = if word.len() > 1 && word.starts_with("!") { word[1..word.len()].clone() } else { "" }
+    if what is .Installing {
+        // Closing this copy opens the new one.
+        if job.worked() { s.updated = rolling.update.home(); return }
+        if !why.is_empty() { s.sheet = .Nothing; warn(mut s, why) }
+        return
+    }
+    if job.worked() { learn_news(mut s, what is .Asked) }
+    if what is .Asked {
+        if !job.worked() { warn(mut s, if why.is_empty() { "Couldn't look for updates. Try again later." } else { why })
+        } else if s.news.is_some() { s.sheet = .Update } else { s.sheet = .Nothing; tell(mut s, "Rolling ${rolling.VERSION} is the newest version", "") }
+    }
+}
+
+/// How large the pictures of windows are asked for.
+const PEEK_W: u64 = (CARD_W - 24.0).to_u64() * 2
+const PEEK_H: u64 = (CARD_H - 24.0).to_u64() * 2
+
+/// Has pictures taken of the windows that have none yet.
+fn look_in(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    if s.looker is .Some(j) { if j.is_running() { return } }
+    let args: Vec<str> = ["glimpses", s.peeks.clone(), "$PEEK_W", "$PEEK_H"]
+    let all: Vec<u32> = [w.id for w in s.windows]
+    all.push(WHOLE)
+    for id in all { if !s.asked.contains(id) { s.asked.push(id); args.push("$id") } }
+    if args.len() == 4 { return }
+    std.sys.Fs.make_dir_all(s.peeks) ?? ()
+    s.looker = rolling.helper.start(args)
+}
+
+/// Stops the taking of pictures, and clears away those not used.
+fn look_away(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if s.looker is .Some(j) {
+        if j.is_running() { j.kill() }
+        for _ in 0..40u64 { if !j.is_running() { break }; let _ = rolling.mac.C.usleep(5000) }
+    }
+    s.looker = .None
+    for id in s.asked { std.sys.Fs.remove(std.path.join(s.peeks, "$id")) ?? () }
+    s.asked = []
+}
+
+/// The windows that can be filmed now.
+fn refresh(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    s.listed = s.now
+    s.may_film = rolling.mac.C.may_record()
+    s.may_press = rolling.mac.C.ax_trusted()
+    if !s.may_film { s.windows = []; return }
+    try {
+        let found = rolling.capture.windows()?
+        let open: Vec<u32> = [w.id for w in found]
+        s.picked = s.picked.filter { id => id == WHOLE || open.contains(id) }
+        s.windows = found
+        look_in(mut s)
+    } catch { rolling.capture.Failed { why } => warn(mut s, why) }
+}
+
+/// Stands for the whole screen among the windows.
+const WHOLE: u32 = 4000000000
+
+fn film(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    if s.picked.is_empty() || s.job.is_some() { return }
+    look_away(mut s)
+    let pid: i32 = 0
+    s.app = "the screen"
+    let whole = s.picked[0] == WHOLE
+    let names: Vec<str> = []
+    for id in s.picked { for w in s.windows { if w.id == id { if !names.contains(w.app) { names.push(w.app.clone()) }; pid = w.pid } } }
+    if !whole { s.app = std.text.join(names, " and ") }
+    s.work = rolling.library.fresh(s.folder, if whole { "Screen" } else { s.app }) catch { std.sys.IoError { .. } => { warn(mut s, "Couldn't save to ${s.folder}."); return } }
+    let args: Vec<str> = ["record"]
+    if whole { args.push("--display"); args.push("1") } else { for id in s.picked { args.push("$id") } }
+    if s.picked.len() > 1 { args.push("--layout"); args.push(LAYOUTS[s.layout].1.clone()) }
+    args.push("--out")
+    args.push(s.work.clone())
+    if !s.hearing { args.push("--sound"); args.push("off") }
+    if begin(mut s, args) {
+        s.screen = .Filming
+        s.rolling = false
+        // Several are brought forward together by the one filming them.
+        if !whole && s.picked.len() == 1 { rolling.helper.bring_forward(pid) }
+    }
+}
+
+/// Films what a script does, or makes the changes it lists to the open recording.
+fn run_script(mut s: State, path: str) needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    if s.job.is_some() || s.changer.is_some() { return }
+    let name = rolling.library.file_name(path)
+    let text = std.sys.Fs.read_text(path) catch { std.sys.IoError { .. } | std.Malformed { .. } => { warn(mut s, "Couldn't read $name."); return } }
+    if !rolling.program.films(text) {
+        if !is_open(s) { warn(mut s, "$name changes a recording. Open one first."); return }
+        keep(mut s)
+        s.changes_in = s.chosen.clone()
+        std.sys.write_text(change_file(s), "") ?? ()
+        s.held = s.edit.clips.clone()
+    s.held_in = s.chosen.clone()
+        s.changer = rolling.helper.start(["--status", change_file(s), "edit", s.chosen.clone(), path.clone()])
+        s.changing = "Made the changes in $name"
+        s.changes_from = name
+        return
+    }
+    if s.player.len() > 0 { s.player[0].pause() }
+    s.playing = false
+    look_away(mut s)
+    let dot: u64 = name.find(".") ?? name.len()
+    let title = if dot == 0 { "Script" } else { name[0..dot].clone() }
+    s.work = rolling.library.fresh(s.folder, title) catch { std.sys.IoError { .. } => { warn(mut s, "Couldn't save to ${s.folder}."); return } }
+    s.app = name
+    if begin(mut s, ["run", path.clone(), "--out", s.work.clone(), "--no-video"]) {
+        s.screen = .Filming
+        s.sheet = .Nothing
+        shut(mut s)
+        s.scripted = true
+        s.rolling = false
+    }
+}
+
+/// Puts another recording in where the video is, made to look like this one. That takes a while, so it
+/// is done beside the window.
+fn add_recording(mut s: State, dir: str) needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    if !is_open(s) || s.changer.is_some() { return }
+    let name = plain_name(dir)
+    if !(std.sys.Fs.exists(rolling.take.notes(dir)) ?? false) { warn(mut s, "$name isn't a recording."); return }
+    have_changed(mut s, ["add", s.chosen.clone(), dir.clone(), "--at", rolling.look.short(s.at)], "Making a clip of $name…", "Added $name")
+}
+
+/// Makes a clip again from its recording, which may have been changed since.
+fn refresh_clip(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    let .Clip(i) = s.pick else { return }
+    if !is_open(s) || s.changer.is_some() || i >= s.clips.len() || s.clips[i].take.is_empty() { return }
+    let name = plain_name(s.clips[i].take)
+    have_changed(mut s, ["change", s.chosen.clone(), "clip", "${i + 1}", "--refresh"], "Making the clip of $name again…", "Updated $name")
+}
+
+/// Has a command change the open recording while the window goes on.
+fn have_changed(mut s: State, words: Vec<str>, saying: str, said: str) needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    keep(mut s)
+    s.changes_in = s.chosen.clone()
+    std.sys.write_text(change_file(s), "") ?? ()
+    let all: Vec<str> = ["--status", change_file(s)]
+    for x in words { all.push(x.clone()) }
+    s.held = s.edit.clips.clone()
+    s.held_in = s.chosen.clone()
+    s.changer = rolling.helper.start(all)
+    tell(mut s, saying, "")
+    s.changing = said.clone()
+    s.changes_from = ""
+}
+
+fn plain_name(dir: str) -> str { rolling.library.file_name(dir).replace(".take", "") }
+
+fn change_file(s: State) -> str { std.path.join(s.changes_in, "changes") }
+
+/// The changes themselves are taken in as any made outside the window are.
+fn hear_changer(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let .Some(job) = s.changer else { return }
+    if job.is_running() { return }
+    s.changer = .None
+    let word = std.sys.Fs.read_text(change_file(s)) ?? ""
+    std.sys.Fs.remove(change_file(s)) ?? ()
+    if job.worked() { tell(mut s, s.changing.clone(), "") } else { blame(mut s, if word.starts_with("!") { word[1..word.len()].clone() } else { "${if s.changes_from.is_empty() { "That" } else { s.changes_from }} stopped unexpectedly. Try again." }, s.changes_from) }
+}
+
+// What happens as time goes by
+
+/// Part of the way from `a` to `b`, landing on it when close.
+fn toward(a: f64, b: f64, k: f64, close: f64) -> f64 { if std.f64.abs(b - a) <= close { b } else { a + (b - a) * k } }
+
+/// The same for a colour. Each part of it moves by at least one, or it would never get there.
+fn tint(a: u64, b: u64, k: f64) -> u64 {
+    if a == b || a == rolling.look.NONE || b == rolling.look.NONE { return b }
+    let out: u64 = 0
+    for part in [65536u64, 256, 1] {
+        let x = (a / part % 256).to_i64()
+        let far = (b / part % 256).to_i64() - x
+        let by = std.f64.round(far.to_f64() * k).to_i64()
+        if by == 0 { by = if far > 0 { 1 } else if far < 0 { -1 } else { 0 } }
+        out += (x + by).to_u64() * part
+    }
+    out
+}
+
+/// Brings what is on the stage closer to what was asked for. `true` once it is there.
+fn ease(mut s: State) -> bool {
+    let k = 1.0 - std.f64.exp(-std.f64.clamp(s.now - s.was, 0.001, 0.05) * 17.0)
+    let (w, h) = s.look.size(s.window_w, s.window_h)
+    s.shown_w = toward(s.shown_w, w.to_f64(), k, 2.0)
+    s.shown_h = toward(s.shown_h, h.to_f64(), k, 2.0)
+    let there = s.shown_w == w.to_f64() && s.shown_h == h.to_f64()
+    if s.shown == s.look { return there }
+    let n = s.look.clone()
+    let o = s.shown.clone()
+    n.glow = toward(o.glow, n.glow, k, 0.004)
+    n.angle = toward(o.angle, n.angle, k, 0.5)
+    n.blur = toward(o.blur, n.blur, k, 0.0005)
+    n.dim = toward(o.dim, n.dim, k, 0.004)
+    n.padding = toward(o.padding, n.padding, k, 0.0006)
+    n.corners = toward(o.corners, n.corners, k, 0.15)
+    n.shadow = toward(o.shadow, n.shadow, k, 0.005)
+    n.softness = toward(o.softness, n.softness, k, 0.0004)
+    n.zoom = toward(o.zoom, n.zoom, k, 0.01)
+    n.pointer = toward(o.pointer, n.pointer, k, 0.02)
+    n.key_size = toward(o.key_size, n.key_size, k, 0.0003)
+    n.caption_size = toward(o.caption_size, n.caption_size, k, 0.0003)
+    n.caption_x = toward(o.caption_x, n.caption_x, k, 0.001)
+    n.caption_y = toward(o.caption_y, n.caption_y, k, 0.001)
+    n.caption_solid = toward(o.caption_solid, n.caption_solid, k, 0.01)
+    n.bloom = toward(o.bloom, n.bloom, k, 0.004)
+    n.sweep = toward(o.sweep, n.sweep, k, 0.004)
+    n.edge_blur = toward(o.edge_blur, n.edge_blur, k, 0.004)
+    n.vignette = toward(o.vignette, n.vignette, k, 0.004)
+    n.grain = toward(o.grain, n.grain, k, 0.004)
+    n.pose = rolling.space.Pose {
+        turn: toward(o.pose.turn, n.pose.turn, k, 0.05), tilt: toward(o.pose.tilt, n.pose.tilt, k, 0.05), roll: toward(o.pose.roll, n.pose.roll, k, 0.05)
+        x: toward(o.pose.x, n.pose.x, k, 0.0005), y: toward(o.pose.y, n.pose.y, k, 0.0005), size: toward(o.pose.size, n.pose.size, k, 0.001), lens: toward(o.pose.lens, n.pose.lens, k, 0.1)
+    }
+    n.start = tint(o.start, n.start, k)
+    n.middle = tint(o.middle, n.middle, k)
+    n.end = tint(o.end, n.end, k)
+    n.caption_color = tint(o.caption_color, n.caption_color, k)
+    n.caption_lit = tint(o.caption_lit, n.caption_lit, k)
+    n.caption_plate = tint(o.caption_plate, n.caption_plate, k)
+    s.shown = n
+    false
+}
+
+fn tick(mut s: State) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    s.was = s.now
+    s.now = rolling.mac.C.now()
+    s.today = rolling.mac.C.wall(0)
+    if s.player.len() > 0 {
+        s.player[0].tick()
+        s.at = s.player[0].at
+        s.playing = s.player[0].playing
+    }
+    hello_tick(mut s)
+    if s.sheet is .Access { hello_allowed(mut s) }
+    if !s.note.text.is_empty() && s.now > s.note.until { s.note.until = 0.0 }
+    // A script that is changing it saves too, one thing after another, so this waits until it is done.
+    if s.now - s.changed > 0.6 && s.now >= s.save_again && s.grab is .Nothing && s.changer.is_none() { keep(mut s, true); keep_dragged(mut s) }
+    take_in(mut s)
+    if s.now - s.listed > 3.0 {
+        if s.screen is .Choosing { refresh(mut s) } else if !s.playing && !s.busy { s.listed = s.now; relist(mut s); welcome_first(mut s) }
+    }
+    hear_back(mut s)
+    hear_updater(mut s)
+    // Never in the middle of filming, or of making something.
+    if !s.updated.is_empty() && s.job.is_none() && s.talk.is_none() && s.changer.is_none() { s.reopen = s.updated.clone() }
+    hear_command(mut s)
+    hear_changer(mut s)
+    let .Some(job) = s.job else { return }
+    let word = std.sys.Fs.read_text(status_file(s)) ?? ""
+    if s.rendering { s.percent = std.num.max(s.percent, std.num.parse_u64(word) ?? s.percent)
+    } else if !s.rolling && !s.stopping && word.starts_with("started") { s.rolling = true; s.began = s.now }
+    if job.is_running() { return }
+    s.job = .None
+    let _ = std.sys.Fs.remove(status_file(s)) ?? ()
+    let good = job.worked()
+    // Being told to stop is not a fault.
+    if !good && word.starts_with("!Stopped before filming began") { tell(mut s, "Stopped before filming began", "")
+    } else if !good { blame(mut s, if word.starts_with("!") { word[1..word.len()].clone() } else { "That stopped unexpectedly. Try again." }, if s.scripted { s.app } else { "" }) }
+    // Nothing was filmed, so the folder made for it is empty.
+    if !good && !s.rendering && !(std.sys.Fs.exists(rolling.take.movie(s.work)) ?? true) { std.sys.Fs.remove_tree(s.work) ?? () }
+    if s.scripted {
+        s.scripted = false
+        s.rolling = false
+        s.screen = .Studio
+        relist(mut s)
+        // One that got stuck half way leaves what it filmed up to there.
+        if !(std.sys.Fs.exists(rolling.take.movie(s.work)) ?? false) || rolling.take.is_unfinished(s.work) { return }
+        let why = s.note.clone()
+        s.note = Note {}
+        open_take(mut s, s.work.clone())
+        if word.starts_with("~") { warn(mut s, word[1..word.len()].clone()) }
+        if !good {
+            let cut: u64 = why.text.find(" What was filmed is in") ?? why.text.len()
+            warn(mut s, "${why.text[0..cut]} What was filmed up to there is saved.")
+        } else if !word.starts_with("~") { tell(mut s, "Filmed ${s.app}", "") }
+        return
+    }
+    if s.rendering {
+        s.rendering = false
+        if good { s.percent = 100; tell(mut s, "Saved ${rolling.library.file_name(rolling.library.made(s.work))}", "Show in Finder") }
+        if good && word.starts_with("~") { warn(mut s, "Saved. ${word[1..word.len()]}") }
+        relist(mut s)
+    } else {
+        s.rolling = false
+        s.screen = if good { .Studio } else { .Choosing }
+        relist(mut s)
+        if good {
+            open_take(mut s, s.work.clone())
+            // The take is usable, with something worth knowing about it.
+            if word.starts_with("~") { warn(mut s, word[1..word.len()].clone()) }
+        }
+    }
+}
+
+fn write_in(mut s: State, what: Typing, start: str) {
+    s.typing = what
+    s.focus = true
+    let f = ui.TextField {}
+    f.set(start)
+    f.select_all()
+    s.field = move f
+}
+
+/// Opens a group of a page's settings, if it is closed.
+fn unfold(mut s: State, name: str) { if !s.settings.folds.contains(name) { s.settings.folds.push(name.clone()) } }
+
+fn fresh_line(mut s: State) {
+    unfold(mut s, "Narration")
+    s.right = true
+    s.tab = .Words
+    s.pick = .Nothing
+    // While they are being spoken they are not to be written again.
+    write_in(mut s, .Fresh, if s.talk.is_some() { "" } else { s.unsaid })
+}
+
+// Doing what is asked
+
+fn crosses(name: str) -> bool {
+    for n in ["background", "shader", "caption-place", "caption-font", "caption-weight", "captions", "keys", "clicks", "resting", "tone"] { if n == name { return true } }
+    false
+}
+
+fn put(mut s: State, name: str, value: str) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    remember(mut s, name)
+    if name == "shape" || name == "side" { s.look.width = 0; s.look.height = 0 }
+    s.look.set(name, value) catch { rolling.look.Bad { why } => { warn(mut s, why); return } }
+    if crosses(name) { s.fade = true }
+    if name == "zoom" || name == "stay" || name == "move-time" { settle(mut s) }
+    if name == "background" { s.well = "" }
+}
+
+/// Sets how loud something on the volume card is. Turning up what was left out puts it back in.
+fn loudness(mut s: State, which: u64, x: f64) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let to = std.f64.clamp(std.f64.round(x * 100.0) / 100.0, 0.0, if which == 0 { 1.0 } else { 2.0 })
+    if which == 0 { s.settings.volume = to; s.changed = s.now; return }
+    if which >= 3 && which - 3 >= s.edit.music.len() { return }
+    remember(mut s, "loud $which")
+    if which == 1 { s.look.sound_level = to; s.look.sound = to > 0.0 } else if which == 2 { s.look.voice_level = to; s.look.voice = to > 0.0 } else { s.edit.music[which - 3].level = to; settle(mut s) }
+}
+
+fn use_file(mut s: State, path: str) needs { std.sys.Process, std.sys.Env, rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if path.ends_with(".take") {
+        s.screen = .Studio
+        // The list shows the recordings beside the one that is open.
+        let folder = std.path.parent(path) ?? s.folder
+        if folder != s.folder { s.folder = folder; relist(mut s) }
+        open_take(mut s, path)
+        return
+    }
+    if rolling.program.is_script(path) { run_script(mut s, path); return }
+    if !is_open(s) { return }
+    if rolling.fonts.is_font(path) { use_font(mut s, path); return }
+    // A picture on the timeline goes into the video. Anywhere else it is the background.
+    let low = s.drop_y > deep(s) - s.low - BAR
+    if !path.ends_with(".wgsl") && (low || !rolling.take.is_picture(path)) { add_file(mut s, path); return }
+    remember(mut s, "file $path")
+    if path.ends_with(".wgsl") {
+        // Opening the same file again picks up what changed in it.
+        if s.player.len() > 0 { s.player[0].reload(path) }
+        s.known = ""
+        if rolling.shade.reads_picture(std.sys.Fs.read_text(path) ?? "") { s.look.lay(path) } else { s.look.shade(path) }
+    } else {
+        s.look.picture = path.clone()
+        s.look.ground = .Picture
+    }
+    add_own(mut s, path)
+    s.fade = true
+}
+
+/// The fonts to pick from, your own first.
+fn list_fonts(mut s: State) needs { std.sys.Process, rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } {
+    let dir = rolling.library.root()
+    rolling.fonts.ready(dir)
+    s.own_fonts = rolling.fonts.mine(dir)
+    s.fonts = s.own_fonts.clone()
+    for f in rolling.caption.families() { if !s.fonts.contains(f) { s.fonts.push(f.clone()) } }
+}
+
+/// Adds a font file and puts it to use: on the title that is chosen, or else on the captions.
+fn use_font(mut s: State, path: str) needs { std.sys.Process, rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } {
+    let family = rolling.fonts.add(rolling.library.root(), path) catch { rolling.fonts.Bad { why } => { warn(mut s, why); return } }
+    list_fonts(mut s)
+    remember(mut s, "font $path")
+    if s.pick is .Title(i) { if i < s.edit.titles.len() { s.edit.titles[i].font = family.clone(); settle(mut s); tell(mut s, "The title is in $family", ""); return } }
+    s.look.caption_font = family.clone()
+    tell(mut s, "Captions are in $family", "")
+}
+
+fn accept(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.sys.Env, std.sys.Process, std.Unsafe } {
+    let said = s.field.value.trim().clone()
+    match s.typing {
+        .Take => {
+            if !may_rename(s) { warn(mut s, "That recording is being worked on. Rename it once that is done."); return }
+            keep(mut s)
+            if s.look != s.kept_look || s.edit != s.kept_edit { return }
+            try {
+                let there = rolling.library.rename(s.chosen, said)?
+                if there == s.chosen { s.sheet = .Nothing; s.typing = .Nothing; return }
+                let past = s.past.clone()
+                let future = s.future.clone()
+                let at = s.at
+                // The poster goes with it to its new name.
+                for p in mut s.posters { if p.0 == s.chosen { p.0 = there.clone() } }
+                if s.work == s.chosen { s.work = there.clone() }
+                s.chosen = ""
+                s.takes = []
+                relist(mut s)
+                reopen_take(mut s, there, past, future)
+                s.fade = false
+                if s.player.len() > 0 { s.player[0].seek(at); s.at = at }
+                s.sheet = .Nothing
+            } catch { rolling.library.Refused { why } => { warn(mut s, why); return } }
+        }
+        .Preset => {
+            // Those there are now, by the name this one will have.
+            s.presets = rolling.library.presets(s.folder)
+            for p in s.presets {
+                if std.text.eq_ignore_ascii_case(p.name, rolling.library.tidy(said)) && !rolling.library.is_built_in(p.name) { warn(mut s, "There's already a preset called ${p.name}."); return }
+            }
+            if !keep_preset(mut s, said) { return }
+            shut(mut s)
+        }
+        .Fresh => if !said.is_empty() {
+            if !speak(mut s, "new", ["add", "${here(s)}", s.settings.voice.clone(), "${s.settings.pace}", said.clone()]) { return }
+            s.unsaid = said.clone()
+        }
+        .Line(i) => if i < s.edit.lines.len() {
+            if said.is_empty() { s.pick = .Line(i); remove(mut s) } else if said != s.edit.lines[i].text { if !speak(mut s, "line $i", ["say", "$i", "${s.settings.pace}", said.clone()]) { return } }
+        }
+        .Caption(i) => if i < s.edit.captions.len() {
+            if said.is_empty() { s.pick = .Caption(i); remove(mut s) } else if said != s.edit.captions[i].text {
+                remember(mut s, "caption $i")
+                s.edit.captions[i].text = said.clone()
+                s.edit.captions[i].beats = []
+                settle(mut s)
+            }
+        }
+        .Title(i) => if said.is_empty() { s.pick = .Title(i); remove(mut s) }
+        .Hex => {
+            let c = rolling.look.hex("colour", if said.starts_with("#") { said.clone() } else { "#$said" }) catch { rolling.look.Bad { .. } => { warn(mut s, "Write a colour like #0E4D64."); return } }
+            paint(mut s, c)
+            read_well(mut s)
+            recall(mut s)
+        }
+        .Nothing => {}
+    }
+    s.typing = .Nothing
+}
+
+/// The recording to show once `dir` is gone: the next one down, or up.
+fn beside(s: State, dir: str) -> str {
+    let last = ""
+    let passed = false
+    for e in s.takes {
+        if passed { return e.dir.clone() }
+        if e.dir == dir { passed = true } else { last = e.dir.clone() }
+    }
+    last
+}
+
+/// Points the chosen zoom at a place in the picture, when that is what it looks at.
+fn spot(mut s: State, x: f64, y: f64) -> bool needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let .Zoom(i) = s.pick else { return false }
+    if i >= s.edit.zooms.len() || s.player.is_empty() || !(s.edit.zooms[i].aim is .Spot) { return false }
+    remember(mut s, "spot $i")
+    let (wx, wy) = s.player[0].under(x, y)
+    s.edit.zooms[i].x = std.f64.clamp(wx, 0.0, s.window_w)
+    s.edit.zooms[i].y = std.f64.clamp(wy, 0.0, s.window_h)
+    settle(mut s)
+    true
+}
+
+fn zoom_by(mut s: State, x: f64) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let .Zoom(i) = s.pick else { return }
+    if i >= s.edit.zooms.len() { return }
+    remember(mut s, "zoom by $i")
+    s.edit.zooms[i].scale = x
+    settle(mut s)
+}
+
+fn zoom_aim(mut s: State, k: u64) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let .Zoom(i) = s.pick else { return }
+    if i >= s.edit.zooms.len() { return }
+    remember(mut s, "zoom aim ${s.now}")
+    let z = s.edit.zooms[i]
+    z.aim = if k == 0 { .Clicks } else if k == 1 { .Pointer } else { .Spot }
+    if k == 2 && z.x == 0.0 && z.y == 0.0 { z.x = s.window_w / 2.0; z.y = s.window_h / 2.0 }
+    s.edit.zooms[i] = z
+    settle(mut s)
+}
+
+/// Where one caption goes, whatever the rest do. 0 is with the rest.
+fn line_place(mut s: State, k: u64) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let .Caption(i) = s.pick else { return }
+    if i >= s.edit.captions.len() || k > rolling.look.PLACES.len() { return }
+    remember(mut s, "line place ${s.now}")
+    s.edit.captions[i].place = if k == 0 { "" } else { rolling.look.plain(rolling.look.PLACES[k - 1].0) }
+    s.fade = true
+    settle(mut s)
+}
+
+/// Starts typing into whatever `what` names.
+fn type_in(mut s: State, what: Typing) needs { rolling.mac.C } {
+    if what is .Line(i) {
+        if i >= s.edit.lines.len() { return }
+        go_moment(mut s, s.edit.lines[i].t)
+        s.pick = .Line(i)
+        s.right = true
+        s.tab = .Words
+        unfold(mut s, "Narration")
+        write_in(mut s, what, s.edit.lines[i].text.clone())
+    } else if what is .Caption(i) {
+        if i >= s.edit.captions.len() { return }
+        go_moment(mut s, std.f64.min(s.edit.captions[i].start + 0.4, s.edit.captions[i].end))
+        s.pick = .Caption(i)
+        s.right = true
+        s.tab = .Words
+        unfold(mut s, "Captions")
+        write_in(mut s, what, s.edit.captions[i].text.clone())
+    } else if what is .Title(i) {
+        if i >= s.edit.titles.len() { return }
+        s.pick = .Title(i)
+        s.aside = .Nothing
+        s.right = true
+        s.was_said = s.edit.titles[i].text.clone()
+        show_title(mut s, i)
+        write_in(mut s, what, s.edit.titles[i].text.replace("\n", " "))
+    } else if what is .Hex { write_in(mut s, what, kit.hex_text(well_color(s)))
+    } else if what is .Nothing { s.typing = .Nothing
+    } else { write_in(mut s, what, "") }
+}
+
+/// Goes to where a title is all there, unless it is on the stage already.
+fn show_title(mut s: State, i: u64) needs { rolling.mac.C } {
+    if s.player.is_empty() || i >= s.edit.titles.len() { return }
+    let at = s.player[0].time.shown(s.edit.titles[i].start, s.edit.titles[i].end)
+    if at.is_empty() { return }
+    let long = at[0].to - at[0].from
+    if s.at >= at[0].from + std.f64.min(0.5, long / 2.0) && s.at < at[0].to - 0.3 { return }
+    go(mut s, at[0].from + std.f64.min(0.7, long / 2.0))
+}
+
+/// Chooses something on the timeline and goes to it.
+fn take(mut s: State, p: Pick) needs { rolling.mac.C } {
+    s.pick = p
+    s.aside = .Nothing
+    look_to(mut s, p)
+    match p {
+        .Clip(i) => if i < s.spans.len() { go(mut s, s.spans[i].from + 0.001) }
+        .Cam(i) => show_cam(mut s, i)
+        .Title(i) => show_title(mut s, i)
+        .Line(i) => type_in(mut s, .Line(i))
+        .Caption(i) => type_in(mut s, .Caption(i))
+        .Auto(i) => if i < s.autos.len() { go_moment(mut s, s.autos[i].start) }
+        .Nothing => {}
+        _ => for b in s.blocks { if b.pick == p { go(mut s, b.from + 0.001); return } }
+    }
+}
+
+/// A press on the video, and what it does as it moves: takes hold of a title, points a zoom, places
+/// captions or takes the camera round. Anything else plays it.
+fn on_stage(mut s: State, x: f64, y: f64, clicks: u32) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if s.player.is_empty() { return }
+    if clicks > 0 {
+        s.staging = true
+        s.stage_moved = false
+        s.stage_x = x
+        s.stage_y = y
+        s.typing = .Nothing
+        let on_title = if s.playing { Option<u64>.None } else { s.player[0].title_at(x, y) }
+        if on_title is .Some(i) {
+            s.staged = .Title(i)
+            s.stage_was = rolling.mac.Point { x: s.edit.titles[i].x, y: s.edit.titles[i].y }
+            s.pick = .Title(i)
+            s.right = true
+            if clicks >= 2 { type_in(mut s, .Title(i)) }
+        } else if spot(mut s, x, y) || place_captions(mut s, x, y) { s.staged = .Spot } else if s.tab is .Camera && s.right { s.staged = .Camera } else {
+            s.staging = false
+            flip_play(mut s)
+        }
+        return
+    }
+    if !s.stage_moved && std.f64.hypot(x - s.stage_x, y - s.stage_y) < 0.006 { return }
+    s.stage_moved = true
+    match s.staged {
+        .Title(i) => if i < s.edit.titles.len() {
+            remember(mut s, "place title $i")
+            // The middle of the picture holds on to it a little.
+            let tx = std.f64.clamp(s.stage_was.x + x - s.stage_x, 0.0, 1.0)
+            let ty = std.f64.clamp(s.stage_was.y + y - s.stage_y, 0.0, 1.0)
+            s.edit.titles[i].x = if std.f64.abs(tx - 0.5) < 0.012 { 0.5 } else { tx }
+            s.edit.titles[i].y = if std.f64.abs(ty - 0.5) < 0.012 { 0.5 } else { ty }
+            settle(mut s)
+        }
+        .Camera => orbit(mut s, x - s.stage_x, y - s.stage_y, true, false)
+        .Spot => if !spot(mut s, x, y) { let _ = place_captions(mut s, x, y) }
+        .Nothing => {}
+    }
+}
+
+fn off_stage(mut s: State) needs { rolling.mac.C, std.Unsafe } {
+    if s.staging && s.staged is .Camera && !s.stage_moved { flip_play(mut s) }
+    s.staging = false
+    s.staged = .Nothing
+    s.orbit = .None
+}
+
+fn place_captions(mut s: State, x: f64, y: f64) -> bool {
+    if !(s.tab is .Words) || !(s.look.caption_place is .Spot) || !s.look.captions || s.edit.captions.is_empty() { return false }
+    remember(mut s, "caption-place")
+    s.look.caption_x = std.f64.clamp(x, 0.02, 0.98)
+    s.look.caption_y = std.f64.clamp(y, 0.02, 0.98)
+    true
+}
+
+fn flip_play(mut s: State) needs { rolling.mac.C, std.Unsafe } {
+    s.soon = ""
+    if s.player.is_empty() { return }
+    if s.player[0].playing { s.player[0].pause() } else { s.player[0].play() }
+    s.playing = s.player[0].playing
+}
+
+/// Moves one of the shader's own settings.
+fn turn_dial(mut s: State, i: u64, x: f64) needs { rolling.mac.C } {
+    if i >= s.dials.len() { return }
+    let was = dial_text(s, i)
+    let to = s.dials[i].moved(was, x)
+    remember(mut s, "dial $i")
+    set_dial(mut s, i, to)
+}
+
+fn on(mut s: State, move msg: Msg) needs { rolling.mac.C, rolling.bar.Native, std.sys.Fs, std.sys.Env, std.sys.Process, std.Unsafe } {
+    match move msg {
+        .Tick => tick(mut s)
+        .Open(i) => if i < s.takes.len() && !(s.screen is .Filming) {
+            s.screen = .Studio
+            if s.takes[i].dir != s.chosen { open_take(mut s, s.takes[i].dir.clone()) }
+        }
+        .Folder => {
+            let _ = std.sys.Fs.make_dir_all(s.folder) ?? ()
+            rolling.helper.open_folder(s.folder)
+        }
+        .Rename => if may_rename(s) { for e in s.takes { if e.dir == s.chosen { s.sheet = .Naming; write_in(mut s, .Take, e.name.clone()) } } }
+        .Trash => if is_open(s) && !(s.rendering && s.work == s.chosen) {
+            let dir = s.chosen.clone()
+            let next = beside(s, dir)
+            close_take(mut s)
+            if rolling.library.trash(dir) {
+                // The next one filmed may have its name.
+                s.posters = s.posters.filter { p => p.0 != dir }
+                relist(mut s)
+                if !next.is_empty() { open_take(mut s, next) }
+                tell(mut s, "Moved the recording to the Trash", "")
+            } else { warn(mut s, "Couldn't move the recording to the Trash.") }
+        }
+        .Reveal => { let made = rolling.library.made(s.chosen); if !made.is_empty() { rolling.helper.reveal(made) } }
+        .Sample => { open_sample(mut s); s.soon = s.chosen.clone() }
+        .New => if s.job.is_none() {
+            s.awaiting = false
+            if s.player.len() > 0 { s.player[0].pause() }
+            s.playing = false
+            s.sheet = .Nothing
+            shut(mut s)
+            s.screen = .Choosing
+            s.picked = []
+            s.glimpses = []
+            s.asked = []
+            refresh(mut s)
+        }
+        .Leave => { look_away(mut s); s.screen = .Studio }
+        .Choose(id) => {
+            if s.picked.contains(id) { s.picked = s.picked.filter { p => p != id }
+            } else if id == WHOLE { s.picked = [WHOLE]
+            } else { s.picked = s.picked.filter { p => p != WHOLE }; s.picked.push(id) }
+        }
+        .Layout(i) => s.layout = i
+        .Hearing => s.hearing = !s.hearing
+        .Film => film(mut s)
+        .FilmThis(id) => { s.picked = [id]; film(mut s) }
+        .Stop => if s.job is .Some(j) { s.stopping = true; s.rolling = false; j.stop() }
+        .Play => flip_play(mut s)
+        .Step(d) => if s.player.len() > 0 {
+            if s.playing { s.player[0].pause(); s.playing = false }
+            s.player[0].seek(s.at + d)
+            s.at = s.player[0].at
+        }
+        .Leap(t) => if s.player.len() > 0 { s.player[0].seek(t); s.at = s.player[0].at }
+        .Stage(x, y, clicks) => on_stage(mut s, x.to_f64(), y.to_f64(), clicks)
+        .StageDone => off_stage(mut s)
+        .StagePull(dy) => if s.tab is .Camera && s.right {
+            let p = pose_of(s)
+            p.size *= std.f64.exp(0.0 - std.f64.clamp(dy.to_f64(), -60.0, 60.0) * 0.004)
+            set_pose(mut s, p, "size")
+        }
+        .Render => if s.job.is_none() && is_open(s) {
+            keep(mut s)
+            s.work = s.chosen.clone()
+            s.percent = 0
+            s.rendering = begin(mut s, ["render", s.work.clone()])
+        }
+        .Cancel => {
+            if s.job is .Some(j) { j.kill() }
+            s.job = .None
+            s.rendering = false
+            let _ = std.sys.Fs.remove(status_file(s)) ?? ()
+        }
+        .Put(name, value) => put(mut s, name, value)
+        .Num(name, x) => put(mut s, name, rolling.look.short(x))
+        .Well(w) => {
+            recall(mut s)
+            s.typing = .Nothing
+            s.well = if s.well == w { "" } else { w }
+            if s.well == "middle" && s.look.middle == rolling.look.NONE {
+                remember(mut s, "middle")
+                let a = kit.rgb(s.look.start)
+                let b = kit.rgb(s.look.end)
+                s.look.middle = kit.packed(kit.Rgb { r: (a.r + b.r) / 2.0, g: (a.g + b.g) / 2.0, b: (a.b + b.b) / 2.0 })
+            }
+            if !s.well.is_empty() { read_well(mut s) }
+        }
+        .NoMiddle => { remember(mut s, "no middle"); s.look.middle = rolling.look.NONE; s.well = "" }
+        .Mix(which, x) => { if which == 0 { s.hue = x } else if which == 1 { s.saturation = x } else { s.brightness = x }; paint_mixed(mut s) }
+        .Square(x, y) => { s.saturation = x; s.brightness = y; paint_mixed(mut s) }
+        .Colour(c) => { paint(mut s, c); read_well(mut s) }
+        .Dropper => rolling.bar.sample_colour()
+        .Browse => { let path = rolling.bar.choose("picture"); if !path.is_empty() { use_file(mut s, path) } }
+        .Shade(id) => { remember(mut s, "shader"); s.look.shade(id); s.fade = true }
+        // Choosing the one that is on takes it off.
+        .Lay(id) => { remember(mut s, "effect"); s.look.lay(if s.look.effect == id { "" } else { id }); s.fade = true }
+        .BrowseScript => { let path = rolling.bar.choose("script"); if !path.is_empty() { run_script(mut s, path) } }
+        .BrowseShade => { let path = rolling.bar.choose("wgsl"); if !path.is_empty() { use_file(mut s, path) } }
+        .Dial(i, x) => turn_dial(mut s, i, x)
+        .Show(t) => { s.tab = t; s.typing = .Nothing; shut(mut s); s.aside = s.pick }
+        .Unroll(m, at) => {
+            s.typing = .Nothing
+            s.saving = false
+            if m is .Voices && s.voices.is_empty() { s.voices = rolling.voice.all() }
+            if m is .Fonts || m is .TitleFonts { list_fonts(mut s) }
+            s.hung = unrolled(s, m, at)
+            s.hung.bring(true, s.w, s.h)
+        }
+        .Drop(menu) => { s.typing = .Nothing; s.hung = move menu; s.hung.bring(true, s.w, s.h) }
+        .Steer(how) => {
+            if s.hung.steer(how) is .Some(next) { on(mut s, move next); return }
+            match how {
+                .Roll(by) => s.hung.roll(by, s.w, s.h)
+                .Point(_) | .Away => ()
+                _ => s.hung.bring(false, s.w, s.h)
+            }
+        }
+        .NamePreset => { s.saving = true; write_in(mut s, .Preset, "") }
+        .Preset(i) => { shut(mut s); wear(mut s, i) }
+        .ResetPreset => if s.look.origin(s.presets) is .Some((i, _)) { wear(mut s, i) }
+        .KeepPreset => { shut(mut s); if own_preset(s) is .Some(name) { let _ = keep_preset(mut s, name) } }
+        .Forget(path) => forget(mut s, path)
+        .DropFont(family) => {
+            if rolling.fonts.remove(rolling.library.root(), family) == 0 { warn(mut s, "Couldn't move $family to the Trash."); return }
+            if is_open(s) && s.look.caption_font == family { remember(mut s, "font"); s.look.caption_font = "" }
+            list_fonts(mut s)
+            tell(mut s, "Moved the font $family to the Trash", "")
+        }
+        .DropSaved(name) => {
+            if !rolling.library.drop_preset(s.folder, name) { warn(mut s, "Couldn't move the preset $name to the Trash."); return }
+            shut(mut s)
+            s.presets = rolling.library.presets(s.folder)
+            tell(mut s, "Moved the preset $name to the Trash", "")
+        }
+        .Kit(tap) => on_kit(mut s, move tap)
+        .Page(i) => { s.page = i; if i == FILES { list_fonts(mut s) } }
+        .Type(what) => type_in(mut s, what)
+        .Typed(change) => {
+            let _ = s.field.apply_change(change)
+            // A title is on the video as it is typed.
+            if s.typing is .Title(i) {
+                if i < s.edit.titles.len() && s.edit.titles[i].text != s.field.value {
+                    remember(mut s, "title words $i")
+                    s.edit.titles[i].text = s.field.value.clone()
+                    settle(mut s)
+                }
+            }
+        }
+        .Accept => accept(mut s)
+        .Dismiss => {
+            if s.typing is .Title(i) { if i < s.edit.titles.len() && s.edit.titles[i].text != s.was_said.replace("\n", " ") { s.edit.titles[i].text = s.was_said.clone(); settle(mut s) } }
+            s.typing = .Nothing
+            s.sheet = .Nothing
+            keep_dragged(mut s)
+            shut(mut s)
+        }
+        .Undo => go_back(mut s, false)
+        .Redo => go_back(mut s, true)
+        .Press(x, y, clicks, wide) => press(mut s, x, y, clicks, wide)
+        .Slip(x, y, wide) => slip(mut s, x, y, wide)
+        .Let_go => let_go(mut s)
+        .Away => { s.over = -1.0; s.near = .Nothing; if s.grab is .Nothing { s.cursor = 0 } }
+        .Swipe(dx, dy, x, wide, near) => swipe(mut s, dx, dy, x, wide, near)
+        .Closer(x) => { let share = if s.at >= s.view_from && s.at <= s.view_from + s.view_long { (s.at - s.view_from) / s.view_long } else { 0.5 }; closer(mut s, std.f64.exp2(x), share) }
+        .Hop(on_) => hop(mut s, on_)
+        .Snap => { s.settings.snap = !s.settings.snap; keep_settings(mut s) }
+        .Along(share, first) => along(mut s, share, first)
+        .Split => split_here(mut s)
+        .Copy => duplicate(mut s)
+        .Merge => merge(mut s)
+        .Refresh => refresh_clip(mut s)
+        .AddMenu => if is_open(s) { s.asking = 3 }
+        .AddZoom => add_zoom(mut s)
+        .AddCam => add_cam(mut s)
+        .AddTitle => add_title(mut s)
+        .AddLine => if is_open(s) { fresh_line(mut s) }
+        .Remove => remove(mut s)
+        .Take(p) => take(mut s, p)
+        .Tune(name, x) => {
+            if name.starts_with("cam ") {
+                if cam_of(s) is .Some(i) { s.pick = .Cam(i); tune(mut s, name[4..name.len()].clone(), x) }
+            } else { tune(mut s, name, x) }
+        }
+        .BrowseFont => { let path = rolling.bar.choose("font"); if !path.is_empty() { use_font(mut s, path) } }
+        .TitleFont(f) => if s.pick is .Title(i) { if i < s.edit.titles.len() { remember(mut s, "title font ${s.now}"); s.edit.titles[i].font = f; settle(mut s) } }
+        .Angle(i) => { let from = pose_of(s); let to = rolling.space.angle(rolling.space.ANGLES[i].0) ?? from; set_pose(mut s, to, "angle ${s.now}") }
+        .Stand(k, x) => set_part(mut s, k, x)
+        .FollowPath(k) => follow_path(mut s, k)
+        .AddStop => add_stop(mut s)
+        .DropStop(k) => drop_stop(mut s, k)
+        .GoStop(k) => go_stop(mut s, k)
+        .Way(k) => if cam_of(s) is .Some(i) { remember(mut s, "pace"); s.pick = .Cam(i); s.edit.cams[i].through = rolling.path.WAYS[k].1; settle(mut s) }
+        .Orbit(x, y, done) => orbit(mut s, x.to_f64(), y.to_f64(), false, done)
+        .Shifting(on_) => s.shifting = on_
+        .Auto => { remember(mut s, "auto"); s.edit.auto = !s.edit.auto; settle(mut s) }
+        .ZoomBy(x) => zoom_by(mut s, x)
+        .ZoomAim(k) => zoom_aim(mut s, k)
+        .LinePlace(k) => line_place(mut s, k)
+        .Voice(id) => { s.settings.voice = id; shut(mut s); keep_settings(mut s) }
+        .Pace(x) => { s.settings.pace = std.f64.round(x * 20.0) / 20.0; s.changed = s.now }
+        .Hear => if s.eleven { let _ = speak(mut s, "sound", ["heard"]) } else if ask_key(mut s) { tell(mut s, "The key is in your Keychain. Press the button again to send the sound.", "") }
+        .TheirVoices => { let _ = speak(mut s, "voices", ["voices"]) }
+        .Key(on) => {
+            if on { if ask_key(mut s) { tell(mut s, "The key is in your Keychain", "") } } else {
+                let _ = rolling.eleven.forget()
+                s.theirs = false
+                s.voices = s.voices.filter { v => !rolling.eleven.is_theirs(v.id) }
+                // Nothing is left set to a voice that can't speak.
+                if rolling.eleven.is_theirs(s.settings.voice) { s.settings.voice = ""; keep_settings(mut s) }
+            }
+            see_key(mut s)
+        }
+        .Revoice => { keep_settings(mut s); let _ = speak(mut s, "all", ["again", s.settings.voice.clone(), "${s.settings.pace}"]) }
+        .Silence => { remember(mut s, "silence ${s.now}"); rolling.words.silence(mut s.edit); s.pick = .Nothing; settle(mut s) }
+        .Fold(left) => {
+            if left { s.left = !s.left; s.tucked_left = false } else { s.right = !s.right; s.tucked_right = false }
+            // Where there is only room for one, the other makes way.
+            if s.w < BOTH && left && s.left && has_panel(s) { s.right = false; s.tucked_right = true }
+            arrange(mut s)
+        }
+        .Exporting => {
+            if !s.right { on(mut s, .Fold(false)) }
+            unfold(mut s, EXPORT)
+        }
+        .Crease(name) => {
+            if s.settings.folds.contains(name) { s.settings.folds = s.settings.folds.filter { f => f != name } } else { s.settings.folds.push(move name) }
+            keep_settings(mut s)
+        }
+        .More => s.asking = 1
+        .Pull(x, done) => {
+            s.pulling = !done
+            s.left_own = if x > 0.0 { std.f32.clamp(std.f32.round(x), LEFT.0, LEFT.1) } else { 0.0 }
+            arrange(mut s)
+            if done { keep_settings(mut s) }
+        }
+        .Lift(which, y, done) => { s.lift_which = which; lift(mut s, which, y, done); if done { keep_settings(mut s) } }
+        .Settle_back(which) => { drop_back(mut s, which); keep_settings(mut s) }
+        .Point(k) => s.cursor = k
+        // The panel is as wide as what is to the right of the pointer.
+        .HaulTo(x, done) => if is_drag(mut s, x, done) { on(mut s, .Haul(s.w - x, done)) }
+        .PullTo(x, done) => if is_drag(mut s, x, done) { on(mut s, .Pull(x, done)) }
+        .Haul(wide, done) => {
+            s.hauling = !done
+            s.right_own = if wide > 0.0 { std.f32.clamp(std.f32.round(wide), RIGHT.0, RIGHT.1) } else { 0.0 }
+            arrange(mut s)
+            if done { keep_settings(mut s) }
+        }
+        .Accent(c) => { s.settings.accent = c; keep_settings(mut s) }
+        .Curious(i) => { s.curious = i }
+        .Over(i) => { s.over_take = i }
+        .Order(what) => obey(mut s, what)
+        .Open_sheet(k) => { if k is .Settings && s.page == FILES { list_fonts(mut s) }; s.sheet = k; shut(mut s); s.typing = .Nothing }
+        .Limit(name, value) => { s.settings.set(name, value) catch { rolling.settings.Bad { why } => warn(mut s, why) }; keep_settings(mut s) }
+        .PickFolder => {
+            let path = rolling.bar.choose("folder")
+            if !path.is_empty() {
+                s.settings.folder = path.clone()
+                keep_settings(mut s)
+                close_take(mut s)
+                // Closing a recording closes this too.
+                s.sheet = .Settings
+                s.folder = path
+                s.takes = []
+                relist(mut s)
+                s.presets = rolling.library.presets(s.folder)
+            }
+        }
+        .KeepLook => { s.settings.look = s.look.write(); keep_settings(mut s) }
+        .ForgetLook => { s.settings.look = ""; keep_settings(mut s) }
+        .Allow(which) => {
+            allow(which)
+        }
+        .Hi(what) => hello_do(mut s, what)
+        .Mixing => { let on_ = !s.mixing; keep_dragged(mut s); shut(mut s); s.mixing = on_ && is_open(s) }
+        .Loud(which, x) => loudness(mut s, which, x)
+        .Link(to) => rolling.helper.open_link("https://$to")
+        .Hush => s.note.until = 0.0
+        .LookForUpdate => if s.can_update { ask_updater(mut s, .Asked) } else { warn(mut s, "This copy of Rolling isn't one that updates itself.") }
+        .Update => if s.job.is_none() && s.talk.is_none() { keep(mut s); keep_settings(mut s); ask_updater(mut s, .Installing) }
+        .StopUpdate => if s.updater is .Some(j) { j.stop() }
+        .SkipUpdate => {
+            if s.news is .Some(r) { s.settings.skipped = r.version.clone(); keep_settings(mut s) }
+            s.news = .None
+            s.sheet = .Nothing
+        }
+        .Sized(x) => { s.settings.zoom = std.f64.clamp(x, 0.8, 2.0); keep_settings(mut s) }
+        .Tidy(on_) => { s.settings.tidy = on_; keep_settings(mut s) }
+        .SweepNow => sweep_all(mut s)
+        .Asks(on_) => { s.settings.asks = on_; keep_settings(mut s) }
+        .Border(on_) => { s.settings.border = on_; keep_settings(mut s) }
+        .Often(on_) => { s.settings.updates = on_; keep_settings(mut s) }
+        // What the note says was saved, whichever recording is open now.
+        .Follow => { let made = rolling.library.made(s.work); if !made.is_empty() { rolling.helper.reveal(made) }; s.note.until = 0.0 }
+    }
+}
+
+/// Whether an edge that is held has been moved, and not only pressed.
+fn is_drag(mut s: State, x: f32, done: bool) -> bool {
+    if s.held_at < 0.0 { s.held_at = x }
+    let moved = s.pulling || s.hauling || std.f32.abs(x - s.held_at) >= 2.0
+    if done { s.held_at = -1.0 }
+    moved
+}
+
+// Showing it
+
+fn number(text: str) -> f32 { (std.num.parse_i64(text) catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }).to_f32() }
+
+/// A right click at (`x`, `y`): on a recording, or on part of the timeline.
+fn ask_at(mut s: State, x: f32, y: f32) needs { rolling.mac.C, std.sys.Fs, std.sys.Env, std.sys.Process, std.Unsafe } {
+    if s.left && x < s.left_w {
+        if s.over_take >= s.takes.len() { return }
+        let dir = s.takes[s.over_take].dir.clone()
+        s.screen = .Studio
+        if dir != s.chosen { open_take(mut s, dir) }
+        s.asking = 1
+        return
+    }
+    if !(s.screen is .Studio) || !is_open(s) { return }
+    let from = if s.left { s.left_w + SEAM } else { 0.0 } + EDGE + GUTTER
+    let to = s.w - EDGE - if s.right { s.right_w } else { 0.0 }
+    let down = y - (deep(s) - s.low)
+    if x < from || x > to || down < 0.0 || down > shown_h(s) { return }
+    let (pick, _) = hit(s, x - from, down, to - from)
+    if pick is .Auto(_) { return }
+    s.pick = pick
+    look_to(mut s, pick)
+    if pick is .Nothing { go(mut s, time_at(s, x - from, to - from)); s.asking = 3 } else { s.asking = 2 }
+}
+
+/// Does what a menu, a right click, the Dock or a dropped file asked for.
+fn obey(mut s: State, what: str) needs { rolling.mac.C, rolling.bar.Native, std.sys.Fs, std.sys.Env, std.sys.Process, std.Unsafe } {
+    let busy = s.screen is .Filming
+    if what.starts_with("dropped ") { s.drop_y = number(what[8..what.len()]); return }
+    if what.starts_with("open ") || what.starts_with("drop ") {
+        s.dropping = false
+        if what.starts_with("open ") { s.drop_y = 0.0 }
+        if !busy { use_file(mut s, what[5..what.len()].clone()) }
+        return
+    }
+    if what.starts_with("colour ") {
+        let c = rolling.look.hex("colour", what[7..what.len()]) catch { rolling.look.Bad { .. } => return }
+        on(mut s, .Colour(c))
+        return
+    }
+    if what.starts_with("right ") {
+        let place = what[6..what.len()].clone()
+        let at = place.split(" ")
+        if at.len() == 2 && !busy && s.sheet is .Nothing { ask_at(mut s, number(at[0]), number(at[1])) }
+        return
+    }
+    if what == "drag on" { s.dropping = !busy; return }
+    if what == "drag off" { s.dropping = false; return }
+    if what == "update" {
+        if s.news.is_some() { on(mut s, .Open_sheet(.Update)) } else { on(mut s, .LookForUpdate) }
+        return
+    }
+    if what == "welcome" { if !busy && s.job.is_none() && !(s.screen is .Hello) { look_away(mut s); hello_open(mut s, AT_HELLO) }; return }
+    // The rest has to do with the Studio.
+    if s.screen is .Hello { return }
+    if what == "settings" { on(mut s, .Open_sheet(.Settings)); return }
+    if what == "left" { on(mut s, .Fold(true)); return }
+    if what == "right" { on(mut s, .Fold(false)); return }
+    if what == "folder" { on(mut s, .Folder); return }
+    if what == "new" { on(mut s, .New); return }
+    if what == "sample" { if !busy { on(mut s, .Sample) }; return }
+    if what == "script" { if !busy { on(mut s, .BrowseScript) }; return }
+    if busy || !is_open(s) || !(s.screen is .Studio) { return }
+    if what == "render" { on(mut s, .Render)
+    } else if what == "reveal" { on(mut s, .Reveal)
+    } else if what == "rename" { on(mut s, .Rename)
+    } else if what == "trash" { on(mut s, .Trash)
+    } else if what == "undo" { on(mut s, .Undo)
+    } else if what == "redo" { on(mut s, .Redo)
+    } else if what == "play" { on(mut s, .Play)
+    } else if what == "previous" { on(mut s, .Step(-1.0 / 30.0))
+    } else if what == "next" { on(mut s, .Step(1.0 / 30.0))
+    } else if what == "start" { on(mut s, .Leap(0.0))
+    } else if what == "end" { on(mut s, .Leap(s.seconds))
+    } else if what == "remove" { on(mut s, .Remove)
+    } else if what == "split" { on(mut s, .Split)
+    } else if what == "copy" { on(mut s, .Copy)
+    } else if what == "merge" { on(mut s, .Merge)
+    } else if what == "add recording" { s.asking = 4
+    } else if what == "add this" { let path = rolling.bar.choose("recording", s.folder); if !path.is_empty() { add_recording(mut s, path) }
+    } else if what.starts_with("add this ") { add_recording(mut s, what[9..what.len()].clone())
+    } else if what.starts_with("add ") {
+        let kind = what[4..what.len()].clone()
+        if kind == "title" { add_title(mut s)
+        } else if kind == "card" { add_card(mut s)
+        } else if kind == "zoom" { add_zoom(mut s)
+        } else if kind == "camera" { add_cam(mut s)
+        } else if kind == "caption" { add_caption(mut s)
+        } else if kind == "line" { fresh_line(mut s)
+        } else { let path = rolling.bar.choose(kind); if !path.is_empty() { add_file(mut s, path) } }
+    } else if what == "edit" {
+        if s.pick is .Line(i) { type_in(mut s, .Line(i)) }
+        if s.pick is .Caption(i) { type_in(mut s, .Caption(i)) }
+        if s.pick is .Title(i) { type_in(mut s, .Title(i)) }
+    }
+}
+
+/// What can be put in the video, and the order for each.
+const ADDING: [(str, str); 13] = [
+    ("Title", "add title"), ("Card", "add card"), ("Picture or video…", "add media"), ("Another recording…", "add recording"), ("Music…", "add sound"), ("", "")
+    ("Zoom", "add zoom"), ("Camera move", "add camera"), ("", ""), ("Narration", "add line"), ("Caption", "add caption")
+    ("", ""), ("Changes from a script…", "script")
+]
+
+fn has_face(s: State, name: str) -> bool { for f in s.faces { if f.0 == name { return true } }; false }
+
+/// The newest recordings there are besides the open one, which can go in it.
+fn others(s: State) -> Vec<rolling.library.Entry> {
+    let all = s.takes.filter { e => e.dir != s.chosen }
+    if all.len() > 15 { all.slice(0, 15) } else { all }
+}
+
+/// The menu for a right click, and for adding.
+fn choices(s: State) -> Vec<rolling.bar.Item> {
+    let out: Vec<rolling.bar.Item> = []
+    if s.asking == 1 {
+        let free = !(s.rendering && s.work == s.chosen)
+        out.push(rolling.bar.Item { title: "Render video", order: "render", on: s.job.is_none() })
+        out.push(rolling.bar.Item { title: "Show video in Finder", order: "reveal", on: rendered(s) })
+        out.push(rolling.bar.Item { title: "", order: "" })
+        out.push(rolling.bar.Item { title: "Rename", order: "rename", on: may_rename(s) })
+        out.push(rolling.bar.Item { title: "Move to Trash", order: "trash", on: free })
+        return out
+    }
+    if s.asking == 3 {
+        for x in ADDING { out.push(rolling.bar.Item { title: x.0.clone(), order: x.1.clone() }) }
+        return out
+    }
+    if s.asking == 4 {
+        for e in others(s) { out.push(rolling.bar.Item { title: e.name.clone(), order: "add this ${e.dir}" }) }
+        if out.is_empty() { out.push(rolling.bar.Item { title: "No other recordings", order: "none", on: false }) }
+        out.push(rolling.bar.Item { title: "", order: "" })
+        out.push(rolling.bar.Item { title: "Choose in Finder…", order: "add this" })
+        return out
+    }
+    if s.pick is .Clip(_) {
+        out.push(rolling.bar.Item { title: "Split at the playhead", order: "split", key: "cmd+b" })
+        if can_merge(s) { out.push(rolling.bar.Item { title: "Merge with the next clip", order: "merge" }) }
+        out.push(rolling.bar.Item { title: "Duplicate clip", order: "copy", key: "cmd+d" })
+        out.push(rolling.bar.Item { title: "Remove clip", order: "remove", on: s.clips.len() > 1 })
+        return out
+    }
+    let (edit, gone) = match s.pick {
+        .Zoom(_) => ("", "Remove zoom")
+        .Cam(_) => ("", "Remove camera move")
+        .Title(_) => ("Edit title", "Remove title")
+        .Music(_) => ("", "Remove music")
+        .Caption(_) => ("Edit caption", "Remove caption")
+        .Line(_) => ("Edit line", "Remove line")
+        _ => ("", "")
+    }
+    if !edit.is_empty() { out.push(rolling.bar.Item { title: edit, order: "edit" }) }
+    if thing(s.pick).is_some() { out.push(rolling.bar.Item { title: "Duplicate", order: "copy", key: "cmd+d" }) }
+    if !gone.is_empty() { out.push(rolling.bar.Item { title: gone, order: "remove" }) }
+    out
+}
+
+/// Whether nothing is being made from the open recording, which would lose its way if it were renamed.
+fn may_rename(s: State) -> bool { !(s.rendering && s.work == s.chosen) && s.talk.is_none() && s.changer.is_none() }
+
+/// Whether there's a video of the recording that is open.
+fn rendered(s: State) -> bool {
+    for e in s.takes { if e.dir == s.chosen { return e.rendered } }
+    false
+}
+
+/// Keeps the menus true to what can be done now.
+fn menus(s: State) needs { rolling.mac.C, rolling.bar.Native, std.Unsafe } {
+    let here = is_open(s) && s.screen is .Studio && s.sheet is .Nothing
+    let there = !(s.screen is .Hello)
+    rolling.bar.enable("welcome", there && s.job.is_none())
+    for name in ["settings", "folder", "left", "sample"] { rolling.bar.enable(name, there) }
+    rolling.bar.enable("new", there && s.job.is_none())
+    rolling.bar.enable("script", there && s.job.is_none() && s.changer.is_none())
+    rolling.bar.enable("update", there && s.can_update && s.updater.is_none())
+    rolling.bar.enable("render", here && s.job.is_none())
+    rolling.bar.enable("reveal", here && rendered(s))
+    rolling.bar.enable("rename", here && may_rename(s))
+    for name in ["play", "previous", "next", "start", "end", "right"] { rolling.bar.enable(name, here) }
+    let free = here && s.typing is .Nothing
+    for name in ["split", "add title", "add card", "add media", "add sound", "add zoom", "add camera", "add line", "add caption"] { rolling.bar.enable(name, free) }
+    rolling.bar.enable("copy", free && thing(s.pick).is_some())
+    rolling.bar.enable("merge", free && can_merge(s))
+    rolling.bar.enable("add recording", free && s.changer.is_none())
+    rolling.bar.enable("trash", here && !(s.rendering && s.work == s.chosen))
+    rolling.bar.enable("undo", here && !s.past.is_empty())
+    rolling.bar.enable("redo", here && !s.future.is_empty())
+    rolling.bar.title("left", if s.left { "Hide recordings" } else { "Show recordings" })
+    rolling.bar.title("right", if s.right { "Hide settings" } else { "Show settings" })
+    // The shapes the window can't make by itself.
+    rolling.bar.cursor(if s.grab is .Whole { "grabbing" } else { "" })
+}
+
+/// Loads the next small picture that is wanted, one a turn, so none of them holds the window up.
+/// `false` when there are none left to load.
+fn load_one(mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>) -> bool needs { ui.WindowHost, rolling.mac.C, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    if s.context.raw == 0 { s.context = rolling.mac.make(c"CIContext") }
+    if s.screen is .Choosing {
+        for id in s.asked {
+            let known = false
+            for g in s.glimpses { if g.0 == id { known = true } }
+            if known { continue }
+            let file = std.path.join(s.peeks, "$id")
+            let pixels = std.sys.Fs.read(file) ?? []
+            if pixels.len() != PEEK_W * PEEK_H * 4 { continue }
+            std.sys.Fs.remove(file) ?? ()
+            s.glimpses.push((id, picture_of(mut r, ui.ImageId.none(), pixels, PEEK_W, PEEK_H)))
+            return true
+        }
+        return false
+    }
+    if s.screen is .Filming { return false }
+    if s.screen is .Kit {
+        if s.samples.len() > 0 { return false }
+        s.samples.push(("", picture_of(mut r, ui.ImageId.none(), rolling.stills.picture(s.context, supplied("sample.jpg"), COVER_W, COVER_H), COVER_W, COVER_H)))
+        // The sample timeline's film shows it too.
+        s.strip = [s.samples[0].1 for _ in 0..STRIP]
+        s.strip_done = STRIP
+        return true
+    }
+    if s.screen is .Hello {
+        let apps = [a.app.clone() for a in s.hello.agents]
+        for a in apps {
+            if a.is_empty() { continue }
+            let known = false
+            for b in s.badges { if b.0 == a { known = true } }
+            if known { continue }
+            s.badges.push((a.clone(), picture_of(mut r, ui.ImageId.none(), rolling.stills.icon(s.context, a, BADGE), BADGE, BADGE)))
+            return true
+        }
+        return false
+    }
+    if s.sheet is .Settings && s.page == ABOUT {
+        for name in ["Rolling", "x.png", "github.png"] {
+            let known = false
+            for b in s.badges { if b.0 == name { known = true } }
+            if known { continue }
+            let app = rolling.update.home()
+            let side = if name == "Rolling" { LOGO } else { SITE }
+            let pixels = if name != "Rolling" { rolling.stills.picture(s.context, supplied("logos/$name"), side, side) } else if app.is_empty() { rolling.stills.picture(s.context, supplied("icon.png"), side, side) } else { rolling.stills.icon(s.context, app, side) }
+            s.badges.push((name.clone(), picture_of(mut r, ui.ImageId.none(), pixels, side, side)))
+            return true
+        }
+    }
+    if is_open(s) {
+        for c in s.clips {
+            if c.file.is_empty() || c.kind is .Video { continue }
+            let file = std.path.join(s.chosen, c.file)
+            if has_face(s, file) { continue }
+            let w = face_w(s)
+            s.faces.push((file.clone(), picture_of(mut r, ui.ImageId.none(), rolling.stills.picture(s.context, file, w, STRIP_H), w, STRIP_H)))
+            return true
+        }
+    }
+    let listed = s.sheet is .Settings && s.page == FILES
+    if s.player.len() > 0 && (listed || s.tab is .Scene) {
+        let all: Vec<(str, str)> = []
+        if listed { for o in s.own { all.push((o.0.clone(), o.0.clone())) } }
+        if s.tab is .Scene && s.settings.folds.contains(OVER_VIDEO) { for x in shaders(s, true) { all.push(x.clone()) } }
+        if s.tab is .Scene && s.look.ground is .Shader && s.settings.folds.contains("Background") { for x in shaders(s, false) { all.push(x.clone()) } }
+        for x in all {
+            let known = false
+            for y in s.samples { if y.0 == x.1 { known = true } }
+            if known { continue }
+            // Sharp at the widest a tile gets.
+            let w: u64 = 176
+            let h: u64 = 112
+            let pixels = s.player[0].card.sample(x.1, w, h) catch { rolling.shade.Broken { .. } => [] }
+            s.samples.push((x.1.clone(), picture_of(mut r, ui.ImageId.none(), pixels, w, h)))
+            return true
+        }
+    }
+    if s.screen is .Studio && (listed || is_open(s) && s.tab is .Scene && s.look.ground is .Picture && s.settings.folds.contains("Background")) {
+        let all = s.pictures.clone()
+        if !s.look.picture.is_empty() { all.push(s.look.picture.clone()) }
+        for f in all {
+            let known = false
+            for y in s.samples { if y.0 == f { known = true } }
+            if known { continue }
+            s.samples.push((f.clone(), picture_of(mut r, ui.ImageId.none(), rolling.stills.picture(s.context, f, 176, 112), 176, 112)))
+            return true
+        }
+    }
+    false
+}
+
+/// Where a small picture from a movie goes: in the row of the recording, on a clip that was put in,
+/// or beside a recording in the list.
+enum Face { Film, Clip(str), Poster(str) }
+
+fn face_w(s: State) -> u64 { (STRIP_H.to_f64() * std.f64.clamp(s.window_w / s.window_h, 0.6, 2.6) / 2.0).to_u64() * 2 }
+
+/// Has the small pictures that are missing made in the background, all of them at once.
+fn ask_faces(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    if s.cutter.is_some() || s.now - s.faces_at < 0.1 { return }
+    s.faces_at = s.now
+    let all: Vec<rolling.stills.Wanted> = []
+    let to: Vec<Face> = []
+    let w = face_w(s)
+    if is_open(s) {
+        for i in s.strip_done..STRIP {
+            to.push(.Film)
+            all.push(rolling.stills.Wanted { file: "", movie: rolling.take.movie(s.chosen), t: (i.to_f64() + 0.5) / STRIP.to_f64() * s.length, w, h: STRIP_H })
+        }
+        let named: Vec<str> = []
+        for c in s.clips {
+            if c.file.is_empty() || !(c.kind is .Video) { continue }
+            let file = std.path.join(s.chosen, c.file)
+            // The parts of it that play.
+            for k in face_at(c, c.from)..face_at(c, c.to) + 1 {
+                let name = "$file#$k"
+                if has_face(s, name) || named.contains(name) { continue }
+                named.push(name.clone())
+                to.push(.Clip(name))
+                all.push(rolling.stills.Wanted { file: "", movie: file.clone(), t: if c.long > 0.0 { (k.to_f64() + 0.5) / PEEKS.to_f64() * c.long } else { rolling.edit.into(c.from) + 0.5 }, w, h: STRIP_H, above: 0.0 })
+            }
+        }
+    }
+    for e in s.takes {
+        let known = false
+        for p in s.posters { if p.0 == e.dir { known = true } }
+        if known { continue }
+        to.push(.Poster(e.dir.clone()))
+        all.push(rolling.stills.Wanted { file: "", movie: rolling.take.movie(e.dir), t: e.seconds * 0.4, w: POSTER.0, h: POSTER.1 })
+    }
+    if all.is_empty() { return }
+    std.sys.Fs.make_dir_all(s.peeks) ?? ()
+    s.cuts += 1
+    s.awaited = []
+    for i in 0..all.len() {
+        all[i].file = "face-${std.sys.Process.pid()}-${s.cuts}-$i"
+        s.awaited.push((all[i].file.clone(), all[i].w, all[i].h, to[i].clone()))
+    }
+    s.cutter = rolling.helper.start(rolling.stills.order(s.peeks, all))
+    // Not again right away when it couldn't be started.
+    if s.cutter.is_none() { s.awaited = []; s.faces_at = s.now + 5.0 }
+}
+const POSTER: (u64, u64) = (112, 72)
+
+/// Puts up the small pictures that have been made since, a few at a time.
+fn take_faces(mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>) needs { ui.WindowHost, rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let .Some(job) = s.cutter else { return }
+    for _ in 0..4u64 {
+        if s.awaited.is_empty() { break }
+        // Asked first: what it made last is there by the time it has ended.
+        let over = !job.is_running()
+        let (name, w, h, to) = s.awaited[0].clone()
+        let file = std.path.join(s.peeks, name)
+        if !(std.sys.Fs.exists(file) ?? false) && !over { return }
+        let pixels = std.sys.Fs.read(file) ?? []
+        if !pixels.is_empty() && pixels.len() != w * h * 4 { pixels = [] }
+        std.sys.Fs.remove(file) ?? ()
+        let _ = s.awaited.remove(0) catch { NotFound { .. } => return }
+        match move to {
+            .Film => {
+                let i = s.strip_done
+                if i == s.strip.len() { s.strip.push(ui.ImageId.none()) }
+                s.strip[i] = picture_of(mut r, s.strip[i], pixels, w, h)
+                s.strip_done += 1
+            }
+            .Clip(name) => s.faces.push((move name, picture_of(mut r, ui.ImageId.none(), pixels, w, h)))
+            .Poster(dir) => s.posters.push((move dir, picture_of(mut r, ui.ImageId.none(), pixels, w, h)))
+        }
+    }
+    if s.awaited.is_empty() { s.cutter = .None }
+}
+
+/// Stops the making of small pictures, and clears away those not used.
+fn drop_faces(mut s: State) needs { rolling.mac.C, std.sys.Fs } {
+    let .Some(job) = s.cutter else { return }
+    if job.is_running() { job.kill() }
+    for _ in 0..20u64 { if !job.is_running() { break }; let _ = rolling.mac.C.usleep(1000) }
+    for a in s.awaited { std.sys.Fs.remove(std.path.join(s.peeks, a.0)) ?? () }
+    s.awaited = []
+    s.cutter = .None
+}
+
+/// Gives the window a picture, in place of `old` when there is one.
+fn picture_of(mut r: ui.app.Runner<ui.app.Main, Msg>, old: ui.ImageId, pixels: Vec<u8>, w: u64, h: u64) -> ui.ImageId needs { ui.WindowHost } {
+    if pixels.is_empty() { return old }
+    let id = old
+    let _ = r.with_window(ui.app.MAIN) { mut x => id = x.replace_image(id, pixels, w, h) }
+    id
+}
+
+/// Draws the frame that should be on the stage and hands it to the window.
+fn show(mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>) needs { ui.WindowHost, ui.MacUnsafeHost, rolling.mac.C, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    if r.window(ui.app.MAIN) is .Some(w) { s.w = w.w; s.h = w.h; s.scale = w.scale; arrange(mut s) }
+    if s.cursor != s.cursor_is {
+        s.cursor_is = s.cursor
+        let _ = r.with_window(ui.app.MAIN) { mut w => let _ = w.set_cursor(if s.cursor == 3 { .ResizeEW } else if s.cursor == 4 { .ResizeNS } else if s.cursor == 1 { .Pointer } else { .Default }) }
+    }
+    s.busy = false
+    let hello = s.screen is .Hello
+    if hello { s.may_film = rolling.mac.C.may_record() }
+    if s.player.len() > 0 && (hello || (s.screen is .Studio)) {
+        if !hello { learn(mut s) }
+        let settled = if hello { hello_fly(mut s) } else { ease(mut s) }
+        if !hello && glide(mut s) { settled = false }
+        let holding = !(s.grab is .Nothing) && !(s.grab is .Seek) || s.stage_moved && s.staging || s.orbit.is_some()
+        let moving = !settled || holding || s.now - s.changed < 0.15
+        s.busy = moving
+        let (pw, ph) = fit(s, if s.left { s.left_w + SEAM } else { 0.0 }, if has_panel(s) { s.right_w } else { 0.0 }, timeline_h(s))
+        // Drawn at the screen's own sharpness, up to full HD. While things move, a little under
+        // that, so that every step of the way gets drawn.
+        if hello { pw = s.w; ph = s.h }
+        let most: f32 = if hello { 3200.0 } else if moving { 1200.0 } else { 1920.0 }
+        let k = std.f32.min(s.scale, most / std.f32.max(pw, ph))
+        // While an edge of the window is dragged the last size will do: the video keeps its shape.
+        let (wide, tall) = if s.sizing && !hello && s.player[0].wide > 0 { (s.player[0].wide, s.player[0].tall) } else { (std.num.max(1u64, (pw * k / 2.0).to_u64()) * 2, std.num.max(1u64, (ph * k / 2.0).to_u64()) * 2) }
+        s.player[0].dress(s.shown, wide, tall)
+        // Speed and pauses change how long the video is.
+        if s.player[0].time.seconds != s.seconds { settle(mut s) }
+        if s.wall.ready() is .Some(next) {
+            if s.fade && s.picture.raw != 0 {
+                // The last picture stays underneath until the new one has come in over it.
+                s.under = s.picture
+                s.under_shape = s.picture_shape
+                s.fades += 1
+            }
+            s.fade = false
+            s.picture = next.image
+            s.picture_shape = next.shape
+            s.busy = true
+        }
+        if s.wall.has_room() && s.player[0].is_behind() {
+            s.player[0].volume(s.settings.volume)
+            let (face, buffer, new) = s.wall.free(s.player[0].wide, s.player[0].tall, [s.picture, s.under])
+            if new { if rolling.wall.slot(face) is .Some(slot) { let _ = r.with_window(ui.app.MAIN) { mut w => let _ = w.bind_external(slot, .PixelBuffer, buffer.raw, true) } } }
+            let bad = ""
+            let job = s.player[0].start(buffer) catch { rolling.reel.Unreadable { why } => { bad = why; .None } }
+            if !bad.is_empty() { warn(mut s, bad) }
+            if job is .Some(j) { s.wall.await(face, move j) }
+            if !s.player[0].trouble.is_empty() && s.note.text != s.player[0].trouble { let why = s.player[0].trouble.clone(); warn(mut s, why) }
+            // Put right, so there is nothing left to say about it.
+            if s.player[0].trouble.is_empty() && s.note.bad && s.note.text.starts_with("The shader ") { s.note.until = 0.0 }
+        }
+        if s.wall.is_busy() { s.busy = true }
+    }
+    if hello { let _ = load_one(mut s, mut r) }
+    if s.screen is .Studio { ask_faces(mut s); take_faces(mut s, mut r) }
+    if !hello && !s.playing && !s.busy {
+        if load_one(mut s, mut r) { s.busy = true
+        } else if s.screen is .Studio && !s.soon.is_empty() {
+            if s.soon == s.chosen { flip_play(mut s) }
+            s.soon = ""
+        } else if s.player.len() > 0 && s.screen is .Studio && s.now - s.changed > 0.3 { s.player[0].warm() }
+    }
+}
+
+/// Makes the title bar as tall as the header, so that the window's three buttons sit in the middle
+/// of it. An empty toolbar is how macOS is asked for that. A window that fills the screen has no
+/// buttons, and there the toolbar would only cover the top of it.
+fn settle_buttons(full: bool, zoom: f64) needs { rolling.mac.C } {
+    let tall = title_bar(zoom)
+    let windows = rolling.mac.C.get(rolling.mac.C.get(rolling.mac.C.class(c"NSApplication"), rolling.mac.C.sel(c"sharedApplication")), rolling.mac.C.sel(c"windows"))
+    let n = rolling.mac.C.get_u64(windows, rolling.mac.C.sel(c"count"))
+    for i in 0..n {
+        let w = rolling.mac.item(windows, i)
+        let _ = rolling.mac.C.with(w, rolling.mac.C.sel(c"setToolbar:"), if full || tall is .Plain { rolling.mac.NIL } else { rolling.mac.make(c"NSToolbar") })
+        // NSWindowToolbarStyleUnified, or the compact one, which is as tall as `BAR`.
+        let _ = rolling.mac.C.set_i64(w, rolling.mac.C.sel(c"setToolbarStyle:"), if tall is .Tall { 3 } else { 4 })
+    }
+}
+
+/// The three heights macOS has for a title bar: 32 with nothing in it, 40 and 52 with a toolbar.
+@derive(Copy, Eq, Show)
+enum TitleBar { Plain, Compact, Tall }
+/// The one nearest to the header, which grows with the interface.
+fn title_bar(zoom: f64) -> TitleBar { let h = BAR.to_f64() * zoom; if h < 36.0 { .Plain } else if h < 46.0 { .Compact } else { .Tall } }
+
+/// Goes along with an edge of the window that is being dragged, so that what is drawn next already
+/// fits. The answer is whether it moved.
+fn follow(mut s: State) -> bool needs { rolling.mac.C, rolling.bar.Native, std.sys.Fs, std.Unsafe } {
+    let size = rolling.bar.follow()
+    if size.is_some() { s.growth = .None } else { size = grow(mut s) }
+    s.sizing = size.is_some()
+    if size is .Some(to) {
+        let w = (to.0 / s.settings.zoom).to_f32()
+        let h = (to.1 / s.settings.zoom).to_f32()
+        if w == s.w && h == s.h { return false }
+        s.w = w
+        s.h = h
+        s.changed = s.now
+        arrange(mut s)
+        if s.screen is .Hello { hello_dress(mut s) }
+        return true
+    }
+    false
+}
+
+/// Takes the window a step further from the welcome's size to the Studio's. One that somebody has made
+/// another size stays as it is.
+fn grow(mut s: State) -> Option<(f64, f64)> needs { rolling.mac.C, rolling.bar.Native, std.Unsafe } {
+    let now = rolling.mac.C.now()
+    if s.roomier {
+        s.roomier = false
+        let same = std.f32.abs(s.w - WELCOMING.0) < 2.0 && std.f32.abs(s.h - WELCOMING.1) < 2.0
+        if same && !s.full && rolling.bar.whereabouts() is .Some(at) {
+            let big = s.settings.zoom
+            s.growth = .Some(Growth { from: at.0, to: rolling.bar.grown(at.0, (USUAL.0 - WELCOMING.0).to_f64() * big, (USUAL.1 - WELCOMING.1).to_f64() * big, at.1), since: now })
+        }
+    }
+    let .Some(g) = s.growth else { return .None }
+    let t = if calm() { 1.0 } else { std.f64.clamp((now - g.since) / GROWS, 0.0, 1.0) }
+    if t >= 1.0 { s.growth = .None }
+    // Quick at first, and slower as it arrives.
+    let k = 1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t)
+    let (w, h) = (std.f64.round(g.from.w + (g.to.w - g.from.w) * k), std.f64.round(g.from.h + (g.to.h - g.from.h) * k))
+    let (x, y) = (std.f64.round(g.from.x + (g.to.x - g.from.x) * k), std.f64.round(g.from.y + (g.to.y - g.from.y) * k))
+    .Some(rolling.bar.put(rolling.mac.Rect { x, y, w, h }))
+}
+
+/// Whether the Mac is set to keep movement down.
+fn calm() -> bool needs { rolling.mac.C } {
+    rolling.mac.C.get_bool(rolling.mac.C.get(rolling.mac.C.class(c"NSWorkspace"), rolling.mac.C.sel(c"sharedWorkspace")), rolling.mac.C.sel(c"accessibilityDisplayShouldReduceMotion"))
+}
+
+/// Whether something moves, so that every picture of it counts.
+fn is_lively(s: State) -> bool { !s.seen || s.sizing || s.roomier || s.playing || s.busy || s.focus || s.curious < 99 || s.staging || !(s.grab is .Nothing) }
+
+/// How many milliseconds to wait between looks at what has changed. Looking costs next to nothing.
+fn rounds(s: State) -> u64 { if s.covered { 250 } else if is_lively(s) || s.cutter.is_some() { 5 } else { 120 } }
+
+/// For how many seconds what is drawn stays right when nothing is seen to change. Drawing is what
+/// costs: the whole window goes through the graphics card.
+fn stays_right(s: State) -> f64 {
+    // A little under a sixtieth of a second.
+    if is_lively(s) { return 0.0155 }
+    if s.job.is_some() || s.talk.is_some() || s.changer.is_some() || s.updater.is_some() || s.looker.is_some() { 0.12 } else { 1.0 }
+}
+
+/// What can change with nobody touching anything. Whatever isn't here is drawn within a second.
+@derive(Copy, Eq)
+struct Marks { faces: u64, picture: u64, fades: u64, changed: f64, note: f64, takes: u64, covered: bool, full: bool, at: f64 }
+fn marks(s: State) -> Marks { Marks { faces: s.strip_done + s.faces.len() + s.posters.len(), picture: s.picture.raw.to_u64(), fades: s.fades, changed: s.changed, note: s.note.until, takes: s.takes.len(), covered: s.covered, full: s.full, at: if s.playing { 0.0 } else { s.at } } }
+
+/// Opens the studio on the recordings folder, or on one recording. The first time, and when asked
+/// for, it opens on the welcome.
+/// `first` is the screen to begin with: "welcome", "kit" for everything the app is made of, or "".
+pub fn open(take: str, first: str) -> u8 needs { ui.WindowHost, ui.MacUnsafeHost, rolling.mac.C, rolling.bar.Native, std.sys.Fs, std.sys.Env, std.sys.Process, std.Unsafe } {
+    let s = State {}
+    s.settings = rolling.settings.load()
+    s.set_from = s.settings.clone()
+    // These are what they came as before they could follow the window.
+    s.left_own = if s.settings.left == 232.0 || s.settings.left == 248.0 { 0.0 } else { s.settings.left.to_f32() }
+    s.right_own = if s.settings.right == 336.0 { 0.0 } else { s.settings.right.to_f32() }
+    s.low_own = std.f32.max(0.0, s.settings.low.to_f32())
+    s.tall_own = [if x > 0.0 { std.f64.clamp(x, ROWS.0.to_f64(), FILMS.1.to_f64()).to_f32() } else { 0.0 } for x in s.settings.rows]
+    see_key(mut s)
+    s.folder = s.settings.recordings()
+    s.peeks = std.path.join(rolling.settings.home(), "glimpses")
+    s.now = rolling.mac.C.now()
+    s.listed = s.now
+    s.presets = rolling.library.presets(s.folder)
+    for c in rolling.look.CURVES { s.curves.push(rolling.motion.traced(c.1, 40)) }
+    if !s.settings.voice.is_empty() { s.voices = rolling.voice.all() }
+    mend_all(mut s)
+    relist(mut s)
+    gather(mut s)
+    if first == "kit" {
+        s.screen = .Kit
+        s.tried.push(("page", std.f64.clamp((std.num.parse_f64(take) ?? 1.0) - 1.0, 0.0, (kit.gallery.PAGES.len() - 1).to_f64())))
+        kit_sample(mut s)
+    } else if !take.is_empty() {
+        s.folder = std.path.parent(take) ?? s.folder
+        relist(mut s)
+        open_take(mut s, take)
+    } else if first == "welcome" || !s.settings.welcomed { hello_open(mut s, s.settings.welcome_at)
+    } else if s.takes.len() > 0 { open_take(mut s, s.takes[0].dir.clone()) }
+    rolling.fonts.ready(rolling.library.root())
+    command_first(mut s)
+    // Only the app is asked for them, and only when nothing else was wanted of it.
+    if take.is_empty() && first.is_empty() && s.screen is .Studio && !rolling.update.home().is_empty() { let _ = ask_access(mut s) }
+    s.can_update = rolling.update.can()
+    if s.can_update {
+        learn_news(mut s, false)
+        if !s.settings.version.is_empty() && rolling.update.is_newer(rolling.VERSION, s.settings.version) { tell(mut s, "Rolling is now ${rolling.VERSION}", "") }
+        if s.settings.version != rolling.VERSION { s.settings.version = rolling.VERSION; keep_settings(mut s); rolling.agents.renew() }
+    }
+    let still = calm()
+    let dressed = false
+    let sized: f64 = 1.0
+    let placed = false
+    rolling.bar.prepare()
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    r.font(MONO, std.path.join(rolling.fonts.ours(), "OpenMono-Regular.ttf"))
+    defer r.close()
+    let metal = false
+    let opened = s.now
+    let (wide, high) = if s.screen is .Hello { WELCOMING } else { USUAL }
+    loop {
+        let pool = rolling.mac.C.pool_push()
+        // The window's new size and what is drawn for it are shown together.
+        let together = follow(mut s)
+        if together { let _ = rolling.mac.C.get(rolling.mac.C.class(c"CATransaction"), rolling.mac.C.sel(c"begin")) }
+        r.set_idle_wait_ms(rounds(s))
+        let more = r.next(mut s,
+            { s, mut sh => {
+                // Everything in the window grows with it, but never past what a small screen holds.
+                let big = std.f32.min(s.settings.zoom.to_f32(), 1.5)
+                sh.window_with(ui.app.MAIN, "Rolling", ui.app.WindowSpec {
+                    kind: .Standard { initial_size: ui.app.Size { w: wide * big, h: high * big }, min: .Some(ui.app.Size { w: LEAST.0 * big, h: LEAST.1 * big }) }
+                    motion: if still { .Reduced } else { .Full }, capacity: 1024
+                })
+                // Every message has the whole window drawn again, so these are few. The loop below
+                // sees to the rest.
+                sh.every("tick", std.time.millis(if s.focus { 5 } else if s.covered { 5000 } else { 1000 }), .Tick)
+            } },
+            { _w, s, mut v => draw(s, mut v) },
+            { mut s, move msg, mut cmds => {
+                on(mut s, move msg)
+                hold_clips(mut s)
+                if s.focus {
+                    // A card takes a draw or two to come up, and can't take the keyboard until then.
+                    s.patience += 1
+                    if s.patience > 3 { s.focus = false; s.patience = 0; cmds.focus(typing_field(s)) }
+                }
+            } },
+        )
+        if more {
+            let fresh = stays_right(s)
+            let was = marks(s)
+            if rolling.mac.C.now() - s.now >= rounds(s).to_f64() * 0.0008 { tick(mut s) }
+            if s.settings.zoom != sized { sized = s.settings.zoom; dressed = false; let _ = r.with_window(ui.app.MAIN) { mut sh => { let _ = sh.set_ui_scale(std.f64.round(sized * 1000.0).to_u64()) } } }
+            rolling.bar.install()
+            let full = rolling.bar.is_full_screen()
+            if !dressed || full != s.full { dressed = true; s.full = full; settle_buttons(full, s.settings.zoom); if !placed && !full { placed = true; rolling.bar.centre() } }
+            if s.asking != 0 { rolling.bar.popup(choices(s)); s.asking = 0 }
+            for what in rolling.bar.taken() { obey(mut s, what); hold_clips(mut s); s.drawn = 0.0 }
+            menus(s)
+            // Nobody sees it, unless it is being filmed.
+            let hidden = rolling.bar.is_covered()
+            // It only comes up once it has been drawn a few times. One that opens behind another is
+            // drawn for a while too, so that there is something in it.
+            if !s.seen && r.window(ui.app.MAIN).is_some() && (!hidden || s.now - opened > 4.0) { s.seen = true }
+            s.covered = hidden && s.seen && rolling.control.now().is_none()
+            // The metal is made once, as soon as there is a window to hold it.
+            if !metal && r.window(ui.app.MAIN).is_some() {
+                metal = true
+                if kit.sheen_slot() is .Some(slot) { let _ = r.with_window(ui.app.MAIN) { mut w => let _ = w.upload_external(slot, kit.sheen_pixels(), kit.SHEEN_PX.0, kit.SHEEN_PX.1, .Rgba8) } }
+            }
+            if !s.covered {
+                show(mut s, mut r)
+                if marks(s) != was || s.now - s.drawn >= std.f64.min(fresh, stays_right(s)) { s.drawn = s.now; r.invalidate_all() }
+            }
+        }
+        if together { let _ = rolling.mac.C.get(rolling.mac.C.class(c"CATransaction"), rolling.mac.C.sel(c"commit")) }
+        rolling.mac.C.pool_pop(pool)
+        if !more || !s.reopen.is_empty() { break }
+    }
+    keep_dragged(mut s)
+    look_away(mut s)
+    if s.job is .Some(j) { if s.rendering { j.kill() } else { j.stop() } }
+    if s.updater is .Some(j) { j.stop() }
+    close_take(mut s)
+    s.wall.close()
+    if !s.reopen.is_empty() { let _ = rolling.helper.start(["reopen", "${std.sys.Process.pid()}", s.reopen.clone()]) }
+    0
+}

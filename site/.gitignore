@@ -1,0 +1,7 @@
+# What build.sh makes, all of it.
+/site/
+/.blood/
+/.build/
+# The clips are part of the site.
+!web/clips/*.mp4
+.blood/

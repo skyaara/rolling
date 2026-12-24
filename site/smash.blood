@@ -1,0 +1,221 @@
+/// The tube breaks when it is run hard into either end of the page. Glass flies off the end that hit, the
+/// gas goes out, and from then on there is only the filament.
+namespace site
+
+/// How the page has been moving, to tell a hard hit from a gentle one: how fast of late in points a second, how
+/// many frames in a row and which way, and how long it has stood still. And how long ago the tube broke (less
+/// than nothing if it has not), and at which end, 1 for the foot and -1 for the top.
+@derive(Copy)
+pub struct Smash { speed: f32 = 0.0, frames: u32 = 0, way: f32 = 0.0, idle: f32 = 0.0, ago: f32 = -1.0, end: f32 = 1.0 }
+
+/// How fast the page has to be going.
+const HARD: f32 = 2800.0
+/// How much of the tube the pieces come off.
+const GONE: f32 = 0.45
+const SHARDS: u64 = 26
+const FLECKS: u64 = 34
+
+/// Follows the page, and breaks the tube if it has just been run into an end. A jump, as with a key or a link,
+/// is a frame long and breaks nothing.
+fn watch(mut s: Page, p: Plan, dt: f32) {
+    if s.smash.ago >= 0.0 { s.smash.ago += dt }
+    let went = s.down - s.tube.was
+    let v = std.f32.abs(went) / std.f32.max(dt, 0.004)
+    s.smash.speed *= std.f32.exp(0.0 - dt * 12.0)
+    if v < 1.0 {
+        s.smash.idle += dt
+        if s.smash.idle > 0.06 { s.smash.frames = 0; s.smash.speed = 0.0 }
+        return
+    }
+    let way: f32 = if went > 0.0 { 1.0 } else { -1.0 }
+    if way != s.smash.way { s.smash.frames = 0; s.smash.speed = 0.0 }
+    s.smash.way = way
+    s.smash.idle = 0.0
+    s.smash.frames += 1
+    // How fast it came is what it did before this frame, which the end may have cut short.
+    let came = s.smash.speed
+    s.smash.speed = std.f32.max(came, v)
+    let there = if way > 0.0 { s.down >= p.tall - s.h - 1.0 } else { s.down <= 1.0 }
+    if there && !s.still && s.smash.ago < 0.0 && s.smash.frames >= 4 && came > HARD { shatter(mut s, p, way, came) }
+}
+
+fn shatter(mut s: Page, p: Plan, way: f32, came: f32) {
+    let .Some(part_) = lit_part(s, p.tall) else { return }
+    s.smash.ago = 0.0
+    s.smash.end = way
+    let long = part_.1 * GONE
+    let from = s.down + (if way > 0.0 { part_.0 + part_.1 - long } else { part_.0 })
+    let x = s.w - TUBE_IN
+    let hard = std.f32.clamp(came / 6000.0, 0.6, 1.3)
+    for i in 0..SHARDS {
+        let y = from + long * (i.to_f32() + chance(mut s)) / SHARDS.to_f32()
+        let left = 2.4 + 1.8 * chance(mut s)
+        // Most of it goes in over the page, and back the way it came.
+        let vx = (0.0 - 40.0 - 460.0 * chance(mut s)) * hard
+        let vy = (0.0 - way) * (60.0 + 420.0 * chance(mut s)) * hard - 90.0
+        s.shards.push(Bit { x: x + (chance(mut s) - 0.5) * 6.0, y, vx, vy, turn: chance(mut s) * ROUND, spin: (chance(mut s) - 0.5) * 30.0, size: 3.0 + 5.0 * chance(mut s), left, long: left })
+    }
+    let at = if way > 0.0 { from + long - 4.0 } else { from + 4.0 }
+    for _ in 0..FLECKS { fleck(mut s, x, at, 520.0 * hard) }
+}
+
+fn fleck(mut s: Page, x: f32, y: f32, most: f32) {
+    if s.flecks.len() >= FLECKS + 12 { return }
+    let way = chance(mut s) * ROUND
+    let speed = most * (0.2 + 0.8 * chance(mut s))
+    let long = 0.4 + 0.7 * chance(mut s)
+    s.flecks.push(Bit { x, y, vx: 0.0 - std.f32.abs(cos(way)) * speed, vy: sin(way) * speed - most * 0.25, turn: 0.0, spin: 0.0, size: if most < 200.0 { 0.6 } else { 1.0 }, left: long, long })
+}
+
+/// How bright the gas is once the tube is broken: a flare as it goes, and then it sputters and is out.
+fn sputters(ago: f32) -> f32 {
+    let flare = 2.8 * std.f32.exp(0.0 - ago / 0.10)
+    let again: f32 = if ago > 0.42 && ago < 0.50 { 0.8 } else if ago > 0.86 && ago < 0.91 { 0.5 } else if ago > 1.02 && ago < 1.14 { 0.65 } else { 0.0 }
+    if ago < 0.40 { flare } else { again }
+}
+
+/// A number from 0 to 1 for each whole `n`, no two alike.
+fn any_of(n: f32) -> f32 { std.f32.fract(std.f32.abs(sin(n * 12.9898 + 4.137)) * 437.585) }
+
+/// The filament comes up as the gas goes out, and never burns evenly: it trembles, and in most seconds it all
+/// but goes out, once or twice. It changes twelve times a second, so that it is not painted for every frame.
+fn glows(ago: f32) -> f32 {
+    let at = std.f32.fract(ago / 900.0) * 900.0
+    let beat = std.f32.floor(at)
+    let into = at - beat
+    let from = 0.55 * any_of(beat)
+    let dips = if any_of(beat + 0.31) > 0.65 { false } else { into > from && into < from + 0.11 || any_of(beat + 0.62) > 0.45 && into > from + 0.21 && into < from + 0.28 }
+    soft(0.45, 1.3, ago) * (if dips { 0.10 } else { 0.72 + 0.38 * any_of(std.f32.floor(at * 12.0) * 0.37) })
+}
+
+/// Takes the pieces on, and says how bright the tube's gas and its filament are. It is as long as before, since
+/// it is still the scrollbar, but for the teeth at the end that broke.
+fn broken(mut s: Page, p: Plan, dt: f32) -> (f32, f32) {
+    s.shards = fly(s.shards, p, dt, 1.0, 0.36)
+    s.flecks = fly(s.flecks, p, dt, 1.4, 0.45)
+    let ago = s.smash.ago
+    s.tube.jag = 0.0
+    if ago < 0.0 { return (1.0, 0.0) }
+    let long = s.tube.long
+    s.tube.jag = s.smash.end
+    let now = sputters(ago)
+    // Each time it tries, a few more sparks come off the broken end.
+    if now > 0.0 && ago > 0.40 && chance(mut s) < 0.4 { fleck(mut s, s.w - TUBE_IN, s.down + (if s.smash.end > 0.0 { s.tube.top + long } else { s.tube.top }), 190.0) }
+    // The filament spits as well: a spark on its own, or a few.
+    if ago > 1.3 {
+        let at = s.down + (if s.smash.end > 0.0 { s.tube.top + 5.0 } else { s.tube.top + long - 5.0 })
+        if chance(mut s) < dt * 2.2 { fleck(mut s, s.w - TUBE_IN, at, 90.0) }
+        if chance(mut s) < dt * 0.9 { for _ in 0..5 { fleck(mut s, s.w - TUBE_IN, at, 170.0) } }
+    }
+    (now, glows(ago))
+}
+
+/// How far a broken end reaches at `x`: no two teeth alike.
+fn teeth(x: f32) -> f32 { 9.0 * std.f32.abs(std.f32.fract(x * 0.19 + 0.35) - 0.5) + 5.0 * std.f32.abs(std.f32.fract(x * 0.47 + 0.10) - 0.5) }
+
+/// A box of pixels: from its left and top to its right and foot.
+@derive(Copy)
+pub struct Patch { x0: u64, y0: u64, x1: u64, y1: u64 }
+
+/// The pixels within `r` points of a place, as far as the picture goes, or none.
+fn patch(x: f32, y: f32, r: f32, w: u64, h: u64, sharp: f32) -> Option<Patch> {
+    let x0 = std.f32.max((x - r) * sharp, 0.0)
+    let y0 = std.f32.max((y - r) * sharp, 0.0)
+    let x1 = std.f32.min((x + r) * sharp + 1.0, w.to_f32())
+    let y1 = std.f32.min((y + r) * sharp + 1.0, h.to_f32())
+    if x1 <= x0 || y1 <= y0 { .None } else { .Some(Patch { x0: x0.to_u64(), y0: y0.to_u64(), x1: x1.to_u64(), y1: y1.to_u64() }) }
+}
+
+/// Lays a colour down where there is not more of another already.
+fn lay_over(mut out: [u8], at: u64, c: (f32, f32, f32, f32)) { if byte_of(c.3) > out[at + 3] { lay_down(mut out, at, c) } }
+
+/// A piece of the glass: three corners, longer than it is wide, that tumbles. It still glows when it comes off.
+fn paint_shard(b: Bit, i: u64, ago: f32, x: f32, y: f32, a: Patch, w: u64, sharp: f32, mut out: [u8]) {
+    let n = i.to_f32()
+    let size = b.size * std.f32.min(1.0, b.left * 1.6)
+    let cs = cos(b.turn)
+    let sn = sin(b.turn)
+    let thin = std.f32.max(std.f32.abs(cos(b.turn * 1.3 + n * 1.9)), 0.25)
+    let corners: [(f32, f32); 3] = [(1.7, 0.25 * sin(n * 2.4)), (-1.2, 0.35 + 0.35 * std.f32.fract(n * 0.618)), (-0.9 - 0.5 * std.f32.fract(n * 0.377), -0.45)]
+    let glint = std.f32.pow(std.f32.abs(sin(b.turn * 1.7 + n)), 10.0)
+    let warm = if ago >= 0.0 { std.f32.exp(0.0 - ago / 0.80) } else { 0.0 }
+    for j in a.y0..a.y1 {
+        for k in a.x0..a.x1 {
+            let dx = (k.to_f32() + 0.5) / sharp - x
+            let dy = (j.to_f32() + 0.5) / sharp - y
+            let qx = (dx * cs + dy * sn) / size
+            let qy = (dy * cs - dx * sn) / (size * thin)
+            let d: f32 = -9.0
+            for e in 0..3 {
+                let c0 = corners[e]
+                let c1 = corners[(e + 1) % 3]
+                let ex = c1.0 - c0.0
+                let ey = c1.1 - c0.1
+                d = std.f32.max(d, (ey * (qx - c0.0) - ex * (qy - c0.1)) / std.f32.hypot(ex, ey))
+            }
+            let much = std.f32.clamp(0.5 - d * size * sharp, 0.0, 1.0)
+            if much <= 0.0 { continue }
+            let across = 0.5 + 0.5 * std.f32.clamp(qx * 0.5 + qy * 0.9, -1.0, 1.0)
+            let edge = soft(-0.30, -0.02, d)
+            let grey = 0.05 + 0.13 * across + 0.40 * glint + 0.20 * edge
+            let g = 0.10 + warm * (0.45 + 0.55 * edge)
+            lay_over(mut out, (j * w + k) * 4, (grey + between(GAS.0, BRIGHT.0, warm * edge) * g, grey + 0.03 + GAS.1 * g, grey + between(GAS.2, BRIGHT.2, warm * edge) * g, much * 0.94))
+        }
+    }
+}
+
+/// A spark, with its tail behind it. It cools from white to the tube's green.
+fn paint_fleck(b: Bit, x: f32, y: f32, a: Patch, w: u64, sharp: f32, mut out: [u8]) {
+    let heat = b.left / b.long
+    let tx = 0.0 - b.vx * 0.022
+    let ty = 0.0 - b.vy * 0.022
+    let long = std.f32.max(tx * tx + ty * ty, 0.01)
+    for j in a.y0..a.y1 {
+        for k in a.x0..a.x1 {
+            let dx = (k.to_f32() + 0.5) / sharp - x
+            let dy = (j.to_f32() + 0.5) / sharp - y
+            let h = std.f32.clamp((dx * tx + dy * ty) / long, 0.0, 1.0)
+            let d = std.f32.hypot(dx - tx * h, dy - ty * h) / b.size
+            if d > 7.0 { continue }
+            let core = 1.0 - soft(0.4, 1.5, d)
+            let much = soft(0.0, 0.25, heat) * (1.0 - 0.75 * h) * std.f32.min(1.0, core + 0.30 * std.f32.exp(0.0 - d / 2.4) * (1.0 - soft(4.0, 7.0, d)))
+            let hot = core * heat
+            lay_over(mut out, (j * w + k) * 4, (between(GAS.0, 1.0, hot), 1.0, between(GAS.2, 0.92, hot), much))
+        }
+    }
+}
+
+/// Paints the pieces, over the rest of the page. Says 0 when there is nothing to do, 2 when there is no room
+/// yet to paint in, and else 1, with the pixels that are new in `new`: left, top, width and height.
+pub fn paint_bits(mut s: Page, w: u64, h: u64, sharp: f32, mut out: [u8], mut new: [u32]) -> u32 {
+    if s.shards.is_empty() && s.flecks.is_empty() && s.patches.is_empty() { return 0 }
+    if out.len() < w * h * 4 || w == 0 || new.len() < 4 { return 2 }
+    let all = Patch { x0: w, y0: h, x1: 0, y1: 0 }
+    // What was there last time goes.
+    for a in s.patches {
+        for j in a.y0..std.num.min(a.y1, h) { for i in (j * w + a.x0) * 4..(j * w + std.num.min(a.x1, w)) * 4 { out[i] = 0 } }
+        all = both(all, a)
+    }
+    let kept: Vec<Patch> = []
+    let left = s.w - w.to_f32() / sharp
+    for i in 0..s.shards.len() {
+        let b = s.shards[i]
+        let x = b.x - left
+        let y = b.y - s.down
+        if patch(x, y, b.size * 1.9, w, h, sharp) is .Some(a) { paint_shard(b, i, s.smash.ago, x, y, a, w, sharp, mut out); kept.push(a); all = both(all, a) }
+    }
+    for b in s.flecks {
+        let x = b.x - left
+        let y = b.y - s.down
+        if patch(x, y, 8.0 + 0.022 * std.f32.hypot(b.vx, b.vy), w, h, sharp) is .Some(a) { paint_fleck(b, x, y, a, w, sharp, mut out); kept.push(a); all = both(all, a) }
+    }
+    s.patches = move kept
+    if all.x1 <= all.x0 || all.y1 <= all.y0 { return 0 }
+    new[0] = all.x0.to_u32()
+    new[1] = all.y0.to_u32()
+    new[2] = (std.num.min(all.x1, w) - all.x0).to_u32()
+    new[3] = (std.num.min(all.y1, h) - all.y0).to_u32()
+    1
+}
+
+fn both(a: Patch, b: Patch) -> Patch { Patch { x0: std.num.min(a.x0, b.x0), y0: std.num.min(a.y0, b.y0), x1: std.num.max(a.x1, b.x1), y1: std.num.max(a.y1, b.y1) } }

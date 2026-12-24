@@ -1,0 +1,82 @@
+/// The pictures on the Studio's stage. Each is drawn by the graphics card into memory that the
+/// window shows as it is, so no frame is ever copied back and up again, and nothing here waits for
+/// one to be finished while there is other work to do.
+namespace rolling.wall
+
+/// Enough for the picture on show, the one it takes over from, the two being drawn, and three the
+/// window may still be reading.
+const FACES: u64 = 7
+/// The window numbers these from 1.
+const FIRST: u32 = 1
+/// How many frames can be on the way at once. With a second one begun before the first is done, one
+/// that takes a little longer than the screen gives it doesn't leave the next without a picture.
+const AHEAD: u64 = 2
+
+struct Face { buffer: rolling.mac.Obj = rolling.mac.NIL, w: u64 = 0, h: u64 = 0, shown: u64 = 0 }
+
+/// A frame being drawn.
+struct Work { face: u64, job: rolling.scene.Job }
+
+pub struct Wall {
+    faces: Vec<Face> = []
+    work: Vec<Work> = []
+    turn: u64 = 0
+}
+
+/// A picture that is ready, and its shape.
+pub struct Ready { pub image: ui.ImageId, pub shape: f32 }
+
+fn image(i: u64) -> ui.ImageId { if ui.ExternalSlot.new(FIRST + i.to_u32()) is .Some(slot) { ui.ImageId.external(slot) } else { ui.ImageId.none() } }
+
+pub fn Wall.is_busy(w: Wall) -> bool { !w.work.is_empty() }
+
+/// Whether another frame can be begun.
+pub fn Wall.has_room(w: Wall) -> bool { w.work.len() < AHEAD }
+
+/// The newest frame that is finished. They are finished in the order they were begun.
+pub fn Wall.ready(mut w: Wall) -> Option<Ready> needs { rolling.mac.C } {
+    let done: u64 = 0
+    while done < w.work.len() && w.work[done].job.is_done() { done += 1 }
+    if done == 0 { return .None }
+    let f = w.work[done - 1].face
+    for i in 0..done { w.work[i].job.close() }
+    w.work = w.work.slice(done, w.work.len())
+    w.turn += 1
+    w.faces[f].shown = w.turn
+    .Some(Ready { image: image(f), shape: w.faces[f].w.to_f32() / w.faces[f].h.to_f32() })
+}
+
+/// Somewhere to draw a frame of this size, leaving `kept` alone. `new` says it has yet to be shown
+/// to the window.
+pub fn Wall.free(mut w: Wall, wide: u64, tall: u64, kept: [ui.ImageId]) -> (u64, rolling.mac.Obj, bool) needs { rolling.mac.C, std.Unsafe } {
+    while w.faces.len() < FACES { w.faces.push(Face {}) }
+    let best = FACES
+    for i in 0..FACES {
+        let is_kept = false
+        for k in kept { if k.raw == image(i).raw { is_kept = true } }
+        for j in w.work { if j.face == i { is_kept = true } }
+        if !is_kept && (best == FACES || w.faces[i].shown < w.faces[best].shown) { best = i }
+    }
+    if best == FACES { best = 0 }
+    if w.faces[best].w == wide && w.faces[best].h == tall { return (best, w.faces[best].buffer, false) }
+    if w.faces[best].buffer.raw != 0 { rolling.mac.C.cf_release(w.faces[best].buffer) }
+    w.faces[best].buffer = rolling.scene.new_buffer(wide, tall)
+    w.faces[best].w = wide
+    w.faces[best].h = tall
+    (best, w.faces[best].buffer, true)
+}
+
+/// Lets the window show a face from now on.
+pub fn slot(i: u64) -> Option<ui.ExternalSlot> { ui.ExternalSlot.new(FIRST + i.to_u32()) }
+
+/// Notes that a frame is being drawn on face `i`.
+pub fn Wall.await(mut w: Wall, i: u64, move job: rolling.scene.Job) needs { rolling.mac.C } {
+    w.work.push(Work { face: i, job: move job })
+}
+
+pub fn Wall.close(mut w: Wall) needs { rolling.mac.C } {
+    for old in w.work { old.job.close() }
+    w.work = []
+    for f in w.faces { if f.buffer.raw != 0 { rolling.mac.C.cf_release(f.buffer) } }
+    w.faces = []
+}

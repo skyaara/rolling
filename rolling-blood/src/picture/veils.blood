@@ -1,0 +1,206 @@
+/// The shaders over the whole picture that come with Rolling, written in WGSL. Each reads the
+/// finished picture with `picture(uv)` and gives back what should be seen there instead.
+///
+/// They start gentle: what is on the screen still has to be read.
+namespace rolling.veils
+
+const LENS: str = """
+struct Params {
+  // @range(-1, 1) step(0.01) default(0.25)
+  bulge: f32,
+  // @range(0, 1) step(0.01) default(0.35)
+  fringe: f32,
+  // @range(0, 1) step(0.01) default(0.25)
+  shade_edges: f32,
+}
+fn shade(uv: vec2f, px: vec2f) -> vec4f {
+  let q = uv - vec2f(0.5);
+  let d = dot(q, q);
+  // Shrunk to match, so that the corners never look past the picture.
+  let bend = (1.0 + params.bulge * 0.42 * d) / (1.0 + max(params.bulge, 0.0) * 0.21);
+  let away = q * d * params.fringe * 0.028;
+  let at = vec2f(0.5) + q * bend;
+  let mid = picture(at);
+  let c = vec3f(picture(at + away).r, mid.g, picture(at - away).b);
+  return vec4f(c * (1.0 - params.shade_edges * 1.1 * smoothstep(0.12, 0.5, d)), mid.a);
+}
+"""
+
+const CRT: str = """
+struct Params {
+  // @range(0, 1) step(0.01) default(0.35)
+  curve: f32,
+  // @range(0, 1) step(0.01) default(0.4)
+  lines: f32,
+  // @range(120, 720) step(10) default(360)
+  rows: f32,
+  // @range(0, 1) step(0.01) default(0.3)
+  fringe: f32,
+}
+fn shade(uv: vec2f, px: vec2f) -> vec4f {
+  var q = uv * 2.0 - vec2f(1.0);
+  q *= vec2f(1.0) + q.yx * q.yx * params.curve * vec2f(0.045, 0.06);
+  let at = q * 0.5 + vec2f(0.5);
+  let edge = min(min(at.x, 1.0 - at.x), min(at.y, 1.0 - at.y));
+  let inside = smoothstep(0.0, 0.004, edge);
+  let off = vec2f(params.fringe * 0.0016, 0.0);
+  let mid = picture(at);
+  var c = vec3f(picture(at + off).r, mid.g, picture(at - off).b);
+  let beam = 0.5 + 0.5 * cos(at.y * params.rows * 6.2831853);
+  c *= 1.0 - params.lines * 0.45 * beam;
+  c *= 1.0 + params.lines * 0.2 + 0.012 * sin(frame.time * 21.0);
+  return vec4f(clamp(c, vec3f(0.0), vec3f(1.0)) * inside, mix(1.0, mid.a, inside));
+}
+"""
+
+const HALFTONE: str = """
+struct Params {
+  // @color default(#141414) label("Ink")
+  ink: vec3f,
+  // @color default(#F6F1E7) label("Paper")
+  paper: vec3f,
+  // @range(3, 40) step(1) default(6)
+  size: f32,
+  // @angle default(0.5)
+  angle: f32,
+  // @range(0, 1) step(0.01) default(0.5)
+  amount: f32,
+}
+fn shade(uv: vec2f, px: vec2f) -> vec4f {
+  let k = frame.dpr * params.size;
+  let ct = cos(params.angle);
+  let st = sin(params.angle);
+  let r = vec2f(ct * px.x + st * px.y, ct * px.y - st * px.x) / k;
+  let cell = floor(r) + vec2f(0.5);
+  let mid = vec2f(ct * cell.x - st * cell.y, st * cell.x + ct * cell.y) * k;
+  let l = dot(picture(mid / frame.resolution).rgb, vec3f(0.2126, 0.7152, 0.0722));
+  let was = picture(uv);
+  let dot_r = sqrt(clamp(1.0 - l, 0.0, 1.0)) * 0.74;
+  let on = 1.0 - smoothstep(dot_r - 0.8 / k, dot_r + 0.8 / k, length(r - cell));
+  return vec4f(mix(was.rgb, mix(params.paper, params.ink, on), params.amount), was.a);
+}
+"""
+
+const DUOTONE: str = """
+struct Params {
+  // @color default(#1B1464) label("Darks")
+  dark: vec3f,
+  // @color default(#FFD9A0) label("Lights")
+  light: vec3f,
+  // @range(0, 1) step(0.01) default(0.85)
+  amount: f32,
+  // @range(0.5, 2) step(0.01) default(1.1)
+  contrast: f32,
+}
+fn shade(uv: vec2f, px: vec2f) -> vec4f {
+  let was = picture(uv);
+  let l = clamp((srgb_to_oklab(was.rgb).x - 0.5) * params.contrast + 0.5, 0.0, 1.0);
+  let c = oklab_to_srgb(mix(srgb_to_oklab(params.dark), srgb_to_oklab(params.light), l));
+  return vec4f(clamp(mix(was.rgb, c, params.amount), vec3f(0.0), vec3f(1.0)), was.a);
+}
+"""
+
+const PIXELS: str = """
+struct Params {
+  // @range(2, 80) step(1) default(12)
+  size: f32,
+  // @range(0, 1) step(0.01) default(0.15)
+  gaps: f32,
+  // @range(0, 32) step(1) default(0)
+  shades: f32,
+}
+fn shade(uv: vec2f, px: vec2f) -> vec4f {
+  let k = frame.dpr * params.size;
+  let cell = floor(px / k);
+  let base = picture((cell + vec2f(0.5)) * k / frame.resolution);
+  var c = base.rgb;
+  if (params.shades > 1.0) { c = floor(c * params.shades + vec3f(0.5)) / params.shades; }
+  let q = abs(fract(px / k) - vec2f(0.5));
+  let gap = smoothstep(0.5 - 1.5 / k, 0.5, max(q.x, q.y));
+  return vec4f(c * (1.0 - gap * params.gaps), base.a);
+}
+"""
+
+const WATER: str = """
+struct Params {
+  // @range(0, 1) step(0.01) default(0.3)
+  strength: f32,
+  // @range(1, 12) step(0.1) default(4)
+  scale: f32,
+  // @range(0, 2) step(0.01) default(0.5)
+  speed: f32,
+  // @range(0, 1) step(0.01) default(0.35)
+  shine: f32,
+}
+fn shade(uv: vec2f, px: vec2f) -> vec4f {
+  let t = frame.time * params.speed;
+  let p = aspect_uv(px) * params.scale;
+  let a = p.x * 2.1 + p.y * 1.3 + t * 1.7;
+  let b = p.y * 2.7 - p.x * 0.9 - t * 1.3 + 0.8 * sin(a * 0.5);
+  let slope = vec2f(cos(a) + 0.6 * cos(b * 1.7), cos(b) + 0.6 * cos(a * 1.4 + 1.0));
+  // Held still at the edges, where there is nothing to bring in.
+  let hold = smoothstep(vec2f(0.0), vec2f(0.05), uv) * smoothstep(vec2f(0.0), vec2f(0.05), vec2f(1.0) - uv);
+  let was = picture(uv + slope * hold * params.strength * 0.006);
+  let light = pow(clamp(0.5 + 0.31 * (slope.x + slope.y) * 0.5, 0.0, 1.0), 6.0) * params.shine * 0.5;
+  return vec4f(clamp(was.rgb + vec3f(light * params.strength), vec3f(0.0), vec3f(1.0)), was.a);
+}
+"""
+
+const RUSH: str = """
+struct Params {
+  // @range(0, 1) step(0.01) default(0.3)
+  strength: f32,
+  // @xy default(0.5, 0.5)
+  center: vec2f,
+  // @range(0, 0.9) step(0.01) default(0.35) label("Sharp middle")
+  clear: f32,
+}
+fn shade(uv: vec2f, px: vec2f) -> vec4f {
+  let q = (uv - params.center) * vec2f(frame.resolution.x / frame.resolution.y, 1.0);
+  let k = params.strength * 0.16 * smoothstep(params.clear, params.clear + 0.6, length(q));
+  let start = ign(px);
+  var sum = vec4f(0.0);
+  for (var i = 0; i < 12; i++) {
+    sum += picture(params.center + (uv - params.center) * (1.0 - k * (f32(i) + start) / 12.0));
+  }
+  return sum / 12.0;
+}
+"""
+
+const GLITCH: str = """
+struct Params {
+  // @range(0, 1) step(0.01) default(0.5)
+  strength: f32,
+  // @range(0.3, 6) step(0.1) default(2.4) label("Seconds between")
+  every: f32,
+  // @range(0.05, 1) step(0.01) default(0.22) label("Seconds long")
+  long: f32,
+}
+fn shade(uv: vec2f, px: vec2f) -> vec4f {
+  let turn = floor(frame.time / params.every);
+  let since = frame.time - turn * params.every;
+  let on = params.strength * (1.0 - step(params.long, since));
+  if (on <= 0.0) { return picture(uv); }
+  let beat = floor(frame.time * 18.0);
+  let row = floor(uv.y * (8.0 + 22.0 * hash11(beat + turn)));
+  let push = hash11(row * 7.13 + beat * 3.7) - 0.5;
+  let torn = step(0.62, hash11(row * 3.1 + beat * 1.9));
+  let at = vec2f(clamp(uv.x + push * torn * on * 0.12, 0.0, 1.0), uv.y);
+  let off = vec2f(on * 0.008 * (0.4 + torn), 0.0);
+  let mid = picture(at);
+  return vec4f(picture(at + off).r, mid.g, picture(at - off).b, mid.a);
+}
+"""
+
+/// Written name, then source.
+const ALL: [(str, str); 8] = [
+    ("lens", LENS), ("crt", CRT), ("halftone", HALFTONE), ("duotone", DUOTONE)
+    ("pixels", PIXELS), ("water", WATER), ("rush", RUSH), ("glitch", GLITCH)
+]
+
+pub fn ids() -> Vec<str> { [s.0.clone() for s in ALL] }
+
+pub fn source(id: str) -> Option<str> {
+    for s in ALL { if s.0 == id { return .Some(s.1.clone()) } }
+    .None
+}

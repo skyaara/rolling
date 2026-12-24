@@ -1,0 +1,784 @@
+/// What macOS gives an app window besides its picture: the menu bar, context menus, right clicks,
+/// dropped and opened files, the pointer's shape, picking a colour off the screen, open panels and
+/// full screen.
+///
+/// Everything that happens is kept as a line of text, an order, until the window asks with `taken`.
+/// All of it runs on the main thread, where AppKit makes its calls.
+namespace rolling.bar
+
+/// A line in a context menu. With no title and no order it is a separator.
+pub struct Item {
+    pub title: str
+    pub order: str
+    /// A shortcut to show, such as "cmd+shift+o".
+    pub key: str = ""
+    pub on: bool = true
+    pub ticked: bool = false
+}
+
+pub extern service Native {
+    fn method(c: rolling.mac.Obj, s: rolling.mac.Sel) -> rolling.mac.Obj = "class_getInstanceMethod"
+    fn code_of(method: rolling.mac.Obj) -> u64 = "method_getImplementation"
+    fn set_code(method: rolling.mac.Obj, code: u64) -> u64 = "method_setImplementation"
+
+    fn put_sel(o: rolling.mac.Obj, s: rolling.mac.Sel, v: rolling.mac.Sel) = "objc_msgSend"
+    fn get_sel(o: rolling.mac.Obj, s: rolling.mac.Sel) -> rolling.mac.Sel = "objc_msgSend"
+    fn menu_item(o: rolling.mac.Obj, s: rolling.mac.Sel, title: rolling.mac.Obj, action: rolling.mac.Sel, key: rolling.mac.Obj) -> rolling.mac.Obj = "objc_msgSend"
+    fn insert_at(o: rolling.mac.Obj, s: rolling.mac.Sel, item: rolling.mac.Obj, i: i64) = "objc_msgSend"
+    fn open_menu(o: rolling.mac.Obj, s: rolling.mac.Sel, item: rolling.mac.Obj, move at: rolling.mac.Point, view: rolling.mac.Obj) -> bool = "objc_msgSend"
+    fn get_point(o: rolling.mac.Obj, s: rolling.mac.Sel) -> rolling.mac.Point = "objc_msgSend"
+    fn point_from(o: rolling.mac.Obj, s: rolling.mac.Sel, move p: rolling.mac.Point, view: rolling.mac.Obj) -> rolling.mac.Point = "objc_msgSend"
+    fn put_cursor(o: rolling.mac.Obj, s: rolling.mac.Sel, move r: rolling.mac.Rect, cursor: rolling.mac.Obj) = "objc_msgSend"
+    fn watch(o: rolling.mac.Obj, s: rolling.mac.Sel, kinds: u64, reply: rolling.mac.Obj) -> rolling.mac.Obj = "objc_msgSend"
+    fn other_event(o: rolling.mac.Obj, s: rolling.mac.Sel, kind: u64, move at: rolling.mac.Point, flags: u64, time: f64, window: i64, context: rolling.mac.Obj, subtype: i16, one: i64, two: i64) -> rolling.mac.Obj = "objc_msgSend"
+    fn post(o: rolling.mac.Obj, s: rolling.mac.Sel, event: rolling.mac.Obj, first: bool) = "objc_msgSend"
+
+    fn get_size(o: rolling.mac.Obj, s: rolling.mac.Sel) -> rolling.mac.Size = "objc_msgSend"
+    fn put_frame(o: rolling.mac.Obj, s: rolling.mac.Sel, move r: rolling.mac.Rect, show: bool) = "objc_msgSend"
+    fn observe(o: rolling.mac.Obj, s: rolling.mac.Sel, who: rolling.mac.Obj, what: rolling.mac.Sel, name: rolling.mac.Obj, of: rolling.mac.Obj) = "objc_msgSend"
+    fn mouse_event(o: rolling.mac.Obj, s: rolling.mac.Sel, kind: u64, move at: rolling.mac.Point, flags: u64, time: f64, window: i64, context: rolling.mac.Obj, number: i64, clicks: i64, pressure: f32) -> rolling.mac.Obj = "objc_msgSend"
+    fn edge_cursor(o: rolling.mac.Obj, s: rolling.mac.Sel, place: u64, ways: u64) -> rolling.mac.Obj = "objc_msgSend"
+
+    @c_symbol("rolling_bar_order") fn on_order_fn() -> std.ffi.CFn<fn(rolling.mac.Obj, rolling.mac.Sel, rolling.mac.Obj) -> ()>
+    @c_symbol("rolling_bar_may") fn on_may_fn() -> std.ffi.CFn<fn(rolling.mac.Obj, rolling.mac.Sel, rolling.mac.Obj) -> bool>
+    @c_symbol("rolling_bar_edit") fn on_edit_fn() -> std.ffi.CFn<fn(rolling.mac.Obj, rolling.mac.Sel, rolling.mac.Obj) -> ()>
+    @c_symbol("rolling_bar_may_edit") fn on_may_edit_fn() -> std.ffi.CFn<fn(rolling.mac.Obj, rolling.mac.Sel, rolling.mac.Obj) -> bool>
+    @c_symbol("rolling_bar_files") fn on_files_fn() -> std.ffi.CFn<fn(rolling.mac.Obj, rolling.mac.Sel, rolling.mac.Obj, rolling.mac.Obj) -> ()>
+    @c_symbol("rolling_bar_enter") fn on_enter_fn() -> std.ffi.CFn<fn(rolling.mac.Obj, rolling.mac.Sel, rolling.mac.Obj) -> u64>
+    @c_symbol("rolling_bar_leave") fn on_leave_fn() -> std.ffi.CFn<fn(rolling.mac.Obj, rolling.mac.Sel, rolling.mac.Obj) -> ()>
+    @c_symbol("rolling_bar_drop") fn on_drop_fn() -> std.ffi.CFn<fn(rolling.mac.Obj, rolling.mac.Sel, rolling.mac.Obj) -> bool>
+    @c_symbol("rolling_bar_rects") fn on_rects_fn() -> std.ffi.CFn<fn(rolling.mac.Obj, rolling.mac.Sel) -> ()>
+    @c_symbol("rolling_bar_pointer") fn on_pointer_fn() -> std.ffi.CFn<fn(rolling.mac.Obj, rolling.mac.Sel, rolling.mac.Obj) -> ()>
+    @c_symbol("rolling_bar_mouse") fn on_mouse_fn() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, rolling.mac.Obj) -> rolling.mac.Obj>
+    @c_symbol("rolling_bar_sizing") fn on_sizing_fn() -> std.ffi.CFn<fn(rolling.mac.Obj, rolling.mac.Sel, rolling.mac.Obj) -> ()>
+    @c_symbol("rolling_bar_colour") fn on_colour_fn() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, rolling.mac.Obj) -> ()>
+}
+
+// What has to outlast a call lives in spare bytes of a class made here, found again by its name.
+const TARGET: u64 = 0
+const QUEUE: u64 = 8
+const ITEMS: u64 = 16
+const OFF: u64 = 24
+const WINDOW: u64 = 32
+const VIEW: u64 = 40
+const CURSOR: u64 = 48
+const SHAPE: u64 = 56
+const HELD: u64 = 64
+const SAMPLER: u64 = 72
+const PICKED: u64 = 80
+/// Which edges of the window are being dragged, and where it and the pointer were when that began.
+const EDGES: u64 = 88
+const FROM: u64 = 96
+const GRIP: u64 = 128
+const STATE_BYTES: u64 = 144
+
+/// More than this unread means nobody is reading.
+const MOST: u64 = 1000
+
+const SHIFT: u64 = 1 << 17
+const CTRL: u64 = 1 << 18
+const OPTION: u64 = 1 << 19
+const CMD: u64 = 1 << 20
+const FULL_SCREEN: u64 = 1 << 14
+
+fn state() -> u64 needs { rolling.mac.C } {
+    let k = rolling.mac.C.class(c"RollingBar")
+    if k.raw == 0 { 0 } else { rolling.mac.C.extra_bytes(k) }
+}
+
+fn part(at: u64, which: u64) -> rolling.mac.Obj needs { std.Unsafe } { rolling.mac.peek<rolling.mac.Obj>(at + which) }
+
+/// Keeps an order for the window, and wakes it: some arrive while it is asleep waiting for an event.
+fn give(order: rolling.mac.Obj) needs { rolling.mac.C, Native, std.Unsafe } {
+    let at = state()
+    if at == 0 || order.raw == 0 { return }
+    let queue = part(at, QUEUE)
+    if rolling.mac.count(queue) >= MOST { return }
+    let _ = rolling.mac.C.with(queue, rolling.mac.C.sel(c"addObject:"), order)
+    let app = rolling.mac.C.get(rolling.mac.C.class(c"NSApplication"), rolling.mac.C.sel(c"sharedApplication"))
+    // 15 is an event an app defines for itself. The UI host uses the same one to wake up.
+    let wake = Native.other_event(rolling.mac.C.class(c"NSEvent"), rolling.mac.C.sel(c"otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:"), 15, rolling.mac.Point { x: 0.0, y: 0.0 }, 0, 0.0, 0, rolling.mac.NIL, 0, 0, 0)
+    if wake.raw != 0 { Native.post(app, rolling.mac.C.sel(c"postEvent:atStart:"), wake, false) }
+}
+
+/// The orders since this was last asked, oldest first.
+pub fn taken() -> Vec<str> needs { rolling.mac.C, std.Unsafe } {
+    let at = state()
+    if at == 0 { return [] }
+    let queue = part(at, QUEUE)
+    let n = rolling.mac.count(queue)
+    if n == 0 { return [] }
+    let out: Vec<str> = []
+    for i in 0..n { out.push(rolling.mac.text(rolling.mac.item(queue, i))) }
+    let _ = rolling.mac.C.get(queue, rolling.mac.C.sel(c"removeAllObjects"))
+    out
+}
+
+// Menus
+
+/// A menu item was chosen. Its order travels with it.
+@c_fn("rolling_bar_order")
+pub fn on_order(this: rolling.mac.Obj, cmd: rolling.mac.Sel, sender: rolling.mac.Obj) {
+    provide { std.Unsafe, rolling.mac.C, Native } { give(rolling.mac.C.get(sender, rolling.mac.C.sel(c"representedObject"))) }
+}
+
+fn is_on(at: u64, order: rolling.mac.Obj) -> bool needs { rolling.mac.C, std.Unsafe } {
+    order.raw == 0 || !rolling.mac.C.with_bool(part(at, OFF), rolling.mac.C.sel(c"containsObject:"), order)
+}
+
+/// Whether a text field has the keyboard: the host gives a selection only then.
+fn is_typing(at: u64) -> bool needs { rolling.mac.C, std.Unsafe } {
+    let view = part(at, VIEW)
+    // NSNotFound
+    view.raw != 0 && rolling.mac.C.get_span(view, rolling.mac.C.sel(c"selectedRange")).at != 0x7fff_ffff_ffff_ffff
+}
+
+/// macOS asks this before it shows an item or lets its shortcut run.
+@c_fn("rolling_bar_may")
+pub fn on_may(this: rolling.mac.Obj, cmd: rolling.mac.Sel, item: rolling.mac.Obj) -> bool {
+    provide { std.Unsafe, rolling.mac.C } {
+        let at = state()
+        let order = rolling.mac.C.get(item, rolling.mac.C.sel(c"representedObject"))
+        if !is_on(at, order) { return false }
+        // In a text field command-delete clears the line. It mustn't throw a recording away.
+        !(rolling.mac.C.with_bool(order, rolling.mac.C.sel(c"isEqualToString:"), rolling.mac.string("trash")) && is_typing(at))
+    }
+}
+
+fn edit_order(action: rolling.mac.Sel) -> str needs { rolling.mac.C } {
+    if action.raw == rolling.mac.C.sel(c"undo:").raw { "undo" } else if action.raw == rolling.mac.C.sel(c"redo:").raw { "redo" } else { "" }
+}
+
+/// Edit > Undo and Redo go to whatever has the keyboard, so the window's own view answers them. The
+/// typed shortcuts never come here: the host hands those to the view as keys.
+@c_fn("rolling_bar_edit")
+pub fn on_edit(this: rolling.mac.Obj, cmd: rolling.mac.Sel, sender: rolling.mac.Obj) {
+    provide { std.Unsafe, rolling.mac.C, Native } { give(rolling.mac.string(edit_order(cmd))) }
+}
+
+@c_fn("rolling_bar_may_edit")
+pub fn on_may_edit(this: rolling.mac.Obj, cmd: rolling.mac.Sel, item: rolling.mac.Obj) -> bool {
+    provide { std.Unsafe, rolling.mac.C, Native } {
+        let order = edit_order(Native.get_sel(item, rolling.mac.C.sel(c"action")))
+        order.is_empty() || is_on(state(), rolling.mac.string(order))
+    }
+}
+
+/// A shortcut such as "cmd+shift+o", as the character and modifiers a menu item wants.
+fn shortcut(key: str) -> (str, u64) {
+    let flags: u64 = 0
+    let name = ""
+    for word in key.split("+") {
+        if word == "cmd" { flags = flags | CMD
+        } else if word == "shift" { flags = flags | SHIFT
+        } else if word == "ctrl" { flags = flags | CTRL
+        } else if word == "option" || word == "alt" { flags = flags | OPTION
+        } else { name = word.clone() }
+    }
+    let character = if name == "delete" { "\u{8}" } else if name == "return" { "\r" } else if name == "space" { " " } else if name == "left" { "\u{F702}" } else if name == "right" { "\u{F703}" } else if name == "up" { "\u{F700}" } else if name == "down" { "\u{F701}" } else { name }
+    // Menus name shift with a letter by its capital.
+    if flags & SHIFT != 0 && character.len() == 1 && character.byte(0) >= 97 && character.byte(0) <= 122 {
+        let capital = std.bytes.Bytes.with_capacity(1)
+        capital.push_byte(character.byte(0) - 32)
+        character = capital.to_str() ?? character
+    }
+    (character, flags)
+}
+
+fn new_item(at: u64, title: str, order: str, key: str) -> rolling.mac.Obj needs { rolling.mac.C, Native, std.Unsafe } {
+    if title.is_empty() && order.is_empty() { return rolling.mac.C.get(rolling.mac.C.class(c"NSMenuItem"), rolling.mac.C.sel(c"separatorItem")) }
+    let (character, flags) = shortcut(key)
+    let item = rolling.mac.C.get(Native.menu_item(rolling.mac.alloc(c"NSMenuItem"), rolling.mac.C.sel(c"initWithTitle:action:keyEquivalent:"), rolling.mac.string(title), rolling.mac.C.sel(c"order:"), rolling.mac.string(character)), rolling.mac.C.sel(c"autorelease"))
+    let _ = rolling.mac.C.set_i64(item, rolling.mac.C.sel(c"setKeyEquivalentModifierMask:"), flags.to_i64())
+    let _ = rolling.mac.C.with(item, rolling.mac.C.sel(c"setTarget:"), part(at, TARGET))
+    let _ = rolling.mac.C.with(item, rolling.mac.C.sel(c"setRepresentedObject:"), rolling.mac.string(order))
+    item
+}
+
+/// Puts an item in the menu bar, where `enable` and `title` can find it by its order.
+fn place(at: u64, menu: rolling.mac.Obj, i: u64, title: str, order: str, key: str) needs { rolling.mac.C, Native, std.Unsafe } {
+    let item = new_item(at, title, order, key)
+    if !order.is_empty() { rolling.mac.put(part(at, ITEMS), order, item) }
+    Native.insert_at(menu, rolling.mac.C.sel(c"insertItem:atIndex:"), item, i.to_i64())
+}
+
+fn new_menu(title: str) -> rolling.mac.Obj needs { rolling.mac.C } {
+    rolling.mac.C.get(rolling.mac.C.with(rolling.mac.alloc(c"NSMenu"), rolling.mac.C.sel(c"initWithTitle:"), rolling.mac.string(title)), rolling.mac.C.sel(c"autorelease"))
+}
+
+/// Adds a menu to the menu bar, before the one at `i`.
+fn add_menu(bar: rolling.mac.Obj, i: u64, title: str) -> rolling.mac.Obj needs { rolling.mac.C, Native } {
+    let top = rolling.mac.C.get(rolling.mac.make(c"NSMenuItem"), rolling.mac.C.sel(c"autorelease"))
+    let menu = new_menu(title)
+    let _ = rolling.mac.C.with(top, rolling.mac.C.sel(c"setSubmenu:"), menu)
+    Native.insert_at(bar, rolling.mac.C.sel(c"insertItem:atIndex:"), top, i.to_i64())
+    menu
+}
+
+fn submenu(bar: rolling.mac.Obj, i: u64) -> rolling.mac.Obj needs { rolling.mac.C } { rolling.mac.C.get(rolling.mac.C.at(bar, rolling.mac.C.sel(c"itemAtIndex:"), i), rolling.mac.C.sel(c"submenu")) }
+
+fn title_of(menu: rolling.mac.Obj) -> str needs { rolling.mac.C, std.Unsafe } { rolling.mac.text(rolling.mac.C.get(menu, rolling.mac.C.sel(c"title"))) }
+
+/// Where a menu sits in the menu bar, or past the end when it isn't there.
+fn find_menu(bar: rolling.mac.Obj, title: str) -> u64 needs { rolling.mac.C, std.Unsafe } {
+    let n = rolling.mac.C.get_u64(bar, rolling.mac.C.sel(c"numberOfItems"))
+    for i in 0..n { if title_of(submenu(bar, i)) == title { return i } }
+    n
+}
+
+fn fill_bar(at: u64, app: rolling.mac.Obj) needs { rolling.mac.C, Native, std.Unsafe } {
+    let bar = rolling.mac.C.get(app, rolling.mac.C.sel(c"mainMenu"))
+    if bar.raw == 0 || rolling.mac.C.get_u64(bar, rolling.mac.C.sel(c"numberOfItems")) == 0 { return }
+
+    let own = submenu(bar, 0)
+    // macOS's own panel, filled in from the bundle.
+    let about = Native.menu_item(rolling.mac.alloc(c"NSMenuItem"), rolling.mac.C.sel(c"initWithTitle:action:keyEquivalent:"), rolling.mac.string("About ${title_of(own)}"), rolling.mac.C.sel(c"orderFrontStandardAboutPanel:"), rolling.mac.string(""))
+    let _ = rolling.mac.C.with(about, rolling.mac.C.sel(c"setTarget:"), app)
+    Native.insert_at(own, rolling.mac.C.sel(c"insertItem:atIndex:"), about, 0)
+    rolling.mac.C.release(about)
+    place(at, own, 1, "Check for Updates…", "update", "")
+    place(at, own, 2, "Welcome to Rolling", "welcome", "")
+    place(at, own, 3, "", "", "")
+    place(at, own, 4, "Settings…", "settings", "cmd+,")
+    place(at, own, 5, "", "", "")
+
+    let file = add_menu(bar, 1, "File")
+    place(at, file, 0, "New recording", "new", "cmd+n")
+    place(at, file, 1, "Run a script…", "script", "cmd+shift+s")
+    place(at, file, 2, "Open recordings folder", "folder", "cmd+shift+o")
+    place(at, file, 3, "Open the demo", "sample", "")
+    place(at, file, 4, "", "", "")
+    place(at, file, 5, "Render video", "render", "cmd+r")
+    place(at, file, 6, "Show video in Finder", "reveal", "cmd+shift+r")
+    place(at, file, 7, "", "", "")
+    place(at, file, 8, "Rename", "rename", "")
+    place(at, file, 9, "Move to Trash", "trash", "cmd+delete")
+
+    let edit = find_menu(bar, "Edit")
+    if edit < rolling.mac.C.get_u64(bar, rolling.mac.C.sel(c"numberOfItems")) {
+        let items = rolling.mac.C.get(submenu(bar, edit), rolling.mac.C.sel(c"itemArray"))
+        for i in 0..rolling.mac.count(items) {
+            let item = rolling.mac.item(items, i)
+            let order = edit_order(Native.get_sel(item, rolling.mac.C.sel(c"action")))
+            if !order.is_empty() { rolling.mac.put(part(at, ITEMS), order, item) }
+        }
+    }
+
+    let view = find_menu(bar, "View")
+    if view < rolling.mac.C.get_u64(bar, rolling.mac.C.sel(c"numberOfItems")) {
+        let menu = submenu(bar, view)
+        place(at, menu, 0, "Hide recordings", "left", "cmd+ctrl+s")
+        place(at, menu, 1, "Hide settings", "right", "cmd+option+0")
+        place(at, menu, 2, "", "", "")
+        view += 1
+    }
+
+    // No shortcuts here: space and the arrows have to keep working in text fields, so the window
+    // listens for those itself.
+    let playback = add_menu(bar, view, "Playback")
+    place(at, playback, 0, "Play or pause", "play", "")
+    place(at, playback, 1, "", "", "")
+    place(at, playback, 2, "Previous frame", "previous", "")
+    place(at, playback, 3, "Next frame", "next", "")
+    place(at, playback, 4, "", "", "")
+    place(at, playback, 5, "Go to start", "start", "")
+    place(at, playback, 6, "Go to end", "end", "")
+
+    let clip = add_menu(bar, view, "Clip")
+    place(at, clip, 0, "Split at the playhead", "split", "cmd+b")
+    place(at, clip, 1, "Duplicate", "copy", "cmd+d")
+    place(at, clip, 2, "Merge with the next clip", "merge", "")
+    place(at, clip, 3, "", "", "")
+    place(at, clip, 4, "Add title", "add title", "")
+    place(at, clip, 5, "Add card", "add card", "")
+    place(at, clip, 6, "Add picture or video…", "add media", "")
+    place(at, clip, 7, "Add another recording…", "add recording", "")
+    place(at, clip, 8, "Add music…", "add sound", "")
+    place(at, clip, 9, "", "", "")
+    place(at, clip, 10, "Add zoom", "add zoom", "")
+    place(at, clip, 11, "Add camera move", "add camera", "")
+    place(at, clip, 12, "", "", "")
+    place(at, clip, 13, "Add narration", "add line", "")
+    place(at, clip, 14, "Add caption", "add caption", "")
+}
+
+/// Greys out a menu bar item, or brings it back. Its shortcut goes with it.
+pub fn enable(order: str, on: bool) needs { rolling.mac.C, std.Unsafe } {
+    let at = state()
+    if at == 0 { return }
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let name = rolling.mac.string(order)
+    if is_on(at, name) == on { return }
+    let _ = rolling.mac.C.with(part(at, OFF), if on { rolling.mac.C.sel(c"removeObject:") } else { rolling.mac.C.sel(c"addObject:") }, name)
+}
+
+/// Renames a menu bar item, as when "Hide recordings" becomes "Show recordings".
+pub fn title(order: str, title: str) needs { rolling.mac.C, std.Unsafe } {
+    let at = state()
+    if at == 0 { return }
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let item = rolling.mac.C.with(part(at, ITEMS), rolling.mac.C.sel(c"objectForKey:"), rolling.mac.string(order))
+    if item.raw == 0 { return }
+    let to = rolling.mac.string(title)
+    if rolling.mac.C.with_bool(rolling.mac.C.get(item, rolling.mac.C.sel(c"title")), rolling.mac.C.sel(c"isEqualToString:"), to) { return }
+    let _ = rolling.mac.C.with(item, rolling.mac.C.sel(c"setTitle:"), to)
+}
+
+/// Opens a context menu at the mouse and waits for a choice, which `taken` then gives.
+pub fn popup(items: Vec<Item>) needs { rolling.mac.C, Native, std.Unsafe } {
+    prepare()
+    let at = state()
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let menu = new_menu("")
+    // These come with their own `on`, so macOS needn't ask about them.
+    rolling.mac.C.set_bool(menu, rolling.mac.C.sel(c"setAutoenablesItems:"), false)
+    for i in items {
+        let item = new_item(at, i.title, i.order, i.key)
+        rolling.mac.C.set_bool(item, rolling.mac.C.sel(c"setEnabled:"), i.on)
+        if i.ticked { let _ = rolling.mac.C.set_i64(item, rolling.mac.C.sel(c"setState:"), 1) }
+        let _ = rolling.mac.C.with(menu, rolling.mac.C.sel(c"addItem:"), item)
+    }
+    let mouse = Native.get_point(rolling.mac.C.class(c"NSEvent"), rolling.mac.C.sel(c"mouseLocation"))
+    let _ = Native.open_menu(menu, rolling.mac.C.sel(c"popUpMenuPositioningItem:atLocation:inView:"), rolling.mac.NIL, mouse, rolling.mac.NIL)
+}
+
+// Files
+
+fn give_paths(urls: rolling.mac.Obj, verb: str) needs { rolling.mac.C, Native, std.Unsafe } {
+    for i in 0..rolling.mac.count(urls) {
+        let url = rolling.mac.item(urls, i)
+        if !rolling.mac.C.get_bool(url, rolling.mac.C.sel(c"isFileURL")) { continue }
+        let path = rolling.mac.text(rolling.mac.C.get(url, rolling.mac.C.sel(c"path")))
+        if !path.is_empty() { give(rolling.mac.string("$verb $path")) }
+    }
+}
+
+/// Finder, or `open`, asked the app to open something.
+@c_fn("rolling_bar_files")
+pub fn on_files(this: rolling.mac.Obj, cmd: rolling.mac.Sel, app: rolling.mac.Obj, urls: rolling.mac.Obj) {
+    provide { std.Unsafe, rolling.mac.C, Native } { give_paths(urls, "open") }
+}
+
+/// Says once that files are being held over the window, and once that they no longer are.
+fn hold(on: bool) needs { rolling.mac.C, Native, std.Unsafe } {
+    let at = state()
+    if at == 0 || (rolling.mac.peek<u64>(at + HELD) != 0) == on { return }
+    rolling.mac.poke<u64>(at + HELD, if on { 1 } else { 0 })
+    give(rolling.mac.string(if on { "drag on" } else { "drag off" }))
+}
+
+@c_fn("rolling_bar_enter")
+pub fn on_enter(this: rolling.mac.Obj, cmd: rolling.mac.Sel, drag: rolling.mac.Obj) -> u64 {
+    provide { std.Unsafe, rolling.mac.C, Native } { hold(true) }
+    // NSDragOperationCopy: the pointer gets a plus, and the file stays where it is.
+    1
+}
+
+@c_fn("rolling_bar_leave")
+pub fn on_leave(this: rolling.mac.Obj, cmd: rolling.mac.Sel, drag: rolling.mac.Obj) {
+    provide { std.Unsafe, rolling.mac.C, Native } { hold(false) }
+}
+
+@c_fn("rolling_bar_drop")
+pub fn on_drop(this: rolling.mac.Obj, cmd: rolling.mac.Sel, drag: rolling.mac.Obj) -> bool {
+    provide { std.Unsafe, rolling.mac.C, Native } {
+        hold(false)
+        let board = rolling.mac.C.get(drag, rolling.mac.C.sel(c"draggingPasteboard"))
+        // Where it lands says what it is for.
+        let p = Native.point_from(part(state(), VIEW), rolling.mac.C.sel(c"convertPoint:fromView:"), Native.get_point(drag, rolling.mac.C.sel(c"draggingLocation")), rolling.mac.NIL)
+        give(rolling.mac.string("dropped ${p.y.to_i64()}"))
+        let kinds = rolling.mac.C.with(rolling.mac.C.class(c"NSArray"), rolling.mac.C.sel(c"arrayWithObject:"), rolling.mac.C.class(c"NSURL"))
+        give_paths(rolling.mac.C.with2(board, rolling.mac.C.sel(c"readObjectsForClasses:options:"), kinds, rolling.mac.NIL), "drop")
+    }
+    true
+}
+
+// The mouse
+
+/// Sees mouse presses in this app before the window does. Answering nil keeps one from it.
+@c_fn("rolling_bar_mouse")
+pub fn on_mouse(block: std.ffi.Ptr<u8>, event: rolling.mac.Obj) -> rolling.mac.Obj {
+    provide { std.Unsafe, rolling.mac.C, Native } {
+        let at = state()
+        if rolling.mac.C.get(event, rolling.mac.C.sel(c"window")).raw != part(at, WINDOW).raw { return event }
+        let kind = rolling.mac.C.get_u64(event, rolling.mac.C.sel(c"type"))
+        // 6 is a drag. macOS leaves the pointer's shape alone during one, except when it doesn't.
+        if kind == 6 {
+            if part(at, CURSOR).raw != 0 { let _ = rolling.mac.C.get(part(at, CURSOR), rolling.mac.C.sel(c"set")) }
+            return event
+        }
+        if kind == 1 { gripped(at, event) }
+        // 1 is a left press, which means a right one while control is down.
+        if kind == 1 && rolling.mac.C.get_u64(event, rolling.mac.C.sel(c"modifierFlags")) & CTRL == 0 { return event }
+        let view = part(at, VIEW)
+        let p = Native.point_from(view, rolling.mac.C.sel(c"convertPoint:fromView:"), Native.get_point(event, rolling.mac.C.sel(c"locationInWindow")), rolling.mac.NIL)
+        let size = rolling.mac.C.get_rect(view, rolling.mac.C.sel(c"bounds"))
+        if p.x < 0.0 || p.y < 0.0 || p.x >= size.w || p.y >= size.h { return event }
+        give(rolling.mac.string("right ${std.f64.round(p.x).to_i64()} ${std.f64.round(p.y).to_i64()}"))
+        if kind == 1 { rolling.mac.NIL } else { event }
+    }
+}
+
+// The window's edges
+//
+// While an edge is dragged, AppKit waits for the button in a loop of its own and the program stands
+// still, so the window would show its old picture until it is let go. So AppKit only gets to say that
+// a drag has begun. It is told at once that it is over, and from then on the window follows the pointer
+// from here, one step for every picture that is drawn.
+
+pub const LEFT: u64 = 1
+pub const RIGHT: u64 = 2
+pub const TOP: u64 = 4
+pub const BOTTOM: u64 = 8
+/// How near a corner has to be to go along with it.
+const CORNER: f64 = 20.0
+
+/// The edges a press takes hold of, when it is known to be on one. Heights are counted from below.
+pub fn held(from: rolling.mac.Rect, p: rolling.mac.Point) -> u64 {
+    let left = std.f64.abs(p.x - from.x)
+    let right = std.f64.abs(from.x + from.w - p.x)
+    let low = std.f64.abs(p.y - from.y)
+    let high = std.f64.abs(from.y + from.h - p.y)
+    let across = std.f64.min(left, right)
+    let along = std.f64.min(low, high)
+    let side = if left <= right { LEFT } else { RIGHT }
+    let end = if high <= low { TOP } else { BOTTOM }
+    if across <= CORNER && along <= CORNER { side | end } else if across <= along { side } else { end }
+}
+
+/// A window whose edges went along with the pointer. The ones that aren't held stay where they are,
+/// also when it can't get any smaller, and its top stays under `roof`.
+pub fn pulled(from: rolling.mac.Rect, edges: u64, dx: f64, dy: f64, least: rolling.mac.Size, roof: f64) -> rolling.mac.Rect {
+    let to = from
+    if edges & RIGHT != 0 { to.w = std.f64.max(least.w, std.f64.round(from.w + dx)) }
+    if edges & LEFT != 0 { to.w = std.f64.max(least.w, std.f64.round(from.w - dx)); to.x = from.x + from.w - to.w }
+    if edges & TOP != 0 { to.h = std.f64.max(least.h, std.f64.min(std.f64.round(from.h + dy), std.f64.max(from.h, roof - from.y))) }
+    if edges & BOTTOM != 0 { to.h = std.f64.max(least.h, std.f64.round(from.h - dy)); to.y = from.y + from.h - to.h }
+    to
+}
+
+/// Notes where the window and the pointer are as the button goes down.
+fn gripped(at: u64, event: rolling.mac.Obj) needs { rolling.mac.C, Native, std.Unsafe } {
+    let frame = rolling.mac.C.get_rect(part(at, WINDOW), rolling.mac.C.sel(c"frame"))
+    let p = Native.get_point(event, rolling.mac.C.sel(c"locationInWindow"))
+    rolling.mac.poke<rolling.mac.Rect>(at + FROM, frame)
+    rolling.mac.poke<rolling.mac.Point>(at + GRIP, rolling.mac.Point { x: frame.x + p.x, y: frame.y + p.y })
+}
+
+/// Whether the left button is down.
+fn is_down() -> bool needs { rolling.mac.C } { rolling.mac.C.get_u64(rolling.mac.C.class(c"NSEvent"), rolling.mac.C.sel(c"pressedMouseButtons")) & 1 != 0 }
+
+/// AppKit has begun to follow an edge. With shift or option down it keeps the shape or the middle,
+/// and is left to it.
+@c_fn("rolling_bar_sizing")
+pub fn on_sizing(this: rolling.mac.Obj, cmd: rolling.mac.Sel, note: rolling.mac.Obj) {
+    provide { std.Unsafe, rolling.mac.C, Native } {
+        let at = state()
+        let mouse = rolling.mac.C.class(c"NSEvent")
+        if !is_down() || rolling.mac.C.get_u64(mouse, rolling.mac.C.sel(c"modifierFlags")) & (SHIFT | OPTION) != 0 { return }
+        let window = part(at, WINDOW)
+        let from = rolling.mac.peek<rolling.mac.Rect>(at + FROM)
+        let grip = rolling.mac.peek<rolling.mac.Point>(at + GRIP)
+        rolling.mac.poke<u64>(at + EDGES, held(from, grip))
+        // 2 is the left button coming up.
+        let up = Native.mouse_event(mouse, rolling.mac.C.sel(c"mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:"), 2, rolling.mac.Point { x: grip.x - from.x, y: grip.y - from.y }, 0, rolling.mac.C.now(), rolling.mac.C.get_i64(window, rolling.mac.C.sel(c"windowNumber")), rolling.mac.NIL, 0, 1, 0.0)
+        let app = rolling.mac.C.get(rolling.mac.C.class(c"NSApplication"), rolling.mac.C.sel(c"sharedApplication"))
+        if up.raw != 0 { Native.post(app, rolling.mac.C.sel(c"postEvent:atStart:"), up, true) }
+    }
+}
+
+/// Where a window goes when it gets so much larger: out from its middle, and onto the screen if that
+/// takes it past an edge.
+pub fn grown(from: rolling.mac.Rect, dw: f64, dh: f64, screen: rolling.mac.Rect) -> rolling.mac.Rect {
+    let w = std.f64.max(from.w, std.f64.min(from.w + dw, screen.w))
+    let h = std.f64.max(from.h, std.f64.min(from.h + dh, screen.h))
+    let x = std.f64.round(std.f64.max(screen.x, std.f64.min(from.x - (w - from.w) / 2.0, screen.x + screen.w - w)))
+    let y = std.f64.round(std.f64.max(screen.y, std.f64.min(from.y - (h - from.h) / 2.0, screen.y + screen.h - h)))
+    rolling.mac.Rect { x, y, w, h }
+}
+
+/// Puts the window in the middle of its screen. AppKit's own middle is higher up.
+pub fn centre() needs { rolling.mac.C, Native, std.Unsafe } {
+    let .Some(at) = whereabouts() else { return }
+    let (now, screen) = at
+    let _ = put(rolling.mac.Rect { x: std.f64.round(screen.x + (screen.w - now.w) / 2.0), y: std.f64.round(screen.y + std.f64.max(0.0, screen.h - now.h) / 2.0), w: now.w, h: now.h })
+}
+
+/// Where the window is, and what of its screen it can use.
+pub fn whereabouts() -> Option<(rolling.mac.Rect, rolling.mac.Rect)> needs { rolling.mac.C, std.Unsafe } {
+    let at = state()
+    if at == 0 || part(at, WINDOW).raw == 0 { return .None }
+    let screen = rolling.mac.C.get_rect(rolling.mac.C.get(part(at, WINDOW), rolling.mac.C.sel(c"screen")), rolling.mac.C.sel(c"visibleFrame"))
+    if screen.w <= 0.0 { return .None }
+    .Some((rolling.mac.C.get_rect(part(at, WINDOW), rolling.mac.C.sel(c"frame")), screen))
+}
+
+/// Puts the window there. The answer is how large what is in it is then, in points.
+pub fn put(to: rolling.mac.Rect) -> (f64, f64) needs { rolling.mac.C, Native, std.Unsafe } {
+    let at = state()
+    Native.put_frame(part(at, WINDOW), rolling.mac.C.sel(c"setFrame:display:"), to, false)
+    let size = rolling.mac.C.get_rect(part(at, VIEW), rolling.mac.C.sel(c"bounds"))
+    (size.w, size.h)
+}
+
+/// Takes the window as far as the pointer has gone, while one of its edges is held. The answer is how
+/// large what is in it is then, in points.
+pub fn follow() -> Option<(f64, f64)> needs { rolling.mac.C, Native, std.Unsafe } {
+    let at = state()
+    if at == 0 || part(at, WINDOW).raw == 0 { return .None }
+    let edges = rolling.mac.peek<u64>(at + EDGES)
+    if edges == 0 { return .None }
+    let window = part(at, WINDOW)
+    if !is_down() {
+        rolling.mac.poke<u64>(at + EDGES, 0)
+        let _ = rolling.mac.C.with(window, rolling.mac.C.sel(c"invalidateCursorRectsForView:"), part(at, VIEW))
+        return .None
+    }
+    let from = rolling.mac.peek<rolling.mac.Rect>(at + FROM)
+    let grip = rolling.mac.peek<rolling.mac.Point>(at + GRIP)
+    let p = Native.get_point(rolling.mac.C.class(c"NSEvent"), rolling.mac.C.sel(c"mouseLocation"))
+    let least = Native.get_size(window, rolling.mac.C.sel(c"minSize"))
+    let inner = Native.get_size(window, rolling.mac.C.sel(c"contentMinSize"))
+    let screen = rolling.mac.C.get_rect(rolling.mac.C.get(window, rolling.mac.C.sel(c"screen")), rolling.mac.C.sel(c"visibleFrame"))
+    let to = pulled(from, edges, p.x - grip.x, p.y - grip.y, rolling.mac.Size { w: std.f64.max(least.w, inner.w), h: std.f64.max(least.h, inner.h) }, if screen.h > 0.0 { screen.y + screen.h } else { 1.0e9 })
+    let now = rolling.mac.C.get_rect(window, rolling.mac.C.sel(c"frame"))
+    if now.x != to.x || now.y != to.y || now.w != to.w || now.h != to.h { Native.put_frame(window, rolling.mac.C.sel(c"setFrame:display:"), to, false) }
+    // Their numbers for the top, left, bottom and right, and for both ways at once.
+    let place = (if edges & TOP != 0 { 1 } else { 0 }) | (if edges & LEFT != 0 { 2 } else { 0 }) | (if edges & BOTTOM != 0 { 4 } else { 0 }) | (if edges & RIGHT != 0 { 8 } else { 0 })
+    let _ = rolling.mac.C.get(Native.edge_cursor(rolling.mac.C.class(c"NSCursor"), rolling.mac.C.sel(c"frameResizeCursorFromPosition:inDirections:"), place, 3), rolling.mac.C.sel(c"set"))
+    let size = rolling.mac.C.get_rect(part(at, VIEW), rolling.mac.C.sel(c"bounds"))
+    .Some((size.w, size.h))
+}
+
+/// AppKit asks the view which pointer belongs where. The host's answer stands unless a shape is set.
+@c_fn("rolling_bar_rects")
+pub fn on_rects(this: rolling.mac.Obj, cmd: rolling.mac.Sel) {
+    provide { std.Unsafe, rolling.mac.C, Native } {
+        let shape = part(state(), CURSOR)
+        if shape.raw == 0 { let _ = rolling.mac.C.get(this, rolling.mac.C.sel(c"rollingResetCursorRects")); return }
+        Native.put_cursor(this, rolling.mac.C.sel(c"addCursorRect:cursor:"), rolling.mac.C.get_rect(this, rolling.mac.C.sel(c"bounds")), shape)
+    }
+}
+
+@c_fn("rolling_bar_pointer")
+pub fn on_pointer(this: rolling.mac.Obj, cmd: rolling.mac.Sel, event: rolling.mac.Obj) {
+    provide { std.Unsafe, rolling.mac.C } {
+        let shape = part(state(), CURSOR)
+        if shape.raw == 0 { let _ = rolling.mac.C.with(this, rolling.mac.C.sel(c"rollingCursorUpdate:"), event); return }
+        let _ = rolling.mac.C.get(shape, rolling.mac.C.sel(c"set"))
+    }
+}
+
+/// The two pointer shapes `ui.Window.set_cursor` lacks: "grabbing", for moving something, and "cross",
+/// for picking a spot. Either one covers the whole window until it is set to anything else, such as
+/// "", which gives the pointer back to the host.
+pub fn cursor(name: str) needs { rolling.mac.C, std.Unsafe } {
+    let at = state()
+    if at == 0 { return }
+    let shape: u64 = if name == "grabbing" { 1 } else if name == "cross" { 2 } else { 0 }
+    if rolling.mac.peek<u64>(at + SHAPE) == shape { return }
+    rolling.mac.poke<u64>(at + SHAPE, shape)
+    let wanted = if shape == 1 { rolling.mac.C.sel(c"closedHandCursor") } else if shape == 2 { rolling.mac.C.sel(c"crosshairCursor") } else { rolling.mac.C.sel(c"arrowCursor") }
+    // macOS keeps these for good, so holding on to one costs nothing.
+    let made = rolling.mac.C.get(rolling.mac.C.class(c"NSCursor"), wanted)
+    rolling.mac.poke<rolling.mac.Obj>(at + CURSOR, if shape == 0 { rolling.mac.NIL } else { made })
+    let window = part(at, WINDOW)
+    if window.raw == 0 { return }
+    let _ = rolling.mac.C.get(made, rolling.mac.C.sel(c"set"))
+    let _ = rolling.mac.C.with(window, rolling.mac.C.sel(c"invalidateCursorRectsForView:"), part(at, VIEW))
+}
+
+// Colours
+
+fn hex(mut out: str, v: f64) {
+    let digits = "0123456789ABCDEF"
+    let n = std.f64.round(std.f64.max(0.0, std.f64.min(1.0, v)) * 255.0).to_u64()
+    out.push(digits[n / 16..n / 16 + 1])
+    out.push(digits[n % 16..n % 16 + 1])
+}
+
+@c_fn("rolling_bar_colour")
+pub fn on_colour(block: std.ffi.Ptr<u8>, picked: rolling.mac.Obj) {
+    provide { std.Unsafe, rolling.mac.C, Native } {
+        // Nil means it was called off.
+        if picked.raw == 0 { return }
+        let plain = rolling.mac.C.with(picked, rolling.mac.C.sel(c"colorUsingColorSpace:"), rolling.mac.C.get(rolling.mac.C.class(c"NSColorSpace"), rolling.mac.C.sel(c"sRGBColorSpace")))
+        if plain.raw == 0 { return }
+        let out = "colour #"
+        hex(mut out, rolling.mac.C.get_f64(plain, rolling.mac.C.sel(c"redComponent")))
+        hex(mut out, rolling.mac.C.get_f64(plain, rolling.mac.C.sel(c"greenComponent")))
+        hex(mut out, rolling.mac.C.get_f64(plain, rolling.mac.C.sel(c"blueComponent")))
+        give(rolling.mac.string(out))
+    }
+}
+
+/// Starts macOS's magnifier. What is picked arrives as "colour #RRGGBB", and nothing if it's called off.
+pub fn sample_colour() needs { rolling.mac.C, Native, std.Unsafe } {
+    prepare()
+    let at = state()
+    if part(at, SAMPLER).raw == 0 {
+        rolling.mac.poke<rolling.mac.Obj>(at + SAMPLER, rolling.mac.make(c"NSColorSampler"))
+        rolling.mac.poke<rolling.mac.Obj>(at + PICKED, block_for(Native.on_colour_fn().raw()))
+    }
+    let _ = rolling.mac.C.with(part(at, SAMPLER), rolling.mac.C.sel(c"showSamplerWithSelectionHandler:"), part(at, PICKED))
+}
+
+/// A block that calls `function`, and is never copied or freed. See `mac.blood`.
+fn block_for(function: u64) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } {
+    let at = rolling.mac.C.calloc(1, 48)
+    rolling.mac.poke<u64>(at, rolling.mac.C.block_isa().raw())
+    rolling.mac.poke<u64>(at + 8, 0x1000_0000)
+    rolling.mac.poke<u64>(at + 16, function)
+    rolling.mac.poke<u64>(at + 24, at + 32)
+    rolling.mac.poke<u64>(at + 40, 32)
+    rolling.mac.Obj { raw: at }
+}
+
+// The window
+
+/// Asks for a file or folder: "folder", "picture", "media" for a picture or video, "sound", "script" or "wgsl". Empty when it's called off.
+pub fn choose(kind: str, start: str = "") -> str needs { rolling.mac.C, std.Unsafe } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let panel = rolling.mac.C.get(rolling.mac.C.class(c"NSOpenPanel"), rolling.mac.C.sel(c"openPanel"))
+    if kind == "folder" || kind == "recording" {
+        rolling.mac.C.set_bool(panel, rolling.mac.C.sel(c"setCanChooseDirectories:"), true)
+        rolling.mac.C.set_bool(panel, rolling.mac.C.sel(c"setCanChooseFiles:"), false)
+        rolling.mac.C.set_bool(panel, rolling.mac.C.sel(c"setCanCreateDirectories:"), true)
+        let _ = rolling.mac.C.with(panel, rolling.mac.C.sel(c"setPrompt:"), rolling.mac.string("Choose"))
+        if !start.is_empty() { let _ = rolling.mac.C.with(panel, rolling.mac.C.sel(c"setDirectoryURL:"), rolling.mac.file_url(start)) }
+    } else {
+        let types = rolling.mac.C.class(c"UTType")
+        let all = rolling.mac.C.get(rolling.mac.C.class(c"NSMutableArray"), rolling.mac.C.sel(c"array"))
+        let names: Vec<str> = if kind == "picture" { ["public.image"] } else if kind == "media" { ["public.image", "public.movie"] } else if kind == "sound" { ["public.audio"] } else if kind == "font" { ["public.font"] } else { [] }
+        for n in names {
+            let one = rolling.mac.C.with(types, rolling.mac.C.sel(c"typeWithIdentifier:"), rolling.mac.string(n))
+            if one.raw != 0 { let _ = rolling.mac.C.with(all, rolling.mac.C.sel(c"addObject:"), one) }
+        }
+        let ends: Vec<str> = if !names.is_empty() { [] } else if kind == "script" { ["js", "mjs", "ts"] } else { [kind.clone()] }
+        for e in ends {
+            let one = rolling.mac.C.with(types, rolling.mac.C.sel(c"typeWithFilenameExtension:"), rolling.mac.string(e))
+            if one.raw != 0 { let _ = rolling.mac.C.with(all, rolling.mac.C.sel(c"addObject:"), one) }
+        }
+        if rolling.mac.count(all) > 0 { let _ = rolling.mac.C.with(panel, rolling.mac.C.sel(c"setAllowedContentTypes:"), all) }
+    }
+    // NSModalResponseOK
+    if rolling.mac.C.get_i64(panel, rolling.mac.C.sel(c"runModal")) != 1 { return "" }
+    rolling.mac.text(rolling.mac.C.get(rolling.mac.C.get(panel, rolling.mac.C.sel(c"URL")), rolling.mac.C.sel(c"path")))
+}
+
+/// Asks for something nobody should see, such as a key. What is typed shows as dots, and never goes
+/// through the window. Empty when it's called off.
+pub fn secret(title: str, about: str) -> str needs { rolling.mac.C, std.Unsafe } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let box = rolling.mac.C.get(rolling.mac.make(c"NSAlert"), rolling.mac.C.sel(c"autorelease"))
+    let _ = rolling.mac.C.with(box, rolling.mac.C.sel(c"setMessageText:"), rolling.mac.string(title))
+    let _ = rolling.mac.C.with(box, rolling.mac.C.sel(c"setInformativeText:"), rolling.mac.string(about))
+    let _ = rolling.mac.C.with(box, rolling.mac.C.sel(c"addButtonWithTitle:"), rolling.mac.string("Save"))
+    let _ = rolling.mac.C.with(box, rolling.mac.C.sel(c"addButtonWithTitle:"), rolling.mac.string("Cancel"))
+    let field = rolling.mac.C.get(rolling.mac.C.set_rect(rolling.mac.alloc(c"NSSecureTextField"), rolling.mac.C.sel(c"initWithFrame:"), rolling.mac.Rect { x: 0.0, y: 0.0, w: 230.0, h: 24.0 }), rolling.mac.C.sel(c"autorelease"))
+    let _ = rolling.mac.C.with(box, rolling.mac.C.sel(c"setAccessoryView:"), field)
+    let _ = rolling.mac.C.with(rolling.mac.C.get(box, rolling.mac.C.sel(c"window")), rolling.mac.C.sel(c"setInitialFirstResponder:"), field)
+    // NSAlertFirstButtonReturn
+    if rolling.mac.C.get_i64(box, rolling.mac.C.sel(c"runModal")) != 1000 { return "" }
+    rolling.mac.text(rolling.mac.C.get(field, rolling.mac.C.sel(c"stringValue")))
+}
+
+/// Whether none of the window can be seen: it is behind others, hidden, or on another desktop.
+pub fn is_covered() -> bool needs { rolling.mac.C, std.Unsafe } {
+    let at = state()
+    if at == 0 || part(at, WINDOW).raw == 0 { return false }
+    // NSWindowOcclusionStateVisible
+    rolling.mac.C.get_u64(part(at, WINDOW), rolling.mac.C.sel(c"occlusionState")) & 2 == 0
+}
+
+/// Whether the window fills the screen, where it has no close button to leave room for.
+pub fn is_full_screen() -> bool needs { rolling.mac.C, std.Unsafe } {
+    let at = state()
+    if at == 0 || part(at, WINDOW).raw == 0 { return false }
+    rolling.mac.C.get_u64(part(at, WINDOW), rolling.mac.C.sel(c"styleMask")) & FULL_SCREEN != 0
+}
+
+fn add(k: rolling.mac.Obj, name: std.ffi.CStr, function: u64, types: std.ffi.CStr) needs { rolling.mac.C } {
+    let _ = rolling.mac.C.add_method(k, rolling.mac.C.sel(name), function, types)
+}
+
+/// Puts `function` in place of a method, which stays callable as `kept`.
+fn replace(k: rolling.mac.Obj, name: std.ffi.CStr, kept: std.ffi.CStr, function: u64, types: std.ffi.CStr) needs { rolling.mac.C, Native } {
+    let m = Native.method(k, rolling.mac.C.sel(name))
+    if m.raw == 0 { return }
+    add(k, kept, Native.code_of(m), types)
+    let _ = Native.set_code(m, function)
+}
+
+/// Gets ready to hear from macOS. Call it before the window opens: a recording double-clicked in
+/// Finder starts the app and is handed over straight away.
+pub fn prepare() needs { rolling.mac.C, Native, std.Unsafe } {
+    if state() != 0 { return }
+    let k = rolling.mac.C.new_class(rolling.mac.C.class(c"NSObject"), c"RollingBar", STATE_BYTES)
+    add(k, c"order:", Native.on_order_fn().raw(), c"v@:@")
+    add(k, c"validateMenuItem:", Native.on_may_fn().raw(), c"B@:@")
+    add(k, c"sizing:", Native.on_sizing_fn().raw(), c"v@:@")
+    rolling.mac.C.register_class(k)
+    let at = rolling.mac.C.extra_bytes(k)
+    rolling.mac.poke<rolling.mac.Obj>(at + TARGET, rolling.mac.make(c"RollingBar"))
+    rolling.mac.poke<rolling.mac.Obj>(at + QUEUE, rolling.mac.make(c"NSMutableArray"))
+    rolling.mac.poke<rolling.mac.Obj>(at + ITEMS, rolling.mac.make(c"NSMutableDictionary"))
+    rolling.mac.poke<rolling.mac.Obj>(at + OFF, rolling.mac.make(c"NSMutableSet"))
+
+    // The host's own classes, which it hasn't used yet.
+    let delegate = rolling.mac.C.class(c"UiAppDelegate")
+    if delegate.raw != 0 { add(delegate, c"application:openURLs:", Native.on_files_fn().raw(), c"v@:@@") }
+    let view = rolling.mac.C.class(c"UiMetalView")
+    if view.raw == 0 { return }
+    add(view, c"undo:", Native.on_edit_fn().raw(), c"v@:@")
+    add(view, c"redo:", Native.on_edit_fn().raw(), c"v@:@")
+    add(view, c"validateMenuItem:", Native.on_may_edit_fn().raw(), c"B@:@")
+    add(view, c"draggingEntered:", Native.on_enter_fn().raw(), c"Q@:@")
+    add(view, c"draggingExited:", Native.on_leave_fn().raw(), c"v@:@")
+    add(view, c"draggingEnded:", Native.on_leave_fn().raw(), c"v@:@")
+    add(view, c"performDragOperation:", Native.on_drop_fn().raw(), c"B@:@")
+    replace(view, c"resetCursorRects", c"rollingResetCursorRects", Native.on_rects_fn().raw(), c"v@:")
+    replace(view, c"cursorUpdate:", c"rollingCursorUpdate:", Native.on_pointer_fn().raw(), c"v@:@")
+}
+
+/// The window's view that the host draws in, or nil.
+fn drawn_in(window: rolling.mac.Obj) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let kind = rolling.mac.C.class(c"UiMetalView")
+    let inside = rolling.mac.C.get(rolling.mac.C.get(window, rolling.mac.C.sel(c"contentView")), rolling.mac.C.sel(c"subviews"))
+    for i in 0..rolling.mac.count(inside) {
+        let view = rolling.mac.item(inside, i)
+        if rolling.mac.C.with_bool(view, rolling.mac.C.sel(c"isKindOfClass:"), kind) { return view }
+    }
+    rolling.mac.NIL
+}
+
+/// Fills in the menu bar and starts listening to the window. It does nothing until the window
+/// exists and nothing after that, so it can be called on every turn.
+pub fn install() needs { rolling.mac.C, Native, std.Unsafe } {
+    prepare()
+    let at = state()
+    if part(at, WINDOW).raw != 0 { return }
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let app = rolling.mac.C.get(rolling.mac.C.class(c"NSApplication"), rolling.mac.C.sel(c"sharedApplication"))
+    let windows = rolling.mac.C.get(app, rolling.mac.C.sel(c"windows"))
+    for i in 0..rolling.mac.count(windows) {
+        let window = rolling.mac.item(windows, i)
+        let view = drawn_in(window)
+        if view.raw == 0 { continue }
+        // Kept, so that asking about the window is safe after it has closed.
+        rolling.mac.poke<rolling.mac.Obj>(at + WINDOW, rolling.mac.C.retain(window))
+        rolling.mac.poke<rolling.mac.Obj>(at + VIEW, rolling.mac.C.retain(view))
+        fill_bar(at, app)
+        let _ = rolling.mac.C.with(view, rolling.mac.C.sel(c"registerForDraggedTypes:"), rolling.mac.C.with(rolling.mac.C.class(c"NSArray"), rolling.mac.C.sel(c"arrayWithObject:"), rolling.mac.string("public.file-url")))
+        Native.observe(rolling.mac.C.get(rolling.mac.C.class(c"NSNotificationCenter"), rolling.mac.C.sel(c"defaultCenter")), rolling.mac.C.sel(c"addObserver:selector:name:object:"), part(at, TARGET), rolling.mac.C.sel(c"sizing:"), rolling.mac.string("NSWindowWillStartLiveResizeNotification"), window)
+        // Left presses, right presses and left drags: bit n for event type n.
+        let _ = rolling.mac.C.retain(Native.watch(rolling.mac.C.class(c"NSEvent"), rolling.mac.C.sel(c"addLocalMonitorForEventsMatchingMask:handler:"), 1 << 1 | 1 << 3 | 1 << 6, block_for(Native.on_mouse_fn().raw())))
+        return
+    }
+}

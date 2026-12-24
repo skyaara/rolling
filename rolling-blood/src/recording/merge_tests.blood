@@ -1,0 +1,98 @@
+/// Two hands on one recording: the Studio, and the command line, a script or a voice at the same time.
+namespace rolling.words
+
+fn a_title(text: str, at: f64) -> rolling.edit.Title { rolling.edit.Title { start: at, end: at + 2.0, text: text.clone() } }
+fn a_line(text: str, file: str, t: f64) -> rolling.track.Line { rolling.track.Line { t, text: text.clone(), voice: "v", file: file.clone(), seconds: 1.5 } }
+fn said(l: rolling.track.Line, place: str) -> rolling.track.Caption { rolling.track.Caption { start: l.t, end: l.t + l.seconds, text: l.text.clone(), beats: [0.1, 0.5], place: place.clone() } }
+fn before() -> rolling.edit.Edit {
+    let one = a_line("Hello there", "say-1.caf", 1.0)
+    rolling.edit.Edit { titles: [a_title("One", 0.0), a_title("Two", 4.0)], lines: [one.clone()], captions: [said(one, "")], zooms: [rolling.track.Zoom { start: 2.0, end: 3.0, scale: 2.0 }] }
+}
+
+test "what is moved in the Studio stays when a new line comes back" {
+    let base = before()
+    let ours = base.clone()
+    ours.titles[0].x = 0.2
+    let theirs = base.clone()
+    let new = a_line("Then this", "say-2.caf", 5.0)
+    theirs.lines.push(new.clone())
+    theirs.captions.push(said(new, ""))
+    let e = ours.merged(base, theirs)
+    assert e.titles.len() == 2 && e.titles.contains(ours.titles[0]) && !e.titles.contains(base.titles[0])
+    assert e.lines.len() == 2 && e.captions.len() == 2
+}
+
+test "a line said again replaces the old one, even when that was moved meanwhile" {
+    let base = before()
+    let ours = base.clone()
+    move_to(mut ours, 0, 3.0)
+    let theirs = base.clone()
+    let new = a_line("Hello you", "say-2.caf", 1.0)
+    theirs.lines = [new.clone()]
+    theirs.captions = [said(new, "")]
+    let e = ours.merged(base, theirs)
+    assert e.lines.len() == 1 && e.lines[0].file == "say-2.caf"
+    assert e.captions.len() == 1 && e.captions[0].text == "Hello you"
+}
+
+test "what either side took out is gone, and one side alone is taken whole" {
+    let base = before()
+    let ours = base.clone()
+    ours.titles = [base.titles[1].clone()]
+    let theirs = base.clone()
+    theirs.zooms = []
+    let e = ours.merged(base, theirs)
+    assert e.titles.len() == 1 && e.titles[0].text == "Two" && e.zooms.is_empty()
+    assert base.merged(base, theirs) == theirs && ours.merged(base, base) == ours
+}
+
+test "looks and settings changed in two places keep both changes" {
+    let base = rolling.look.Look {}
+    let ours = base.clone()
+    ours.padding = 0.12
+    let theirs = base.clone()
+    theirs.zoom = 2.5
+    let l = ours.merged(base, theirs)
+    assert l.padding == 0.12 && l.zoom == 2.5
+    let was = rolling.settings.Settings {}
+    let here = was.clone()
+    here.folds = ["Narration"]
+    let there = was.clone()
+    there.folder = "/Movies/Demos"
+    there.zoom = 1.25
+    let s = here.merged(was, there)
+    assert s.folder == "/Movies/Demos" && s.zoom == 1.25 && s.folds == ["Narration"]
+}
+
+test "a line's captions keep the place they were given" {
+    let l = a_line("Hello there", "say-1.caf", 1.0)
+    let other = a_line("Not this", "say-2.caf", 6.0)
+    assert place_of([said(other, "bottom"), said(l, "top")], l) == "top"
+    assert place_of([], l).is_empty()
+}
+
+test "an edit that can't be read is put aside, never saved over" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/r/One.take")?
+        let track = rolling.track.Track { app: "Orders", width: 100.0, height: 80.0, seconds: 5.0, captions: [], samples: [] }
+        for n in 0..2u64 {
+            std.sys.write_text(rolling.take.changes("/r/One.take"), "{\"titles\": [half $n")?
+            assert rolling.take.is_damaged("/r/One.take")
+            let _ = rolling.take.edit("/r/One.take", track)
+            assert !(std.sys.Fs.exists(rolling.take.changes("/r/One.take"))?)
+        }
+        assert std.sys.Fs.read_text("/r/One.take/edit.damaged.json")? == "{\"titles\": [half 0"
+        assert std.sys.Fs.read_text("/r/One.take/edit.damaged-2.json")? == "{\"titles\": [half 1"
+        assert !rolling.take.is_damaged("/r/One.take")
+    }
+}
+
+test "a film cut off while its window was drawn larger is known to be" {
+    let t = rolling.track.Track { app: "Orders", width: 300.0, height: 240.0, seconds: 5.0, captions: [], samples: [], drawn: 3.0 }
+    let back = std.json.decode<rolling.track.Track>(std.json.encode(t))?
+    back.denser(back.drawn)
+    assert back.width == 100.0 && back.dense == 3.0 && back.drawn == 1.0
+    // Once put right, doing it again changes nothing.
+    back.denser(back.drawn)
+    assert back.width == 100.0 && back.dense == 3.0
+}

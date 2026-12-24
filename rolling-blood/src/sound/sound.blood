@@ -1,0 +1,340 @@
+/// Everything heard in the finished video, laid out in the video's own time. The studio plays
+/// this and the export writes it, so both sound the same.
+namespace rolling.sound
+
+/// `whole` is an AVMutableComposition and `mix` how loud each part is over time.
+@derive(Copy)
+pub struct Mix { pub whole: rolling.mac.Obj, pub mix: rolling.mac.Obj, pub heard: bool }
+
+/// Fine enough that cuts land where they are asked for.
+const TICKS: i32 = 60000
+
+fn when(t: f64) -> rolling.mac.Time needs { rolling.mac.C } { rolling.mac.C.time_from(t, TICKS) }
+fn span(from: f64, length: f64) -> rolling.mac.Span needs { rolling.mac.C } { rolling.mac.Span { start: when(from), length: when(length) } }
+
+fn track_of(asset: rolling.mac.Obj, kind: str, at: u64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let all = rolling.mac.C.with(asset, rolling.mac.C.sel(c"tracksWithMediaType:"), rolling.mac.string(kind))
+    if rolling.mac.count(all) <= at { rolling.mac.NIL } else { rolling.mac.item(all, at) }
+}
+
+fn open(path: str) -> rolling.mac.Obj needs { rolling.mac.C } {
+    // Exact times, or a cut can land a little off.
+    let options = rolling.mac.dict()
+    rolling.mac.put(options, "AVURLAssetPreferPreciseDurationAndTimingKey", rolling.mac.yes())
+    rolling.mac.C.with2(rolling.mac.C.class(c"AVURLAsset"), rolling.mac.C.sel(c"URLAssetWithURL:options:"), rolling.mac.file_url(path), options)
+}
+
+/// Whether a file has a picture that moves, and whether it has sound.
+pub fn holds(path: str) -> (bool, bool) needs { rolling.mac.C } { let a = open(path); (track_of(a, "vide", 0).raw != 0, track_of(a, "soun", 0).raw != 0) }
+
+/// How many seconds a movie or sound file lasts, or 0 when it can't be read.
+pub fn length(path: str) -> f64 needs { rolling.mac.C } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let t = rolling.mac.C.time_seconds(rolling.mac.C.get_time(open(path), rolling.mac.C.sel(c"duration")))
+    if t > 0.0 { t } else { 0.0 }
+}
+
+/// A new track of one kind in the mix.
+fn row(whole: rolling.mac.Obj, kind: str) -> rolling.mac.Obj needs { rolling.mac.C } { rolling.mac.C.add_track(whole, rolling.mac.C.sel(c"addMutableTrackWithMediaType:preferredTrackID:"), rolling.mac.string(kind), 0) }
+
+/// Lays `length` seconds of a track, from `from` on, at `at` in the mix, `speed` times as fast.
+fn lay(to: rolling.mac.Obj, from: rolling.mac.Obj, start: f64, length: f64, at: f64, speed: f64) needs { rolling.mac.C } {
+    let _ = rolling.mac.C.insert(to, rolling.mac.C.sel(c"insertTimeRange:ofTrack:atTime:error:"), span(start, length), from, when(at), 0)
+    if speed != 1.0 { rolling.mac.C.stretch(to, rolling.mac.C.sel(c"scaleTimeRange:toDuration:"), span(at, length), when(length / speed)) }
+}
+
+/// Whether the recording's own sound goes with a piece. Hurried pauses go by without a squeal.
+pub fn is_heard(time: rolling.clock.Clock, p: rolling.clock.Piece) -> bool { time.clips[p.clip].kind is .Film && p.speed <= 3.0 }
+
+/// Lays the pieces of the recording the video keeps end to end. For the picture, whose only use is to
+/// give the mix its length, anything will do for what isn't from the recording.
+fn film(whole: rolling.mac.Obj, from: rolling.mac.Obj, kind: str, time: rolling.clock.Clock, long: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let to = row(whole, kind)
+    for p in time.pieces {
+        let length = p.to - p.from
+        if time.clips[p.clip].kind is .Film {
+            if kind == "soun" && !is_heard(time, p) { continue }
+            lay(to, from, p.from, length, p.at, p.speed)
+        } else if kind == "vide" {
+            let some = std.f64.min(length, long)
+            lay(to, from, 0.0, some, p.at, some * p.speed / length)
+        }
+    }
+    to
+}
+
+/// Sets how loud a track is over time: `gain` at each of these moments, and evenly between them.
+fn level(track: rolling.mac.Obj, points: Vec<f64>, gain: |f64| -> f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let p = rolling.mac.C.with(rolling.mac.C.class(c"AVMutableAudioMixInputParameters"), rolling.mac.C.sel(c"audioMixInputParametersWithTrack:"), track)
+    let all = points.clone()
+    all.push(0.0)
+    all.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    rolling.mac.C.volume_at(p, rolling.mac.C.sel(c"setVolume:atTime:"), gain(0.0).to_f32(), when(0.0))
+    let last: f64 = 0.0
+    for t in all {
+        if t - last < 0.002 { continue }
+        rolling.mac.C.volume_ramp(p, rolling.mac.C.sel(c"setVolumeRampFromStartVolume:toEndVolume:timeRange:"), gain(last).to_f32(), gain(t).to_f32(), span(last, t - last))
+        last = t
+    }
+    // Speech and music keep their pitch when the video runs faster.
+    let _ = rolling.mac.C.with(p, rolling.mac.C.sel(c"setAudioTimePitchAlgorithm:"), rolling.mac.string("Spectral"))
+    p
+}
+
+/// How much is left of everything else at a moment, while something is said.
+pub fn duck(spoken: Vec<(f64, f64)>, t: f64, under: f64) -> f64 {
+    let left: f64 = 1.0
+    for s in spoken {
+        let near = std.f64.clamp(std.f64.min((t - s.0 + EASE) / EASE, (s.1 + EASE - t) / EASE), 0.0, 1.0)
+        left = std.f64.min(left, 1.0 - (1.0 - under) * near)
+    }
+    left
+}
+
+/// Lines with little between them as one, so what is under them doesn't come up for a moment.
+pub fn together(spoken: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
+    let all = spoken.clone()
+    all.sort_by { a, b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } }
+    let out: Vec<(f64, f64)> = []
+    for s in all {
+        let n = out.len()
+        if n > 0 && s.0 - out[n - 1].1 <= EASE * 3.0 { out[n - 1] = (out[n - 1].0, std.f64.max(out[n - 1].1, s.1)) } else { out.push(s) }
+    }
+    out
+}
+
+/// How far music has come up at `t` seconds of its `long`, when it fades.
+pub fn swelling(t: f64, long: f64, fade: bool) -> f64 {
+    if !fade { return 1.0 }
+    if long <= 0.0 { return 0.0 }
+    let each = std.f64.min(FADE, long / 3.0)
+    std.f64.clamp(std.f64.min(t / each, (long - t) / each), 0.0, 1.0)
+}
+const FADE: f64 = 1.0
+
+/// How long the app's sound takes to make way for a voice, and to come back.
+const EASE: f64 = 0.25
+
+/// Puts the sound together. `folder` is the take's, and holds the narration and the music.
+pub fn arrange(folder: str, time: rolling.clock.Clock, edit: rolling.edit.Edit, look: rolling.look.Look) -> Mix needs { rolling.mac.C, std.Unsafe } {
+    let whole = rolling.mac.make(c"AVMutableComposition")
+    let asset = open(rolling.take.movie(folder))
+    let parts = rolling.mac.C.get(rolling.mac.C.class(c"NSMutableArray"), rolling.mac.C.sel(c"array"))
+    let heard = false
+    // The picture goes in too: it is what gives a silent video its length.
+    let picture = track_of(asset, "vide", 0)
+    if picture.raw != 0 { let _ = film(whole, picture, "vide", time, rolling.mac.C.time_seconds(rolling.mac.C.get_time(asset, rolling.mac.C.sel(c"duration")))) }
+
+    // The lines that will be heard, each as (from, to) in the video.
+    let spoken: Vec<(f64, f64)> = []
+    if look.voice {
+        for h in rolling.words.heard(edit, time) {
+            let l = edit.lines[h.0].clone()
+            let from = track_of(open(std.path.join(folder, l.file)), "soun", 0)
+            if from.raw == 0 { continue }
+            let at = h.1
+            let length = std.f64.min(l.seconds, time.seconds - at)
+            if length <= 0.02 { continue }
+            let to = row(whole, "soun")
+            lay(to, from, 0.0, length, at, 1.0)
+            let _ = rolling.mac.C.with(parts, rolling.mac.C.sel(c"addObject:"), level(to, []) { _t => look.voice_level })
+            spoken.push((at, at + length))
+            heard = true
+        }
+    }
+    spoken = together(spoken)
+    let bends: Vec<f64> = []
+    for s in spoken { for t in [s.0 - EASE, s.0, s.1, s.1 + EASE] { bends.push(std.f64.max(0.0, t)) } }
+    if look.sound {
+        // Each clip has its own level, taken up right at the join.
+        let edges = bends.clone()
+        for s in time.spans { edges.push(s.from + 0.005); if s.to > 0.005 { edges.push(s.to - 0.005) } }
+        // The app's sound, then the microphone where there is one. A track with nothing in it can't be
+        // read at all, as when the video is only cards.
+        let some = false
+        for p in time.pieces { if is_heard(time, p) { some = true } }
+        for i in 0..if some { 2u64 } else { 0 } {
+            let from = track_of(asset, "soun", i)
+            if from.raw == 0 { continue }
+            let to = film(whole, from, "soun", time, 0.0)
+            let _ = rolling.mac.C.with(parts, rolling.mac.C.sel(c"addObject:"), level(to, edges) { t => look.sound_level * time.clips[time.pieces[time.piece(t)].clip].level * duck(spoken, t, look.under) })
+            heard = true
+        }
+        for p in time.pieces {
+            let c = time.clips[p.clip].clone()
+            if !(c.kind is .Video) || c.level <= 0.0 { continue }
+            let from = track_of(open(std.path.join(folder, c.file)), "soun", 0)
+            if from.raw == 0 { continue }
+            let to = row(whole, "soun")
+            lay(to, from, rolling.edit.into(p.from), p.to - p.from, p.at, p.speed)
+            let _ = rolling.mac.C.with(parts, rolling.mac.C.sel(c"addObject:"), level(to, bends) { t => look.sound_level * c.level * duck(spoken, t, look.under) })
+            heard = true
+        }
+    }
+    for m in edit.music {
+        let from = track_of(open(std.path.join(folder, m.file)), "soun", 0)
+        // It stops with the video.
+        let long = std.f64.min(m.seconds, time.seconds - m.at)
+        if from.raw == 0 || long < 0.05 || m.level <= 0.0 { continue }
+        let to = row(whole, "soun")
+        lay(to, from, m.from, long, m.at, 1.0)
+        let points = bends.clone()
+        let each = std.f64.min(FADE, long / 3.0)
+        for t in [m.at, m.at + each, m.at + long - each, m.at + long] { points.push(t) }
+        let _ = rolling.mac.C.with(parts, rolling.mac.C.sel(c"addObject:"), level(to, points) { t => m.level * swelling(t - m.at, long, m.fade) * duck(spoken, t, look.under) })
+        heard = true
+    }
+    let mix = rolling.mac.C.get(rolling.mac.C.class(c"AVMutableAudioMix"), rolling.mac.C.sel(c"audioMix"))
+    let _ = rolling.mac.C.with(mix, rolling.mac.C.sel(c"setInputParameters:"), parts)
+    Mix { whole, mix, heard }
+}
+
+/// What makes two arrangements the same, so the studio only builds one again when it must.
+pub fn stamp(edit: rolling.edit.Edit, look: rolling.look.Look) -> str {
+    let out = "${look.pauses is .Keep} ${look.pauses is .Cut} ${look.pause_over} ${look.speed} ${look.sound} ${look.sound_level} ${look.voice} ${look.voice_level} ${look.under}"
+    for c in edit.clips { out.push(" c${c.from}-${c.to} ${c.speed} ${c.level} ${c.file}") }
+    for m in edit.music { out.push(" m${m.file} ${m.at} ${m.from} ${m.seconds} ${m.level} ${m.fade}") }
+    for l in edit.lines { out.push(" l${l.t} ${l.file} ${l.seconds}") }
+    // What is said and done decides what counts as a pause.
+    if !(look.pauses is .Keep) { for c in edit.captions { out.push(" p${c.start}-${c.end}") }; for z in edit.zooms { out.push(" z${z.start}") } }
+    out
+}
+
+/// How loud a wave is, a hundred times a second.
+fn swell(wave: Vec<f32>, from: i64, n: u64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for i in 0..n {
+        let sum: f64 = 0.0
+        for k in 0..80i64 {
+            let at = from + i.to_i64() * 80 + k
+            if at >= 0 && at < wave.len().to_i64() { let v = wave[at.to_u64()].to_f64(); sum += v * v }
+        }
+        out.push(std.f64.sqrt(sum / 80.0))
+    }
+    out
+}
+
+/// How much later than `at` seconds `piece` is heard in `whole`, looking half a second either way,
+/// and how alike they are there, from 0 to 1.
+pub fn lag(whole: Vec<f32>, piece: Vec<f32>, at: f64) -> (f64, f64) {
+    let n = std.num.min(piece.len() / 80, 1500)
+    if n < 5 { return (0.0, 0.0) }
+    let sought = swell(piece, 0, n)
+    let heard = swell(whole, std.f64.round(at * 8000.0).to_i64() - 50 * 80, n + 100)
+    let best: f64 = 0.0
+    let off: f64 = 0.0
+    for shift in 0..101u64 {
+        let ab: f64 = 0.0
+        let aa: f64 = 0.0
+        let bb: f64 = 0.0
+        for i in 0..n { let a = sought[i]; let b = heard[shift + i]; ab += a * b; aa += a * a; bb += b * b }
+        let like = if aa > 0.0 && bb > 0.0 { ab / std.f64.sqrt(aa * bb) } else { 0.0 }
+        if like > best { best = like; off = (shift.to_f64() - 50.0) / 100.0 }
+    }
+    // How loud it is finds the place to a hundredth of a second. The wave itself finds it exactly.
+    let middle = std.f64.round((at + off) * 8000.0).to_i64()
+    let least = std.num.min(piece.len(), 16000)
+    let most: f64 = 0.0
+    let exact: i64 = 0
+    for shift in -160..161i64 {
+        let ab: f64 = 0.0
+        let aa: f64 = 0.0
+        let bb: f64 = 0.0
+        for i in 0..least {
+            let k = middle + shift + i.to_i64()
+            let a = piece[i].to_f64()
+            let b = if k >= 0 && k < whole.len().to_i64() { whole[k.to_u64()].to_f64() } else { 0.0 }
+            ab += a * b
+            aa += a * a
+            bb += b * b
+        }
+        let like = if aa > 0.0 && bb > 0.0 { ab / std.f64.sqrt(aa * bb) } else { 0.0 }
+        if like > most { most = like; exact = shift }
+    }
+    if most > 0.5 { return ((middle + exact).to_f64() / 8000.0 - at, std.f64.max(best, most)) }
+    (off, best)
+}
+
+/// Louder than this counts as heard: about 50 dB below full.
+const AUDIBLE: f64 = 0.00316
+/// Sound is judged this many samples at a time, 20 thousandths of a second.
+const CHUNK: u64 = 160
+
+/// Plain numbers, so many a second, for a reader to hand back.
+fn plainly(hz: u64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let plain = rolling.mac.dict()
+    rolling.mac.put(plain, "AVFormatIDKey", rolling.mac.int(1819304813))
+    rolling.mac.put(plain, "AVSampleRateKey", rolling.mac.int(hz.to_i64()))
+    rolling.mac.put(plain, "AVNumberOfChannelsKey", rolling.mac.int(1))
+    rolling.mac.put(plain, "AVLinearPCMBitDepthKey", rolling.mac.int(32))
+    rolling.mac.put(plain, "AVLinearPCMIsFloatKey", rolling.mac.yes())
+    plain
+}
+
+/// Reads a sound file as so many numbers a second, from -1 to 1.
+pub fn wave(path: str, which: u64, hz: u64 = 8000) -> Vec<f32> needs { rolling.mac.C, std.Unsafe } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let asset = open(path)
+    let track = track_of(asset, "soun", which)
+    if track.raw == 0 { return [] }
+    drained(asset, rolling.mac.C.with2(rolling.mac.alloc(c"AVAssetReaderTrackOutput"), rolling.mac.C.sel(c"initWithTrack:outputSettings:"), track, plainly(hz)), hz)
+}
+
+/// The same for a mix, just as a player would play it.
+pub fn Mix.wave(m: Mix) -> Vec<f32> needs { rolling.mac.C, std.Unsafe } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let tracks = rolling.mac.C.with(m.whole, rolling.mac.C.sel(c"tracksWithMediaType:"), rolling.mac.string("soun"))
+    if rolling.mac.count(tracks) == 0 { return [] }
+    let output = rolling.mac.C.with2(rolling.mac.alloc(c"AVAssetReaderAudioMixOutput"), rolling.mac.C.sel(c"initWithAudioTracks:audioSettings:"), tracks, plainly(8000))
+    let _ = rolling.mac.C.with(output, rolling.mac.C.sel(c"setAudioMix:"), m.mix)
+    drained(m.whole, output, 8000)
+}
+
+fn drained(asset: rolling.mac.Obj, output: rolling.mac.Obj, hz: u64) -> Vec<f32> needs { rolling.mac.C, std.Unsafe } {
+    let out: Vec<f32> = []
+    let reader = rolling.mac.C.with_err1(rolling.mac.alloc(c"AVAssetReader"), rolling.mac.C.sel(c"initWithAsset:error:"), asset, 0)
+    if reader.raw == 0 { return out }
+    let _ = rolling.mac.C.with(reader, rolling.mac.C.sel(c"addOutput:"), output)
+    if rolling.mac.C.get_bool(reader, rolling.mac.C.sel(c"startReading")) {
+        loop {
+            let s = rolling.mac.C.get(output, rolling.mac.C.sel(c"copyNextSampleBuffer"))
+            if s.raw == 0 { break }
+            let b = rolling.mac.C.sample_bytes(s)
+            if b.raw != 0 {
+                // Sound that starts late is padded, so a place in the list is a moment.
+                let at = std.f64.round(rolling.mac.C.time_seconds(rolling.mac.C.sample_pts(s)) * hz.to_f64())
+                while at > 0.0 && out.len().to_f64() < at { out.push(0.0) }
+                let n = rolling.mac.C.bytes_length(b)
+                let room = rolling.mac.C.calloc(1, n + 8)
+                let _ = rolling.mac.C.bytes_copy(b, 0, n, room)
+                for i in 0..n / 4 { out.push(rolling.mac.peek<f32>(room + i * 4)) }
+                rolling.mac.C.free(room)
+            }
+            rolling.mac.C.cf_release(s)
+        }
+    }
+    rolling.mac.C.release(output)
+    rolling.mac.C.release(reader)
+    out
+}
+
+/// The stretches of a wave that can be heard. Short silences between sounds count as part of them.
+pub fn audible(wave: Vec<f32>) -> Vec<rolling.track.Span> {
+    let out: Vec<rolling.track.Span> = []
+    let i: u64 = 0
+    while i + CHUNK <= wave.len() {
+        let sum: f64 = 0.0
+        for k in i..i + CHUNK { let v = wave[k].to_f64(); sum += v * v }
+        if std.f64.sqrt(sum / CHUNK.to_f64()) > AUDIBLE {
+            let from = i.to_f64() / 8000.0
+            let to = (i + CHUNK).to_f64() / 8000.0
+            let n = out.len()
+            if n > 0 && from - out[n - 1].to < 0.25 { out[n - 1].to = to } else { out.push(rolling.track.Span { from, to }) }
+        }
+        i += CHUNK
+    }
+    out
+}

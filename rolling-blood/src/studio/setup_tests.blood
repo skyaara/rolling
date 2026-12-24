@@ -1,0 +1,150 @@
+/// Tests for the welcome's last screen, the window it is in, and the command that goes in by itself.
+namespace rolling.studio
+
+fn setting_up(w: f32, h: f32) -> State {
+    let s = busy(w, h)
+    s.screen = .Hello
+    s.hello.step = AT_READY
+    s.hello.way = AT_READY.to_f64()
+    s
+}
+
+/// How many times scrolling there asks for another screen.
+struct Heard { s: State, n: u64 }
+fn wheeled(s: State, x: f32, y: f32, dy: f32) -> u64 {
+    let shell = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(512, s.w, s.h)
+    w.prefer(.Instant)
+    for _ in 0..2 { let _ = w.step_with(s, mut shell, Mac {}, draw) }
+    let heard = Heard { s: s.clone(), n: 0 }
+    w.input_with(mut heard, .Wheel { x, y, dy }, { h, mut v => draw(h.s, mut v) }, { mut h, move m, move c =>
+        if m is .Hi(.Roll(_, _)) { h.n += 1 }
+        move c
+    })
+    heard.n
+}
+
+test "the setup screen fits at every size and moment, with nothing cut off and nothing over anything else" {
+    verify.property(verify.TrialOptions { seed: 91, trials: 260, name: "setup screen" }) { mut t =>
+        let s = setting_up(some(mut t, 720, 2600, 1.0).to_f32(), some(mut t, 520, 1500, 1.0).to_f32())
+        if t.bool() { s.takes = [] }
+        for k in rolling.agents.kinds() { if t.bool() { s.hello.agents.push(rolling.agents.Agent { name: k.name.clone(), app: if t.bool() { "/A.app" } else { "" }, link: if k.links.is_empty() { "" } else { k.links[0].clone() } }) } }
+        s.hello.films = t.bool()
+        s.may_film = t.bool()
+        s.hello.presses = t.bool()
+        s.hello.asked_film = t.bool()
+        s.hello.asked_press = t.bool()
+        s.hello.agent = if t.bool() { Setup.Done } else if t.bool() { Setup.Failed } else { Setup.Not }
+        let bad = first(wrong(s))
+        assert bad == ""
+        true
+    }
+}
+
+test "the setup screen's heading, cards and buttons are all on the window" {
+    for w in 72..260u64 { for h in 52..160u64 {
+        let (ww, hh) = (w.to_f32() * 10.0, h.to_f32() * 10.0)
+        let top = hello_top(AT_READY, ww, hh)
+        assert top >= 0.0 && top + hello_type(AT_READY, hh) + hello_air(hh) + hello_needs_h(hh) + HELLO_BELOW + HELLO_ROW <= hh + 0.5
+    } }
+    // At the size the welcome opens at there are two cards, and the clips before them reach the right edge.
+    assert std.f32.abs(hello_grid(WELCOMING.0, WELCOMING.1) * (ABLE_W / ABLE_REST).to_f32() - (WELCOMING.0 - hello_brim(WELCOMING.0) * 2.0)) < 1.0
+    assert hello_pair(WELCOMING.0).0 > 0.0 && WELCOMING.0 == USUAL.0 * 0.8 && WELCOMING.1 == USUAL.1 * 0.8
+}
+
+test "a swipe is one screen, however long it goes on by itself, and a second one another" {
+    let h = Hello {}
+    let went: i64 = 0
+    // The fingers, then what goes on after them, slower and slower.
+    let t: f64 = 10.0
+    for i in 0..12u64 { t += 0.016; went += h.scrolled(4.0f32 + i.to_f32() * 2.0, true, t) }
+    for i in 0..60u64 { t += 0.016; went += h.scrolled(26.0f32 * (1.0f32 - i.to_f32() / 60.0) + 0.5, true, t) }
+    assert went == 1
+    // Another before the first has quite run out.
+    for i in 0..10u64 { t += 0.016; went += h.scrolled(6.0f32 + i.to_f32() * 3.0, true, t) }
+    assert went == 2
+    t += 0.5
+    for _ in 0..8u64 { t += 0.016; went += h.scrolled(-9.0, true, t) }
+    assert went == 1
+    // A touch isn't a swipe, and the bits of two far apart don't add up.
+    for _ in 0..9u64 { t += 0.4; went += h.scrolled(12.0, true, t) }
+    assert went == 1
+    // Each click of a wheel is, unless they come all at once.
+    for _ in 0..2u64 { t += 0.4; went += h.scrolled(1.0, false, t) }
+    assert went == 3
+    t += 0.4
+    for _ in 0..5u64 { t += 0.03; went += h.scrolled(-1.0, false, t) }
+    assert went == 2
+}
+
+test "scrolling is heard wherever the pointer is in the welcome, and not while something is asked" {
+    for step in [AT_HELLO, AT_ABLE, AT_READY] {
+        let s = setting_up(WELCOMING.0, WELCOMING.1)
+        s.hello.step = step
+        s.hello.way = step.to_f64()
+        for at in [(528.0f32, 20.0f32), (300.0, 300.0), (800.0, 420.0), (120.0, 640.0)] {
+            assert wheeled(s, at.0, at.1, 40.0) == 1
+            s.sheet = .Access
+            assert wheeled(s, at.0, at.1, 40.0) == 0
+            s.sheet = .Nothing
+        }
+    }
+}
+
+test "what says a permission is off fits over the welcome and the Studio, and says which" {
+    verify.property(verify.TrialOptions { seed: 23, trials: 160, name: "missing permissions" }) { mut t =>
+        let s = setting_up(some(mut t, 720, 2600, 1.0).to_f32(), some(mut t, 520, 1500, 1.0).to_f32())
+        if t.bool() { s.screen = .Studio }
+        s.sheet = .Access
+        s.hello.films = t.bool()
+        s.may_film = s.hello.films && t.bool()
+        s.hello.presses = t.bool()
+        s.hello.asked_film = t.bool()
+        s.hello.asked_press = t.bool()
+        s.hello.lacks_film = !s.may_film || t.bool()
+        s.hello.lacks_press = !s.hello.presses || !s.hello.lacks_film
+        let bad = first(wrong(s))
+        assert bad == ""
+        let w = drawn(s)
+        assert said(w, "Skip") || said(w, "Later") || said(w, "Done")
+        assert said(w, "Rolling can't film any windows") == (!s.hello.films && !s.hello.asked_film)
+        assert said(w, "Scripts can't click or type") == (!s.hello.presses && !s.hello.asked_press)
+        true
+    }
+}
+
+test "the command goes in only from where apps are kept" {
+    for app in ["/Applications/Rolling.app", "/Applications/Tools/Rolling.app", "/Users/a/Applications/Rolling.app"] { assert rolling.cli.stays(app, "/Users/a") }
+    for app in ["", "/Volumes/Rolling/Rolling.app", "/Users/a/Downloads/Rolling.app", "/private/var/folders/x/AppTranslocation/y/d/Rolling.app", "/Volumes/Applications/Rolling.app"] { assert !rolling.cli.stays(app, "/Users/a") }
+    assert !rolling.cli.stays("/Applications/Rolling.app".replace("/Applications", "/Users/b/Applications"), "")
+}
+
+test "the window grows from its middle, and stays on the screen" {
+    let screen = rolling.mac.Rect { x: 0.0, y: 40.0, w: 1470.0, h: 880.0 }
+    let mid = rolling.bar.grown(rolling.mac.Rect { x: 207.0, y: 136.0, w: 1056.0, h: 688.0 }, 264.0, 172.0, screen)
+    assert mid.x == 75.0 && mid.y == 50.0 && mid.w == 1320.0 && mid.h == 860.0
+    verify.property(verify.TrialOptions { seed: 17, trials: 200, name: "the window grows" }) { mut t =>
+        let from = rolling.mac.Rect { x: t.pick(600).to_f64() - 100.0, y: t.pick(500).to_f64(), w: 700.0 + t.pick(700).to_f64(), h: 500.0 + t.pick(300).to_f64() }
+        let to = rolling.bar.grown(from, 264.0, 172.0, screen)
+        assert to.w >= from.w && to.h >= from.h && to.x >= screen.x && to.y >= screen.y
+        assert to.x + to.w <= screen.x + screen.w + 1.0 && to.y + to.h <= screen.y + screen.h + 1.0
+        true
+    }
+}
+
+test "Skip is at the top right of every screen of the welcome, in the same place" {
+    for size in [WELCOMING, (720.0, 520.0), (1470.0, 923.0), (2560.0, 1400.0)] {
+        let at: Vec<f32> = []
+        for step in [AT_HELLO, AT_ABLE, AT_READY] {
+            let s = setting_up(size.0, size.1)
+            s.hello.step = step
+            s.hello.way = step.to_f64()
+            let r = title_at(drawn(s), "Skip")
+            assert r.w > 0.0 && r.right() <= size.0 - hello_brim(size.0) && r.x > size.0 - hello_brim(size.0) - 70.0
+            at.push(r.x)
+            let bad = first(wrong(s))
+            assert bad == ""
+        }
+        assert at[0] == at[1] && at[1] == at[2]
+    }
+}

@@ -1,0 +1,145 @@
+/// Every order in which clips can be cut, parted, moved, taken out and put in, on a short recording.
+///
+/// The model below is a second, plainer account of what each of these should do, worked out one
+/// second at a time. The proofs walk every state it can get to, do the same thing to a real
+/// `rolling.edit.Edit` from there, and hold the two against each other.
+namespace rolling.edit
+
+/// One clip as the model has it: whole seconds of the recording, or a card.
+@derive(Copy, Eq, Hash, Show)
+struct Bit { from: u8, to: u8, card: bool }
+
+@derive(Eq, Hash, Show)
+struct Reel { bits: Vec<Bit> }
+
+@derive(Copy, Eq, Show)
+enum Deed { Cut { from: u8, to: u8 }, Split { i: u8, at: u8 }, Drop { i: u8 }, Shift { i: u8, to: u8 }, Card { i: u8 } }
+
+/// `long` seconds of recording, and at most `most` clips, one of them a card.
+struct Bench { long: u8, most: u64 }
+
+fn has_card(r: Reel) -> bool { for b in r.bits { if b.card { return true } }; false }
+
+/// What is left of a clip's seconds, as the runs that are still next to each other.
+fn runs(b: Bit, from: u8, to: u8) -> Vec<Bit> {
+    let out: Vec<Bit> = []
+    for s in b.from..b.to {
+        if s >= from && s < to { continue }
+        let n = out.len()
+        if n > 0 && out[n - 1].to == s { out[n - 1].to = s + 1 } else { out.push(Bit { from: s, to: s + 1, card: false }) }
+    }
+    out
+}
+
+impl verify.Model<Reel, Deed> for Bench {
+    fn init(m: Bench, mut out: Vec<Reel>) { out.push(Reel { bits: [Bit { from: 0, to: m.long, card: false }] }) }
+
+    fn actions(m: Bench, s: Reel, mut out: Vec<Deed>) {
+        let n = s.bits.len().to_u8()
+        for a in 0..m.long { for b in a + 1..m.long + 1 { out.push(.Cut { from: a, to: b }) } }
+        // One too many, so that being asked for a clip that isn't there is tried as well.
+        for i in 0..n + 1 {
+            out.push(.Drop { i })
+            for to in 0..n + 1 { out.push(.Shift { i, to }) }
+            for at in 0..m.long + 1 { out.push(.Split { i, at }) }
+            if !has_card(s) { out.push(.Card { i }) }
+        }
+    }
+
+    fn step(m: Bench, s: Reel, a: Deed) -> Option<Reel> {
+        let all = s.bits.clone()
+        let n = all.len()
+        let out: Vec<Bit> = []
+        match a {
+            .Cut { from, to } => {
+                for b in all { if b.card { out.push(b) } else { for r in runs(b, from, to) { out.push(r) } } }
+                // Something always stays.
+                if out.is_empty() { out = all.clone() }
+            }
+            .Split { i, at } => for k in 0..n {
+                let b = all[k]
+                if k != i.to_u64() || b.card || at <= b.from || at >= b.to { out.push(b); continue }
+                out.push(Bit { from: b.from, to: at, card: false })
+                out.push(Bit { from: at, to: b.to, card: false })
+            }
+            .Drop { i } => for k in 0..n { if k != i.to_u64() || n < 2 { out.push(all[k]) } }
+            .Shift { i, to } => {
+                if i.to_u64() >= n { return .Some(s.clone()) }
+                for k in 0..n { if k != i.to_u64() { out.push(all[k]) } }
+                let at = std.num.min(to.to_u64(), n - 1)
+                let rest = out.clone()
+                out = []
+                for k in 0..rest.len() { if k == at { out.push(all[i.to_u64()]) }; out.push(rest[k]) }
+                if at >= rest.len() { out.push(all[i.to_u64()]) }
+            }
+            .Card { i } => {
+                for k in 0..n { if k == i.to_u64() { out.push(Bit { from: 0, to: 1, card: true }) }; out.push(all[k]) }
+                if i.to_u64() >= n { out.push(Bit { from: 0, to: 1, card: true }) }
+            }
+        }
+        if out.len() > m.most { .None } else { .Some(Reel { bits: out }) }
+    }
+
+    fn check(m: Bench, s: Reel, mut broken: Vec<verify.FailureId>) {
+        if s.bits.is_empty() { broken.push(verify.FailureId.invariant("clips", .Custom("nothing is left"))) }
+        for b in s.bits { if b.from >= b.to || b.to > m.long { broken.push(verify.FailureId.invariant("clips", .Custom("a clip is empty or runs past the end"))) } }
+    }
+}
+
+impl verify.Named<Deed> for Bench {
+    fn action_name(m: Bench, a: Deed) -> str { match a { .Cut { .. } => "cut", .Split { .. } => "split", .Drop { .. } => "drop", .Shift { .. } => "move", .Card { .. } => "card" } }
+}
+
+/// The real thing, seen the way the model sees it. `flaw` breaks it on purpose, to show that the
+/// proof would notice.
+struct Real { e: Edit, long: f64, most: u64, flaw: u64 }
+
+fn is_card(r: Real, i: u8) -> bool { let all = r.e.laid(r.long); i.to_u64() < all.len() && all[i.to_u64()].kind is .Card }
+
+impl verify.Sut<Reel, Deed> for Real {
+    fn reset(mut r: Real) { r.e = Edit {} }
+    fn apply(mut r: Real, a: Deed) fails { verify.Refused } {
+        let was = r.e.clone()
+        match a {
+            .Cut { from, to } => {
+                // 1: the far end of a cut is a second short.
+                let end = if r.flaw == 1 && to - from > 1 { to - 1 } else { to }
+                r.e.cut(from.to_f64(), end.to_f64(), r.long)
+            }
+            // What is put in has moments of its own, so a place in the recording is never inside it.
+            .Split { i, at } => if !is_card(r, i) { let _ = r.e.split(i.to_u64(), at.to_f64(), r.long) }
+            .Drop { i } => { let _ = r.e.drop(i.to_u64(), r.long) }
+            // 2: moving to the end stops one early.
+            .Shift { i, to } => r.e.move_clip(i.to_u64(), if r.flaw == 2 && to > 1 { to.to_u64() - 1 } else { to.to_u64() }, r.long)
+            .Card { i } => r.e.insert(i.to_u64(), Clip { from: SPACE, to: SPACE + 1.0, kind: .Card }, r.long)
+        }
+        // 3: the last clip can go.
+        if r.flaw == 3 && a is .Drop(_) && was.laid(r.long).len() == 1 { r.e.clips = [Clip { from: 0.0, to: 0.0 }] }
+        if r.e.clips.len() > r.most { r.e = was; fail verify.Refused {} }
+    }
+    fn observe(r: Real) -> Reel {
+        let bits: Vec<Bit> = []
+        for c in r.e.laid(r.long) { bits.push(if c.kind is .Card { Bit { from: 0, to: 1, card: true } } else { Bit { from: c.from.to_u8(), to: c.to.to_u8(), card: false } }) }
+        Reel { bits }
+    }
+}
+impl verify.Snapshot<Edit> for Real {
+    fn save(r: Real) -> Edit { r.e.clone() }
+    fn restore(mut r: Real, move e: Edit) { r.e = e }
+}
+
+fn clips(long: u8, most: u64, flaw: u64) -> verify.Proof<Deed> needs { std.test.Asserts } {
+    let sp = verify.spec<Bench, Reel, Deed>(Bench { long, most })
+    let found = sp.try_explore(verify.ExploreOptions { name: "clips" })
+    found.verdict.assert_proved()
+    let real = Real { e: Edit {}, long: long.to_f64(), most, flaw }
+    sp.try_refine(found.space, mut real, verify.RefineOptions { name: "clips" }) { r: Reel => r.clone() }
+}
+
+test "every sequence of clip changes does what it says" { clips(4, 4, 0).assert_proved() }
+
+test "the proof of clip changes notices each kind of mistake" {
+    verify.breaks("a cut that ends early", clips(3, 3, 1), verify.BreakOptions {}).assert_caught()
+    verify.breaks("a move that stops early", clips(3, 3, 2), verify.BreakOptions {}).assert_caught()
+    verify.breaks("losing the last clip", clips(3, 3, 3), verify.BreakOptions {}).assert_caught()
+}

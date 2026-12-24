@@ -1,0 +1,314 @@
+/// The lights, for the GPU: how far each reaches, what it does to the air, and what it hangs from.
+namespace site
+
+/// How they light what is about them.
+const GLOWS: str = r#"
+// Two numbers of four to each: see lights.blood.
+fn lamp(i: i32) -> vec4f { return u[AT_LAMPS + i * 2]; }
+fn own(i: i32) -> vec4f { return u[AT_LAMPS + 1 + i * 2]; }
+fn hue(i: i32) -> vec3f {
+  switch i {
+    case 0 { return vec3f(1.0, 0.58, 0.14); }
+    case 1 { return vec3f(0.80, 0.90, 1.0); }
+    case 2 { return vec3f(1.0, 0.66, 0.30); }
+    // As warm as a bulb while it is one, and as blue as a spark after.
+    default { return mix(vec3f(1.0, 0.66, 0.30), vec3f(0.66, 0.80, 1.0), own(FLASH).x); }
+  }
+}
+// One over one and a square, and over one and more than that: how light falls off, without any powers.
+fn fall(far: f32, half_way: f32) -> f32 { let k = far / half_way; return 1.0 / (1.0 + k * k); }
+fn drop(far: f32, half_way: f32) -> f32 { let k = far / half_way; return 1.0 / (1.0 + k * k * (0.45 + 0.55 * k)); }
+// The film light's glass is a rectangle, seen from its side, and all of it shines: this is half its length.
+const GLASS = 14.5;
+// A place from the middle of that glass: how far out in front of it, and how far to the side.
+fn before_glass(p: vec2f) -> vec2f {
+  let v = p - lamp(FILM).xy; let to = own(FILM).xy;
+  return vec2f(dot(v, to), dot(v, vec2f(-to.y, to.x)));
+}
+// Its beam leaves the whole of the glass, as wide as the glass is, and opens out from there. Its edges are
+// sharp at the glass and softer further on, and it thins as it widens.
+fn film(p: vec2f) -> f32 {
+  let m = lamp(FILM).w; let q = before_glass(p); let half = GLASS * m;
+  if (q.x <= 0.0) { return 0.0; }
+  let wide = half + q.x * 0.36; let soft_ = 0.7 + q.x * 0.15;
+  return smoothstep(wide + soft_, wide - soft_, abs(q.y)) * smoothstep(0.0, 2.0, q.x) * (0.45 + 0.55 * sqrt(half / wide)) * 1.25 * drop(q.x, 520.0 * m);
+}
+// How much of a light's beam reaches a place, in points.
+fn beam(i: i32, p: vec2f) -> f32 {
+  let v = p - lamp(i).xy; let far = max(length(v), 1.0); let m = lamp(i).w;
+  switch i {
+    case 0 { return 1.15 * fall(far, 190.0 * m) * smoothstep(-0.9, 0.2, v.y / far) * smoothstep(1200.0, 800.0, far / m); }
+    case 1 { return film(p); }
+    case 2 { return 0.85 * fall(far, 165.0 * m) * smoothstep(750.0, 380.0, far / m); }
+    default { return 0.85 * fall(far, 165.0 * m) * smoothstep(1400.0, 600.0, far / m); }
+  }
+}
+// How much a light does for the blood at a place, which it reaches far beyond its beam.
+fn reach(i: i32, p: vec2f) -> f32 {
+  let v = p - lamp(i).xy; let far = max(length(v), 1.0);
+  let ahead = dot(v, own(i).xy) / far;
+  switch i {
+    case 0 { return min(1.9 * drop(far, 700.0), 1.0); }
+    case 1 { return min(1.6 * drop(far, 520.0), 1.0) * mix(0.42, 1.0, smoothstep(-0.4, 0.7, ahead)); }
+    default { return min(1.3 * drop(far, 380.0), 0.85); }
+  }
+}
+// What the lights come to at a place: how bright, from which side, and the colour they shine in.
+var<private> bright: f32;
+var<private> side: vec2f;
+var<private> shine: vec3f;
+fn lit(p: vec2f) {
+  let rest = u[0].w;
+  var all = 0.0; var most = 1.0; var w = rest * 0.4;
+  side = vec2f(-0.8660, 0.5) * w; shine = SHINE * w;
+  for (var i = 0; i < 4; i++) {
+    let a = lamp(i);
+    if (a.z <= 0.0) { continue; }
+    let r = reach(i, p) * a.z; let v = a.xy - p;
+    all += r; w += r; most = max(most, a.z);
+    side += vec2f(v.x, -v.y) / sqrt(dot(v, v) + 22500.0) * r;
+    shine += select(mix(hue(i), vec3f(1.0), 0.15), vec3f(1.0, 0.74, 0.32), i == STREET) * r;
+  }
+  bright = rest + (1.0 - rest) * min(all, most);
+  side /= w; shine /= w;
+}
+// The streetlight is an old sodium one on a misty night. What reaches the eye is worked out as so much
+// light, and only then as a colour, as film would have it: a little is deep orange, more is amber, and
+// where there is too much it burns out to white.
+fn sodium(much: f32) -> vec3f { return 1.0 - exp(-much * vec3f(3.0, 1.10, 0.09)); }
+// The lit mist. It is thickest about the lamp, and there is more of it below, where the lamp faces.
+fn mist(p: vec2f) -> f32 {
+  let a = lamp(STREET); let v = p - a.xy; let far = length(v) / a.w;
+  let below = smoothstep(-0.75, 0.80, v.y / max(length(v), 1.0));
+  let drift = vec2f(u[0].z * 0.035, -u[0].z * 0.05);
+  let uneven = 0.84 + 0.22 * vnoise(vec2f(v.x + 0.6 * v.y, v.y - 0.6 * v.x) * 0.0052 + drift) + 0.10 * vnoise(vec2f(v.x - 0.4 * v.y, v.y + 0.4 * v.x) * 0.013 - drift);
+  return (0.34 * exp(-far / 62.0) + mix(0.10, 0.34, below) * exp(-far / 185.0) + 0.035 * below * fall(far, 420.0)) * uneven * smoothstep(1200.0, 800.0, far);
+}
+fn street(p: vec2f, mist_: f32, off: f32) -> vec3f {
+  let a = lamp(STREET); let v = p - a.xy; let long = length(v);
+  if (a.z <= 0.0) { return vec3f(0.0); }
+  var much = mist_;
+  // The name stands in the mist and keeps the light from what is behind it, on the side away from the lamp.
+  let back = v * min(0.075, 17.0 * a.w / max(long, 1.0));
+  let soft_ = 1.2 + 0.012 * long;
+  if (off < NEAR) { much *= 1.0 - 0.80 * smoothstep(soft_, -soft_, word(p - back, 0)); }
+  // It lies along the top of the cards as it would on the ground, brightest at the foot of the pole.
+  for (var i = 11; i < 13; i++) {
+    let c = u[i]; let over_ = c.y - p.y;
+    if (c.w > 0.0 && over_ > -5.0 && over_ < 40.0 && p.x > c.x && p.x < c.x + c.z) {
+      let ends = smoothstep(0.0, 30.0, min(p.x - c.x, c.x + c.z - p.x));
+      much += ends * (0.42 * exp(-max(over_, 0.0) / 2.2) + 0.09 * exp(-max(over_, 0.0) / 11.0)) * fall(p.x - own(STREET).x, 210.0 * a.w);
+    }
+  }
+  return sodium(much * a.z);
+}
+// The glare of the lamp itself, which is in the eye and so lies over whatever is before it.
+fn glare(p: vec2f) -> vec3f {
+  let a = lamp(STREET); let far = length((p - a.xy) * vec2f(1.0, 1.08)) / a.w;
+  if (a.z <= 0.0 || far > 190.0) { return vec3f(0.0); }
+  // The middle is past what film can hold, hood and all, and is plain white.
+  let ball = smoothstep(15.5, 8.0, far) * min(a.z, 1.0);
+  let halo = sodium((2.4 * exp(-far / 9.5) + 0.62 * exp(-far / 27.0)) * a.z * smoothstep(190.0, 120.0, far));
+  return mix(halo, vec3f(1.0, 0.985, 0.90), ball);
+}
+// The film light's beam in the air, and the glow along its glass. The light stands before the pools, and so
+// is this seen before them, from the glass on.
+fn filmed(p: vec2f, uneven: f32) -> vec3f {
+  let a = lamp(FILM); let q = before_glass(p) / a.w;
+  if (a.z <= 0.0 || q.x < -12.0 || q.x > 2600.0) { return vec3f(0.0); }
+  let near = length(vec2f(q.x, max(abs(q.y) - GLASS, 0.0)));
+  // Close to the glass there is the most light in the least room.
+  let beam_ = film(p) * (0.25 + 0.42 * exp(-max(q.x, 0.0) / 46.0)) * uneven;
+  return hue(FILM) * a.z * (beam_ + 0.30 * exp(-near / 9.0) * smoothstep(-6.0, 6.0, q.x));
+}
+// The shadow the last heading throws on the wall behind it, away from a bulb. The nearer the light and the
+// closer the letters are to what they fall on, the sharper.
+fn thrown(p: vec2f, a: vec4f) -> f32 {
+  // Nothing of it falls further off than this.
+  let size = u[6].w; let level = u[9];
+  if (p.y < level.x - 0.5 * size || p.y > level.x + 1.7 * size || p.x > u[2].x + (level.w * 6.0 + 0.6) * size) { return 0.0; }
+  let v = p - a.xy; let long = length(v);
+  let back = v * min(0.13, 19.0 * a.w / max(long, 1.0));
+  let soft_ = 0.8 + 0.014 * long;
+  return 0.90 * smoothstep(soft_, -soft_, word(p - back, 2));
+}
+// An arc from one place to another: how far off it is. It is crooked in two sizes, and straight at its ends.
+fn arc(p: vec2f, a: vec2f, b: vec2f, seed: f32) -> f32 {
+  let l = b - a; let long = max(length(l), 1.0); let way = l / long;
+  let along = dot(p - a, way) / long; let t = clamp(along, 0.0, 1.0);
+  let bend = ((vnoise(vec2f(t * 6.0, seed * 13.7)) - 0.5) * 0.42 + (vnoise(vec2f(t * 19.0, seed * 7.1 + 40.0)) - 0.5) * 0.20) * long * sqrt(max(4.0 * t * (1.0 - t), 0.0));
+  let off = dot(p - a, vec2f(-way.y, way.x)) - bend;
+  return length(vec2f(off * 0.72, (along - t) * long));
+}
+// What there is to see of the crash, over whatever is behind it: the flash, the arcs and the sparks.
+fn crashed(p: vec2f) -> vec3f {
+  var c = vec3f(0.0);
+  let a = lamp(FLASH);
+  if (a.z > 0.0 && own(FLASH).x > 0.0) {
+    let far = length(p - a.xy) / a.w;
+    if (far < 700.0) { c += mix(hue(FLASH), vec3f(1.0), 0.35) * a.z * (0.62 * exp(-far / 15.0) + 0.12 * exp(-far / 70.0)); }
+  }
+  for (var i = 0; i < 2; i++) {
+    let e = u[AT_BOLTS + i * 2]; let k = u[AT_BOLTS + 1 + i * 2];
+    if (k.x <= 0.0 || length(p - 0.5 * (e.xy + e.zw)) > 0.6 * length(e.zw - e.xy) + 90.0) { continue; }
+    let d = arc(p, e.xy, e.zw, k.y);
+    // A finer one goes its own way.
+    let d2 = arc(p, e.xy, e.zw + vec2f(-0.22, 0.30) * length(e.zw - e.xy), k.y + 9.0);
+    c += k.x * (vec3f(1.0) * 1.3 * exp(-d * d / 0.9) + vec3f(0.42, 0.62, 1.0) * (0.60 * exp(-d / 4.0) + 0.14 * exp(-d / 20.0)) + vec3f(0.60, 0.76, 1.0) * 0.55 * exp(-d2 * d2 / 0.35));
+  }
+  let box = u[AT_BOUNDS];
+  if (all(p > box.xy - 30.0) && all(p < box.zw + 30.0)) {
+    for (var i = 0; i < i32(u[AT_COUNTS].y); i++) {
+      let s = u[AT_SPARKS + i]; let w = p - s.xy; let l = -s.zw;
+      if (dot(w, w) > 2.0 * dot(l, l) + 400.0) { continue; }
+      let heat = u[AT_HEATS + i / 4][i % 4];
+      let h = clamp(dot(w, l) / max(dot(l, l), 0.01), 0.0, 1.0); let d = length(w - l * h);
+      if (d > 14.0) { continue; }
+      // It cools as it goes: white, yellow, orange, and a dull red.
+      let hot = vec3f(1.0, smoothstep(0.0, 0.75, heat) * 0.92, smoothstep(0.45, 1.0, heat) * 0.80);
+      c += hot * smoothstep(0.0, 0.25, heat) * (1.0 - 0.75 * h) * (1.2 * smoothstep(1.5, 0.4, d) + 0.22 * exp(-d / 3.2));
+    }
+  }
+  return min(c, vec3f(1.0));
+}
+// The air, which a little mist makes the beams show in: how much of the bulbs' beam there is at a place, of
+// the flash's, of the glow about the bulbs, and how thick the mist is in the film light's beam.
+fn airs(p: vec2f) -> vec4f {
+  let v = p - lamp(STREET).xy; let drift = vec2f(u[0].z * 0.05, -u[0].z * 0.09);
+  // It drifts, in two sizes laid askew, so that neither shows its grid.
+  let wide = vnoise(vec2f(v.x + 0.6 * v.y, v.y - 0.6 * v.x) * 0.006 + drift); let fine = vnoise(vec2f(v.x - 0.4 * v.y, v.y + 0.4 * v.x) * 0.017 - drift);
+  let uneven = 0.86 + 0.18 * wide + 0.10 * fine;
+  var c = vec4f(0.0, 0.0, 0.0, uneven);
+  if (lamp(BULB).z > 0.0) { c.x = 0.34 * lamp(BULB).z * beam(BULB, p) * uneven; }
+  if (lamp(FLASH).z > 0.0) { c.y = 0.34 * lamp(FLASH).z * beam(FLASH, p) * uneven; }
+  for (var j = 0; j < 3; j++) {
+    let a = u[AT_BULBS + j * 2]; let light = select(a.z, lamp(BULB).z, j == 0); let far = length(p - a.xy) / u[AT_BULBS + 1 + j * 2].z;
+    if (light > 0.0 && far < 420.0) { c.z += light * (0.10 * exp(-far / 70.0) + 0.45 * exp(-far / 17.0)); }
+  }
+  return c;
+}
+fn air(p: vec2f, rough_: vec4f, mist_: f32, off: f32) -> vec3f {
+  var c = vec3f(0.0);
+  if (BULBS_HERE) {
+    var b = rough_.x;
+    if (b > 0.0014 && off < NEAR) { b *= 1.0 - thrown(p, lamp(BULB)); }
+    c += hue(BULB) * (b + rough_.z);
+  }
+  if (CRASH_HERE) {
+    var b = rough_.y;
+    if (b > 0.0014) { if (off < NEAR) { b *= 1.0 - thrown(p, lamp(FLASH)); } c += hue(FLASH) * b; }
+  }
+  if (STREET_HERE) { c += street(p, mist_, off); }
+  return c;
+}
+"#
+
+/// A bar and a slab, which the rest are made of.
+const BARS: str = r#"
+fn rod(p: vec2f, a: vec2f, b: vec2f, ra: f32, rb: f32) -> f32 {
+  let l = b - a; let h = clamp(dot(p - a, l) / dot(l, l), 0.0, 1.0);
+  return length(p - a - l * h) - mix(ra, rb, h);
+}
+fn slab(p: vec2f, half: vec2f, r: f32) -> f32 {
+  let q = abs(p) - half + r;
+  return length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - r;
+}
+// One thing laid over another, its colour by how much of it there is.
+fn over(under: vec4f, c: vec3f, a: f32) -> vec4f { return mix(under, vec4f(c, 1.0), a); }
+"#
+
+/// What they hang from and stand on.
+const FIXTURES: str = r#"
+// The lights themselves: what each hangs from or stands on, and its glass. How much of it there is comes last.
+fn fixtures(p: vec2f, sharp: f32) -> vec4f {
+  var f = vec4f(0.0);
+  let iron = vec3f(0.055, 0.048, 0.052);
+  let s = lamp(STREET); let sv = p - s.xy; let m = s.w; let q0 = sv / m;
+  if (STREET_HERE && abs(q0.x) < 34.0 && q0.y > -26.0 && p.y < own(STREET).y) {
+    // A thin pole, wider towards its foot. Against the lit mist it is dark, with a line of light down the
+    // side that is round to the lamp.
+    let x0 = own(STREET).x; let r = mix(1.9, 3.4, clamp(q0.y / 420.0, 0.0, 1.0)) * m;
+    let across = (p.x - x0) / r; let down = max(q0.y, 0.0);
+    let line = smoothstep(0.15, 0.95, across) * (0.75 * exp(-down / 95.0) + 0.10 * exp(-down / 420.0));
+    let dark = vec3f(0.026, 0.020, 0.018) + vec3f(0.040, 0.038, 0.040) * pow(max(1.0 - abs(across + 0.35), 0.0), 2.0);
+    let shaft = max(abs(p.x - x0) - r, s.y + 5.0 * m - p.y);
+    f = over(f, dark + sodium(line * s.z * 0.8), smoothstep(0.5, -0.5, shaft * sharp) * smoothstep(own(STREET).y, own(STREET).y - 90.0, p.y));
+    // A short bracket, the hood, and the glass under it.
+    let metal_ = vec3f(0.055, 0.050, 0.050);
+    let arm = rod(q0, vec2f((x0 - s.x) / m, 6.0), vec2f(-4.0, -9.0), 1.9, 1.9) * m;
+    f = over(f, metal_, smoothstep(0.5, -0.5, arm * sharp));
+    let hood = max(length(q0 * vec2f(1.0, 1.15)) - 13.0, q0.y + 1.5) * m;
+    f = over(f, metal_ * (1.0 + 1.6 * smoothstep(-5.0, -11.0, q0.y)), smoothstep(0.5, -0.5, hood * sharp));
+    let bowl = max(length(q0 * vec2f(1.0, 1.25)) - 11.0, -1.5 - q0.y) * m;
+    f = over(f, mix(vec3f(0.12, 0.095, 0.07), vec3f(1.0, 0.98, 0.86), min(s.z, 1.0)), smoothstep(0.5, -0.5, bowl * sharp));
+  }
+  let l = lamp(FILM); let lv = p - l.xy;
+  if (FILM_HERE && abs(lv.x) < 70.0 * l.w && abs(lv.y) < 260.0) {
+    // A stand, a yoke, the housing, and two flaps before the glass.
+    let aim = own(FILM).xy; let k = l.w;
+    let q = vec2f(dot(lv, aim), dot(lv, vec2f(-aim.y, aim.x))) / k;
+    let hold = l.xy - aim * 22.0 * k;
+    let end = own(FILM).z; let way = sign(end - l.y);
+    var d = rod(p, hold + vec2f(0.0, 19.0 * k * way), vec2f(hold.x, end), 1.7 * k, 2.3 * k);
+    d = min(d, rod(p, hold, hold + vec2f(0.0, 20.0 * k * way), 3.0 * k, 3.0 * k));
+    var house = min(slab(q + vec2f(21.0, 0.0), vec2f(17.0, 15.0), 5.0), slab(q + vec2f(40.0, 0.0), vec2f(4.0, 9.0), 2.0)) * k;
+    house = min(house, slab(q + vec2f(4.0, 0.0), vec2f(3.0, 17.5), 1.5) * k);
+    let flaps = min(rod(q, vec2f(0.0, -17.0), vec2f(19.0, -27.0), 1.3, 1.0), rod(q, vec2f(0.0, 17.0), vec2f(19.0, 27.0), 1.3, 1.0)) * k;
+    f = over(f, iron * 1.5 + 0.05 * l.z, smoothstep(0.5, -0.5, d * sharp));
+    // Its edges catch the light of the room, or there would be nothing to see of it.
+    f = over(f, iron * 1.25 + vec3f(0.15, 0.155, 0.17) * smoothstep(-2.2, -0.4, house), smoothstep(0.5, -0.5, house * sharp));
+    f = over(f, iron * 1.8 + hue(FILM) * 0.55 * l.z, smoothstep(0.5, -0.5, flaps * sharp));
+    let glass = slab(q - vec2f(0.5, 0.0), vec2f(2.4, 14.5), 2.2) * k;
+    f = over(f, mix(vec3f(0.10, 0.11, 0.13), vec3f(0.96, 0.99, 1.0), min(l.z, 1.0)), smoothstep(0.5, -0.5, glass * sharp));
+  }
+  for (var j = 0; j < 3 && BULBS_HERE; j++) {
+    let b = u[AT_BULBS + j * 2]; let hook = u[AT_BULBS + 1 + j * 2].xy; let k = u[AT_BULBS + 1 + j * 2].z;
+    if (b.w < 0.0 || p.y < hook.y || p.y > max(b.y, hook.y) + 40.0 || p.x < min(b.x, hook.x) - 24.0 || p.x > max(b.x, hook.x) + 24.0) { continue; }
+    let bv = p - b.xy; let up = normalize(hook - b.xy);
+    let q = vec2f(dot(bv, vec2f(-up.y, up.x)), dot(bv, up)) / k;
+    // What falls on the cord and the cap from the flash, when there is one.
+    let near = lamp(FLASH).z * own(FLASH).x * fall(length(p - lamp(FLASH).xy), 90.0) * hue(FLASH);
+    let cord = rod(p, b.xy + up * 20.0 * k, hook, 0.9, 0.9);
+    f = over(f, iron * 1.7 + hue(BULB) * 0.22 * b.z * exp(-length(bv) / 60.0) + 0.45 * near, smoothstep(0.5, -0.5, cord * sharp));
+    let cap = slab(q - vec2f(0.0, 17.0), vec2f(4.6, 6.0), 1.5) * k;
+    f = over(f, iron * 1.6 + hue(BULB) * 0.20 * b.z + 0.40 * near * (1.0 - 0.10 * abs(q.x)), smoothstep(0.5, -0.5, cap * sharp));
+    // Round below, and drawn in towards the cap.
+    var glass = (length(vec2f(q.x, q.y - clamp(q.y, 0.0, 9.0))) - mix(9.5, 4.2, smoothstep(0.0, 10.0, q.y))) * k;
+    if (b.w > 0.5) {
+      let wire = exp(-length(q / vec2f(1.0, 0.7)) / 4.0);
+      f = over(f, mix(vec3f(0.12, 0.10, 0.09), vec3f(1.0, 0.80, 0.46) + vec3f(0.0, 0.18, 0.44) * wire, min(b.z, 1.0)), smoothstep(0.5, -0.5, glass * sharp));
+    } else {
+      // Only a jagged collar of it is left, and the two wires that held the filament.
+      let jag = 5.2 + 5.0 * abs(fract(q.x * 0.21 + f32(j) * 0.37) - 0.5) - 1.6 * abs(fract(q.x * 0.53) - 0.5);
+      glass = max(glass, (jag - q.y) * k * 0.7);
+      let rim = smoothstep(-1.5, -0.2, glass);
+      f = over(f, vec3f(0.10, 0.10, 0.11) + vec3f(0.30, 0.31, 0.34) * rim + near * (0.3 + 0.7 * rim), smoothstep(0.5, -0.5, glass * sharp) * mix(0.45, 0.95, rim));
+      let wires = min(rod(q, vec2f(-1.6, 11.0), vec2f(-3.0, 1.0), 0.55, 0.4), rod(q, vec2f(1.6, 11.0), vec2f(2.4, 3.5), 0.55, 0.4)) * k;
+      f = over(f, vec3f(0.34, 0.27, 0.22) + near, smoothstep(0.5, -0.5, wires * sharp));
+    }
+  }
+  let box = u[AT_BOUNDS];
+  if (CRASH_HERE && all(p > box.xy - 10.0) && all(p < box.zw + 10.0)) {
+    // The pieces of glass: three corners each, no two alike. They tumble, so each is now wide and now thin.
+    for (var i = 0; i < i32(u[AT_COUNTS].x); i++) {
+      let g = u[AT_GLASS + i]; let w = p - g.xy;
+      if (dot(w, w) > g.w * g.w * 1.7) { continue; }
+      let n = f32(i); let cs = vec2f(cos(g.z), sin(g.z));
+      let tilt = cos(g.z * 1.3 + n * 1.9);
+      let q = vec2f(w.x * cs.x + w.y * cs.y, (w.y * cs.x - w.x * cs.y) / max(abs(tilt), 0.22)) / max(g.w, 0.01);
+      let a = vec2f(1.0, 0.25 * sin(n * 2.4)); let b = vec2f(-0.55, 0.40 + 0.35 * fract(n * 0.618)); let c = vec2f(-0.45 - 0.4 * fract(n * 0.377), -0.45);
+      let e0 = b - a; let e1 = c - b; let e2 = a - c;
+      let d = g.w * max((e0.y * (q.x - a.x) - e0.x * (q.y - a.y)) / length(e0), max((e1.y * (q.x - b.x) - e1.x * (q.y - b.y)) / length(e1), (e2.y * (q.x - c.x) - e2.x * (q.y - c.y)) / length(e2)));
+      let from_bulb = hue(BULB) * lamp(BULB).z * fall(length(p - lamp(BULB).xy), 150.0);
+      let from_flash = hue(FLASH) * lamp(FLASH).z * fall(length(p - lamp(FLASH).xy), 110.0);
+      // Solid, and shaded across, as it is a piece of a round thing. Now and then it is turned just so.
+      let glint = pow(abs(sin(g.z * 1.7 + n)), 10.0);
+      let across = 0.5 + 0.5 * clamp(q.x * 0.8 + q.y * 0.9, -1.0, 1.0);
+      let shade = 0.34 + 0.50 * across + 0.30 * (1.0 - abs(tilt)) + 1.3 * glint;
+      let edge = smoothstep(-0.9, -0.2, d) * across;
+      f = over(f, (vec3f(0.09, 0.09, 0.10) + from_bulb + from_flash) * (shade + 0.35 * edge), smoothstep(0.5, -0.5, d * sharp) * 0.88);
+    }
+  }
+  return f;
+}
+"#

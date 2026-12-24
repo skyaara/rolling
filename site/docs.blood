@@ -1,0 +1,277 @@
+/// The pages of docs: where everything on them is, and drawing what is in sight. The words are in manual.blood.
+namespace site
+
+@derive(Copy, Eq)
+pub enum View { Home, Cli, Scripting, Terms, Privacy }
+
+/// What asks for each page, and for a part of the one that is shown, or a copy of a piece of its code.
+const PAGES: u32 = 40
+const PART: u32 = 100
+const COPIES: u32 = 1000
+
+/// A line of words, from the top left of the page's card.
+struct Piece { x: f32, y: f32, w: f32, text: str, size: f32, rgb: u32 }
+
+/// A page laid out for a card of some width.
+pub struct Laid { w: f32, tall: f32, names: Vec<str>, tops: Vec<f32>, pieces: Vec<Piece>, codes: Vec<(Spot, str)>, tables: Vec<Spot>, heads: Vec<Spot>, rules: Vec<Spot> }
+
+pub fn nothing_laid() -> Laid { Laid { w: 0.0, tall: 0.0, names: [], tops: [], pieces: [], codes: [], tables: [], heads: [], rules: [] } }
+
+const CODE: f32 = 14.0
+const CODE_LEAD: f32 = 22.0
+/// How wide the list of a page's parts is, and how tall one of them.
+const LIST_W: f32 = 232.0
+const LIST_ROW: f32 = 30.0
+const FAR_OFF: f32 = 1.0e6
+
+fn sections(view: View) -> Vec<Section> { match view { .Home => [], .Cli => cli(), .Scripting => scripting(), .Terms => terms(), .Privacy => privacy() } }
+fn intro(view: View) -> str {
+    match view {
+        .Home => ""
+        .Cli => "Anything you can do in Rolling you can do from the terminal, and so can your agent. Many commands also take --json, for when a program is going to read the answer."
+        .Scripting => "A script is a small Psychoscript program that says what should happen in your app. Rolling carries it out in the real window while it films, so you get the same demo every time you run it."
+        .Terms => TERMS
+        .Privacy => PRIVACY
+    }
+}
+
+/// Which of the cast words a heading of the page is.
+fn word_of(s: Page, i: u64) -> u64 { if i > 0 { i } else { match s.view { .Home => 0, .Cli => OPENING + 1, .Scripting => OPENING + 2, .Terms => OPENING + 3, .Privacy => OPENING + 4 } } }
+
+/// Code cut into lines no longer than `w`. What is cut goes on a little further in.
+fn code_lines(text: str, w: f32) -> Vec<str> {
+    let most = std.num.max(16u64, (w / (CODE * 0.61)).to_u64())
+    let out: Vec<str> = []
+    for line in text.split("\n") {
+        if line.len() <= most { out.push(line.clone()); continue }
+        let deep: u64 = 0
+        while deep < line.len() && line.byte(deep) == ' ' { deep += 1 }
+        let now = line[0..deep].clone()
+        let any = false
+        let rest = line[deep..line.len()].clone()
+        for word in rest.split(" ") {
+            if any && now.len() + 1 + word.len() > most {
+                out.push(std.mem.take(mut now))
+                for _ in 0..deep + 2 { now.push(" ") }
+                any = false
+            }
+            if any { now.push(" ") }
+            now.push(word)
+            any = true
+        }
+        out.push(move now)
+    }
+    out
+}
+
+/// What stands over the first column of a table that starts at row `at`.
+fn column(view: View, part: Section, at: u64) -> str {
+    if view == .Scripting { return "Code" }
+    if view == .Privacy { return if at == 0 && part.rows[0].0.starts_with("S") { "Permission" } else { "What for" } }
+    let i = at
+    while i < part.rows.len() && !part.rows[i].1.is_empty() { if !part.rows[i].0.starts_with("--") { return "Command" }; i += 1 }
+    "Option"
+}
+const DOES: str = "What it does"
+
+/// The room round the words of a table, and how tall its first row is.
+const CELL: f32 = 14.0
+const CELL_Y: f32 = 10.0
+const HEAD: f32 = 40.0
+
+fn lay(view: View, w: f32) -> Laid {
+    let side = side_of(w)
+    let room = w - side * 2.0
+    let beside = room >= 640.0
+    let l = nothing_laid()
+    l.w = w
+    let y = side + 2.0
+    for part in sections(view) {
+        l.names.push(part.name.clone())
+        l.tops.push(y)
+        l.pieces.push(Piece { x: side, y, w: room, text: part.name.clone(), size: NAME, rgb: WHITE })
+        y += 32.0
+        if !part.about.is_empty() {
+            for one in lines(part.about, SMALL, 0.61, std.f32.min(room, 700.0)) { l.pieces.push(Piece { x: side, y, w: room, text: one.clone(), size: SMALL, rgb: SOFTER }); y += LEAD }
+        }
+        y += 14.0
+        // Where the table that is being laid starts, if one is.
+        let from: f32 = -1.0
+        for r in 0..part.rows.len() {
+            let row = part.rows[r]
+            // Words on their own say what the code under them is for.
+            if row.0.is_empty() {
+                for one in lines(row.1, SMALL, 0.61, std.f32.min(room, 700.0)) { l.pieces.push(Piece { x: side, y, w: room, text: one.clone(), size: SMALL, rgb: SOFTER }); y += LEAD }
+                y += 12.0
+                continue
+            }
+            if row.1.is_empty() {
+                let all = code_lines(row.0, room - 32.0)
+                let h = all.len().to_f32() * CODE_LEAD + 28.0
+                l.codes.push((Spot { x: side, y, w: room, h }, row.0.clone()))
+                for i in 0..all.len() { l.pieces.push(Piece { x: side + 16.0, y: y + 14.0 + i.to_f32() * CODE_LEAD, w: room - 32.0, text: all[i].clone(), size: CODE, rgb: INK }) }
+                y += h + (if r + 1 < part.rows.len() && part.rows[r + 1].0.is_empty() { 30.0 } else { 18.0 })
+                continue
+            }
+            let left = if beside { std.f32.round(room * 0.42) } else { room }
+            if from < 0.0 {
+                from = y
+                if beside {
+                    l.heads.push(Spot { x: side, y, w: room, h: HEAD })
+                    let at = y + (HEAD - LEAD) / 2.0
+                    l.pieces.push(Piece { x: side + CELL, y: at, w: left - CELL, text: column(view, part, r), size: SMALL, rgb: SOFTER })
+                    l.pieces.push(Piece { x: side + left, y: at, w: room - left - CELL, text: DOES, size: SMALL, rgb: SOFTER })
+                    y += HEAD
+                }
+            }
+            if y > from { l.rules.push(Spot { x: side, y, w: room, h: 1.0 }) }
+            // What it does stands beside it where there is room, and under it where there is not.
+            let all = code_lines(row.0, left - CELL * 2.0)
+            for i in 0..all.len() { l.pieces.push(Piece { x: side + CELL, y: y + CELL_Y + i.to_f32() * LEAD, w: left - CELL, text: all[i].clone(), size: CODE, rgb: INK }) }
+            let down = if beside { 0.0 } else { all.len().to_f32() * LEAD }
+            let wide = if beside { room - left - CELL } else { room - CELL * 2.0 }
+            let does = lines(row.1, CODE, 0.61, wide)
+            for i in 0..does.len() { l.pieces.push(Piece { x: if beside { side + left } else { side + CELL }, y: y + CELL_Y + down + i.to_f32() * LEAD, w: wide, text: does[i].clone(), size: CODE, rgb: SOFTER }) }
+            y += std.f32.max(all.len().to_f32() * LEAD, down + does.len().to_f32() * LEAD) + CELL_Y * 2.0
+            if r + 1 == part.rows.len() || part.rows[r + 1].1.is_empty() {
+                l.tables.push(Spot { x: side, y: from, w: room, h: y - from })
+                from = -1.0
+                y += 18.0
+            }
+        }
+        y += 30.0
+    }
+    l.tall = y - 48.0 + side
+    l
+}
+
+fn has_list(s: Page) -> bool { s.w >= 1000.0 }
+fn card_w(s: Page) -> f32 {
+    let wide = std.f32.min(s.w - brim_of(s.w) * 2.0, 1500.0)
+    if has_list(s) { std.f32.min(wide - LIST_W - 20.0, 1080.0) } else { wide }
+}
+
+/// Lays the page out again if it is another, or of another width.
+pub fn relay(mut s: Page) {
+    if s.view == .Home { if s.laid.w > 0.0 { s.laid = nothing_laid() }; return }
+    let w = card_w(s)
+    if s.laid.w != w { s.laid = lay(s.view, w) }
+}
+
+/// Where everything is on the page that is shown.
+pub fn plan_of(s: Page) -> Plan {
+    if s.view == .Home { return plan(s.w, s.h) }
+    let small = s.w < 700.0
+    let brim = brim_of(s.w)
+    let wide = std.f32.min(s.w - brim * 2.0, 1500.0)
+    let long = s.mould.casts[word_of(s, 0)].wide
+    let size = std.f32.min(std.f32.min(s.h * 0.20, if small { 96.0 } else { 150.0 }), wide * (if small { 0.98 } else { 0.55 }) / long)
+    let top: f32 = if small { 88.0 } else { 76.0 }
+    let y = top + size * (ABOVE + BELOW) + 26.0 + lines(intro(s.view), SMALL, 0.61, std.f32.min(wide, 620.0)).len().to_f32() * LEAD + 30.0 + (if s.view == .Scripting { BUTTON + 20.0 } else { 0.0 })
+    let card = Spot { x: if has_list(s) { brim + LIST_W + 20.0 } else { brim }, y, w: s.laid.w, h: s.laid.tall }
+    // The light by the name stands behind the card. All else on the first page is out of sight.
+    let away = Spot { x: 0.0, y: FAR_OFF, w: 0.0, h: 0.0 }
+    let foot = Spot { x: 0.0, y: std.f32.round(std.f32.max(y + card.h + BEFORE_FOOT, s.h - footer_tall(s.w))), w: s.w, h: footer_tall(s.w) }
+    Plan { brim, sizes: [size, 60.0, 60.0], tops: [top, FAR_OFF, FAR_OFF], clips: [card, away, away, away, away, away, away, away], get: away, steps: [away, card, away], foot, tall: foot.y + foot.h }
+}
+
+/// The list of the page's parts. It stays in sight as the page goes by.
+fn list(mut v: ui.View<Msg>, s: Page, p: Plan) {
+    let n = s.laid.names.len()
+    let tall = n.to_f32() * LIST_ROW
+    let y = std.f32.min(std.f32.max(p.steps[1].y + 14.0, s.down + 24.0), p.steps[1].y + p.steps[1].h - tall)
+    let here: u64 = 0
+    for i in 0..n { if p.steps[1].y + s.laid.tops[i] <= s.down + 140.0 { here = i } }
+    if s.down > 0.0 && s.down >= p.tall - s.h - 2.0 { here = n - 1 }
+    for i in 0..n {
+        put(mut v, "part $i", Spot { x: p.brim - 8.0, y: y + i.to_f32() * LIST_ROW, w: LIST_W, h: LIST_ROW }, ui.Style {}) { mut v =>
+            v.button_box("press", s.laid.names[i], .Fill, .Fill, v.style(ui.Style {
+                font: ui.Font.aligned(CODE, MONO, .Left), color: .Some(ink(if i == here { WHITE } else { SOFTER })), radius: 6.0
+                bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.from_rgb(WHITE, 0.06)), pressed_bg: .Some(ui.Color.from_rgb(WHITE, 0.10))
+            }), Msg.Go(PART + i.to_u32()))
+        }
+    }
+}
+
+fn docs(mut v: ui.View<Msg>, s: Page, p: Plan) {
+    let wide = std.f32.min(s.w - p.brim * 2.0, 620.0)
+    let y = p.tops[0] + p.sizes[0] * (ABOVE + BELOW) + 26.0
+    let tall = say(mut v, "intro", lines(intro(s.view), SMALL, 0.61, wide), p.brim, y, wide, SMALL, MONO, INK, LEAD)
+    if s.view == .Scripting { marked(mut v, "psycho", "Psychoscript", Spot { x: p.brim, y: y + tall + 20.0, w: 164.0, h: BUTTON }, PSYCHO, OCTOCAT, 18.0) }
+    if has_list(s) { list(mut v, s, p) }
+    put(mut v, "card", p.steps[1], ui.Style { radius: 10.0, bg: .Some(ink(CARD)), border_w: 1.0, border: .Some(ink(RULE)) }) { _ => () }
+    let (top, foot) = (s.down - p.steps[1].y - 160.0, s.down - p.steps[1].y + s.h + 160.0)
+    for i in 0..s.laid.codes.len() {
+        let at = s.laid.codes[i].0
+        if at.y + at.h < top || at.y > foot { continue }
+        put(mut v, "code $i", Spot { x: p.steps[1].x + at.x, y: p.steps[1].y + at.y, w: at.w, h: at.h }, ui.Style { radius: 8.0, bg: .Some(ink(0x171214)) }) { _ => () }
+    }
+    for i in 0..s.laid.heads.len() {
+        let at = s.laid.heads[i]
+        if at.y + at.h < top || at.y > foot { continue }
+        put(mut v, "head $i", Spot { x: p.steps[1].x + at.x, y: p.steps[1].y + at.y, w: at.w, h: at.h }, ui.Style { radius: 8.0, bg: .Some(ink(0x171214)) }) { _ => () }
+    }
+    for i in 0..s.laid.rules.len() {
+        let at = s.laid.rules[i]
+        if at.y < top || at.y > foot { continue }
+        put(mut v, "rule $i", Spot { x: p.steps[1].x + at.x, y: p.steps[1].y + at.y, w: at.w, h: at.h }, ui.Style { bg: .Some(ink(RULE)) }) { _ => () }
+    }
+    for i in 0..s.laid.tables.len() {
+        let at = s.laid.tables[i]
+        if at.y + at.h < top || at.y > foot { continue }
+        put(mut v, "table $i", Spot { x: p.steps[1].x + at.x, y: p.steps[1].y + at.y, w: at.w, h: at.h }, ui.Style { radius: 8.0, border_w: 1.0, border: .Some(ink(RULE)) }) { _ => () }
+    }
+    for i in 0..s.laid.pieces.len() {
+        let one = s.laid.pieces[i]
+        if one.y + LEAD < top || one.y > foot { continue }
+        put(mut v, "piece $i", Spot { x: p.steps[1].x + one.x, y: p.steps[1].y + one.y, w: one.w, h: LEAD }, ui.Style {}) { mut v =>
+            v.text_box("words", one.text, .Fill, .Fill, v.style(ui.Style { font: ui.Font.sized(one.size, MONO), color: .Some(ink(one.rgb)) }))
+        }
+    }
+    for i in 0..s.laid.codes.len() {
+        let at = s.laid.codes[i].0
+        if at.y + at.h < top || at.y > foot { continue }
+        let what = COPIES + i.to_u32()
+        press(mut v, "copy $i", if s.copied == what { "Copied" } else { "Copy" }, Spot { x: p.steps[1].x + at.x + at.w - 82.0, y: p.steps[1].y + at.y + 10.0, w: 72.0, h: 30.0 }, what)
+    }
+}
+
+/// How far down the page a press asks to go.
+fn goes(s: Page, p: Plan, what: u32) -> f32 {
+    if what < PART || s.laid.tops.is_empty() { return 0.0 }
+    p.steps[1].y + s.laid.tops[std.num.min((what - PART).to_u64(), s.laid.tops.len() - 1)] - 24.0
+}
+
+/// A page of docs as Markdown: for a screen reader, and for agents, who read it at cli.md and scripting.md.
+fn markdown(view: View) -> str {
+    let out = match view { .Home => "", .Cli => "# Rolling CLI\n\n", .Scripting => "# Rolling scripts\n\n", .Terms => "# Terms\n\n", .Privacy => "# Privacy\n\n" }
+    out.push(intro(view))
+    out.push("\n")
+    if view == .Scripting { out.push("\nPsychoscript is open source: ${LINKS[4].1}\n") }
+    for part in sections(view) {
+        out.push("\n## ${part.name}\n\n")
+        if !part.about.is_empty() { out.push("${part.about}\n\n") }
+        for r in 0..part.rows.len() {
+            let row = part.rows[r]
+            if row.0.is_empty() { out.push("${row.1}\n\n"); continue }
+            if row.1.is_empty() {
+                out.push(if view == .Cli { "```sh\n" } else { "```js\n" })
+                out.push("${row.0}\n```\n\n")
+                continue
+            }
+            if r == 0 || part.rows[r - 1].1.is_empty() { out.push("| ${column(view, part, r)} | $DOES |\n| --- | --- |\n") }
+            out.push("| `${row.0.replace("|", "\\|").replace("\n", "`<br>`")}` | ${row.1.replace("|", "\\|")} |\n")
+            if r + 1 < part.rows.len() && part.rows[r + 1].1.is_empty() { out.push("\n") }
+        }
+    }
+    out
+}
+
+/// The first page as Markdown, which agents look for at llms.txt.
+fn llms() -> str {
+    let out = "# Rolling\n\n> $LINE $MORE\n\n## Docs\n\n- [Setup](setup.md): how an agent installs Rolling and gets it ready\n- [CLI](cli.md): how to film, edit and render from the terminal\n- [Scripts](scripting.md): how to write the Psychoscript that films a demo\n- [Skill](skill.md): what an agent needs to know to use Rolling, to be saved as SKILL.md in ~/.claude/skills/rolling or ~/.agents/skills/rolling\n\n## What it can do\n\n"
+    for c in CLIPS { out.push("- ${c.0}: ${c.1}\n") }
+    out.push("\n## Set it up\n\n")
+    out.push("${STEPS[0].1}\n\n> $REQUEST\n\nWorks with ${std.text.join([AGENTS[i].clone() for i in 0..5], ", ")}, and any other AI agent that can run commands and execute scripts.\n\n## Links\n\n- Download: ${LINKS[0].1}\n- Source: ${LINKS[2].1}\n- [Terms](terms.md)\n- [Privacy](privacy.md)\n- Psychoscript, which scripts are written in: ${LINKS[4].1}\n- Built by: ${LINKS[3].1}\n")
+    out
+}

@@ -1,0 +1,69 @@
+/// What happens to files: names already taken, and the power going at any moment while saving.
+///
+/// `std.sim`'s disk forgets what wasn't flushed when it is cut, and may land files half written, as
+/// a real one may. The sweep cuts it before and after every single write.
+namespace rolling.take
+
+fn a_track(seconds: f64) -> rolling.track.Track {
+    rolling.track.Track { app: "Orders", width: 100.0, height: 80.0, seconds, captions: [], samples: [for_t(i) for i in 0..60u64] }
+}
+fn for_t(i: u64) -> rolling.track.Sample { rolling.track.Sample { t: i.to_f64() / 10.0, x: 1.0, y: 2.0, down: false } }
+const HERE: str = "/r/Orders 1.take"
+
+/// A recording that has been going for a while, as it saves how far it has got.
+layer SavingOn: std.sim.CutSweepTarget needs { std.sys.Fs } {
+    fn setup() fails { std.sys.IoError } { std.sys.Fs.make_dir_all(HERE)?; std.sys.Fs.write("$HERE/filming", [1])?; std.sys.Fs.write(notes(HERE), std.bytes.of_str(std.json.encode(a_track(1.0))))? }
+    fn run() fails { std.sys.IoError } { so_far(HERE, a_track(2.0))? }
+    fn verify() -> bool fails { std.sys.IoError } {
+        let t = load(HERE) catch { Unreadable { .. } => return false }
+        is_unfinished(HERE) && (t.seconds == 1.0 || t.seconds == 2.0)
+    }
+}
+
+/// The end of a recording: once it isn't marked as unfinished, all of it is there.
+layer Finishing: std.sim.CutSweepTarget needs { std.sys.Fs } {
+    fn setup() fails { std.sys.IoError } { std.sys.Fs.make_dir_all(HERE)?; std.sys.Fs.write("$HERE/filming", [1])?; std.sys.Fs.write(notes(HERE), std.bytes.of_str(std.json.encode(a_track(1.0))))? }
+    fn run() fails { std.sys.IoError } { save(HERE, a_track(3.0))?; finished(HERE) }
+    fn verify() -> bool fails { std.sys.IoError } {
+        let t = load(HERE) catch { Unreadable { .. } => return false }
+        if is_unfinished(HERE) { t.seconds == 1.0 || t.seconds == 3.0 } else { t.seconds == 3.0 }
+    }
+}
+
+/// Changes to an edit: the old ones or the new ones, never neither.
+layer Editing: std.sim.CutSweepTarget needs { std.sys.Fs } {
+    fn setup() fails { std.sys.IoError } { std.sys.Fs.make_dir_all(HERE)?; std.sys.Fs.write(changes(HERE), std.bytes.of_str(std.json.encode(rolling.edit.Edit { start: 1.0 })))? }
+    fn run() fails { std.sys.IoError } { save_edit(HERE, rolling.edit.Edit { start: 2.0 })? }
+    fn verify() -> bool fails { std.sys.IoError } {
+        let e = std.json.decode<rolling.edit.Edit>(std.sys.Fs.read_text(changes(HERE)) ?? "") catch { std.json.Bad { .. } => return false }
+        e.start == 1.0 || e.start == 2.0
+    }
+}
+
+fn told(what: str, s: std.sim.CutSweep) -> bool { let _ = dbg("$what: ${s.edges()} writes, ${s.checks()} power cuts, ok ${s.passed()}, first bad ${s.first_bad().0}"); s.baseline() && s.passed() }
+
+test "the power going while a recording saves how far it has got" { provide { std.sim.SimDisk, std.sys.SimFs, SavingOn } { assert told("so far", std.sim.sim_fs_cut_sweep()?) } }
+test "the power going as a recording ends" { provide { std.sim.SimDisk, std.sys.SimFs, Finishing } { assert told("end", std.sim.sim_fs_cut_sweep()?) } }
+test "the power going while an edit is saved" { provide { std.sim.SimDisk, std.sys.SimFs, Editing } { assert told("edit", std.sim.sim_fs_cut_sweep()?) } }
+
+test "what was noted always agrees with the movie, however soon that was cut off" {
+    verify.property(verify.TrialOptions { seed: 81, trials: 8000, name: "mend" }) { mut t =>
+        let k = rolling.track.Track { app: "A", width: 800.0, height: 600.0, seconds: 0.0, samples: [], captions: [] }
+        let at: f64 = 0.0
+        for _i in 0..t.pick(12) { at += t.pick(30).to_f64() / 10.0; k.samples.push(rolling.track.Sample { t: at, x: 1.0, y: 1.0, down: t.bool() }) }
+        for _i in 0..t.pick(4) { let a = t.pick(300).to_f64() / 10.0; k.zooms.push(rolling.track.Zoom { start: a, end: a + 0.1 + t.pick(100).to_f64() / 10.0 }) }
+        at = 0.0
+        for _i in 0..t.pick(4) { at += t.pick(50).to_f64() / 10.0; let from = at; at += 0.1 + t.pick(50).to_f64() / 10.0; k.cams.push(rolling.edit.Cam { start: from, end: at }) }
+        let long = 0.1 + t.pick(300).to_f64() / 10.0
+        mend(mut k, long)
+        if k.seconds != long { return false }
+        for s in k.samples { if s.t > long { return false } }
+        if k.samples.len() > 0 && k.samples[k.samples.len() - 1].down { return false }
+        for z in k.zooms { if !(z.start < z.end && z.end <= long) { return false } }
+        for c in k.cams { if !(c.start < c.end && c.end <= long + 1e-9) { return false } }
+        // Mending what is whole changes nothing.
+        let once = std.json.encode(k)
+        mend(mut k, long)
+        std.json.encode(k) == once
+    }
+}

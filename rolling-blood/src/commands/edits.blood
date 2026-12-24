@@ -1,0 +1,1502 @@
+/// Editing a take from the command line, everything the Studio can change included. Times are
+/// seconds into the video as it plays now, and things go by their number, counted from 1.
+namespace rolling.cli
+
+/// A take opened for changing: its folder, what was recorded, the changes, and how it plays. It is read
+/// once however many changes are made, and written once they have all been.
+struct Open {
+    dir: str
+    track: rolling.track.Track
+    edit: rolling.edit.Edit
+    look: rolling.look.Look
+    time: rolling.clock.Clock
+    /// Which of its files are to be written again.
+    changed: bool = false
+    dressed: bool = false
+    traced: bool = false
+    /// A name for each thing of each kind that stays with it as the others come and go, once something
+    /// asks for them, and what a script calls some of them.
+    ids: Vec<Vec<u64>> = []
+    next: u64 = 1
+    called: Vec<(str, u64)> = []
+}
+
+fn opened(name: str) -> Open needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { Oops } {
+    let dir = take(name)?
+    let track = loaded(dir)?
+    let lost = rolling.take.is_damaged(dir)
+    let edit = rolling.take.edit(dir, track)
+    if lost { say(rolling.take.LOST) }
+    let look = rolling.take.look(dir)
+    let time = rolling.clock.of(track, edit, look)
+    Open { dir, track, edit, look, time }
+}
+
+/// The edit was changed, so the video plays differently from here on.
+fn Open.moved(mut o: Open) {
+    o.changed = true
+    o.time = rolling.clock.of(o.track, o.edit, o.look)
+}
+
+/// One command's turn at changing a take. Another that wants to waits for it, so that neither writes
+/// over what the other did.
+linear struct Alone { fd: std.os.Fd }
+
+fn alone(dir: str) -> Alone needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(dir, .Read)?
+    errdefer std.sys.Fs.close(move fd) ?? ()
+    std.sys.Fs.lock(fd, .Exclusive)?
+    Alone { fd: move fd }
+}
+fn let_in(move a: Alone) needs { std.sys.Fs } { let Alone { fd } = move a; std.sys.Fs.close(move fd) ?? () }
+
+/// Writes what was changed since the take was like `was`, and tells how it was just before. Something
+/// else, such as the Studio, may have changed it meanwhile, and that stays.
+fn Open.save(mut o: Open, was: Step) -> Step needs { std.sys.Fs } fails { std.sys.IoError } {
+    let now = step_of(o.dir)
+    if now != was {
+        let base = rolling.edit.from(o.track)
+        if !was.edit.is_empty() { base = std.json.decode<rolling.edit.Edit>(was.edit) catch { std.json.Bad { .. } => base }; base.folded(o.track.seconds) }
+        o.edit = o.edit.merged(base, rolling.take.edit(o.dir, o.track))
+        o.look = o.look.merged(rolling.look.read(was.look, rolling.look.Look {}), rolling.take.look(o.dir))
+        o.moved()
+    }
+    if o.traced { rolling.take.save(o.dir, o.track)? }
+    if o.changed { rolling.take.save_edit(o.dir, o.edit)? }
+    if o.dressed { std.sys.write_text(rolling.take.saved_look(o.dir), o.look.write())? }
+    now
+}
+
+fn round2(x: f64) -> str { rolling.look.short(std.f64.round(x * 100.0) / 100.0) }
+fn earlier(a: f64, b: f64) -> std.Ordering { if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+
+// ---- Going back ----
+
+/// How a take was at one time, as its two files.
+@derive(Eq, std.Json)
+struct Step { edit: str, look: str }
+
+@derive(std.Json)
+struct Steps {
+    past: Vec<Step> = []
+    future: Vec<Step> = []
+    /// How the last command left the take, when there was one. If it is different now, it was changed
+    /// in the Studio since, and that is a step of its own.
+    left: Vec<Step> = []
+}
+
+fn Steps.elsewhere(all: Steps, now: Step) -> bool { !all.left.is_empty() && all.left[0] != now }
+
+/// A change is about to be made to a take that is like `now`.
+fn Steps.before(mut all: Steps, now: Step) {
+    if all.elsewhere(now) { all.past.push(all.left[0].clone()) }
+    all.past.push(now.clone())
+    if all.past.len() > 30 { all.past = all.past.slice(all.past.len() - 30, all.past.len()) }
+    all.future = []
+}
+
+/// A command has taken a take from `was` to `now`. One that changed nothing isn't a step, so there
+/// is nothing to undo after it, and what was undone before it can still be put back.
+fn Steps.made(mut all: Steps, was: Step, now: Step) -> bool {
+    if was == now { return false }
+    all.before(was)
+    all.left = [now.clone()]
+    true
+}
+
+/// What undoing goes to from `now`, or redoing with `again`.
+fn Steps.go(mut all: Steps, now: Step, again: bool) -> Option<Step> {
+    // What was done in the Studio since is undone first, and there is nothing to redo after it.
+    if all.elsewhere(now) {
+        if again { return .None }
+        all.future = [now.clone()]
+        return .Some(all.left[0].clone())
+    }
+    if again {
+        let to = all.future.pop() catch { NotFound => return .None }
+        all.past.push(now.clone())
+        return .Some(to)
+    }
+    let to = all.past.pop() catch { NotFound => return .None }
+    all.future.push(now.clone())
+    .Some(to)
+}
+
+fn steps_file(dir: str) -> str { std.path.join(dir, "undo.json") }
+fn step_of(dir: str) -> Step needs { std.sys.Fs } { Step { edit: std.sys.Fs.read_text(rolling.take.changes(dir)) ?? "", look: std.sys.Fs.read_text(rolling.take.saved_look(dir)) ?? "" } }
+fn steps(dir: str) -> Steps needs { std.sys.Fs } { std.json.decode<Steps>(std.sys.Fs.read_text(steps_file(dir)) ?? "") catch { std.json.Bad { .. } => Steps {} } }
+
+/// Keeps what a command has just done to a take that was like `was`, so that it can be undone.
+fn done(dir: str, was: Step) -> bool needs { std.sys.Fs } {
+    let all = steps(dir)
+    if !all.made(was, step_of(dir)) { return false }
+    std.sys.write_text(steps_file(dir), std.json.encode(all)) ?? ()
+    true
+}
+
+/// Notes how a command left a take.
+fn leave(dir: str, mut all: Steps) needs { std.sys.Fs } {
+    all.left = [step_of(dir)]
+    std.sys.write_text(steps_file(dir), std.json.encode(all)) ?? ()
+}
+
+/// Puts a take back to how it was then.
+fn go_to(dir: str, s: Step) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for f in [(rolling.take.changes(dir), s.edit.clone()), (rolling.take.saved_look(dir), s.look.clone())] {
+        if f.1.is_empty() { std.sys.Fs.remove(f.0) ?? () } else { std.sys.write_text(f.0, f.1)? }
+    }
+}
+
+pub fn undo(w: Words, again: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Usage, Oops, std.sys.IoError } {
+    need(w, 1, if again { "redo TAKE" } else { "undo TAKE" })?
+    w.done()?
+    most(w, 1, if again { "redo TAKE" } else { "undo TAKE" })?
+    let dir = take(w.values[0])?
+    let turn = alone(dir)?
+    defer let_in(move turn)
+    let all = steps(dir)
+    let .Some(to) = all.go(step_of(dir), again) else { fail Oops { why: if again { "There's nothing to put back." } else { "There's nothing to undo." } } }
+    go_to(dir, to)?
+    leave(dir, mut all)
+    opened(dir)?.tell_length()
+}
+
+// ---- One change, or many ----
+
+/// Every change, how many words it needs after its name, how many it can have at most, where 0 is any number, and
+/// how it is written.
+const EDITS: [(str, u64, u64, str); 18] = [
+    ("cut", 1, 3, "cut TAKE FROM TO, or cut TAKE --start S --end S, or cut TAKE --clear")
+    ("split", 2, 2, "split TAKE AT")
+    ("merge", 2, 2, "merge TAKE NUMBER, which makes that clip and the next one clip again")
+    ("add", 2, 2, "add TAKE FILE [--at SECONDS] [--for 3] [--over 4-7] [--fill], with card for FILE for a plain background, or another recording's name")
+    ("zoom", 1, 1, "zoom TAKE --from S --to S [--scale 2] [--x X --y Y]")
+    ("track", 1, 1, "track TAKE --at SECONDS --x X --y Y [--for 6] [--scale 2.2] [--box 80]")
+    ("camera", 1, 1, "camera TAKE --from S --to S [--angle left] [--turn -28] [--tilt 8] [--size 1], or --path \"0 left, 2 turn=10 tilt=20, 4 front\"")
+    ("title", 1, 0, "title TAKE \"Text\" --at SECONDS [--for 3] [--place 0.5,0.5]")
+    ("caption", 1, 0, "caption TAKE \"Text\" --at SECONDS [--for 3] [--place top], or caption TAKE --from-sound --with elevenlabs")
+    ("say", 1, 0, "say TAKE \"Text\" --at SECONDS, or say TAKE --revoice VOICE")
+    ("music", 1, 2, "music TAKE FILE [--at 0] [--from 0] [--for S] [--volume 0.5] [--fade off]")
+    ("beat", 1, 1, "beat TAKE [--json], with --snap all or cuts titles cameras zooms [--every 1], or --bpm 120 [--first 0]")
+    ("look", 1, 1, "look TAKE [look options], such as look last --background aura --bloom 0.4")
+    ("change", 3, 0, "change TAKE title 2 [\"New words\"] [the options it was made with]")
+    ("move", 3, 3, "move TAKE title 2 --at 5, or --by -0.5, or move TAKE clip 3 --to 1")
+    ("copy", 3, 3, "copy TAKE title 2 [--at 5]")
+    ("remove", 3, 3, "remove TAKE title 2, or 2,4-6, or all")
+    ("clip", 2, 2, "change TAKE clip NUMBER [--speed 2] [--volume 0] [--join dissolve] [--from S --to S] [--for S]")
+]
+pub fn is_edit(verb: str) -> bool { for e in EDITS { if e.0 == verb { return true } }; false }
+
+fn Open.tell_length(o: Open) needs { std.sys.Stdio } { out("The video is ${round2(o.time.seconds)} seconds long.") }
+
+/// Makes one change, and says how long the video is once it has made one.
+pub fn change_one(verb: str, mut w: Words) needs { std.sys.Process, rolling.mac.C, rolling.control.Signals, rolling.follow.Pixels, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Usage, Oops, rolling.voice.Mute, std.sys.IoError } {
+    for e in EDITS { if e.0 == verb { need(w, e.1, e.3)?; if e.2 > 0 { most(w, e.2, e.3)? } } }
+    let dir = take(w.values[0])?
+    let turn = alone(dir)?
+    defer let_in(move turn)
+    let was = step_of(dir)
+    let o = opened(dir)?
+    change(verb, mut o, mut w)?
+    if done(dir, o.save(was)?) { o.tell_length() }
+}
+
+/// Makes a change to what is open. Nothing is written yet.
+fn change(verb: str, mut o: Open, mut w: Words) needs { std.sys.Process, rolling.mac.C, rolling.control.Signals, rolling.follow.Pixels, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Usage, Oops, rolling.voice.Mute, std.sys.IoError } {
+    for e in EDITS { if e.0 == verb { need(w, e.1, e.3)?; if e.2 > 0 { most(w, e.2, e.3)? } } }
+    meant(mut w)?
+    timed(o, mut w)?
+    let was = if o.ids.is_empty() { rolling.edit.Edit {} } else { o.edit.clone() }
+    if verb == "cut" { cut(mut o, mut w)?
+    } else if verb == "split" { split(mut o, mut w)?
+    } else if verb == "merge" { merge(mut o, w)?
+    } else if verb == "add" { add(mut o, mut w)?
+    } else if verb == "zoom" { zoom(mut o, mut w)?
+    } else if verb == "track" { track(mut o, mut w)?
+    } else if verb == "camera" { camera(mut o, mut w)?
+    } else if verb == "title" { title(mut o, mut w)?
+    } else if verb == "caption" { caption(mut o, mut w)?
+    } else if verb == "music" { music(mut o, mut w)?
+    } else if verb == "beat" { beat(mut o, mut w)?
+    } else if verb == "say" { narrate(mut o, mut w)?
+    } else if verb == "clip" { clip(mut o, mut w)?
+    } else if verb == "look" { dressed(mut o, mut w)?
+    } else { each(verb, mut o, w)?; return }
+    o.recount(was)
+}
+
+// ---- Any one thing, or several ----
+
+/// The kinds of thing there are, by where their names are kept.
+fn seat(what: rolling.arrange.What) -> u64 { for i in 0..rolling.arrange.NAMES.len() { if rolling.arrange.NAMES[i].1 == what { return i } }; 0 }
+
+fn kind_of(name: str) -> rolling.arrange.What fails { Usage } {
+    let v = std.text.ascii_lower_str(name)
+    for n in rolling.arrange.NAMES { if v == n.0 || v == "${n.0}s" { return n.1 } }
+    // What `edit --json` calls narration.
+    if v == "line" || v == "lines" { return .Line }
+    fail Usage { why: "There's nothing called $name on the timeline. There's ${std.text.join([n.0.clone() for n in rolling.arrange.NAMES], ", ")}." }
+}
+
+fn Open.count(o: Open, what: rolling.arrange.What) -> u64 {
+    match what {
+        .Clip => o.time.clips.len()
+        .Zoom => o.edit.zooms.len()
+        .Camera => o.edit.cams.len()
+        .Title => o.edit.titles.len()
+        .Caption => silent(o.edit).len()
+        .Line => o.edit.lines.len()
+        .Music => o.edit.music.len()
+    }
+}
+
+/// Where one is among all of its kind. Captions are the only ones that differ: those of narration
+/// have no number.
+fn Open.real(o: Open, what: rolling.arrange.What, i: u64) -> u64 { if what is .Caption { silent(o.edit)[i] } else { i } }
+
+/// Gives everything there is a name of its own, if nothing has yet.
+fn Open.name_all(mut o: Open) {
+    if !o.ids.is_empty() { return }
+    for n in rolling.arrange.NAMES {
+        let some: Vec<u64> = []
+        for _ in 0..o.count(n.1) { some.push(o.next); o.next += 1 }
+        o.ids.push(some)
+    }
+}
+
+/// Names for what there is now, from what there was. What is the same keeps its name, what was
+/// changed is taken to be the one it stands in for, and the rest is new. `hit` is the one something was
+/// done to, when that is known, so that it isn't taken for another just like it.
+fn renamed<T: std.Eq>(was: Vec<T>, ids: Vec<u64>, now: Vec<T>, hit: Option<u64>, mut next: u64) -> Vec<u64> {
+    let out: Vec<u64> = [0 for _ in 0..now.len()]
+    let used: Vec<bool> = [hit == Option.Some(k) for k in 0..was.len()]
+    let from: u64 = 0
+    for i in 0..now.len() {
+        // Most are still in order, so the one after the last found is looked at first.
+        for k in 0..was.len() {
+            let at = (from + k) % was.len()
+            if used[at] || !(was[at] == now[i]) { continue }
+            used[at] = true
+            out[i] = ids[at]
+            from = at + 1
+            break
+        }
+    }
+    let left: Vec<u64> = [ids[k] for k in 0..was.len() if !used[k] || hit == Option.Some(k)]
+    let n: u64 = 0
+    for i in 0..now.len() {
+        if out[i] > 0 { continue }
+        if n < left.len() { out[i] = left[n]; n += 1 } else { out[i] = next; next += 1 }
+    }
+    out
+}
+
+fn spoken_for(e: rolling.edit.Edit) -> Vec<rolling.track.Caption> { [e.captions[i].clone() for i in silent(e)] }
+
+/// Which of a kind was changed, when it is one of that kind.
+fn among(hit: Option<(u64, u64)>, kind: u64) -> Option<u64> { if hit is .Some(h) { if h.0 == kind { return .Some(h.1) } }; .None }
+
+fn Open.recount(mut o: Open, was: rolling.edit.Edit, hit: Option<(u64, u64)> = .None) {
+    if o.ids.is_empty() { return }
+    let on = [among(hit, k) for k in 0..rolling.arrange.NAMES.len()]
+    let long = o.track.seconds
+    let next = o.next
+    o.ids = [
+        renamed(was.laid(long), o.ids[0], o.edit.laid(long), on[0], mut next), renamed(was.zooms, o.ids[1], o.edit.zooms, on[1], mut next), renamed(was.cams, o.ids[2], o.edit.cams, on[2], mut next)
+        renamed(was.titles, o.ids[3], o.edit.titles, on[3], mut next), renamed(spoken_for(was), o.ids[4], spoken_for(o.edit), on[4], mut next), renamed(was.lines, o.ids[5], o.edit.lines, on[5], mut next)
+        renamed(was.music, o.ids[6], o.edit.music, on[6], mut next)
+    ]
+    o.next = next
+}
+
+/// The places of the things some numbers name: `2`, `2,4-6` or `all`. A script can also use what it
+/// was given for one: `@7`, or `#3` for the third thing it made.
+fn Open.picks(o: Open, what: rolling.arrange.What, text: str) -> Vec<u64> fails { Usage } {
+    let name = rolling.arrange.NAMES[seat(what)].0.clone()
+    let n = o.count(what)
+    let out: Vec<u64> = []
+    if text == "all" { for i in 0..n { out.push(i) }; return out }
+    if text.starts_with("@") || text.starts_with("#") {
+        let id: u64 = 0
+        if text.starts_with("@") { id = std.num.parse_u64(text[1..text.len()]) ?? 0 } else { for c in o.called { if c.0 == text { id = c.1 } } }
+        if !o.ids.is_empty() { for i in 0..o.ids[seat(what)].len() { if o.ids[seat(what)][i] == id { return [i] } } }
+        fail Usage { why: "That $name isn't in the video any more." }
+    }
+    if n == 0 { fail Usage { why: "There's no $name in it yet." } }
+    for part in text.replace(" ", "").split(",") {
+        let cut: u64 = part.find("-") ?? part.len()
+        let a = std.num.parse_u64(part[0..cut]) ?? 0
+        let b = if cut < part.len() { std.num.parse_u64(part[cut + 1..part.len()]) ?? 0 } else { a }
+        if a < 1 || b < a || b > n { fail Usage { why: "\"$text\" isn't which $name. ${if n == 1 { "There is only 1" } else { "Use a number from 1 to $n, several as in 1,3-4, or all" }}. `rolling edit` lists them." } }
+        for i in a..b + 1 { if !out.contains(i - 1) { out.push(i - 1) } }
+    }
+    out
+}
+
+/// Changes, moves, copies or removes one thing or several.
+fn each(verb: str, mut o: Open, w: Words) needs { std.sys.Process, rolling.mac.C, rolling.control.Signals, rolling.follow.Pixels, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Usage, Oops, rolling.voice.Mute, std.sys.IoError } {
+    let what = kind_of(w.values[1])?
+    let picks = o.picks(what, w.values[2])?
+    if verb != "change" && w.values.len() > 3 { fail Usage { why: "\"${w.values[3]}\" means nothing here. Several are written as 1,3-4." } }
+    if picks.len() == 1 { act(verb, mut o, what, picks[0], w)?; return }
+    // Their numbers change as they are dealt with, so each is found again by its name.
+    let named = !o.ids.is_empty()
+    o.name_all()
+    let ids = [o.ids[seat(what)][i] for i in picks]
+    for id in ids { for i in 0..o.count(what) { if o.ids[seat(what)][i] == id { act(verb, mut o, what, i, w)?; break } } }
+    if !named { o.ids = [] }
+}
+
+fn act(verb: str, mut o: Open, what: rolling.arrange.What, i: u64, given: Words) needs { std.sys.Process, rolling.mac.C, rolling.control.Signals, rolling.follow.Pixels, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Usage, Oops, rolling.voice.Mute, std.sys.IoError } {
+    let was = if o.ids.is_empty() { rolling.edit.Edit {} } else { o.edit.clone() }
+    let w = Words { values: given.values.clone(), options: given.options.clone() }
+    if verb == "change" {
+        let words: Vec<str> = [w.values[0].clone()]
+        if what is .Clip { words.push("${i + 1}") } else { w.options.push(("change", "${i + 1}")) }
+        for v in w.values.slice(3, w.values.len()) { words.push(v.clone()) }
+        w.values = words
+        match what {
+            .Clip => { if w.values.len() > 2 { fail Usage { why: "A clip has no words to change: \"${w.values[2]}\"." } }; clip(mut o, mut w)? }
+            .Zoom => zoom(mut o, mut w)?
+            .Camera => camera(mut o, mut w)?
+            .Title => title(mut o, mut w)?
+            .Caption => caption(mut o, mut w)?
+            .Line => narrate(mut o, mut w)?
+            .Music => music(mut o, mut w)?
+        }
+    } else if verb == "remove" {
+        w.done()?
+        if what is .Clip { if !o.edit.drop(i, o.track.seconds) { fail Oops { why: "That is the only clip there is, and a video needs one." } } } else if what is .Line { rolling.words.drop(mut o.edit, i)
+        } else {
+            let k = o.real(what, i)
+            match what {
+                .Zoom => o.edit.zooms = left_of(o.edit.zooms, k)
+                .Camera => o.edit.cams = left_of(o.edit.cams, k)
+                .Title => o.edit.titles = left_of(o.edit.titles, k)
+                .Caption => o.edit.captions = left_of(o.edit.captions, k)
+                _ => o.edit.music = left_of(o.edit.music, k)
+            }
+        }
+        o.moved()
+    } else if what is .Clip {
+        let n = o.count(what)
+        let to = w.number("to", 0.0, 1.0, (if verb == "copy" { n + 1 } else { n }).to_f64())?
+        let by = w.number("by", 0.0, 0.0 - n.to_f64(), n.to_f64())?
+        for x in w.options { if x.0 == "at" { fail Usage { why: "Clips follow each other, so they go by their order: --to 1 makes it the first." } } }
+        w.done()?
+        let at = i
+        if verb == "copy" { at = rolling.arrange.copy(mut o.edit, o.time, what, i, 0.0) } else if to <= 0.0 && by == 0.0 { fail Usage { why: "Say where it goes: --to 1 makes it the first clip, --by -1 moves it one back." } }
+        let most = o.edit.laid(o.track.seconds).len().to_f64()
+        if to > 0.0 { o.edit.move_clip(at, to.to_u64() - 1, o.track.seconds) } else if by != 0.0 { o.edit.move_clip(at, std.f64.clamp(at.to_f64() + by, 0.0, most - 1.0).to_u64(), o.track.seconds) }
+        o.moved()
+    } else {
+        let k = o.real(what, i)
+        let whole = o.time.seconds
+        let at = w.number("at", -1.0, 0.0, whole)?
+        let by = w.number("by", 0.0, 0.0 - whole, whole)?
+        w.done()?
+        let t = at
+        if at < 0.0 && by != 0.0 {
+            let .Some(s) = rolling.arrange.place(o.edit, o.time, what, k) else { fail Usage { why: "It isn't in the video now, so say where it goes with --at." } }
+            t = std.f64.clamp(s.from + by, 0.0, whole)
+        }
+        if verb == "move" {
+            if t < 0.0 { fail Usage { why: "Say where it goes: --at SECONDS, or --by how much later. --by -1 is a second earlier." } }
+            rolling.arrange.move_to(mut o.edit, o.time, what, k, t)
+        } else {
+            if t < 0.0 { t = rolling.arrange.after(o.edit, o.time, what, k) }
+            // Each line has a sound of its own, so that either can change without the other.
+            if what is .Line { let l = o.edit.lines[k].clone(); rolling.words.add(o.dir, mut o.edit, l.text, o.time.source(t), l.voice, rolling.settings.load().pace, "")? } else { let _ = rolling.arrange.copy(mut o.edit, o.time, what, k, t) }
+        }
+        rolling.arrange.sort(mut o.edit)
+        o.moved()
+    }
+    if verb == "remove" { if !o.ids.is_empty() { o.ids[seat(what)] = left_of(o.ids[seat(what)], i) } } else { o.recount(was, if verb == "copy" { .None } else { .Some((seat(what), i)) }) }
+}
+
+/// Makes a clip and the one after it one again.
+fn merge(mut o: Open, w: Words) fails { Usage, Oops } {
+    w.done()?
+    let picks = o.picks(.Clip, w.values[1])?
+    if picks.len() != 1 { fail Usage { why: "One at a time: the number of the first of the two." } }
+    let i = picks[0]
+    if i + 1 >= o.time.clips.len() { fail Oops { why: "Clip ${i + 1} is the last one, so there's nothing after it to merge it with." } }
+    if !rolling.arrange.merge(mut o.edit, i, o.track.seconds) { fail Oops { why: "Clips ${i + 1} and ${i + 2} aren't two halves of one clip with nothing left out between them." } }
+    o.moved()
+}
+
+/// Tells everything about how a take is edited, or makes a list of changes to it: all of them, or
+/// none when one can't be made.
+pub fn edit(mut w: Words) needs { std.sys.Process, rolling.mac.C, rolling.control.Signals, rolling.follow.Pixels, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Usage, Oops, rolling.voice.Mute, std.sys.IoError } {
+    need(w, 1, "edit TAKE [--json], or edit TAKE CHANGES.js, or edit TAKE --do 'title(\"Hi\", { at: 1 })', or edit TAKE - to read them")?
+    let json = w.has("json")
+    let typed = w.take("do")
+    if w.values.len() < 2 && typed.is_none() { w.done()?; tell_all(opened(w.values[0])?, json); return }
+    let text = if typed is .Some(t) { t.clone() } else if w.values[1] == "-" {
+        let b = std.bytes.Bytes.new()
+        while std.sys.Stdio.read_in(mut b)? > 0 {}
+        b.to_str() catch { std.Malformed { .. } => fail Usage { why: "Those changes aren't plain text." } }
+    } else { script(w.values[1])? }
+    let program = given(mut w, text, if typed.is_some() { "" } else { w.values[1].clone() }, true)?
+    w.done()?
+    let dir = take(w.values[0])?
+    let turn = alone(dir)?
+    defer let_in(move turn)
+    let was = step_of(dir)
+    let o = opened(dir)?
+    let wrong = try { programmed(mut o, program)?; "" } catch { Spoiled { why } => why }
+    if !wrong.is_empty() {
+        // A list of changes has no dashes in it.
+        let plain = if wrong.starts_with("Line ") { wrong.replace(" --", " ") } else { wrong.clone() }
+        fail Oops { why: "$plain Nothing was changed." }
+    }
+    // Undone in one go.
+    let _ = done(dir, o.save(was)?)
+    o.tell_length()
+}
+
+/// Why one of many changes couldn't be made, and where it is written.
+struct Spoiled { why: str }
+
+/// Makes one change of many.
+fn one(verb: str, mut o: Open, mut words: Words, place: str) needs { std.sys.Process, rolling.mac.C, rolling.control.Signals, rolling.follow.Pixels, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Spoiled } {
+    let wrong = try {
+        if !is_edit(verb) { fail Usage { why: "There's no change called $verb.${nearly(verb, [e.0.clone() for e in EDITS], "")} There are ${std.text.join([e.0.clone() for e in EDITS], ", ")}." } }
+        change(verb, mut o, mut words)?
+        ""
+    } catch {
+        Usage { why } => why
+        Oops { why } => why
+        rolling.voice.Mute { why } => why
+        std.sys.IoError { .. } => "Couldn't write beside the recording."
+    }
+    if !wrong.is_empty() { fail Spoiled { why: "$place: $wrong" } }
+}
+
+/// A change as a program makes it. `made` is what it calls the thing this puts in, if anything.
+@derive(std.Json)
+struct Change { verb: str, values: Vec<str>, options: Vec<Vec<str>>, made: str, line: u64, file: str }
+
+fn read_change(d: rolling.program.Did, n: u64) -> Change fails { Spoiled } {
+    std.json.decode<Change>(d.json) catch { std.json.Bad { .. } => fail Spoiled { why: "Change ${n + 1} has something in it that isn't text or a number." } }
+}
+
+/// Makes what a program did after the first `made` of its changes.
+fn catch_up(mut o: Open, did: Vec<rolling.program.Did>, mut made: u64) needs { std.sys.Process, rolling.mac.C, rolling.control.Signals, rolling.follow.Pixels, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Spoiled } {
+    while made < did.len() {
+        let c = read_change(did[made], made)?
+        let words = Words { values: [o.dir.clone()], options: [] }
+        for v in c.values { words.values.push(v.clone()) }
+        for x in c.options { words.options.push((x[0].clone(), x[1].clone())) }
+        let first = o.next
+        one(c.verb, mut o, mut words, "${if c.file.is_empty() { "Line" } else { "${c.file}, line" }} ${c.line}")?
+        // What wasn't there before is what this made.
+        if !c.made.is_empty() && o.next > first { o.called.push((c.made.clone(), first)) }
+        made += 1
+    }
+}
+
+/// Whether a change has to speak, listen, film or watch, which can take longer than a program may run.
+fn is_slow(c: Change) -> bool {
+    if one_of(["say", "track", "add", "music"], c.verb) { return true }
+    for x in c.options { if one_of(["from-sound", "refresh"], x[0]) { return true } }
+    one_of(["change", "copy"], c.verb) && c.values.len() > 0 && one_of(["say", "line", "lines", "music"], c.values[0])
+}
+
+/// What a program is changing, while it runs.
+struct Bench { open: Vec<Open>, made: u64, wrong: str }
+
+service Work {
+    fn swap(move with: Bench) -> Bench
+}
+layer Work.Kept: Work {
+    let kept: std.sync.Shared<std.sync.Mutex<Bench>> = std.sync.Shared.new_mutex<Bench>(Bench { open: [], made: 0, wrong: "" })
+    fn swap(move with: Bench) -> Bench { std.sync.Shared.with_mutex<Bench, Bench>(kept, |mut b: Bench| -> Bench { std.mem.replace(mut b, with.clone()) }) }
+}
+fn nothing() -> Bench { Bench { open: [], made: 0, wrong: "" } }
+
+/// Tells a program about the video as its changes so far have left it, there and then.
+layer Telling: rolling.program.Live needs { Work, std.sys.Process, rolling.mac.C, rolling.control.Signals, rolling.follow.Pixels, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } {
+    fn answer(_json: str, did: Vec<rolling.program.Did>) -> Option<str> {
+        let b = Work.swap(nothing())
+        let slow = false
+        for i in b.made..did.len() { let c = read_change(did[i], i) catch { Spoiled { .. } => continue }; if is_slow(c) { slow = true } }
+        let out: Option<str> = .None
+        if !slow && b.wrong.is_empty() {
+            b.wrong = try { catch_up(mut b.open[0], did, mut b.made)?; "" } catch { Spoiled { why } => why }
+            if b.wrong.is_empty() { out = .Some(all_json(b.open[0])) }
+        }
+        let _ = Work.swap(move b)
+        out
+    }
+}
+
+/// Makes the changes a program does. It sees the video as its changes so far have left it.
+fn programmed(mut o: Open, move g: rolling.program.Given) needs { std.sys.Clock, std.sys.Process, rolling.mac.C, rolling.control.Signals, rolling.follow.Pixels, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Spoiled } {
+    o.name_all()
+    provide { Work.Kept, Telling } {
+        let _ = Work.swap(Bench { open: [o.clone()], made: 0, wrong: "" })
+        try {
+            let ran = rolling.program.live(g)?
+            printed(ran, 0)
+            loop {
+                let b = Work.swap(nothing())
+                if !b.wrong.is_empty() { fail Spoiled { why: b.wrong } }
+                catch_up(mut b.open[0], ran.did, mut b.made)?
+                if ran.asks.is_empty() { o = b.open[0].clone(); break }
+                let now = all_json(b.open[0])
+                let _ = Work.swap(move b)
+                let next = rolling.program.live_on(mut g, ran, now)?
+                printed(next, ran.said.len())
+                ran = next
+            }
+        } catch {
+            Spoiled { why } => fail Spoiled { why }
+            rolling.script.Bad { line, why } => fail Spoiled { why: if line > 0 { "Line $line: $why." } else { "$why." } }
+        }
+    }
+}
+
+// ---- Telling ----
+
+/// A number in JSON, for when something shows, or null when it doesn't.
+fn when(all: Vec<rolling.track.Span>, end: bool) -> str { if all.is_empty() { "null" } else if end { round2(all[0].to) } else { round2(all[0].from) } }
+/// The other places it shows, when what it is on was parted.
+fn again(all: Vec<rolling.track.Span>) -> str {
+    if all.len() < 2 { return "" }
+    ",\"again\":${joined(["[${round2(all[i].from)},${round2(all[i].to)}]" for i in 1..all.len()])}"
+}
+fn text_of(s: str) -> str { std.json.encode(s) }
+fn joined(all: Vec<str>) -> str { "[${std.text.join(all, ",")}]" }
+fn named(name: str) -> str { rolling.look.plain(name) }
+
+fn join_name(j: rolling.edit.Join) -> str { for x in rolling.edit.JOINS { if x.1 == j { return named(x.0) } }; "cut" }
+fn enter_name(e: rolling.edit.Enter) -> str { for x in rolling.edit.ENTERS { if x.1 == e { return named(x.0) } }; "rise" }
+fn curve_name(n: u64) -> str { if n == 0 || n > rolling.look.CURVES.len() { "" } else { named(rolling.look.CURVES[n - 1].0) } }
+
+/// What a clip is, in a word.
+fn kind_name(c: rolling.edit.Clip) -> str { match c.kind { .Film => "recording", .Card => "card", .Picture => "picture", .Video => "video" } }
+
+fn clip_json(o: Open, rows: Vec<Vec<u64>>, i: u64) -> str {
+    let c = o.time.clips[i].clone()
+    let s = o.time.spans[i]
+    "{\"clip\":${i + 1}${o.tag(rows, .Clip, i)},\"what\":\"${kind_name(c)}\",\"file\":${text_of(c.file)}${if c.take.is_empty() { "" } else { ",\"recording\":${text_of(c.take)}" }},\"at\":${round2(s.from)},\"to\":${round2(s.to)},\"source_from\":${round2(rolling.edit.into(c.from))},\"source_to\":${round2(rolling.edit.into(c.to))},\"speed\":${round2(c.speed)},\"volume\":${round2(c.level)},\"fill\":${c.fill},\"join\":\"${join_name(c.join)}\",\"join_time\":${round2(c.join_time)}}"
+}
+
+fn clip_line(o: Open, i: u64) -> str {
+    let c = o.time.clips[i].clone()
+    let s = o.time.spans[i]
+    let more = ""
+    if c.kind is .Film || c.kind is .Video { more = ", ${round2(rolling.edit.into(c.from))} to ${round2(rolling.edit.into(c.to))} of it" }
+    if c.speed != 1.0 { more = "$more, ${round2(c.speed)} times as fast" }
+    if c.level != 1.0 { more = "$more, volume ${round2(c.level)}" }
+    if !(c.join is .Cut) { more = "$more, comes in with a ${join_name(c.join)}" }
+    "clip ${i + 1}\t${round2(s.from)} to ${round2(s.to)}\t${kind_name(c)}${if !c.take.is_empty() { " of ${called(c.take)}" } else if c.file.is_empty() { "" } else { " ${c.file}" }}$more"
+}
+
+/// The captions nobody says, which are the ones with numbers, by their place among all of them.
+fn silent(e: rolling.edit.Edit) -> Vec<u64> {
+    let all: Vec<u64> = []
+    for i in 0..e.captions.len() { if !rolling.words.is_said(e.lines, e.captions[i]) { all.push(i) } }
+    all
+}
+
+/// Where a path's place comes in the video, in seconds from where the move starts.
+fn stop_at(t: rolling.clock.Clock, c: rolling.edit.Cam, at: f64) -> f64 { t.video(c.start + at * (c.end - c.start) - 0.0001) - t.video(c.start) }
+
+/// A path as `camera --path` takes it.
+fn path_text(t: rolling.clock.Clock, c: rolling.edit.Cam) -> str { rolling.path.written(c.path, [stop_at(t, c, s.at) for s in c.path]) }
+
+fn path_json(t: rolling.clock.Clock, c: rolling.edit.Cam) -> str { if c.path.is_empty() { "" } else { ",\"path\":${text_of(path_text(t, c))},\"through\":\"${through_name(c.through)}\"" } }
+fn through_name(h: rolling.path.Through) -> str { for x in rolling.path.WAYS { if x.1 == h { return named(x.0) } }; "flow" }
+
+/// What JSON says of each thing besides what it is: its row on the timeline, counted from 1, when it is
+/// under another, and what a script knows it by.
+fn Open.tag(o: Open, rows: Vec<Vec<u64>>, what: rolling.arrange.What, i: u64) -> str {
+    let k = seat(what)
+    let row = rows[k][i]
+    "${if row > 0 { ",\"row\":${row + 1}" } else { "" }}${if k < o.ids.len() && i < o.ids[k].len() { ",\"id\":\"@${o.ids[k][i]}\"" } else { "" }}"
+}
+
+/// The lanes of the timeline, and what goes on each.
+const LANES: [(str, [rolling.arrange.What; 2], str); 6] = [
+    ("clips", [.Clip, .Clip], ""), ("zooms", [.Zoom, .Zoom], "zoom TAKE --from 2 --to 5"), ("cameras", [.Camera, .Camera], "camera TAKE --from 2 --to 5 --angle left")
+    ("titles", [.Title, .Title], "title TAKE \"Text\" --at 1"), ("words", [.Line, .Caption], "say TAKE \"Text\" --at 1, or caption"), ("music", [.Music, .Music], "music TAKE FILE")
+]
+
+/// Everything on one lane that is in the video, with the row it is on.
+fn Open.lane(o: Open, k: u64) -> Vec<(rolling.arrange.What, u64, rolling.track.Span, u64)> {
+    let all: Vec<(rolling.arrange.What, u64, rolling.track.Span)> = []
+    let kinds = LANES[k].1
+    let n: u64 = if kinds[0] == kinds[1] { 1 } else { 2 }
+    for j in 0..n {
+        for i in 0..o.count(kinds[j]) { if rolling.arrange.place(o.edit, o.time, kinds[j], o.real(kinds[j], i)) is .Some(s) { all.push((kinds[j], i, s)) } }
+    }
+    let rows = rolling.arrange.rows([x.2 for x in all])
+    [(all[i].0, all[i].1, all[i].2, rows[i]) for i in 0..all.len()]
+}
+
+/// The row each thing of each kind is on. What isn't in the video is on the first.
+fn Open.all_rows(o: Open) -> Vec<Vec<u64>> {
+    let out: Vec<Vec<u64>> = []
+    for n in rolling.arrange.NAMES { out.push([0 for _ in 0..o.count(n.1)]) }
+    for k in 1..LANES.len() { for x in o.lane(k) { out[seat(x.0)][x.1] = x.3 } }
+    out
+}
+
+/// A recording's name, from its folder.
+fn called(dir: str) -> str { (std.path.file_name(dir) ?? dir.clone()).replace(".take", "") }
+
+/// What one is called on the timeline.
+fn Open.label(o: Open, what: rolling.arrange.What, i: u64) -> str {
+    let said = match what {
+        .Clip => if o.time.clips[i].take.is_empty() { kind_name(o.time.clips[i]) } else { called(o.time.clips[i].take) }
+        .Zoom => "${round2(if o.edit.zooms[i].scale > 0.0 { o.edit.zooms[i].scale } else { o.look.zoom })}x"
+        .Camera => if o.edit.cams[i].path.is_empty() { rolling.path.said(o.edit.cams[i].pose) } else { "path" }
+        .Title => rolling.letters.plainly(o.edit.titles[i])
+        .Caption => o.edit.captions[o.real(what, i)].text.clone()
+        .Line => o.edit.lines[i].text.clone()
+        .Music => o.edit.music[i].name.clone()
+    }
+    "${if what is .Caption { "caption " } else if what is .Line { "say " } else { "" }}${i + 1} $said"
+}
+
+/// How many letters wide the timeline is drawn.
+const WIDE: u64 = 84
+
+/// Draws the timeline: a row for each lane, and more where things overlap.
+pub fn timeline(mut w: Words) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Usage, Oops } {
+    need(w, 1, "timeline TAKE [--json]")?
+    let json = w.has("json")
+    w.done()?
+    let o = opened(w.values[0])?
+    if json { out(all_json(o)); return }
+    out("${std.path.file_name(o.dir) ?? o.dir}, ${round2(o.time.seconds)} seconds")
+    let step: f64 = 600.0
+    for x in [300.0f64, 120.0, 60.0, 30.0, 15.0, 10.0, 5.0, 2.0, 1.0, 0.5] { if o.time.seconds / x <= 8.0 { step = x } }
+    let marks: Vec<str> = [" " for _ in 0..WIDE + 8]
+    for i in 0..(o.time.seconds / step + 0.001).to_u64() + 1 { written(mut marks, o.across(i.to_f64() * step), rolling.look.short(i.to_f64() * step), 8) }
+    out("${padded("")}${std.text.join(marks, "")}")
+    for k in 0..LANES.len() {
+        let all = o.lane(k)
+        if all.is_empty() { out("${padded(LANES[k].0)}nothing yet: rolling ${LANES[k].2}"); continue }
+        let high: u64 = 0
+        for x in all { high = std.num.max(high, x.3 + 1) }
+        for r in 0..high {
+            let cells: Vec<str> = [" " for _ in 0..WIDE]
+            for x in all {
+                if x.3 != r { continue }
+                let a = std.num.min(o.across(x.2.from), WIDE - 1)
+                let b = std.num.max(a + 1, o.across(x.2.to))
+                cells[a] = "["
+                if b - a >= 3 { cells[b - 1] = "]" }
+                if b - a >= 3 { let text = o.label(x.0, x.1); written(mut cells, a + 1, if b - a < 8 && text.len() > b - a - 2 { "${x.1 + 1}" } else { text }, b - a - 2) } else if b - a == 2 { written(mut cells, a + 1, "${x.1 + 1}", 1) }
+            }
+            out("${if r == 0 { padded(LANES[k].0) } else { padded("") }}${std.text.join(cells, "")}".trim_end())
+        }
+    }
+}
+
+fn padded(name: str) -> str { let out = name.clone(); while out.len() < 8 { out.push(" ") }; out }
+
+/// Where a moment comes across the drawing.
+fn Open.across(o: Open, t: f64) -> u64 { std.f64.round(std.f64.clamp(t / std.f64.max(0.1, o.time.seconds), 0.0, 1.0) * WIDE.to_f64()).to_u64() }
+
+/// Puts as much of some text as there is room for in a row of cells.
+fn written(mut cells: Vec<str>, at: u64, text: str, room: u64) {
+    let i = at
+    for c in text.chars() {
+        if i >= at + room || i >= cells.len() { return }
+        let one = ""
+        one.push_char(c)
+        cells[i] = if one == "\n" { " " } else { one }
+        i += 1
+    }
+}
+
+/// A line for each thing in the edit, or all of it as JSON.
+fn tell_all(o: Open, json: bool) needs { std.sys.Stdio } {
+    let e = o.edit.clone()
+    let t = o.time
+    if !json {
+        for i in 0..t.clips.len() { out(clip_line(o, i)) }
+        for i in 0..e.zooms.len() { let z = e.zooms[i]; out("zoom ${i + 1}\t${spanned(t, z.start, z.end)}\t${if z.scale > 0.0 { "${round2(z.scale)} times" } else { "as the look says" }}, on ${aim_name(z)}") }
+        for i in 0..e.cams.len() { let c = e.cams[i].clone(); out("camera ${i + 1}\t${spanned(t, c.start, c.end)}\t${if c.path.is_empty() { rolling.path.said(c.pose) } else { "path ${path_text(t, c)}" }}") }
+        for i in 0..e.titles.len() { let x = e.titles[i].clone(); out("title ${i + 1}\t${spanned(t, x.start, x.end)}\t${x.text.replace("\n", " / ")}") }
+        for i in 0..e.lines.len() { let l = e.lines[i].clone(); out("say ${i + 1}\t${said_at(t, e, i)}\t${l.text}") }
+        let mute = silent(e)
+        for i in 0..mute.len() { let c = e.captions[mute[i]].clone(); out("caption ${i + 1}\t${spanned(t, c.start, c.end)}\t${c.text}") }
+        for i in 0..e.music.len() { let m = e.music[i].clone(); out("music ${i + 1}\t${round2(m.at)} to ${round2(std.f64.min(t.seconds, m.at + m.seconds))}\t${m.name}, volume ${round2(m.level)}") }
+        out("The video is ${round2(t.seconds)} seconds long.")
+        return
+    }
+    out(all_json(o))
+}
+
+fn picked_name<T: std.Eq>(all: [(str, T)], v: T) -> str { for a in all { if a.1 == v { return std.text.ascii_lower_str(a.0) } }; "" }
+
+/// The rest of what a title can be, each only when it isn't as usual.
+fn title_json(x: rolling.edit.Title) -> str {
+    let u = rolling.edit.Title { start: 0.0, end: 0.0, text: "" }
+    let out: Vec<str> = []
+    if x.by != u.by { out.push("\"by\":\"${picked_name(rolling.edit.BYS, x.by)}\"") }
+    if x.order != u.order { out.push("\"order\":\"${picked_name(rolling.edit.ORDERS, x.order)}\"") }
+    if x.side != u.side { out.push("\"side\":\"${picked_name(rolling.edit.SIDES, x.side)}\"") }
+    if x.hold != u.hold { out.push("\"hold\":\"${picked_name(rolling.edit.SIDES, x.hold)}\"") }
+    for n in [("time", x.time, u.time), ("each", x.each, u.each), ("spacing", x.spacing, u.spacing), ("leading", x.leading, u.leading), ("turn", x.turn, u.turn), ("scatter", x.scatter, u.scatter), ("creep", x.creep, u.creep), ("shadow", x.shadow, u.shadow), ("rough", x.rough, u.rough), ("metal", x.metal, u.metal), ("depth", x.depth, u.depth), ("beat", x.beat, u.beat)] {
+        if n.1 != n.2 { out.push("\"${n.0}\":${rolling.look.short(n.1)}") }
+    }
+    if x.block != u.block { out.push("\"block\":\"${kit.hex_text(x.block)}\"") }
+    if !x.shader.is_empty() { out.push("\"shader\":${text_of(x.shader)}") }
+    if x.space { out.push("\"space\":true") }
+    if x.behind { out.push("\"behind\":true") }
+    if out.is_empty() { "" } else { ",${std.text.join(out, ",")}" }
+}
+
+fn all_json(o: Open) -> str {
+    let rows = o.all_rows()
+    let e = o.edit.clone()
+    let t = o.time
+    let parts: Vec<str> = []
+    parts.push("\"take\":${text_of(o.dir)},\"seconds\":${round2(t.seconds)},\"recorded\":${round2(o.track.seconds)},\"window\":[${round2(o.track.width)},${round2(o.track.height)}]")
+    parts.push("\"clips\":${joined([clip_json(o, rows, i) for i in 0..t.clips.len()])}")
+    let some: Vec<str> = []
+    for i in 0..e.zooms.len() {
+        let z = e.zooms[i]
+        let all = t.shown(z.start, z.end)
+        some.push("{\"zoom\":${i + 1}${o.tag(rows, .Zoom, i)},\"from\":${when(all, false)},\"to\":${when(all, true)}${again(all)},\"scale\":${round2(if z.scale > 0.0 { z.scale } else { o.look.zoom })},\"on\":\"${aim_name(z)}\",\"x\":${round2(z.x)},\"y\":${round2(z.y)},\"time\":${round2(if z.time > 0.0 { z.time } else { o.look.move_time })},\"curve\":\"${curve_name(z.curve)}\"}")
+    }
+    parts.push("\"zooms\":${joined(some)},\"zooms_on_clicks\":${e.auto}")
+    some = []
+    for i in 0..e.cams.len() {
+        let c = e.cams[i].clone()
+        let all = t.shown(c.start, c.end)
+        let p = c.pose
+        some.push("{\"camera\":${i + 1}${o.tag(rows, .Camera, i)},\"from\":${when(all, false)},\"to\":${when(all, true)}${again(all)},\"turn\":${round2(p.turn)},\"tilt\":${round2(p.tilt)},\"roll\":${round2(p.roll)},\"x\":${round2(p.x)},\"y\":${round2(p.y)},\"size\":${round2(p.size)},\"lens\":${round2(p.lens)},\"drift\":${round2(c.drift)},\"time\":${round2(if c.time > 0.0 { c.time } else { o.look.move_time })},\"curve\":\"${curve_name(c.curve)}\"${path_json(t, c)}}")
+    }
+    parts.push("\"cameras\":${joined(some)}")
+    some = []
+    for i in 0..e.titles.len() {
+        let x = e.titles[i].clone()
+        let all = t.shown(x.start, x.end)
+        some.push("{\"title\":${i + 1}${o.tag(rows, .Title, i)},\"from\":${when(all, false)},\"to\":${when(all, true)}${again(all)},\"text\":${text_of(x.text)},\"place\":[${round2(x.x)},${round2(x.y)}],\"size\":${rolling.look.short(x.size)},\"color\":\"${kit.hex_text(x.color)}\",\"font\":${text_of(x.font)},\"weight\":\"${named(rolling.look.WEIGHTS[std.num.min(x.weight, rolling.look.WEIGHTS.len() - 1)].0)}\",\"enter\":\"${enter_name(x.enter)}\",\"leave\":\"${enter_name(x.leave)}\"${title_json(x)}}")
+    }
+    parts.push("\"titles\":${joined(some)}")
+    some = []
+    for i in 0..e.lines.len() {
+        let l = e.lines[i].clone()
+        let at = if rolling.words.heard_at(e, t, i) is .Some(x) { round2(x) } else { "null" }
+        some.push("{\"say\":${i + 1}${o.tag(rows, .Line, i)},\"at\":$at,\"seconds\":${round2(l.seconds)},\"text\":${text_of(l.text)},\"voice\":${text_of(l.voice)}}")
+    }
+    parts.push("\"lines\":${joined(some)}")
+    some = []
+    let mute = silent(e)
+    for i in 0..mute.len() {
+        let c = e.captions[mute[i]].clone()
+        let all = t.shown(c.start, c.end)
+        some.push("{\"caption\":${i + 1}${o.tag(rows, .Caption, i)},\"from\":${when(all, false)},\"to\":${when(all, true)}${again(all)},\"text\":${text_of(c.text)},\"place\":${text_of(c.place)}}")
+    }
+    parts.push("\"captions\":${joined(some)}")
+    some = []
+    for i in 0..e.music.len() {
+        let m = e.music[i].clone()
+        some.push("{\"music\":${i + 1}${o.tag(rows, .Music, i)},\"from\":${round2(m.at)},\"to\":${round2(std.f64.min(t.seconds, m.at + m.seconds))},\"name\":${text_of(m.name)},\"source_from\":${round2(m.from)},\"volume\":${round2(m.level)},\"fade\":${m.fade},\"beats\":${m.beats.len()},\"bpm\":${if m.beats.len() > 1 { round2(60.0 * (m.beats.len() - 1).to_f64() / std.f64.max(0.001, m.beats[m.beats.len() - 1] - m.beats[0])) } else { "0" }}}")
+    }
+    parts.push("\"music\":${joined(some)}")
+    // What was done while filming, as far as it is in the video, to know where to cut and point.
+    some = []
+    for c in rolling.track.clicks(o.track) { if t.shows(c.t) { some.push("{\"at\":${round2(t.video(c.t))},\"x\":${round2(c.x)},\"y\":${round2(c.y)}}") } }
+    parts.push("\"clicks\":${joined(some)}")
+    some = []
+    let last: f64 = -9.0
+    for k in o.track.typing {
+        if !t.shows(k) { continue }
+        // Keys pressed one after the other are one stretch of typing.
+        if k - last > 1.0 { some.push(round2(t.video(k))) }
+        last = k
+    }
+    parts.push("\"typing_starts\":${joined(some)}")
+    parts.push("\"shortcuts\":${joined([ "{\"at\":${round2(t.video(k.t))},\"keys\":${text_of(k.text)}}" for k in o.track.keys if t.shows(k.t)])}")
+    parts.push("\"marks\":${joined([ "{\"at\":${round2(t.video(k.t))},\"name\":${text_of(k.name)}}" for k in o.track.marks if t.shows(k.t)])}")
+    parts.push("\"look\":{${std.text.join(["\"${p.0}\":${text_of(p.1)}" for p in o.look.pairs() if p.0 != "preset"], ",")}}")
+    // By itself, since the look says all there is, also once the preset is gone.
+    parts.push("\"preset\":${text_of(o.look.base)}")
+    "{${std.text.join(parts, ",")}}"
+}
+
+fn spanned(t: rolling.clock.Clock, a: f64, b: f64) -> str { let all = t.shown(a, b); if all.is_empty() { "not in the video" } else { std.text.join(["${round2(x.from)} to ${round2(x.to)}" for x in all], ", ") } }
+/// When a line is heard. One that starts in a stretch left out never is, and one that starts goes on to its end.
+fn said_at(t: rolling.clock.Clock, e: rolling.edit.Edit, i: u64) -> str { if rolling.words.heard_at(e, t, i) is .Some(at) { "${round2(at)} to ${round2(at + e.lines[i].seconds)}" } else { "not in the video" } }
+fn aim_name(z: rolling.track.Zoom) -> str { match z.aim { .Clicks => "clicks", .Pointer => "pointer", .Spot => "spot", .Thing => "thing" } }
+
+// ---- Numbers ----
+
+/// The place of the thing an option names by its number, if the option is there.
+fn numbered(mut w: Words, option: str, count: u64, what: str) -> Option<u64> fails { Usage } {
+    let .Some(v) = w.take(option) else { return .None }
+    let n = std.num.parse_u64(v) ?? 0
+    if n >= 1 && n <= count { return .Some(n - 1) }
+    fail Usage { why: if count == 0 { "There's no $what in it yet." } else { "--$option takes a number from 1 to $count here. `rolling edit` lists them." } }
+}
+
+fn left_of<T: std.Clone>(all: Vec<T>, i: u64) -> Vec<T> {
+    let out: Vec<T> = []
+    for k in 0..all.len() { if k != i { out.push(all[k].clone()) } }
+    out
+}
+
+/// A moment of a video `most` long. A start just before it, as round a click, is its own start, and an end
+/// just after it its end.
+fn Words.near(mut w: Words, name: str, fallback: f64, most: f64, ends: bool) -> f64 fails { Usage } {
+    for o in mut w.options {
+        if o.0 != name { continue }
+        let v = rolling.numbers.parse(o.1) ?? continue
+        if !ends && v < 0.0 && v >= -2.0 { o.1 = "0" } else if ends && v > most && v <= most + 2.0 { o.1 = "$most" }
+    }
+    w.number(name, fallback, 0.0, most)?
+}
+
+/// The moments a thing takes, from --from and --to or --at and --for. What isn't said stays as it was.
+fn Open.moments(o: Open, mut w: Words, was: Option<(f64, f64)>, usual: f64, what: str) -> (f64, f64) fails { Usage } {
+    let most = o.time.seconds
+    let start: f64 = -1.0
+    let long = usual
+    if was is .Some(m) {
+        let all = o.time.shown(m.0, m.1)
+        if !all.is_empty() { start = all[0].from; long = all[0].to - start }
+    }
+    let from = w.near("from", w.number("at", -1.0, 0.0, most)?, most, false)?
+    let to = w.near("to", -1.0, most, true)?
+    let wide = w.number("for", -1.0, 0.1, 3600.0)?
+    if was is .Some(m) { if from < 0.0 && to < 0.0 && wide < 0.0 { return m } }
+    if from >= 0.0 { start = from }
+    if start < 0.0 { fail Usage { why: "Say when $what starts: --at SECONDS, up to ${round2(most)}." } }
+    if wide > 0.0 { long = wide }
+    if to >= 0.0 { long = to - start }
+    if long < 0.05 { fail Usage { why: "The end has to come after the start." } }
+    (o.time.source(start), o.time.until(start, long))
+}
+
+// ---- Clips ----
+
+/// Takes a stretch out, or everything before one moment or after another.
+fn cut(mut o: Open, mut w: Words) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { Usage, Oops, std.sys.IoError } {
+    if w.has("clear") { w.done()?; o.edit.clips = []; o.moved(); return }
+    let whole = o.time.seconds
+    let start = w.number("start", 0.0, 0.0, whole)?
+    let end = w.number("end", whole, 0.0, whole)?
+    w.done()?
+    if end <= start { fail Usage { why: "The end has to come after the start." } }
+    if w.values.len() == 2 { fail Usage { why: "A cut needs where it starts and where it ends, in seconds." } }
+    let parts: Vec<(f64, f64)> = [(end, whole)]
+    if w.values.len() >= 3 {
+        let a = ranged(w.values[1], "FROM", 0.0, whole)?
+        let b = ranged(w.values[2], "TO", 0.0, whole)?
+        parts.push((std.f64.min(a, b), std.f64.max(a, b)))
+    }
+    parts.push((0.0, start))
+    // From the back, so that the times of the rest stay true.
+    parts.sort_by { a, b => earlier(b.0, a.0) }
+    let some = false
+    for p in parts { if p.1 - p.0 >= 0.02 { if !rolling.clock.cut_out(mut o.edit, p.0, p.1, o.track, o.look) { fail Oops { why: "That would leave nothing of the video." } }; some = true } }
+    if !some { fail Usage { why: "Say what to cut: FROM and TO, --start or --end." } }
+    o.moved()
+}
+
+fn split(mut o: Open, mut w: Words) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { Usage, Oops, std.sys.IoError } {
+    need(w, 2, "split TAKE AT")?
+    w.done()?
+    let t = ranged(w.values[1], "AT", 0.0, o.time.seconds)?
+    if !o.edit.split(o.time.clip_at(t), o.time.source(t), o.track.seconds) { fail Oops { why: "That is too near the end of a clip to part it there." } }
+    o.moved()
+}
+
+/// Changes one clip.
+fn clip(mut o: Open, mut w: Words) needs { std.sys.Process, std.sys.Stdio, std.Unsafe, rolling.control.Signals, rolling.mac.C, std.sys.Env, std.sys.Fs } fails { Usage, Oops, std.sys.IoError } {
+    need(w, 2, "change TAKE clip NUMBER [--speed 2] [--volume 0] [--join dissolve] [--from S --to S] [--for S]")?
+    let all = o.edit.laid(o.track.seconds)
+    let n = std.num.parse_u64(w.values[1]) ?? 0
+    if n < 1 || n > all.len() { fail Usage { why: "There ${if all.len() == 1 { "is 1 clip" } else { "are ${all.len()} clips" }}. `rolling edit` lists them." } }
+    let i = n - 1
+    let c = all[i].clone()
+    c.speed = w.number("speed", c.speed, 0.1, 16.0)?
+    c.level = w.number("volume", c.level, 0.0, 2.0)?
+    c.join_time = w.number("join-time", c.join_time, 0.1, 3.0)?
+    if w.take("join") is .Some(j) { c.join = join(j)? }
+    if w.take("join-color") is .Some(j) { c.join_color = rolling.look.hex("--join-color", j) catch { rolling.look.Bad { why } => fail Usage { why } } }
+    if w.take("fill") is .Some(f) { c.fill = is_on(f) }
+    if w.has("refresh") {
+        if c.take.is_empty() { fail Usage { why: "--refresh is for a clip that is another recording." } }
+        let b = o.filmed(take(c.take)?)?
+        // One that played to its end still does.
+        if rolling.edit.into(c.to) >= c.long - 0.05 || rolling.edit.into(c.to) > b.seconds { c.to = c.from - rolling.edit.into(c.from) + b.seconds }
+        c.file = b.file.clone()
+        c.long = b.seconds
+    }
+    // Which part of the recording or the file it plays.
+    let base = c.from - rolling.edit.into(c.from)
+    let most = match c.kind { .Film => o.track.seconds, .Video => rolling.sound.length(std.path.join(o.dir, c.file)), _ => 3600.0 }
+    c.from = base + w.number("from", rolling.edit.into(c.from), 0.0, most)?
+    c.to = base + w.number("to", rolling.edit.into(c.to), 0.0, most)?
+    let long = w.number("for", 0.0, 0.1, 3600.0)?
+    if long > 0.0 { c.to = std.f64.min(base + most, c.from + long * c.speed) }
+    if c.to - c.from < rolling.edit.LEAST { fail Usage { why: "That leaves less than a tenth of a second of it." } }
+    all[i] = c.clone()
+    o.edit.clips = all
+    w.done()?
+    o.moved()
+}
+
+fn join(name: str) -> rolling.edit.Join fails { Usage } {
+    for j in rolling.edit.JOINS { if std.text.eq_ignore_ascii_case(j.0, name) { return j.1 } }
+    fail Usage { why: "--join is one of ${std.text.join([std.text.ascii_lower_str(j.0) for j in rolling.edit.JOINS], ", ")}." }
+}
+
+fn Open.bring(o: Open, path: str) -> rolling.take.Brought needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } fails { Oops } {
+    rolling.take.bring(o.dir, full(path)) catch { rolling.take.Unreadable { why } => fail Oops { why } }
+}
+
+/// A recording by what was typed, when that isn't a file: its name, its folder or `last`.
+fn recording(name: str) -> str needs { std.sys.Env, std.sys.Fs } fails { Oops } {
+    let path = full(name)
+    if (std.sys.Fs.exists(path) ?? false) && !(std.sys.Fs.exists(rolling.take.notes(path)) ?? false) { return "" }
+    take(name) catch { Oops { why } => fail Oops { why: if why.starts_with("There's no recording") { "There's no file or recording called $name." } else { why } } }
+}
+
+/// Makes a video of another recording to go in this one, looking the way this one does. What goes over
+/// the whole picture is left off, as it is put on with the rest.
+fn Open.filmed(o: Open, dir: str) -> rolling.take.Brought needs { std.sys.Process, rolling.mac.C, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Oops } {
+    if same_place(dir, o.dir) { fail Oops { why: "A recording can't be put in itself. `rolling copy` plays part of it again." } }
+    // Its titles may be in a font of your own.
+    rolling.fonts.ready(home())
+    let track = loaded(dir)?
+    let look = o.look.clone()
+    let (w, h) = look.size(o.track.width, o.track.height)
+    look.width = w
+    look.height = h
+    look.quality = 3
+    look.codec = .Hevc
+    look.tone = .Plain
+    look.effect = ""
+    look.bloom = 0.0
+    look.sweep = 0.0
+    look.edge_blur = 0.0
+    look.vignette = 0.0
+    look.grain = 0.0
+    let file = rolling.take.fresh(o.dir, look.ending())
+    let live = std.sys.Stdio.is_tty(2)
+    let shown: u64 = 101
+    let _ = rolling.export.run(dir, track, rolling.take.edit(dir, track), look, std.path.join(o.dir, file)) { share =>
+        let now = (share * 100.0).to_u64()
+        if live && now != shown { shown = now; std.sys.Stdio.write_err_bytes(std.bytes.of_str("\rMaking a clip of it: $now%")) ?? () }
+        true
+    } catch { rolling.export.Failed { why } => fail Oops { why } }
+    if live { std.sys.Stdio.write_err_bytes(std.bytes.of_str("\r                              \r")) ?? () }
+    let name = std.path.file_name(dir) ?? dir.clone()
+    rolling.take.Brought { kind: .Video, file: file.clone(), name, seconds: rolling.sound.length(std.path.join(o.dir, file)) }
+}
+
+/// `4-7` as two moments of the video.
+fn stretch_of(v: str, whole: f64) -> (f64, f64) fails { Usage } {
+    let cut: u64 = v.find("-") ?? 0
+    if cut == 0 || cut + 1 >= v.len() { fail Usage { why: "--over takes the stretch it goes in place of, like 4-7.5." } }
+    let a = ranged(v[0..cut], "--over", 0.0, whole)?
+    let b = ranged(v[cut + 1..v.len()], "--over", 0.0, whole)?
+    if b - a < 0.02 { fail Usage { why: "The end has to come after the start." } }
+    (a, b)
+}
+
+/// Puts a picture, a video, another recording or a plain card in the video, or in place of part of it.
+fn add(mut o: Open, mut w: Words) needs { std.sys.Process, rolling.mac.C, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Usage, Oops, std.sys.IoError } {
+    let whole = o.time.seconds
+    let t = w.number("at", whole, 0.0, whole)?
+    let over: Vec<(f64, f64)> = if w.take("over") is .Some(v) { [stretch_of(v, whole)?] } else { [] }
+    let long = w.number("for", 0.0, 0.2, 3600.0)?
+    let c = rolling.edit.Clip { from: o.edit.fresh(), to: 0.0, kind: .Card }
+    let filled = w.take("fill")
+    if filled is .Some(f) { c.fill = is_on(f) }
+    if w.take("join") is .Some(j) { c.join = join(j)? }
+    if w.take("join-color") is .Some(j) { c.join_color = rolling.look.hex("--join-color", j) catch { rolling.look.Bad { why } => fail Usage { why } } }
+    c.join_time = w.number("join-time", c.join_time, 0.1, 3.0)?
+    c.level = w.number("volume", c.level, 0.0, 2.0)?
+    w.done()?
+    if w.values.len() > 2 { fail Usage { why: "One at a time: \"${w.values[2]}\" is one too many." } }
+    c.to = c.from + if long > 0.0 { long } else { 3.0 }
+    if w.values[1] != "card" {
+        let other = recording(w.values[1])?
+        let b = if other.is_empty() { o.bring(w.values[1])? } else { o.filmed(other)? }
+        // It has a background of its own already.
+        if !other.is_empty() { c.take = from_here(other); if filled.is_none() { c.fill = true } }
+        c.file = b.file.clone()
+        c.kind = match b.kind {
+            .Picture => .Picture
+            .Video => { c.long = b.seconds; c.to = c.from + if long > 0.0 { std.f64.min(long, b.seconds) } else { b.seconds }; .Video }
+            .Sound => { let _ = std.sys.Fs.remove(std.path.join(o.dir, b.file)) ?? (); fail Usage { why: "That is a sound file. `rolling music` puts it under the video." } }
+        }
+    }
+    let at = t
+    for x in over {
+        if !rolling.clock.cut_out(mut o.edit, x.0, x.1, o.track, o.look) { fail Oops { why: "That would leave nothing of the recording it goes in." } }
+        at = std.f64.min(x.0, rolling.clock.of(o.track, o.edit, o.look).seconds)
+    }
+    let i = rolling.clock.put_in(mut o.edit, c, at, o.track, o.look)
+    out("It is clip ${i + 1}.")
+    o.moved()
+}
+
+/// Where a recording about to be made goes in another one, when it does.
+pub struct Into { pub take: str, pub options: Vec<(str, str)> }
+
+/// Reads that, and makes sure of it before anything is filmed.
+pub fn into(mut w: Words) -> Into needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { Usage, Oops } {
+    let .Some(name) = w.take("into") else { return Into { take: "", options: [] } }
+    let o = opened(name)?
+    let all: Vec<(str, str)> = []
+    for k in ["at", "over", "join", "join-time", "join-color"] { if w.take(k) is .Some(v) { all.push((k.clone(), v.clone())) } }
+    let trial = Words { values: [], options: [x.clone() for x in all] }
+    timed(o, mut trial)?
+    let _ = trial.number("at", 0.0, 0.0, o.time.seconds)?
+    if trial.take("over") is .Some(v) { let _ = stretch_of(v, o.time.seconds)? }
+    if trial.take("join") is .Some(j) { let _ = join(j)? }
+    // It isn't made into a video of its own.
+    w.options.push(("no-video", "on"))
+    Into { take: o.dir.clone(), options: all }
+}
+
+pub fn put_into(i: Into, dir: str) needs { std.sys.Process, rolling.mac.C, rolling.control.Signals, rolling.follow.Pixels, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Usage, Oops, rolling.voice.Mute, std.sys.IoError } {
+    if i.take.is_empty() || dir.is_empty() { return }
+    change_one("add", mut Words { values: [i.take.clone(), dir.clone()], options: [x.clone() for x in i.options] })?
+}
+
+// ---- Cameras ----
+
+/// Zooms in on something for a while.
+fn zoom(mut o: Open, mut w: Words) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { Usage, Oops, std.sys.IoError } {
+    let some = false
+    if w.take("clicks") is .Some(v) { o.edit.auto = is_on(v); some = true }
+    if w.has("clear") { o.edit.zooms = []
+    } else if numbered(mut w, "remove", o.edit.zooms.len(), "zoom")? is .Some(i) { o.edit.zooms = left_of(o.edit.zooms, i)
+    } else if !some || w.options.len() > 0 {
+        let at = numbered(mut w, "change", o.edit.zooms.len(), "zoom")?
+        let z = if at is .Some(i) { o.edit.zooms[i] } else { rolling.track.Zoom { start: 0.0, end: 0.0, aim: .Pointer } }
+        let (a, b) = o.moments(mut w, if at.is_some() { .Some((z.start, z.end)) } else { .None }, 2.5, "it")?
+        z.start = a
+        z.end = b
+        z.scale = w.number("scale", z.scale, 1.0, 8.0)?
+        z.time = w.number("time", z.time, 0.0, 10.0)?
+        let how = curve(mut w)?
+        if !how.is_empty() { z.curve = rolling.look.curve_number(how) }
+        let x = w.number("x", -1.0, 0.0, o.track.width)?
+        let y = w.number("y", -1.0, 0.0, o.track.height)?
+        if x >= 0.0 && y >= 0.0 { z.x = x; z.y = y; z.aim = .Spot } else if x >= 0.0 || y >= 0.0 { fail Usage { why: "Give both --x and --y, in points from the window's top left." } }
+        if w.take("on") is .Some(v) {
+            if v != "clicks" && v != "pointer" { fail Usage { why: "--on is clicks or pointer. For a place give --x and --y." } }
+            z.aim = if v == "clicks" { .Clicks } else { .Pointer }
+        }
+        if at is .Some(i) { o.edit.zooms[i] = z } else { o.edit.zooms.push(z) }
+        o.edit.zooms.sort_by { a, b => earlier(a.start, b.start) }
+    }
+    w.done()?
+    o.moved()
+}
+
+/// Adds a zoom that follows whatever is at a place as it moves, or takes those out.
+fn track(mut o: Open, mut w: Words) needs { rolling.mac.C, rolling.follow.Pixels, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Usage, Oops, std.sys.IoError } {
+    if w.has("clear") {
+        w.done()?
+        o.edit.zooms = o.edit.zooms.filter { z => !(z.aim is .Thing) }
+        o.moved()
+        return
+    }
+    let x = w.number("x", -1.0, 0.0, o.track.width)?
+    let y = w.number("y", -1.0, 0.0, o.track.height)?
+    if x < 0.0 || y < 0.0 { fail Usage { why: "Say when and where it is: --at SECONDS --x X --y Y, in points from the window's top left." } }
+    let (at, until) = o.moments(mut w, .None, 6.0, "it")?
+    if at >= rolling.edit.SPACE { fail Oops { why: "Only what was recorded can be followed, not what was put in." } }
+    let z = rolling.track.Zoom { start: at, end: until, scale: w.number("scale", 2.2, 1.0, 8.0)?, aim: .Thing, path: o.track.paths.len(), time: w.number("time", 0.0, 0.0, 10.0)?, curve: rolling.look.curve_number(curve(mut w)?) }
+    let box = w.number("box", 80.0, 8.0, 2000.0)?
+    w.done()?
+    let path = rolling.follow.path(rolling.take.movie(o.dir), o.track.width, x, y, box, at, until) catch { rolling.reel.Unreadable { why } => fail Oops { why } }
+    if path.len() < 2 { fail Oops { why: "Couldn't follow what is there. Point at something with an edge or a colour of its own, or change --box to about its size." } }
+    let last = path[path.len() - 1]
+    o.track.paths.push(rolling.track.Path { samples: path })
+    o.traced = true
+    o.edit.zooms.push(z)
+    o.edit.zooms.sort_by { a, b => earlier(a.start, b.start) }
+    let lost = if last.t < until - 0.2 { " It goes out of sight at ${round2(o.time.video(last.t))} seconds, where the camera stays." } else { "" }
+    out("Followed from ${x.to_i64()},${y.to_i64()} to ${last.x.to_i64()},${last.y.to_i64()}.$lost")
+    o.moved()
+}
+
+/// Sends the 3D camera somewhere for a stretch of the video, or brings it back to the front.
+fn camera(mut o: Open, mut w: Words) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { Usage, Oops, std.sys.IoError } {
+    if w.has("clear") { o.edit.cams = []
+    } else if numbered(mut w, "remove", o.edit.cams.len(), "camera move")? is .Some(i) { o.edit.cams = left_of(o.edit.cams, i)
+    } else {
+        let at = numbered(mut w, "change", o.edit.cams.len(), "camera move")?
+        let c = if at is .Some(i) { o.edit.cams[i].clone() } else { rolling.edit.Cam { start: 0.0, end: 0.0 } }
+        let route = w.take("path") ?? ""
+        let found = if route.is_empty() || route == "none" { rolling.path.Route { stops: [], timed: false } } else { rolling.path.read(route, if c.path.is_empty() { c.pose } else { rolling.space.Pose {} }) catch { rolling.path.Bad { why } => fail Usage { why } } }
+        // A path with times says how long the move is, unless something else does.
+        if found.timed { let said = false; for x in w.options { if x.0 == "to" || x.0 == "for" { said = true } }; if !said { w.options.push(("for", round2(found.usual()))) } }
+        let (a, b) = o.moments(mut w, if at.is_some() { .Some((c.start, c.end)) } else { .None }, 3.0, "it")?
+        c.start = a
+        c.end = b
+        if route == "none" { c.path = [] }
+        if !found.stops.is_empty() {
+            let from = o.time.video(a)
+            let long = o.time.video(b - 0.001) - from
+            c.path = found.fitted(long + 0.02) catch { rolling.path.Bad { why } => fail Usage { why } }
+            // Where clips play faster or slower, the places still come when they were asked for.
+            if found.timed { for k in 0..c.path.len() { c.path[k].at = std.f64.clamp((o.time.source(from + found.stops[k].at) - a) / std.f64.max(0.001, b - a), 0.0, 1.0) } }
+            c.pose = c.path[0].pose
+        }
+        if w.take("through") is .Some(h) {
+            let .Some(how) = rolling.path.way(h) else { fail Usage { why: "--through is flow, steady or rest." } }
+            c.through = how
+        }
+        if !c.path.is_empty() { for x in w.options { if one_of(["angle", "turn", "tilt", "roll", "x", "y", "size", "lens"], x.0) { fail Usage { why: "This move follows a path, so --${x.0} goes in the path itself. --path none takes the path off." } } } }
+        let p = c.pose
+        if w.take("angle") is .Some(a) {
+            let .Some(found) = rolling.space.angle(a) else { fail Usage { why: "--angle is one of ${std.text.join([named(x.0) for x in rolling.space.ANGLES], ", ")}." } }
+            p = found
+        }
+        let most = rolling.space.FURTHEST
+        p.turn = w.number("turn", p.turn, 0.0 - most, most)?
+        p.tilt = w.number("tilt", p.tilt, 0.0 - most, most)?
+        p.roll = w.number("roll", p.roll, -45.0, 45.0)?
+        p.x = w.number("x", p.x, -1.0, 1.0)?
+        p.y = w.number("y", p.y, -1.0, 1.0)?
+        p.size = w.number("size", p.size, 0.2, 4.0)?
+        p.lens = w.number("lens", p.lens, 16.0, 135.0)?
+        c.pose = p
+        c.drift = w.number("drift", c.drift, -60.0, 60.0)?
+        c.time = w.number("time", c.time, 0.0, 10.0)?
+        let how = curve(mut w)?
+        if !how.is_empty() { c.curve = rolling.look.curve_number(how) }
+        if at is .Some(i) { o.edit.cams[i] = move c } else { o.edit.cams.push(move c) }
+        o.edit.cams.sort_by { a, b => earlier(a.start, b.start) }
+    }
+    w.done()?
+    o.moved()
+}
+
+// ---- Words and music ----
+
+fn rest(w: Words) -> str { if w.values.len() < 2 { "" } else { std.text.join(w.values.slice(1, w.values.len()), " ") } }
+
+/// One of a list by its name, as `option` says, or what it was.
+fn picked<T: std.Copy>(mut w: Words, option: str, all: [(str, T)], was: T) -> T fails { Usage } {
+    let .Some(name) = w.take(option) else { return was }
+    for a in all { if std.text.eq_ignore_ascii_case(a.0, name) || std.text.eq_ignore_ascii_case(a.0, "${name}s") { return a.1 } }
+    fail Usage { why: "--$option is one of ${std.text.join([std.text.ascii_lower_str(a.0) for a in all], ", ")}." }
+}
+
+fn title(mut o: Open, mut w: Words) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { Usage, Oops, std.sys.IoError } {
+    if w.has("clear") { o.edit.titles = []
+    } else if numbered(mut w, "remove", o.edit.titles.len(), "title")? is .Some(i) { o.edit.titles = left_of(o.edit.titles, i)
+    } else {
+        let at = numbered(mut w, "change", o.edit.titles.len(), "title")?
+        let t = if at is .Some(i) { o.edit.titles[i].clone() } else { rolling.edit.Title { start: 0.0, end: 0.0, text: "" } }
+        if !rest(w).is_empty() { t.text = rest(w) }
+        if t.text.is_empty() { fail Usage { why: "Say what the title is: rolling title TAKE \"Text\" --at 0." } }
+        let (a, b) = o.moments(mut w, if at.is_some() { .Some((t.start, t.end)) } else { .None }, 3.0, "it")?
+        t.start = a
+        t.end = b
+        t.scatter = w.number("scatter", t.scatter, 0.0, 1.0)?
+        if w.take("seed") is .Some(v) { t.seed = std.num.parse_u64(v) ?? 1 }
+        let by_chance = false
+        if w.take("place") is .Some(p) { if p == "random" { by_chance = true } else { let (x, y) = pair(p)?; t.x = std.f64.clamp(x, 0.0, 1.0); t.y = std.f64.clamp(y, 0.0, 1.0) } }
+        t.size = w.number("size", t.size, 0.01, 1.2)?
+        if by_chance { t.x = 0.16 + 0.68 * rolling.letters.chance(t.seed, o.edit.titles.len(), 31); t.y = 0.16 + 0.68 * rolling.letters.chance(t.seed, o.edit.titles.len(), 32) }
+        t.font = w.take("font") ?? t.font.clone()
+        if w.take("color") is .Some(c) { t.color = rolling.look.hex("--color", c) catch { rolling.look.Bad { why } => fail Usage { why } } }
+        if w.take("weight") is .Some(name) {
+            let found = false
+            for k in 0..rolling.look.WEIGHTS.len() { if named(rolling.look.WEIGHTS[k].0) == named(name) { t.weight = k; found = true } }
+            if !found { fail Usage { why: "--weight is one of ${std.text.join([named(x.0) for x in rolling.look.WEIGHTS], ", ")}." } }
+        }
+        t.enter = picked(mut w, "enter", rolling.edit.ENTERS, t.enter)?
+        t.leave = picked(mut w, "leave", rolling.edit.ENTERS, t.leave)?
+        t.by = picked(mut w, "by", rolling.edit.BYS, t.by)?
+        t.order = picked(mut w, "order", rolling.edit.ORDERS, t.order)?
+        t.side = picked(mut w, "side", rolling.edit.SIDES, t.side)?
+        t.hold = picked(mut w, "hold", rolling.edit.SIDES, t.hold)?
+        t.time = w.number("time", t.time, 0.02, 5.0)?
+        t.each = w.number("each", t.each, 0.0, 2.0)?
+        t.spacing = w.number("spacing", t.spacing, -0.2, 2.0)?
+        t.leading = w.number("leading", t.leading, 0.5, 3.0)?
+        t.turn = w.number("turn", t.turn, -180.0, 180.0)?
+        t.creep = w.number("creep", t.creep, -0.8, 2.0)?
+        t.shadow = w.number("shadow", t.shadow, 0.0, 1.0)?
+        t.rough = w.number("rough", t.rough, 0.0, 1.0)?
+        t.metal = w.number("metal", t.metal, 0.0, 1.0)?
+        t.beat = w.number("beat", t.beat, 0.0, 1.0)?
+        t.depth = w.number("depth", t.depth, -2.0, 1.0)?
+        if w.take("space") is .Some(v) { t.space = is_on(v) }
+        if w.take("behind") is .Some(v) { t.behind = is_on(v) }
+        if w.take("block") is .Some(c) { t.block = if !is_on(c) { rolling.look.NONE } else { rolling.look.hex("--block", c) catch { rolling.look.Bad { why } => fail Usage { why } } } }
+        if w.take("shader") is .Some(name) {
+            t.tuned = []
+            t.shader = if !is_on(name) || name == "none" { "" } else { rolling.shade.known(full(name)) ?? "" }
+            if t.shader.is_empty() && is_on(name) && name != "none" { fail Usage { why: "There's no background called $name: rolling shaders lists them, and a .wgsl file's path works too." } }
+        }
+        let left: Vec<(str, str)> = []
+        for x in w.options { if x.0.starts_with("shader.") { t.tuned.push(rolling.look.Setting { name: x.0[7..x.0.len()].clone(), value: x.1.clone() }) } else { left.push(x.clone()) } }
+        w.options = left
+        if at is .Some(i) { o.edit.titles[i] = t } else { o.edit.titles.push(t) }
+        o.edit.titles.sort_by { a, b => earlier(a.start, b.start) }
+    }
+    w.done()?
+    o.moved()
+}
+
+/// Captions for the words in a recording's own sound, or in another file's that starts at `--at`.
+fn heard(mut o: Open, mut w: Words) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Usage, Oops, rolling.voice.Mute, std.sys.IoError } {
+    let ok = with_eleven(mut w)?
+    let place = if w.take("place") is .Some(p) { caption_place(p)? } else { "" }
+    let language = std.text.ascii_lower_str(w.take("language") ?? "")
+    let at = w.number("at", 0.0, 0.0, o.time.seconds)?
+    w.done()?
+    if !ok { fail Usage { why: "ElevenLabs finds the words, and the sound is sent there for it. Add --with elevenlabs to say that's all right." } }
+    let odd = language.len() == 1 || language.len() > 3
+    for i in 0..language.len() { let b = language.byte(i); if b < 'a' || b > 'z' { odd = true } }
+    if odd { fail Usage { why: "--language takes a code such as en or pt." } }
+    if w.values.len() > 2 { fail Usage { why: "Name one sound or video file at most, or none for the recording's own sound." } }
+    let other = w.values.len() > 1
+    let file = if other { full(w.values[1]) } else { rolling.take.movie(o.dir) }
+    if !(std.sys.Fs.exists(file) ?? false) { fail Oops { why: "There's no file at $file." } }
+    let all = rolling.eleven.listen(file, language)?
+    // The recording's own words are already on its clock. Another file plays along with the video.
+    let from: f64 = 0.0
+    let to = o.track.seconds + 1.0
+    if other {
+        let last = all[all.len() - 1].to
+        let kept: Vec<rolling.eleven.Word> = []
+        for x in all { if at + x.from < o.time.seconds { kept.push(rolling.eleven.Word { text: x.text.clone(), from: o.time.source(at + x.from), to: std.f64.max(o.time.source(at + x.from), o.time.source(std.f64.min(o.time.seconds, at + x.to))), glued: x.glued }) } }
+        from = o.time.source(at)
+        to = std.f64.max(from, o.time.source(std.f64.min(o.time.seconds, at + last))) + 0.01
+        kept.sort_by { a, b => earlier(a.from, b.from) }
+        all = kept
+    } else if at > 0.0 { fail Usage { why: "--at says where another file starts. The recording's own sound is in its place already." } }
+    let made = rolling.eleven.captions(all, 0.0, place)
+    let n = made.len()
+    rolling.words.hear(mut o.edit, made, from, to)
+    o.moved()
+    out("$n ${if n == 1 { "caption" } else { "captions" }} from ${all.len()} words.")
+}
+
+/// Captions nobody says. Those of narration belong to their line, which `say` changes.
+fn caption(mut o: Open, mut w: Words) needs { rolling.mac.C, std.Unsafe, std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { rolling.voice.Mute, Usage, Oops, std.sys.IoError } {
+    let mute = silent(o.edit)
+    if w.has("from-sound") { heard(mut o, mut w)?; return }
+    if w.has("clear") { let lines = o.edit.lines.clone(); o.edit.captions = o.edit.captions.filter { c => rolling.words.is_said(lines, c) }
+    } else if numbered(mut w, "remove", mute.len(), "caption")? is .Some(i) { o.edit.captions = left_of(o.edit.captions, mute[i])
+    } else {
+        let at = numbered(mut w, "change", mute.len(), "caption")?
+        let c = if at is .Some(i) { o.edit.captions[mute[i]].clone() } else { rolling.track.Caption { start: 0.0, end: 0.0, text: "" } }
+        if !rest(w).is_empty() { c.text = rest(w) }
+        if c.text.is_empty() { fail Usage { why: "Say what the caption is: rolling caption TAKE \"Text\" --at 0." } }
+        let (a, b) = o.moments(mut w, if at.is_some() { .Some((c.start, c.end)) } else { .None }, 3.0, "it")?
+        c.start = a
+        c.end = b
+        if w.take("place") is .Some(p) { c.place = caption_place(p)? }
+        if at is .Some(i) { o.edit.captions[mute[i]] = c } else { o.edit.captions.push(c) }
+        o.edit.captions.sort_by { a, b => earlier(a.start, b.start) }
+    }
+    w.done()?
+    o.moved()
+}
+
+fn music(mut o: Open, mut w: Words) needs { std.sys.Stdio, rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } fails { Usage, Oops, std.sys.IoError } {
+    if w.has("clear") { o.edit.music = []
+    } else if numbered(mut w, "remove", o.edit.music.len(), "music")? is .Some(i) { o.edit.music = left_of(o.edit.music, i)
+    } else {
+        let at = numbered(mut w, "change", o.edit.music.len(), "music")?
+        let m = if at is .Some(i) { o.edit.music[i].clone() } else { rolling.edit.Music { file: "", seconds: 36000.0 } }
+        if at.is_none() && w.values.len() < 2 { fail Usage { why: "Say which sound file: rolling music TAKE FILE." } }
+        m.at = w.number("at", m.at, 0.0, o.time.seconds)?
+        m.from = w.number("from", m.from, 0.0, 36000.0)?
+        m.seconds = w.number("for", m.seconds, 0.2, 36000.0)?
+        m.level = w.number("volume", m.level, 0.0, 2.0)?
+        if w.take("fade") is .Some(f) { m.fade = is_on(f) }
+        w.done()?
+        if w.values.len() > 1 { let b = o.bring(w.values[1])?; m.file = b.file.clone(); m.name = b.name.clone() }
+        let there = std.path.join(o.dir, m.file)
+        let (_seen, heard) = rolling.sound.holds(there)
+        m.long = rolling.sound.length(there)
+        m.seconds = std.f64.min(m.seconds, m.long - m.from)
+        if !heard || m.seconds < 0.1 {
+            if at.is_none() { let _ = std.sys.Fs.remove(there) ?? () }
+            fail Oops { why: if heard { "That sound is over before --from." } else { "There's no sound in ${m.name}." } }
+        }
+        if w.values.len() > 1 || m.beats.is_empty() { let b = rolling.beat.find(rolling.beat.samples(there)); m.beats = b.at.clone(); m.bar = b.bar }
+        if at is .Some(i) { o.edit.music[i] = m } else { o.edit.music.push(m) }
+    }
+    w.done()?
+    o.moved()
+}
+
+const TIMES: [str; 10] = ["at", "from", "to", "for", "start", "end", "time", "each", "join-time", "path"]
+
+/// Turns times written as beats into seconds: `--at b12`, `--from bar2`, `--for 2b`, and the same in
+/// a camera's path.
+fn timed(o: Open, mut w: Words) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { Usage, Oops } {
+    if w.values.is_empty() { return }
+    let beats: Vec<f64> = []
+    let bars: Vec<f64> = []
+    let looked = false
+    for x in mut w.options {
+        if !one_of(TIMES, x.0) || !x.1.contains("b") { continue }
+        let words: Vec<str> = []
+        for word in x.1.split(" ") {
+            let bare = if word.ends_with(",") { word[0..word.len() - 1].clone() } else { word.clone() }
+            // Only what is written like one needs the music.
+            if rolling.beat.read(bare, [0.0, 1.0], [0.0, 1.0]).is_none() { words.push(word.clone()); continue }
+            if !looked {
+                looked = true
+                beats = rolling.beat.heard(o.edit.music, 1_000_000.0)
+                bars = rolling.beat.bars(o.edit.music, 1_000_000.0)
+            }
+            if beats.is_empty() { fail Usage { why: "$bare counts beats, and there's no music with a beat in this video yet: rolling music TAKE FILE." } }
+            if rolling.beat.read(bare, beats, bars) is .Some(t) {
+                let .Some(when) = t else { fail Usage { why: "There's no $bare in the music." } }
+                words.push("${rolling.look.short(when)}${if word.ends_with(",") { "," } else { "" }}")
+            }
+        }
+        x.1 = std.text.join(words, " ")
+    }
+}
+
+/// Tells when the music beats, sets it by hand, or moves what is in the video onto the beat.
+fn beat(mut o: Open, mut w: Words) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Usage, Oops, std.sys.IoError } {
+    let json = w.has("json")
+    let n = numbered(mut w, "music", o.edit.music.len(), "music")? ?? 0
+    if o.edit.music.is_empty() { fail Oops { why: "There's no music in it yet: rolling music TAKE FILE." } }
+    if w.take("bpm") is .Some(b) {
+        let g = rolling.beat.grid(ranged(b, "--bpm", 30.0, 300.0)?, w.number("first", 0.0, 0.0, 3600.0)?, o.edit.music[n].long)
+        w.done()?
+        o.edit.music[n].beats = g.at.clone()
+        o.edit.music[n].bar = 0
+        o.moved()
+        return
+    }
+    let every = w.number("every", 1.0, 1.0, 64.0)?.to_u64()
+    let snap = w.take("snap")
+    w.done()?
+    let beats = rolling.beat.heard(o.edit.music, o.time.seconds)
+    if beats.len() < 2 { fail Oops { why: "Rolling can't hear a beat in that music. Say how fast it is: --bpm 120 --first 0." } }
+    let .Some(what) = snap else {
+        let bars = rolling.beat.bars(o.edit.music, o.time.seconds)
+        let bpm = 60.0 * (beats.len() - 1).to_f64() / (beats[beats.len() - 1] - beats[0])
+        if json { out("{\"bpm\":${round2(bpm)},\"beats\":[${std.text.join([rolling.look.short(b) for b in beats], ",")}],\"bars\":[${std.text.join([rolling.look.short(b) for b in bars], ",")}]}")
+        } else {
+            out("${rolling.look.short(std.f64.round(bpm * 10.0) / 10.0)} beats a minute, ${beats.len()} beats, ${bars.len()} bars.")
+            out(std.text.join([rolling.look.short(std.f64.round(b * 1000.0) / 1000.0) for b in beats], " "))
+        }
+        return
+    }
+    let some: Vec<f64> = if every == 4 { rolling.beat.bars(o.edit.music, o.time.seconds) } else { [beats[i] for i in 0..beats.len() if i % every == 0] }
+    let picks = what.replace(" ", "").split(",")
+    for p in picks { if !one_of(["all", "cuts", "titles", "cameras", "zooms"], p.trim()) { fail Usage { why: "--snap takes all, cuts, titles, cameras or zooms." } } }
+    let all = picks.contains("all")
+    rolling.cli.snap(mut o.edit, o.track, o.look, some, all || picks.contains("cuts"), all || picks.contains("titles"), all || picks.contains("cameras"), all || picks.contains("zooms"))
+    o.moved()
+}
+
+/// Where a stretch of the video starts and ends once both are on a beat.
+fn on_beat(time: rolling.clock.Clock, beats: Vec<f64>, was: rolling.track.Span) -> Option<(f64, f64)> {
+    let from = rolling.beat.nearest(beats, was.from)
+    let to = rolling.beat.nearest(beats, was.to)
+    if to <= from { for x in beats { if x > from { to = x; break } } }
+    if to <= from { return .None }
+    .Some((time.source(from), time.until(from, to - from)))
+}
+
+/// Moves starts and ends to the nearest of `beats`, keeping each thing on the clip it is on.
+pub fn snap(mut e: rolling.edit.Edit, track: rolling.track.Track, look: rolling.look.Look, beats: Vec<f64>, cuts: bool, titles: bool, cams: bool, zooms: bool) {
+    let time = rolling.clock.of(track, e, look)
+    // Where each thing is in the video, before the cuts move.
+    let a = [time.shown(x.start, x.end) for x in e.titles]
+    let b = [time.shown(x.start, x.end) for x in e.cams]
+    let c = [time.shown(x.start, x.end) for x in e.zooms]
+    if cuts { time = snap_cuts(mut e, track, look, beats) }
+    if titles { for i in 0..a.len() { if a[i].len() > 0 { if on_beat(time, beats, a[i][0]) is .Some(m) { e.titles[i].start = m.0; e.titles[i].end = m.1 } } } }
+    if cams { for i in 0..b.len() { if b[i].len() > 0 { if on_beat(time, beats, b[i][0]) is .Some(m) { e.cams[i].start = m.0; e.cams[i].end = m.1 } } } }
+    if zooms { for i in 0..c.len() { if c[i].len() > 0 { if on_beat(time, beats, c[i][0]) is .Some(m) { e.zooms[i].start = m.0; e.zooms[i].end = m.1 } } } }
+}
+
+/// Puts each cut on the nearest beat. Where one clip carries on from the last, the two still meet, so
+/// nothing is shown twice or lost.
+fn snap_cuts(mut e: rolling.edit.Edit, track: rolling.track.Track, look: rolling.look.Look, beats: Vec<f64>) -> rolling.clock.Clock {
+    let time = rolling.clock.of(track, e, look)
+    if time.clips.len() < 2 { return time }
+    e.clips = time.clips.clone()
+    for i in 0..e.clips.len() - 1 {
+        let meets = e.clips[i + 1].from == e.clips[i].to && e.clips[i + 1].kind == e.clips[i].kind && e.clips[i + 1].file == e.clips[i].file
+        // Pauses that are cut or hurried make the way to the beat uneven, so it is closed in on.
+        for _ in 0..4 {
+            let end = rolling.beat.nearest(beats, time.spans[i].to)
+            if end <= time.spans[i].from + rolling.edit.LEAST || std.f64.abs(end - time.spans[i].to) < 0.0005 { break }
+            let c = e.clips[i].clone()
+            // It can end sooner, or go on as far as there is more of it.
+            let most = if meets { e.clips[i + 1].to - rolling.edit.LEAST * e.clips[i + 1].speed } else if c.kind is .Film { track.seconds } else if c.kind is .Video && c.long > 0.0 { c.from - rolling.edit.into(c.from) + c.long } else { c.from + 3600.0 }
+            let to = std.f64.clamp(c.to + (end - time.spans[i].to) * c.speed, c.from + rolling.edit.LEAST * c.speed, std.f64.max(c.to, most))
+            if to == c.to { break }
+            e.clips[i].to = to
+            if meets { e.clips[i + 1].from = to }
+            time = rolling.clock.of(track, e, look)
+        }
+    }
+    time
+}
+
+/// Adds a line of narration, changes or moves one, says them all again, or takes them out.
+fn narrate(mut o: Open, mut w: Words) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Usage, Oops, rolling.voice.Mute, std.sys.IoError } {
+    let s = rolling.settings.load()
+    let named = w.take("voice")
+    let eleven = with_eleven(mut w)?
+    let voice = if eleven { rolling.eleven.find(named ?? "")?.id.clone() } else { named ?? s.voice.clone() }
+    let other = eleven || named.is_some()
+    for o in w.options { if o.0 == "pace" || o.0 == "caption" { other = true } }
+    let pace = w.number("pace", s.pace, 0.5, 2.0)?
+    let place = if w.take("caption") is .Some(p) { caption_place(p)? } else { "" }
+    let clear = w.has("clear")
+    let again = w.take("revoice")
+    let gone = numbered(mut w, "remove", o.edit.lines.len(), "line")?
+    let which = numbered(mut w, "change", o.edit.lines.len(), "line")?
+    let at = w.number("at", -1.0, 0.0, o.time.seconds)?
+    w.done()?
+    let said = rest(w)
+    if clear { rolling.words.silence(mut o.edit)
+    } else if gone is .Some(i) { rolling.words.drop(mut o.edit, i)
+    } else if which is .Some(i) {
+        if said.is_empty() && at < 0.0 && !other { fail Usage { why: "Say what changes: new words, --at, --voice, --pace or --caption." } }
+        if at >= 0.0 { rolling.words.move_to(mut o.edit, i, o.time.source(at)) }
+        if other || !said.is_empty() {
+            let l = o.edit.lines[i].clone()
+            rolling.words.reword(o.dir, mut o.edit, i, if said.is_empty() { l.text } else { said }, pace, if eleven || named.is_some() { voice } else { l.voice }, place)?
+        }
+        o.edit.lines.sort_by { a, b => earlier(a.t, b.t) }
+        o.edit.captions.sort_by { a, b => earlier(a.start, b.start) }
+    } else {
+        if again is .Some(v) { rolling.words.revoice(o.dir, mut o.edit, if v == "on" { voice } else { v }, pace)? }
+        if !said.is_empty() {
+            if at < 0.0 { fail Usage { why: "Say when: --at SECONDS, up to ${round2(o.time.seconds)}." } }
+            rolling.words.add(o.dir, mut o.edit, said, o.time.source(at), voice, pace, place)?
+        } else if again.is_none() { fail Usage { why: "Say what is said: rolling say TAKE \"Text\" --at 3." } }
+    }
+    o.moved()
+    // A script is told by `video()`.
+    if !o.ids.is_empty() { return }
+    for i in 0..o.edit.lines.len() { let l = o.edit.lines[i].clone(); out("say ${i + 1}\t${said_at(o.time, o.edit, i)}\t${l.text}") }
+    if o.edit.lines.is_empty() { out("Nothing is said in it.") }
+}
+
+/// Shows a take's look, or changes it for good. `render` with the same options changes one video.
+fn dressed(mut o: Open, mut w: Words) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Usage, Oops, std.sys.IoError } {
+    if w.options.is_empty() { for p in o.look.pairs() { out("${p.0}\t${p.1}") }; return }
+    o.look = w.look(o.look)?
+    o.dressed = true
+    o.time = rolling.clock.of(o.track, o.edit, o.look)
+}

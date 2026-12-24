@@ -1,0 +1,27 @@
+/// The whole of the shader, put together. What the page and the shader both have to know is written into it
+/// from the one place it is kept, so that they can't come to disagree.
+namespace site
+
+/// The first pass is worked out for one place in every this many pixels each way.
+const LESS: f32 = 4.0
+
+fn numbers(all: [f32]) -> str { "array<f32, ${all.len()}>(${std.text.join(["$n" for n in all], ", ")})" }
+
+fn shared() -> str {
+    """
+    const TOLD = ${TOLD / 4};
+    const FINE: f32 = $FINE;
+    const ROOM: f32 = $ROOM;
+    const LESS: f32 = $LESS;
+    const APART = ${numbers(APART)};
+    const GAS = vec3f(${GAS.0}, ${GAS.1}, ${GAS.2});
+    const STREET = $STREET; const FILM = $FILM; const BULB = $BULB; const FLASH = $FLASH;
+    const AT_LAMPS = ${LAMPS / 4}; const AT_BULBS = ${BULBS / 4}; const AT_BOLTS = ${BOLTS / 4};
+    const AT_GLASS = ${GLASS / 4}; const AT_SPARKS = ${SPARKS / 4}; const AT_HEATS = ${HEATS / 4};
+    const AT_BOUNDS = ${BOUNDS / 4}; const AT_COUNTS = ${COUNTS / 4};
+    const AT_CARDS = ${CARDS / 4}; const AT_MORE = ${SPARE / 4};
+
+    """
+}
+
+fn shader() -> str { std.text.join([shared(), SHAPES, GLOWS, NEON, BARS, FIXTURES, PAINT], "\n") }

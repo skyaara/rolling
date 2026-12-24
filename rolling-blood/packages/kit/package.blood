@@ -1,0 +1,7 @@
+/// Rolling's design system: its colours, sizes and controls, and the pages that show them all. What
+/// is drawn with it says what it wants, never which colour or how many points.
+Package {
+    name: "kit"
+    src: "src"
+    deps: [Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }]
+}

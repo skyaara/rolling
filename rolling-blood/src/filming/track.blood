@@ -1,0 +1,174 @@
+/// What happened during a take: where the pointer went, when it clicked, and what was said.
+/// Times are seconds from the first video frame. Positions are points from the window's top left.
+namespace rolling.track
+
+/// A stretch of the recording.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Span { pub from: f64, pub to: f64 }
+
+@derive(Copy, std.Json)
+pub struct Sample {
+    pub t: f64
+    pub x: f64
+    pub y: f64
+    pub down: bool
+}
+
+@derive(Eq, std.Json)
+pub struct Caption {
+    pub start: f64
+    pub end: f64
+    pub text: str
+    /// When each word is spoken, in seconds after `start`. Empty when nobody says it.
+    pub beats: Vec<f64> = []
+    /// Where this one goes, when not where the look puts them all.
+    pub place: str = ""
+}
+
+/// A key worth showing, such as `cmd+s`. Plain typing is never kept.
+@derive(Eq, std.Json)
+pub struct Key { pub t: f64, pub text: str }
+
+/// A named moment, for finding your way around a long take.
+@derive(Eq, std.Json)
+pub struct Mark { pub t: f64, pub name: str }
+
+/// What the camera keeps in view while it is in.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Aim { Clicks, Pointer, Spot, Thing }
+
+/// A stretch the camera spends zoomed in. The look's own zoom is used where `scale` is 0.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Zoom {
+    pub start: f64
+    pub end: f64
+    pub scale: f64 = 0.0
+    pub aim: Aim = .Clicks
+    /// Where to look, in window points, when aiming at a spot.
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    /// Which of the track's `paths` to follow, when aiming at a thing.
+    pub path: u64 = 0
+    /// How the camera moves for this one, when not as the look says: seconds, and a place in
+    /// `rolling.look.CURVES` counted from 1.
+    pub time: f64 = 0.0
+    pub curve: u64 = 0
+}
+
+/// A line of narration. Its sound is a file in the take's folder.
+@derive(Eq, std.Json)
+pub struct Line {
+    pub t: f64
+    pub text: str
+    pub voice: str = ""
+    pub file: str = ""
+    pub seconds: f64 = 0.0
+}
+
+/// A window in the picture, when there are several.
+@derive(Copy, Eq, std.Json)
+pub struct Pane { pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
+
+/// Where a thing in the window was over time, for a camera that follows it.
+@derive(std.Json)
+pub struct Path { pub samples: Vec<Sample> }
+
+/// Another pointer, when several things were done at once.
+@derive(std.Json)
+pub struct Hand { pub samples: Vec<Sample> }
+
+@derive(std.Json)
+pub struct Track {
+    pub app: str
+    pub width: f64
+    pub height: f64
+    pub seconds: f64
+    pub samples: Vec<Sample>
+    pub captions: Vec<Caption>
+    pub keys: Vec<Key> = []
+    /// When something was typed, though never what.
+    pub typing: Vec<f64> = []
+    /// When something was scrolled.
+    pub turns: Vec<f64> = []
+    pub marks: Vec<Mark> = []
+    pub others: Vec<Hand> = []
+    /// Where the app's own sound could be heard.
+    pub heard: Vec<Span> = []
+    pub zooms: Vec<Zoom> = []
+    /// Where the 3D camera was sent.
+    pub cams: Vec<rolling.edit.Cam> = []
+    pub lines: Vec<Line> = []
+    pub paths: Vec<Path> = []
+    /// Where each window is. Empty when one window fills the picture.
+    pub panes: Vec<Pane> = []
+    /// Where each window's three buttons are, which macOS can cover while filming.
+    pub buttons: Vec<Pane> = []
+    /// Whether the picture is a whole screen, which has no corners or shadow of its own.
+    pub whole: bool = false
+    /// How round each window's own corners are, in points, in the order of `panes`.
+    pub rounds: Vec<f64> = []
+    /// How many times as large as usual the window's contents were drawn, to be sharper.
+    pub dense: f64 = 1.0
+    /// The same while it is being filmed, when nothing here has been divided by it yet.
+    pub drawn: f64 = 1.0
+}
+
+/// The same recording for a window whose contents were drawn `k` times as large as usual to be
+/// sharper: it counts as `k` times smaller, with that many more pixels to a point.
+pub fn Track.denser(mut t: Track, k: f64) {
+    t.drawn = 1.0
+    if k == 1.0 || k <= 0.0 { return }
+    t.dense *= k
+    t.width /= k
+    t.height /= k
+    for s in mut t.samples { s.x /= k; s.y /= k }
+    for h in mut t.others { for s in mut h.samples { s.x /= k; s.y /= k } }
+    for p in mut t.paths { for s in mut p.samples { s.x /= k; s.y /= k } }
+    for z in mut t.zooms { z.x /= k; z.y /= k }
+    for p in mut t.panes { p.x /= k; p.y /= k; p.w /= k; p.h /= k }
+    for p in mut t.buttons { p.x /= k; p.y /= k; p.w /= k; p.h /= k }
+    for i in 0..t.rounds.len() { t.rounds[i] /= k }
+}
+
+@derive(Copy)
+pub struct Click {
+    pub t: f64
+    pub x: f64
+    pub y: f64
+    /// When the button was let go.
+    pub up: f64 = 0.0
+}
+
+/// Each moment the button went down inside the window.
+pub fn clicks(t: Track) -> Vec<Click> { presses(t, t.samples) }
+
+/// The same, for one pointer of several.
+pub fn presses(t: Track, samples: Vec<Sample>) -> Vec<Click> {
+    let out: Vec<Click> = []
+    let was = false
+    let last: u64 = 0
+    for s in samples {
+        let inside = s.x >= 0.0 && s.y >= 0.0 && s.x <= t.width && s.y <= t.height
+        if s.down && !was && inside { last = out.len() + 1; out.push(Click { t: s.t, x: s.x, y: s.y, up: t.seconds }) }
+        if !s.down && was && last > 0 { out[last - 1].up = s.t; last = 0 }
+        was = s.down
+    }
+    out
+}
+
+/// Index of the last sample at or before `t`, starting the search from `hint`.
+pub fn sample_at(samples: Vec<Sample>, t: f64, hint: u64) -> u64 {
+    let i = if hint < samples.len() && samples[hint].t <= t { hint } else { 0 }
+    while i + 1 < samples.len() && samples[i + 1].t <= t { i += 1 }
+    i
+}
+
+/// The caption showing at `t`, by index. One that lingers makes way for whichever begins after it.
+pub fn caption_at(captions: Vec<Caption>, t: f64) -> Option<u64> {
+    let out: Option<u64> = .None
+    let from: f64 = -1.0
+    for i in 0..captions.len() {
+        if captions[i].start <= t && t < captions[i].end && captions[i].start >= from { out = .Some(i); from = captions[i].start }
+    }
+    out
+}

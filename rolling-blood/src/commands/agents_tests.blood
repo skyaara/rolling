@@ -1,0 +1,128 @@
+/// Tests for the first run: the skill, the line in the shell's settings, the links to agents and the sample.
+namespace rolling.studio
+
+test "a page of ours is replaced by a newer one, and one somebody changed never is" {
+    let now = rolling.agents.page()
+    assert now.starts_with(skill.PAGE)
+    assert rolling.agents.state("") is .Missing
+    assert rolling.agents.state(now) is .Current
+    // What an older version wrote carries the mark of its own words.
+    let text = "---\nname: rolling\n---\nOlder words.\n"
+    let old = "$text<!-- rolling ${rolling.agents.mark(text)} -->\n"
+    assert rolling.agents.state(old) is .Older
+    assert rolling.agents.state(old.replace("Older", "My own")) is .Changed
+    assert rolling.agents.state("${old}And a note of mine.\n") is .Changed
+    assert rolling.agents.state("Something else") is .Changed
+}
+
+test "a request in a link comes out as it went in, and can't add anything to the link" {
+    assert rolling.agents.encoded("a b&c=d#é") == "a%20b%26c%3Dd%23%C3%A9"
+    verify.property(verify.TrialOptions { seed: 81, trials: 4000, name: "links" }) { mut t =>
+        let text = t.utf8(60)
+        let link = rolling.agents.encoded(text)
+        let back: Vec<u8> = []
+        let i: u64 = 0
+        let good = true
+        while i < link.len() {
+            let b = link.byte(i)
+            if b == '%' {
+                let two: u64 = 0
+                for c in [link.byte(i + 1), link.byte(i + 2)] { two = two * 16 + if c >= 'A' { c.to_u64() - 55 } else { c.to_u64() - 48 } }
+                back.push(two.to_u8())
+                i += 3
+            } else {
+                if b == '&' || b == '=' || b == '#' || b == '?' || b == '/' || b == '+' || b == ' ' { good = false }
+                back.push(b)
+                i += 1
+            }
+        }
+        good && back == std.bytes.of_str(text)
+    }
+}
+
+test "the PATH line goes in the file the shell reads" {
+    let dir = "/Users/me/.local/bin"
+    let line = "export PATH=\"$dir:$$PATH\""
+    assert rolling.cli.shell_line("/bin/zsh", dir, []) == (".zprofile", line.clone())
+    assert rolling.cli.shell_line("/bin/bash", dir, []) == (".bash_profile", line)
+    // A new .bash_profile would hide a .profile that is there.
+    assert rolling.cli.shell_line("/bin/bash", dir, [".profile"]).0 == ".profile"
+    assert rolling.cli.shell_line("/opt/homebrew/bin/fish", dir, []) == (".config/fish/conf.d/rolling.fish", "fish_add_path \"$dir\"")
+    assert rolling.cli.shell_line("/usr/local/bin/nu", dir, []).0 == ""
+    // A quote in a folder's name doesn't end the line's own.
+    assert rolling.cli.shell_line("/bin/zsh", "/a\"b", []).1 == "export PATH=\"/a\\\"b:$$PATH\""
+}
+
+test "names are listed as they are said" {
+    assert rolling.agents.listed([]) == ""
+    assert rolling.agents.listed(["A"]) == "A"
+    assert rolling.agents.listed(["A", "B"]) == "A and B"
+    assert rolling.agents.listed(["A", "B", "C"]) == "A, B and C"
+}
+
+test "the sample is a whole recording, copied once and never over what is there" {
+    provide { std.sys.Host } {
+        let t = rolling.take.load("app/sample.take")?
+        assert t.app == "Itinerary" && t.seconds > 10.0
+        let room = std.r#test.TempDir.with_prefix("rolling-sample")?
+        let folder = std.path.join(room.path(), "Movies")
+        std.sys.Fs.make_dir_all(folder) ?? ()
+        let at = put_sample("app/sample.take", folder)
+        assert at == std.path.join(folder, "Lisbon.take")
+        assert (std.sys.Fs.read(std.path.join(at, "recording.mov")) ?? []) == (std.sys.Fs.read("app/sample.take/recording.mov") ?? [0])
+        let all = rolling.library.list(folder, [])
+        assert all.len() == 1 && all[0].name == "Lisbon" && all[0].sample && !all[0].opened
+        // Somebody's changes to it are kept.
+        std.sys.write_text(std.path.join(at, "look.txt"), "mine") ?? ()
+        assert put_sample("app/sample.take", folder) == at
+        assert (std.sys.Fs.read_text(std.path.join(at, "look.txt")) ?? "") == "mine"
+        // What can't be copied leaves nothing behind.
+        let other = std.path.join(room.path(), "Other")
+        std.sys.Fs.make_dir_all(other) ?? ()
+        assert put_sample("app/no-such.take", other) == ""
+        assert (std.sys.Fs.list(other) ?? []).len() == 0
+        room.close()?
+    }
+}
+
+test "the request is put on a clipboard as text" {
+    provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
+        // One of its own, so that what somebody has copied stays.
+        let board = rolling.mac.C.get(rolling.mac.C.class(c"NSPasteboard"), rolling.mac.C.sel(c"pasteboardWithUniqueName"))
+        rolling.agents.put_on(board, rolling.agents.REQUEST)
+        assert rolling.mac.text(rolling.mac.C.with(board, rolling.mac.C.sel(c"stringForType:"), rolling.mac.string("public.utf8-plain-text"))) == rolling.agents.REQUEST
+        let _ = rolling.mac.C.get(board, rolling.mac.C.sel(c"releaseGlobally"))
+    }
+}
+
+test "the agent's recording opens once it is there, and nothing else is taken for it" {
+    provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
+        let first = rolling.library.Entry { dir: "/a/first.take", name: "first", app: "One", seconds: 1.0, rendered: false, when: 100 }
+        let s = State {}
+        s.screen = .Studio
+        s.awaiting = true
+        s.awaited_since = 100
+        s.takes = [first.clone()]
+        s.chosen = first.dir.clone()
+        s.awaited_over = first.dir.clone()
+        welcome_first(mut s)
+        assert s.awaiting
+        // The sample is put there after the request, and a recording can be given another name.
+        s.takes = [rolling.library.Entry { dir: "/a/Lisbon.take", name: "", app: "", seconds: 1.0, rendered: false, when: 200, sample: true }, rolling.library.Entry { dir: "/a/renamed.take", name: "", app: "", seconds: 1.0, rendered: false, when: 100 }]
+        welcome_first(mut s)
+        assert s.awaiting
+        // Its own is opened, though the sample is newer.
+        s.takes = [rolling.library.Entry { dir: "/a/Lisbon.take", name: "", app: "", seconds: 1.0, rendered: false, when: 200, sample: true }, rolling.library.Entry { dir: "app/bento.take", name: "bento", app: "Calculator", seconds: 1.0, rendered: false, when: 150 }, first.clone()]
+        welcome_first(mut s)
+        assert !s.awaiting && s.chosen == "app/bento.take" && s.note.text == "Your agent filmed Calculator"
+        // Somebody who has opened another one since is only told.
+        s.awaiting = true
+        welcome_first(mut s)
+        assert !s.awaiting && s.chosen == "app/bento.take"
+        s.chosen = "/a/other.take"
+        s.awaiting = true
+        welcome_first(mut s)
+        assert !s.awaiting && s.chosen == "/a/other.take"
+        close_take(mut s)
+    }
+}

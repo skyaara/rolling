@@ -1,0 +1,128 @@
+/// Where the camera looks and how the drawn pointer glides. Pure arithmetic, no graphics.
+namespace rolling.camera
+
+/// A stretch of the take the camera spends zoomed in.
+@derive(Copy, Show)
+pub struct Shot {
+    pub start: f64
+    pub end: f64
+}
+
+/// Shots closer together than this join, so the camera doesn't bob in and out.
+pub const JOIN: f64 = 1.6
+
+/// The camera moves in `lead` seconds before a click and stays `stay` seconds after it.
+pub fn shots(clicks: Vec<rolling.track.Click>, seconds: f64, lead: f64, stay: f64) -> Vec<Shot> {
+    let out: Vec<Shot> = []
+    for c in clicks {
+        let start = std.f64.max(0.0, c.t - lead)
+        let end = std.f64.min(seconds, c.t + stay)
+        let n = out.len()
+        if n > 0 && start - out[n - 1].end < JOIN {
+            out[n - 1].end = std.f64.max(out[n - 1].end, end)
+        } else {
+            out.push(Shot { start, end })
+        }
+    }
+    out
+}
+
+pub fn in_shot(shots: Vec<Shot>, t: f64) -> bool {
+    for s in shots {
+        if s.start <= t && t < s.end { return true }
+    }
+    false
+}
+
+/// Seconds a resting pointer stays in view, and how early it returns before it moves.
+pub const REST: f64 = 1.5
+pub const WAKE: f64 = 0.25
+
+/// The stretches when the pointer is worth drawing: while it moves or clicks, and just around that.
+pub fn awake(samples: Vec<rolling.track.Sample>) -> Vec<Shot> {
+    let out: Vec<Shot> = []
+    let from_x: f64 = 0.0
+    let from_y: f64 = 0.0
+    for i in 0..samples.len() {
+        let s = samples[i]
+        // A hand on the mouse trembles by a pixel or so; that isn't moving.
+        if i > 0 && !s.down && std.f64.hypot(s.x - from_x, s.y - from_y) < 2.0 { continue }
+        from_x = s.x
+        from_y = s.y
+        let n = out.len()
+        if n > 0 && s.t - WAKE <= out[n - 1].end {
+            out[n - 1].end = s.t + REST
+        } else {
+            out.push(Shot { start: s.t - WAKE, end: s.t + REST })
+        }
+    }
+    out
+}
+
+/// The part of the canvas on screen, in canvas pixels.
+@derive(Copy, Show)
+pub struct View {
+    pub x: f64
+    pub y: f64
+    pub w: f64
+    pub h: f64
+}
+
+/// Centres a `zoom` view on (`cx`, `cy`) and slides it back inside the canvas.
+pub fn frame(cx: f64, cy: f64, zoom: f64, canvas_w: f64, canvas_h: f64) -> View {
+    let z = std.f64.max(1.0, zoom)
+    let w = canvas_w / z
+    let h = canvas_h / z
+    View {
+        x: std.f64.clamp(cx - w / 2.0, 0.0, canvas_w - w)
+        y: std.f64.clamp(cy - h / 2.0, 0.0, canvas_h - h)
+        w
+        h
+    }
+}
+
+/// Where the window sits on the canvas, and pixels per window point.
+@derive(Copy, Show)
+pub struct Stage {
+    pub x: f64
+    pub y: f64
+    pub w: f64
+    pub h: f64
+    pub scale: f64
+}
+
+/// Where a point of the window lands on the canvas.
+pub fn Stage.at(s: Stage, x: f64, y: f64) -> (f64, f64) { (s.x + x * s.scale, s.y + y * s.scale) }
+
+/// Fits a window on the canvas leaving `padding` (a share of the shorter side) around it. `above`
+/// and `below` are pixels kept clear for a caption, where they are more than the padding.
+pub fn stage(window_w: f64, window_h: f64, canvas_w: f64, canvas_h: f64, padding: f64, above: f64 = 0.0, below: f64 = 0.0) -> Stage {
+    let edge = padding * std.f64.min(canvas_w, canvas_h)
+    let top = std.f64.max(edge, above)
+    let bottom = std.f64.max(edge, below)
+    let scale = std.f64.min((canvas_w - edge * 2.0) / window_w, (canvas_h - top - bottom) / window_h)
+    let w = std.f64.round(window_w * scale)
+    let h = std.f64.round(window_h * scale)
+    // A video cut to the window's own shape is only a pixel or two off, since its sides are even
+    // numbers. The window covers that, so no line of background shows along an edge.
+    if edge == 0.0 && top == 0.0 && bottom == 0.0 && canvas_w - w <= 2.0 && canvas_h - h <= 2.0 {
+        return Stage { x: 0.0, y: 0.0, w: canvas_w, h: canvas_h, scale: std.f64.max(canvas_w / window_w, canvas_h / window_h) }
+    }
+    Stage { x: std.f64.round((canvas_w - w) / 2.0), y: std.f64.round(top + (canvas_h - top - bottom - h) / 2.0), w, h, scale }
+}
+
+/// How far in a view can be and still show every one of `points` with room around them.
+pub fn reach(points: Vec<(f64, f64)>, view_w: f64, view_h: f64) -> f64 {
+    if points.is_empty() { return 99.0 }
+    let (x0, y0) = points[0]
+    let (x1, y1) = points[0]
+    for p in points {
+        x0 = std.f64.min(x0, p.0)
+        x1 = std.f64.max(x1, p.0)
+        y0 = std.f64.min(y0, p.1)
+        y1 = std.f64.max(y1, p.1)
+    }
+    std.f64.min(view_w * ROOM / std.f64.max(1.0, x1 - x0), view_h * ROOM / std.f64.max(1.0, y1 - y0))
+}
+/// The share of a view its points may spread over.
+const ROOM: f64 = 0.6

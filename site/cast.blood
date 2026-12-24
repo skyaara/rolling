@@ -1,0 +1,248 @@
+/// Casts the headings: from the letters' outlines to how far every place is from their edge. The
+/// shader pours the metal by that distance, and halfway between two words' distances is neither
+/// word but the blood they are both made of.
+namespace site
+
+/// The headings, from the top of the page down, and then what the first of them flashes up as: ローリング, by
+/// the figures its letters go by in kana.blood. The rest head the other pages.
+pub const HEADINGS: [str; 8] = ["ROLLING", "WHAT IT CAN DO", "SET IT UP", "12345", "CLI", "SCRIPTING", "TERMS", "PRIVACY"]
+/// How many of them the first page has a use for.
+pub const HOME_WORDS: u64 = 4
+pub const OPENING: u64 = 3
+
+/// How many pixels the type's size is in the field, and the room kept round a word, in sizes.
+const FINE: f32 = 200.0
+pub const ROOM: f32 = 0.24
+/// How far the tallest letters go above the baseline and the longest below it.
+pub const ABOVE: f32 = 0.83
+pub const BELOW: f32 = 0.13
+
+/// Where a word is in the field, in pixels, and how wide its letters are, in sizes.
+@derive(Copy)
+pub struct Cast { pub top: u64, pub w: u64, pub h: u64, pub wide: f32 }
+
+/// All the words, one under the other. `far` is less than nothing inside a letter.
+pub struct Mould { pub w: u64, pub h: u64, pub far: Vec<f32>, pub casts: Vec<Cast>, pub feet: Vec<(f32, f32)>, pub heads: Vec<(f32, f32)> }
+
+/// How many streams run from one word to the next.
+pub const RUNS: u64 = 6
+/// And how far each is from its even share, so that they don't hang like strings.
+const APART: [f32; 6] = [-0.2, 0.32, -0.36, 0.1, 0.38, -0.15]
+
+@derive(Copy)
+struct Edge { x0: f32, y0: f32, x1: f32, y1: f32 }
+
+fn whole(s: str) -> f32 { (std.num.parse_i64(s) catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }).to_f32() }
+
+/// How far it is from a letter to the next, and its loops.
+fn letter(c: str) -> (i32, str) {
+    for l in LETTERS { if l.0 == c { return (l.1, l.2.clone()) } }
+    for l in KANA { if l.0 == c { return (l.1, l.2.clone()) } }
+    (0, "")
+}
+
+/// A word's outline in pixels of its field, and how wide it is in sizes.
+fn outline(word: str) -> (Vec<Edge>, f32) {
+    let edges: Vec<Edge> = []
+    let pen: f32 = 0.0
+    for i in 0..word.len() {
+        let c = word[i..i + 1].clone()
+        let (far, loops) = letter(c)
+        if !loops.is_empty() {
+            for loop_ in loops.split(";") {
+                let n = [whole(t) for t in loop_.split(" ")]
+                let count = n.len() / 2
+                for k in 0..count {
+                    let m = (k + 1) % count
+                    edges.push(Edge {
+                        x0: ((pen + n[k * 2]) / 1000.0 + ROOM) * FINE, y0: (n[k * 2 + 1] / 1000.0 + ABOVE + ROOM) * FINE
+                        x1: ((pen + n[m * 2]) / 1000.0 + ROOM) * FINE, y1: (n[m * 2 + 1] / 1000.0 + ABOVE + ROOM) * FINE
+                    })
+                }
+            }
+        }
+        pen += far.to_f32()
+    }
+    (move edges, pen / 1000.0)
+}
+
+/// How much of each pixel the letters cover, from four lines through each row.
+fn filled(edges: Vec<Edge>, w: u64, h: u64) -> Vec<f32> {
+    let out: Vec<f32> = [0.0 for _ in 0..w * h]
+    // Where the edges cross each line, found an edge at a time, as each crosses only a few.
+    let crossed: Vec<Vec<(f32, i32)>> = [[] for _ in 0..h * 4]
+    for e in edges {
+        let line = std.f32.max(0.0, std.f32.floor(std.f32.min(e.y0, e.y1) * 4.0 - 1.0)).to_u64()
+        let end = std.f32.max(e.y0, e.y1)
+        while line < h * 4 {
+            let y = (line.to_f32() + 0.5) / 4.0
+            if y >= end { break }
+            if (e.y0 <= y) != (e.y1 <= y) { crossed[line].push((e.x0 + (y - e.y0) * (e.x1 - e.x0) / (e.y1 - e.y0), if e.y1 > e.y0 { 1 } else { -1 })) }
+            line += 1
+        }
+    }
+    for line in 0..h * 4 {
+        let across = std.mem.take(mut crossed[line])
+        across.sort_by { a, b => if a.0 < b.0 { Ordering.Less } else if a.0 > b.0 { Ordering.Greater } else { Ordering.Equal } }
+        let turns: i32 = 0
+        for k in 0..across.len() {
+            turns += across[k].1
+            if turns == 0 || k + 1 >= across.len() { continue }
+            let a = std.f32.clamp(across[k].0, 0.0, w.to_f32())
+            let b = std.f32.clamp(across[k + 1].0, 0.0, w.to_f32())
+            let row = (line / 4) * w
+            for x in a.to_u64()..std.num.min(w, b.to_u64() + 1) {
+                let l = x.to_f32()
+                out[row + x] += std.f32.max(0.0, std.f32.min(b, l + 1.0) - std.f32.max(a, l)) * 0.25
+            }
+        }
+    }
+    out
+}
+
+const FAR: f32 = 1.0e12
+
+/// The least of `grid[q] + (x - q)²` for every x of a line (Felzenszwalb and Huttenlocher).
+fn along(mut grid: Vec<f32>, from: u64, by: u64, n: u64, mut f: Vec<f32>, mut v: Vec<u64>, mut z: Vec<f32>) {
+    // What is endlessly far says nothing of its neighbours. A line of only that, or only of nothing, stays so.
+    let first = n
+    let flat = true
+    for q in 0..n {
+        f[q] = grid[from + q * by]
+        if f[q] < FAR && first == n { first = q }
+        if f[q] != 0.0 { flat = false }
+    }
+    if flat || first == n { return }
+    v[0] = first
+    z[0] = 0.0 - FAR
+    z[1] = FAR
+    let k: u64 = 0
+    for q in first + 1..n {
+        if f[q] >= FAR { continue }
+        let x = q.to_f32()
+        let s: f32 = 0.0
+        while true {
+            let r = v[k].to_f32()
+            s = ((f[q] - f[v[k]]) + (x * x - r * r)) / (x - r) / 2.0
+            if s > z[k] || k == 0 { break }
+            k -= 1
+        }
+        k += 1
+        v[k] = q
+        z[k] = s
+        z[k + 1] = FAR
+    }
+    k = 0
+    for q in 0..n {
+        let x = q.to_f32()
+        while z[k + 1] < x { k += 1 }
+        let r = x - v[k].to_f32()
+        grid[from + q * by] = f[v[k]] + r * r
+    }
+}
+
+fn spread(mut grid: Vec<f32>, w: u64, h: u64) {
+    let n = std.num.max(w, h) + 1
+    let f: Vec<f32> = [0.0 for _ in 0..n]
+    let v: Vec<u64> = [0 for _ in 0..n]
+    let z: Vec<f32> = [0.0 for _ in 0..n + 1]
+    for x in 0..w { along(mut grid, x, w, h, mut f, mut v, mut z) }
+    for y in 0..h { along(mut grid, y * w, 1, w, mut f, mut v, mut z) }
+}
+
+/// Evens a line out over `2r + 1` places.
+fn eased(from: Vec<f32>, mut to: Vec<f32>, start: u64, n: u64, r: u64) {
+    let last = n - 1
+    let sum: f32 = from[start] * (r + 1).to_f32()
+    for i in 1..=r { sum += from[start + std.num.min(i, last)] }
+    for i in 0..n {
+        to[start + i] = sum / (2 * r + 1).to_f32()
+        sum += from[start + std.num.min(i + r + 1, last)] - from[start + (if i >= r { i - r } else { 0 })]
+    }
+}
+
+/// The same down every column at once, a row at a time, which is how they lie in memory.
+fn eased_down(from: Vec<f32>, mut to: Vec<f32>, w: u64, h: u64, r: u64) {
+    let last = h - 1
+    let sums: Vec<f32> = [from[x] * (r + 1).to_f32() for x in 0..w]
+    for i in 1..=r { let row = std.num.min(i, last) * w; for x in 0..w { sums[x] += from[row + x] } }
+    let all = (2 * r + 1).to_f32()
+    for i in 0..h {
+        let (on, off) = (std.num.min(i + r + 1, last) * w, (if i >= r { i - r } else { 0 }) * w)
+        for x in 0..w {
+            to[i * w + x] = sums[x] / all
+            sums[x] += from[on + x] - from[off + x]
+        }
+    }
+}
+
+/// How far each pixel is from the word's edge, in sizes. Softened, so that corners are round, the
+/// smallest nicks fill up, and no crease runs down the middle of a stroke.
+fn distance(cover: Vec<f32>, w: u64, h: u64) -> Vec<f32> {
+    let out: Vec<f32> = [if a >= 0.999 { 0.0 } else if a <= 0.001 { FAR } else { let d = std.f32.max(0.0, 0.5 - a); d * d } for a in cover]
+    let into: Vec<f32> = [if a >= 0.999 { FAR } else if a <= 0.001 { 0.0 } else { let d = std.f32.max(0.0, a - 0.5); d * d } for a in cover]
+    spread(mut out, w, h)
+    spread(mut into, w, h)
+    let far: Vec<f32> = [(std.f32.sqrt(out[i]) - std.f32.sqrt(into[i])) / FINE for i in 0..w * h]
+    let other: Vec<f32> = [0.0 for _ in 0..w * h]
+    for _ in 0..2 {
+        for y in 0..h { eased(far, mut other, y * w, w, SOFT) }
+        eased_down(other, mut far, w, h, SOFT)
+    }
+    far
+}
+const SOFT: u64 = 3
+
+/// Casts the first `n` of the headings.
+pub fn mould(n: u64) -> Mould {
+    let casts: Vec<Cast> = []
+    let fields: Vec<Vec<f32>> = []
+    let w: u64 = 0
+    let h: u64 = 0
+    for i in 0..n {
+        let (edges, wide) = outline(HEADINGS[i])
+        let ww = std.f32.ceil((wide + ROOM * 2.0) * FINE).to_u64()
+        let hh = std.f32.ceil((ABOVE + BELOW + ROOM * 2.0) * FINE).to_u64()
+        fields.push(distance(filled(edges, ww, hh), ww, hh))
+        casts.push(Cast { top: h, w: ww, h: hh, wide })
+        w = std.num.max(w, ww)
+        h += hh
+    }
+    let far: Vec<f32> = [1.0 for _ in 0..w * h]
+    for i in 0..casts.len() {
+        for y in 0..casts[i].h { for x in 0..casts[i].w { far[(casts[i].top + y) * w + x] = fields[i][y * casts[i].w + x] } }
+    }
+    let m = Mould { w, h, far: move far, casts: move casts, feet: [], heads: [] }
+    for i in 0..m.casts.len() {
+        for j in 0..RUNS {
+            let foot = m.stroke(i, j, true)
+            let head = m.stroke(i, j, false)
+            m.feet.push(foot)
+            m.heads.push(head)
+        }
+    }
+    m
+}
+
+/// The lowest place of a word near its `j`th stream, or the highest: letters stand apart, so the
+/// nearest one to either side will do.
+fn Mould.stroke(m: Mould, i: u64, j: u64, low: bool) -> (f32, f32) {
+    let wide = m.casts[i].wide
+    let want = (j.to_f32() + 0.5 + APART[(j + i) % RUNS]) / RUNS.to_f32() * wide
+    for step in 0..60 {
+        let x = want + (if step % 2 == 0 { 1.0 } else { -1.0 }) * (step / 2).to_f32() * 0.012
+        for line in 0..96 {
+            let y = if low { ABOVE + BELOW - line.to_f32() * 0.01 } else { line.to_f32() * 0.01 }
+            if m.at(i, x, y) < -0.018 { return (x, y) }
+        }
+    }
+    (want, 0.5)
+}
+
+/// The distance at a place in a word, in sizes from its left and its top.
+pub fn Mould.at(m: Mould, i: u64, x: f32, y: f32) -> f32 {
+    let c = m.casts[i]
+    let px = std.f32.clamp((x + ROOM) * FINE, 0.0, (c.w - 1).to_f32()).to_u64()
+    let py = std.f32.clamp((y + ROOM) * FINE, 0.0, (c.h - 1).to_f32()).to_u64()
+    m.far[(c.top + py) * m.w + px]
+}

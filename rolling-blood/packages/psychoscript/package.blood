@@ -1,0 +1,11 @@
+/// Psychoscript, which runs the JavaScript that scripts are written in. From
+/// https://github.com/anomalyco/psychoscript, folder blood/psychoscript, commit
+/// 430022e57b26604c9ea329e3c05abd0f8b3e83ba, without its tests. Its source isn't changed; only this
+/// file is, to take `regex` from Blood's own packages. It can't reach files, the network or the Mac.
+Package {
+    name: "psychoscript"
+    src: "src"
+    deps: [Dep { name: "regex", source: .Blood, caps: [] }]
+    caps: []
+    test_caps: [.Clock]
+}

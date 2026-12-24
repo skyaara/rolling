@@ -1,0 +1,78 @@
+/// What a moving camera leaves on a frame: every point is drawn out along the way it came, which is
+/// one way in the middle of a zoom and another at its edge. One pass over the picture does it all.
+namespace rolling.smear
+
+const CODE: str = """
+#include <metal_stdlib>
+using namespace metal;
+constexpr sampler near_by(coord::normalized, address::clamp_to_edge, filter::linear);
+struct Move { float2 size; float2 by; float grow; float taps; float2 spare; };
+
+vertex float4 shader_vs(uint i [[vertex_id]]) {
+  float2 p = float2(float((i << 1u) & 2u), float(i & 2u));
+  return float4(p * 2.0f - 1.0f, 0.0f, 1.0f);
+}
+
+fragment float4 smear(float4 pos [[position]], texture2d<float> t [[texture(0)]], constant Move &m [[buffer(0)]]) {
+  float2 way = m.by + m.grow * (pos.xy - m.size * 0.5f);
+  if (dot(way, way) < 0.5f) { return t.read(uint2(pos.xy)); }
+  // Each pixel starts a little further along than the next, so that few steps don't show as steps.
+  float off = fract(52.9829189f * fract(dot(floor(pos.xy), float2(0.06711056f, 0.00583715f))));
+  int n = int(m.taps);
+  float4 sum = 0.0f;
+  float all = 0.0f;
+  for (int i = 0; i < n; i++) {
+    float u = (float(i) + off) / float(n) * 2.0f - 1.0f;
+    float k = exp(-2.0f * u * u);
+    float4 c = t.sample(near_by, (pos.xy + way * u) / m.size);
+    // Light adds up by its strength, not by the number it is kept as.
+    c.rgb *= c.rgb;
+    sum += c * k;
+    all += k;
+  }
+  sum /= all;
+  return float4(sqrt(sum.rgb), sum.a);
+}
+"""
+
+pub fn pipeline(device: rolling.mac.Obj) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } fails { rolling.shade.Broken } { rolling.shade.compile(device, CODE, "smear")? }
+
+/// The pass at one size, with what it reads and what it draws into by turns. The card keeps `pipeline`.
+pub struct Smear { queue: rolling.mac.Obj, pipeline: rolling.mac.Obj, whole: rolling.mac.Obj, done: Vec<rolling.mac.Obj>, w: u64, h: u64 }
+
+pub fn open(device: rolling.mac.Obj, queue: rolling.mac.Obj, pipeline: rolling.mac.Obj, w: u64, h: u64) -> Smear needs { rolling.mac.C } {
+    Smear { queue, pipeline, whole: rolling.shade.texture(device, w, h), done: [rolling.shade.texture(device, w, h) for _ in 0..3u64], w, h }
+}
+
+pub fn Smear.close(s: Smear) needs { rolling.mac.C } {
+    if s.whole.raw != 0 { rolling.mac.C.release(s.whole) }
+    for t in s.done { if t.raw != 0 { rolling.mac.C.release(t) } }
+}
+
+/// How far the point that moves most goes, in pixels: one of the corners.
+fn furthest(dx: f64, dy: f64, grow: f64, w: f64, h: f64) -> f64 {
+    let far: f64 = 0.0
+    for c in [(-0.5f64, -0.5f64), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5)] { far = std.f64.max(far, std.f64.hypot(dx + grow * c.0 * w, dy + grow * c.1 * h)) }
+    far
+}
+
+/// How many places along the way are looked at: enough that they lie close together, and never so
+/// many that a frame is late.
+fn taps(far: f64) -> f64 { std.f64.clamp(std.f64.ceil(far * 2.0 / 3.0), 6.0, 28.0) }
+
+/// The picture smeared by a camera that came (`dx`, `dy`) pixels, up and to the right, and `grow`
+/// nearer. The caller holds the pool.
+pub fn Smear.draw(s: Smear, context: rolling.mac.Obj, space: rolling.mac.Obj, picture: rolling.mac.Obj, dx: f64, dy: f64, grow: f64, n: u64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let (w, h) = (s.w.to_f64(), s.h.to_f64())
+    let far = furthest(dx, dy, grow, w, h)
+    if far < 1.0 { return picture }
+    rolling.shade.into_texture(context, space, picture, s.whole, s.w, s.h)
+    let work = rolling.mac.C.get(s.queue, rolling.mac.C.sel(c"commandBuffer"))
+    let b = std.bytes.Bytes.new()
+    // Metal counts rows from the top.
+    for x in [w, h, dx, 0.0 - dy, grow, taps(far), 0.0, 0.0] { b.push_u32_le(std.f32.to_bits(x.to_f32())) }
+    let to = s.done[n % 3]
+    rolling.shade.pass(work, s.pipeline, to, [s.whole], std.bytes.Bytes.into_vec(move b))
+    rolling.mac.send(work)
+    rolling.image.from_texture(to, h)
+}

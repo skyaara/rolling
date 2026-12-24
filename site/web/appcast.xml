@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Versions up to 1.0.4 look here for a newer one. They can't put this one in by themselves, so it only tells
+     them it is out, and where. Later versions look at rolling.json among the releases on GitHub instead. -->
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>Rolling</title>
+    <link>https://rolling.aakashreddy.com/</link>
+    <language>en</language>
+    <item>
+      <title>Rolling 2.0.0</title>
+      <link>https://rolling.aakashreddy.com/</link>
+      <description>Rolling 2 is a new app. Download it from the site and put it in place of this one.</description>
+      <sparkle:version>2000</sparkle:version>
+      <sparkle:shortVersionString>2.0.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <sparkle:informationalUpdate></sparkle:informationalUpdate>
+    </item>
+  </channel>
+</rss>

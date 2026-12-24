@@ -1,0 +1,397 @@
+/// What you have changed about a take: which clips there are and in what order, where the camera
+/// goes, what is said, shown and heard. The recording itself is never touched, so all of it undoes.
+///
+/// Times are moments: seconds into the recording, as in `rolling.track`. Each thing put in from
+/// elsewhere has a stretch of moments to itself, far past the end of any recording, so whatever is
+/// placed by a moment belongs to its clip and goes where that goes.
+namespace rolling.edit
+
+@derive(Eq, std.Json)
+pub struct Edit {
+    /// What plays, in order. Empty is the whole recording.
+    pub clips: Vec<Clip> = []
+    /// How ends and cuts were kept before there were clips. `folded` turns them into some.
+    pub start: f64 = 0.0
+    pub end: f64 = 0.0
+    pub cuts: Vec<rolling.track.Span> = []
+    /// Whether the camera also zooms in on clicks by itself, wherever `zooms` leaves it free to.
+    pub auto: bool = true
+    pub zooms: Vec<rolling.track.Zoom> = []
+    /// Where the 3D camera goes, and when. Anywhere else it stands where the look says.
+    pub cams: Vec<Cam> = []
+    pub titles: Vec<Title> = []
+    pub music: Vec<Music> = []
+    pub captions: Vec<rolling.track.Caption> = []
+    pub lines: Vec<rolling.track.Line> = []
+}
+
+/// A list changed in two places since it was `base`: what either took out is gone, and what either
+/// put in or changed is there.
+fn both<T: std.Clone + std.Eq>(ours: Vec<T>, base: Vec<T>, theirs: Vec<T>) -> Vec<T> {
+    if ours == base { return theirs.clone() }
+    if theirs == base { return ours.clone() }
+    let out = theirs.filter { x => ours.contains(x) || !base.contains(x) }
+    for x in ours { if !base.contains(x) && !out.contains(x) { out.push(x.clone()) } }
+    out
+}
+
+fn sooner(a: f64, b: f64) -> std.Ordering { if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+
+/// Brings together two edits that were both made from `base`. Where they changed the very same thing,
+/// ours stays, except for a line that was spoken again.
+pub fn Edit.merged(ours: Edit, base: Edit, theirs: Edit) -> Edit {
+    if ours == base { return theirs.clone() }
+    if theirs == base { return ours.clone() }
+    let e = theirs.clone()
+    // Clips follow one another, so they are only right as a whole.
+    if ours.clips != base.clips { e.clips = ours.clips.clone() }
+    if ours.start != base.start { e.start = ours.start }
+    if ours.end != base.end { e.end = ours.end }
+    if ours.cuts != base.cuts { e.cuts = ours.cuts.clone() }
+    if ours.auto != base.auto { e.auto = ours.auto }
+    e.zooms = both(ours.zooms, base.zooms, theirs.zooms)
+    e.cams = both(ours.cams, base.cams, theirs.cams)
+    e.titles = both(ours.titles, base.titles, theirs.titles)
+    e.music = both(ours.music, base.music, theirs.music)
+    let captions = ours.captions.clone()
+    let lines = ours.lines.clone()
+    for l in base.lines {
+        let there = l.file.is_empty()
+        for x in theirs.lines { if x.file == l.file { there = true } }
+        if there { continue }
+        // Theirs said it again, or took it out, so ours goes with its captions.
+        for x in lines { if x.file == l.file { captions = rolling.words.without(captions, x) } }
+        lines = lines.filter { x => x.file != l.file }
+    }
+    e.captions = both(captions, base.captions, theirs.captions)
+    e.lines = both(lines, base.lines, theirs.lines)
+    e.zooms.sort_by { a, b => sooner(a.start, b.start) }
+    e.cams.sort_by { a, b => sooner(a.start, b.start) }
+    e.captions.sort_by { a, b => sooner(a.start, b.start) }
+    e.lines.sort_by { a, b => sooner(a.t, b.t) }
+    e
+}
+
+/// What a clip shows: some of the recording, an empty background for titles, a picture or a video.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Kind { Film, Card, Picture, Video }
+
+/// How a clip takes over from the one before.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Join { Cut, Dissolve, Fade, Slide, Liquid, Dive, Whip }
+pub const JOINS: [(str, Join); 7] = [("Cut", .Cut), ("Dissolve", .Dissolve), ("Fade", .Fade), ("Slide", .Slide), ("Liquid", .Liquid), ("Dive", .Dive), ("Whip", .Whip)]
+
+@derive(Eq, std.Json)
+pub struct Clip {
+    pub from: f64
+    pub to: f64
+    pub speed: f64 = 1.0
+    /// How loud its own sound is, against what the look says.
+    pub level: f64 = 1.0
+    pub kind: Kind = .Film
+    /// The picture or video, in the take's folder.
+    pub file: str = ""
+    /// The recording that file was made from, when it was one, so it can be made again.
+    pub take: str = ""
+    /// Whether that covers the frame, rather than sitting on the background as a window does.
+    pub fill: bool = false
+    pub join: Join = .Cut
+    /// How long the whole file is, when it has a length of its own.
+    pub long: f64 = 0.0
+    pub join_time: f64 = 0.5
+    /// The colour of the liquid it comes in with, or of the light round a dive.
+    pub join_color: u64 = 0xDC1F3A
+}
+
+/// How far apart the stretches of moments are.
+pub const SPACE: f64 = 100_000.0
+/// The shortest a clip can be.
+pub const LEAST: f64 = 0.1
+
+/// Which stretch a moment is in. 0 is the recording's own.
+pub fn space_of(t: f64) -> u64 { std.f64.floor(std.f64.max(0.0, t) / SPACE).to_u64() }
+
+/// Where a clip's own file is at a moment, in seconds.
+pub fn into(t: f64) -> f64 { t - space_of(t).to_f64() * SPACE }
+
+/// How a title comes and goes.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Enter { Rise, Fade, Grow, Still, Drop, Slide, Slam, Blur, Flip, Spin, Type, Melt, Scatter }
+pub const ENTERS: [(str, Enter); 13] = [
+    ("Rise", .Rise), ("Fade", .Fade), ("Grow", .Grow), ("Still", .Still), ("Drop", .Drop), ("Slide", .Slide), ("Slam", .Slam), ("Blur", .Blur), ("Flip", .Flip), ("Spin", .Spin)
+    ("Type", .Type), ("Melt", .Melt), ("Scatter", .Scatter)
+]
+
+/// What of a title moves on its own, and which goes first.
+@derive(Copy, Eq, Show, std.Json)
+pub enum By { All, Line, Word, Letter }
+pub const BYS: [(str, By); 4] = [("All", .All), ("Lines", .Line), ("Words", .Word), ("Letters", .Letter)]
+@derive(Copy, Eq, Show, std.Json)
+pub enum Order { First, Last, Middle, Random }
+pub const ORDERS: [(str, Order); 4] = [("First", .First), ("Last", .Last), ("Middle", .Middle), ("Random", .Random)]
+
+/// Which side a title's rows line up on.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Side { Middle, Left, Right }
+pub const SIDES: [(str, Side); 3] = [("Middle", .Middle), ("Left", .Left), ("Right", .Right)]
+
+/// Words laid over the picture.
+@derive(Eq, std.Json)
+pub struct Title {
+    pub start: f64
+    pub end: f64
+    pub text: str
+    /// Where its middle is, as shares of the frame from its top left.
+    pub x: f64 = 0.5
+    pub y: f64 = 0.5
+    /// As a share of the frame's shorter side.
+    pub size: f64 = 0.085
+    pub font: str = ""
+    /// A place in `rolling.look.WEIGHTS`.
+    pub weight: u64 = 3
+    pub color: u64 = 0xFFFFFF
+    pub enter: Enter = .Rise
+    pub leave: Enter = .Fade
+    /// The parts that come and go on their own, in what order, how long each takes and how long
+    /// after the one before it sets off, in seconds.
+    pub by: By = .All
+    pub order: Order = .First
+    pub time: f64 = 0.5
+    pub each: f64 = 0.04
+    pub side: Side = .Middle
+    /// Which part of it is at `x`: its left, its middle or its right.
+    pub hold: Side = .Middle
+    /// Extra room between letters, and from row to row, as shares of the type's size.
+    pub spacing: f64 = 0.0
+    pub leading: f64 = 1.16
+    /// Degrees it leans.
+    pub turn: f64 = 0.0
+    /// How far the parts lie strewn about, from 0 to 1, and which of the ways they can fall.
+    pub scatter: f64 = 0.0
+    pub seed: u64 = 1
+    /// How much it goes on growing while it is up.
+    pub creep: f64 = 0.0
+    pub shadow: f64 = 0.32
+    /// How torn its edges are, from 0 to 1.
+    pub rough: f64 = 0.0
+    /// How far it is liquid metal instead of ink, from 0 to 1.
+    pub metal: f64 = 0.0
+    /// The colour of a block behind each part, or `rolling.look.NONE`.
+    pub block: u64 = 0x1000000
+    /// A moving background to fill the letters with, by its name or its file's path.
+    pub shader: str = ""
+    pub tuned: Vec<rolling.look.Setting> = []
+    /// Whether it stands in the scene, where the cameras turn it with the window, and how far in
+    /// front of the window, as a share of the video's height.
+    pub space: bool = false
+    pub depth: f64 = 0.0
+    /// Whether it goes behind the window.
+    pub behind: bool = false
+    /// How much it swells on each beat of the music.
+    pub beat: f64 = 0.0
+}
+
+/// Where its middle is across the frame, as a share, when half of it is `half` wide.
+pub fn Title.middle(t: Title, half: f64) -> f64 { match t.hold { .Left => t.x + half, .Middle => t.x, .Right => t.x - half } }
+
+/// The title with only what its letters are drawn from; the rest is about where they go.
+pub fn Title.as_drawn(t: Title) -> Title {
+    Title { start: 0.0, end: 0.0, text: t.text.clone(), size: t.size, font: t.font.clone(), weight: t.weight, color: t.color, by: t.by, side: t.side, spacing: t.spacing, leading: t.leading, space: t.space, creep: t.creep, beat: t.beat }
+}
+
+/// Music under the video. Unlike the rest it keeps to the video's own time, whatever plays there.
+@derive(Eq, std.Json)
+pub struct Music {
+    pub file: str
+    /// What the file was called.
+    pub name: str = ""
+    /// When it starts in the video, how far into the file, and for how long.
+    pub at: f64 = 0.0
+    pub from: f64 = 0.0
+    pub seconds: f64 = 0.0
+    /// How long the whole file is.
+    pub long: f64 = 0.0
+    pub level: f64 = 0.5
+    /// Whether it comes up and goes away gently.
+    pub fade: bool = true
+    /// When it beats, in seconds into the file, and which of those starts the first bar of four.
+    pub beats: Vec<f64> = []
+    pub bar: u64 = 0
+}
+
+/// A stretch the 3D camera spends somewhere. It sets off at `start`, and heads back at `end`
+/// unless another begins there. With a path it is at the path's first place by `start`, having set
+/// off a little before.
+@derive(Eq, Show, std.Json)
+pub struct Cam {
+    pub start: f64
+    pub end: f64
+    pub pose: rolling.space.Pose = rolling.space.Pose {}
+    /// Degrees it goes on turning by while it is there, slowly.
+    pub drift: f64 = 0.0
+    /// How it gets there, when not as the look says: seconds, and a place in `rolling.look.CURVES`
+    /// counted from 1.
+    pub time: f64 = 0.0
+    pub curve: u64 = 0
+    /// The places it goes through, in order. Empty when it goes to `pose` and stays there.
+    pub path: Vec<rolling.path.Stop> = []
+    pub through: rolling.path.Through = .Flow
+}
+
+/// How much of the move is over at `t`.
+fn Cam.share(c: Cam, t: f64) -> f64 { (t - c.start) / std.f64.max(0.001, c.end - c.start) }
+
+/// Where it means the camera to stand at `t`, but for its drift.
+pub fn Cam.stands(c: Cam, t: f64) -> rolling.space.Pose { if c.path.is_empty() { c.pose } else { rolling.path.along(c.path, c.through, c.share(t)) } }
+
+/// The same with its drift.
+pub fn Cam.aims(c: Cam, t: f64) -> rolling.space.Pose {
+    let p = c.stands(t)
+    p.turn += c.drift * (std.f64.clamp(c.share(t), 0.0, 1.0) - 0.5)
+    p
+}
+
+/// Ends it early without changing where it is until then.
+pub fn Cam.cut(mut c: Cam, end: f64) {
+    let by = (c.end - c.start) / std.f64.max(0.001, end - c.start)
+    for s in mut c.path { s.at *= by }
+    c.end = end
+}
+
+/// The take as it was filmed.
+pub fn from(t: rolling.track.Track) -> Edit {
+    Edit { zooms: t.zooms.clone(), cams: t.cams.clone(), captions: t.captions.clone(), lines: t.lines.clone() }
+}
+
+/// Every stretch the camera spends zoomed in, in order: the ones asked for, then clicks.
+pub fn Edit.shots(e: Edit, t: rolling.track.Track, look: rolling.look.Look) -> Vec<rolling.track.Zoom> {
+    let out = e.zooms.clone()
+    if e.auto && look.zoom > 1.0 {
+        for s in rolling.camera.shots(rolling.track.clicks(t), t.seconds, look.move_time / 2.0, look.stay) {
+            // While others are at work too, going in on one would leave them out of the picture.
+            let alone = true
+            for h in t.others { for p in h.samples { if p.t >= s.start && p.t <= s.end { alone = false; break } } }
+            if !alone { continue }
+            // Whatever is left of it between the zooms that were asked for, if that's worth going in for.
+            let parts: Vec<rolling.track.Span> = [rolling.track.Span { from: s.start, to: s.end }]
+            for z in e.zooms {
+                let left: Vec<rolling.track.Span> = []
+                for p in parts {
+                    if z.start >= p.to || z.end <= p.from { left.push(p); continue }
+                    if z.start > p.from { left.push(rolling.track.Span { from: p.from, to: z.start }) }
+                    if z.end < p.to { left.push(rolling.track.Span { from: z.end, to: p.to }) }
+                }
+                parts = left
+            }
+            for p in parts {
+                let clicked = false
+                for c in rolling.track.clicks(t) { if c.t >= p.from && c.t <= p.to { clicked = true } }
+                if clicked && (p.to - p.from >= 1.5 || p.to - p.from >= s.end - s.start) { out.push(rolling.track.Zoom { start: p.from, end: p.to }) }
+            }
+        }
+    }
+    out.sort_by { a, b => if a.start < b.start { .Less } else if a.start > b.start { .Greater } else { .Equal } }
+    out
+}
+
+/// The clips as they play: the ones there are, or the whole recording as one.
+pub fn Edit.laid(e: Edit, seconds: f64) -> Vec<Clip> { if e.clips.is_empty() { [Clip { from: 0.0, to: seconds }] } else { e.clips.clone() } }
+
+/// Turns ends and cuts kept the old way into clips.
+pub fn Edit.folded(mut e: Edit, seconds: f64) {
+    // A recording may be someone else's, and has no business with any file but its own.
+    e.clips = e.clips.filter { c => is_own(c.file) }
+    e.lines = e.lines.filter { l => is_own(l.file) }
+    e.music = e.music.filter { m => is_own(m.file) }
+    if e.start <= 0.0 && e.end <= 0.0 && e.cuts.is_empty() { return }
+    let cuts = std.mem.take(mut e.cuts)
+    let (start, end) = (e.start, e.end)
+    e.start = 0.0
+    e.end = 0.0
+    for c in cuts { e.cut(c.from, c.to, seconds) }
+    if end > 0.0 && end < seconds { e.cut(end, seconds, seconds) }
+    e.cut(0.0, start, seconds)
+}
+
+/// Whether a name is one of a file in the recording's folder, or none.
+pub fn is_own(file: str) -> bool { !file.contains("/") && file != ".." }
+
+/// Takes `from` to `to` of the recording out, wherever it plays. Something always stays.
+pub fn Edit.cut(mut e: Edit, from: f64, to: f64, seconds: f64) {
+    let a = std.f64.min(from, to)
+    let b = std.f64.max(from, to)
+    if b - a < 0.02 { return }
+    let kept: Vec<Clip> = []
+    for c in e.laid(seconds) {
+        if !(c.kind is .Film) || c.to <= a || c.from >= b { kept.push(c.clone()); continue }
+        if a - c.from >= 0.05 { let left = c.clone(); left.to = a; kept.push(left) }
+        if c.to - b >= 0.05 {
+            let right = c.clone()
+            right.from = b
+            if a - c.from >= 0.05 { right.join = .Cut }
+            kept.push(right)
+        }
+    }
+    if !kept.is_empty() { e.clips = kept }
+}
+
+/// Parts clip `i` in two at a moment inside it. `false` when that leaves too little on either side.
+pub fn Edit.split(mut e: Edit, i: u64, t: f64, seconds: f64) -> bool {
+    let all = e.laid(seconds)
+    if i >= all.len() || t - all[i].from < LEAST || all[i].to - t < LEAST { return false }
+    let out: Vec<Clip> = []
+    for k in 0..all.len() {
+        if k != i { out.push(all[k].clone()); continue }
+        let left = all[k].clone()
+        left.to = t
+        let right = all[k].clone()
+        right.from = t
+        right.join = .Cut
+        out.push(left)
+        out.push(right)
+    }
+    e.clips = out
+    true
+}
+
+/// Takes clip `i` out. The last one left stays.
+pub fn Edit.drop(mut e: Edit, i: u64, seconds: f64) -> bool {
+    let all = e.laid(seconds)
+    if all.len() < 2 || i >= all.len() { return false }
+    let out: Vec<Clip> = []
+    for k in 0..all.len() { if k != i { out.push(all[k].clone()) } }
+    e.clips = out
+    true
+}
+
+/// Puts a clip in as number `i`.
+pub fn Edit.insert(mut e: Edit, i: u64, clip: Clip, seconds: f64) {
+    let all = e.laid(seconds)
+    let out: Vec<Clip> = []
+    for k in 0..all.len() {
+        if k == i { out.push(clip.clone()) }
+        out.push(all[k].clone())
+    }
+    if i >= all.len() { out.push(clip.clone()) }
+    e.clips = out
+}
+
+/// Moves clip `i` to be number `to`.
+pub fn Edit.move_clip(mut e: Edit, i: u64, to: u64, seconds: f64) {
+    let all = e.laid(seconds)
+    if i >= all.len() || i == to { return }
+    let one = all[i].clone()
+    if e.drop(i, seconds) { e.insert(std.num.min(to, all.len() - 1), one, seconds) }
+}
+
+/// Where the next thing put in has its moments.
+pub fn Edit.fresh(e: Edit) -> f64 {
+    let last: u64 = 0
+    for c in e.clips { last = std.num.max(last, space_of(c.from)) }
+    // What was taken out may come back with undo, so its words mustn't be waiting for something new.
+    for t in e.titles { last = std.num.max(last, space_of(t.start)) }
+    for c in e.cams { last = std.num.max(last, space_of(c.start)) }
+    for l in e.lines { last = std.num.max(last, space_of(l.t)) }
+    for z in e.zooms { last = std.num.max(last, space_of(z.start)) }
+    (last + 1).to_f64() * SPACE
+}

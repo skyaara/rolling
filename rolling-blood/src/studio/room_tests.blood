@@ -1,0 +1,693 @@
+/// Nothing in the Studio is cut off, squeezed or laid over anything else, at any size of window.
+/// These draw it for real, without a screen, and measure what comes out.
+namespace rolling.studio
+
+/// Text about as wide as the Mac's own font sets it.
+@derive(Copy)
+struct Mac { plain: ui.OutlineText = ui.OutlineText {} }
+
+fn across_line(font: ui.Font, bytes: Vec<u8>, at: u32, len: u32) -> f32 {
+    let w: f32 = 0.0
+    for i in at.to_u64()..at.to_u64() + len.to_u64() {
+        let b = bytes[i]
+        w += if b >= 0x80 && b < 0xC0 { 0.0 } else if b == 'i' || b == 'l' || b == 'j' || b == '.' || b == ',' || b == ':' || b == '\'' || b == 'I' { 0.27 } else if b == ' ' || b == 't' || b == 'f' || b == 'r' { 0.36 } else if b == 'm' || b == 'w' || b == 'M' || b == 'W' { 0.86 } else if b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' { 0.65 } else { 0.56 }
+    }
+    w * font.effective_pt()
+}
+
+impl ui.engine.TextSystem for Mac {
+    fn line(t: Mac, font: ui.Font, bytes: Vec<u8>, at: u32, len: u32) -> ui.engine.GlyphMetrics {
+        let m = ui.engine.TextSystem.line(t.plain, font, bytes, at, len)
+        m.w = across_line(font, bytes, at, len)
+        m
+    }
+    fn wrap(t: Mac, font: ui.Font, bytes: Vec<u8>, at: u32, len: u32, width: f32) -> ui.engine.GlyphMetrics {
+        let m = ui.engine.TextSystem.line(t.plain, font, bytes, at, len)
+        let w = across_line(font, bytes, at, len)
+        if w > width { m.h = m.h * std.f32.ceil(w * 1.1 / std.f32.max(1.0, width)) }
+        m.w = std.f32.min(w, width)
+        m
+    }
+    fn empty(t: Mac, font: ui.Font) -> ui.engine.GlyphMetrics { ui.engine.TextSystem.empty(t.plain, font) }
+}
+
+/// A Studio in a window this large with a bit of everything on its timeline.
+fn busy(w: f32, h: f32) -> State {
+    let s = State {}
+    s.left = true
+    s.w = w
+    s.h = h
+    s.chosen = "/a/A weekend in Lisbon.take"
+    s.takes = [rolling.library.Entry { dir: s.chosen.clone(), name: "A weekend in Lisbon", app: "Itinerary", seconds: 14.0, rendered: true }
+        rolling.library.Entry { dir: "/a/b.take", name: "Another one whose name goes on for a good while longer", app: "Itinerary", seconds: 214.0, rendered: false }]
+    s.seconds = 14.0
+    s.length = 14.0
+    s.view_long = 14.0
+    s.clips = [rolling.edit.Clip { from: 0.0, to: 5.0 }, rolling.edit.Clip { from: 5.0, to: 14.0 }]
+    s.spans = [rolling.track.Span { from: 0.0, to: 5.0 }, rolling.track.Span { from: 5.0, to: 14.0 }]
+    s.edit.clips = s.clips.clone()
+    s.edit.zooms = [rolling.track.Zoom { start: 3.0, end: 5.0, scale: 2.0 }]
+    s.edit.titles = [rolling.edit.Title { start: 0.5, end: 3.0, text: "A weekend in Lisbon, with everyone who could come along" }]
+    s.edit.music = [rolling.edit.Music { file: "/a/hum.wav", name: "A piece of music with a long name.wav", seconds: 14.0, long: 14.0 }]
+    s.edit.cams = [rolling.edit.Cam { start: 6.0, end: 9.0, pose: rolling.space.Pose { turn: -28.0, tilt: 8.0 } }]
+    s.takes.push(rolling.library.Entry { dir: "/a/c.take", name: "Another one", app: "Itinerary", seconds: 5400.0, rendered: true, when: 9, opened: false })
+    s.takes.push(rolling.library.Entry { dir: "/a/d.take", name: "Lisbon", app: "Itinerary", seconds: 14.0, rendered: true, sample: true })
+    s.pictures = ["/Pictures/A long name for a picture of the river at dusk.jpg", "/Pictures/b.png"]
+    s.own = [("/a/Shaders/Smoke.wgsl", false), ("/Downloads/A long name for a shader that somebody made.wgsl", false), ("/a/Shaders/Rain.wgsl", true)]
+    s.own_fonts = ["A long name for a font family that nobody has"]
+    s.presets.push(rolling.look.preset_of("My preset with a long name for a preset", ""))
+    s.edit.captions = [rolling.track.Caption { start: 1.4, end: 4.0, text: "Add a place, and it joins the walk." }]
+    s.edit.lines = [rolling.track.Line { t: 1.4, text: "Add a place, and it joins the walk.", seconds: 2.0 }]
+    s.look.captions = true
+    arrange(mut s)
+    s
+}
+
+fn drawn(s: State) -> ui.Scene<Msg> {
+    let shell = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(512, s.w, s.h)
+    w.prefer(.Instant)
+    // The second time, whatever slides has arrived.
+    for _ in 0..2 { let _ = w.step_with(s, mut shell, Mac {}, draw) }
+    w
+}
+
+fn says(d: ui.engine.Decl, i: u64) -> str { std.text.from_utf8_lossy(d.bytes[d.text_at[i].to_u64()..d.text_at[i].to_u64() + d.text_len[i].to_u64()]) }
+
+fn named(words: str) -> bool {
+    for x in ["Lisbon", "Another one", "joins the walk", "long name", "Best voice"] { if words.contains(x) { return true } }
+    false
+}
+
+/// Where these words are, in a Studio that has been drawn, or an empty place when they aren't.
+fn rect_said(w: ui.Scene<Msg>, words: str) -> ui.Rect {
+    let d = w.slab.v.decl
+    for i in 0..d.len() { if w.slab.shown.alpha[i] > 0.02 && says(d, i) == words { return w.slab.shown.presented[i] } }
+    ui.Rect.zero()
+}
+fn said(w: ui.Scene<Msg>, words: str) -> bool { rect_said(w, words).w > 0.0 }
+
+/// The same in the bar along the top.
+fn title_at(w: ui.Scene<Msg>, words: str) -> ui.Rect {
+    let d = w.slab.v.decl
+    for i in 0..d.len() { let r = w.slab.shown.presented[i]; if says(d, i) == words && r.w > 0.0 && r.bottom() <= BAR { return r } }
+    ui.Rect.zero()
+}
+
+/// What is wrong with how this Studio is laid out, or nothing.
+fn wrong(s: State) -> Vec<str> {
+    let w = drawn(s)
+    let out: Vec<str> = []
+    let d = w.slab.v.decl
+    let all = w.slab.shown
+    for i in 0..d.len() {
+        if all.alpha[i] <= 0.02 || d.text_len[i] == 0 && !(d.kind[i] is ui.engine.Kind.Button) { continue }
+        let r = all.presented[i]
+        let c = all.clip[i]
+        // Scrolled all the way out of sight.
+        if !ui.engine.is_no_clip(c) && (c.w <= 0.0 || c.h <= 0.0) { continue }
+        let end = if ui.engine.is_no_clip(c) { s.w } else { std.f32.min(s.w, c.right()) }
+        let start = if ui.engine.is_no_clip(c) { 0.0 } else { std.f32.max(0.0, c.x) }
+        // What isn't in anything that scrolls has to be on the window.
+        if r.w > 0.5 && ui.engine.is_no_clip(c) && (r.y < -1.0 || r.y + r.h > s.h + 1.0) { out.push("off the window at ${r.y}: ${says(d, i)}") }
+        if r.w > 0.5 && r.y < s.h && (r.x < start - 1.0 || r.right() > end + 1.0) { out.push("cut off at ${r.x} to ${r.right()} in $start to $end: ${says(d, i)}") }
+    }
+    for f in ui.lint_layout(w, ui.LayoutLintConfig { row_align_tol_pt: 0.0 }) {
+        if f.rule is .ContentOverflow | .SiblingOverlap | .ZeroSizeInteractive {
+            let words = says(d, f.node.to_u64())
+            // What people named themselves ends in an ellipsis when it is too long.
+            if named(words) { continue }
+            out.push("${f.rule.slug()}: ${f.detail}, ${says(d, f.node.to_u64())} ${f.measured} ${f.limit} at ${f.rect.x},${f.rect.y}")
+        }
+    }
+    out
+}
+
+/// Everything the settings can be showing.
+const SHOWN: u64 = 22
+fn showing(mut s: State, n: u64) {
+    if n < 5 { s.tab = TABS[n % 4].1; if n == 4 { s.settings.folds.push(EXPORT.clone()) } } else if n < 10 {
+        // The same pages with every group of settings turned the other way.
+        s.tab = TABS[(n - 5) % 4].1
+        if n == 9 { s.settings.folds.push(EXPORT.clone()) }
+        for g in ["Background", "Frame", "Window", "Effects", OVER_VIDEO, "Zoom", "Pointer", "Shortcuts", "Time", "Narration", "Captions", "Caption style", "Exact position", "Path", "How it moves"] { s.settings.folds.push(g.clone()) }
+    } else { match n {
+        10 => s.pick = .Clip(1)
+        11 => s.pick = .Zoom(0)
+        12 => s.pick = .Title(0)
+        13 => s.pick = .Music(0)
+        14 => { s.tab = .Camera; s.pick = .Cam(0) }
+        15 => { s.tab = .Words; s.pick = .Caption(0) }
+        21 => s.mixing = true
+        _ => { s.sheet = .Settings; s.page = n - 16 }
+    } }
+}
+
+fn first(all: Vec<str>) -> str { if all.is_empty() { "" } else { all[0].clone() } }
+
+test "nothing in the settings is cut off or overlaps in the smallest window, or in a large one" {
+    for size in [(720.0f32, 520.0f32), (735.0, 923.0), (900.0, 600.0), (1040.0, 660.0), (1320.0, 860.0), (1720.0, 1100.0), (2560.0, 1440.0)] {
+        for n in 0..SHOWN {
+            let s = busy(size.0, size.1)
+            showing(mut s, n)
+            assert first(wrong(s)) == ""
+        }
+    }
+}
+
+test "nothing is cut off or overlaps in any window, however the panes are dragged" {
+    verify.property(verify.TrialOptions { seed: 71, trials: 400, name: "studio room" }) { mut t =>
+        let s = busy(some(mut t, 720, 3200, 1.0).to_f32(), some(mut t, 520, 1800, 1.0).to_f32())
+        s.left = t.pick(4) > 0
+        s.right = t.pick(6) > 0
+        if t.bool() { s.left_own = some(mut t, 100, 500, 1.0).to_f32() }
+        if t.bool() { s.right_own = some(mut t, 100, 1200, 1.0).to_f32() }
+        if t.bool() { s.low_own = some(mut t, 60, 1200, 1.0).to_f32() }
+        if t.bool() { s.tall_own = [some(mut t, 28, 112, 1.0).to_f32(), 0.0, some(mut t, 18, 64, 1.0).to_f32(), 0.0, some(mut t, 18, 64, 1.0).to_f32(), 0.0] }
+        s.grown = grown(s)
+        s.foot = foot_h(s)
+        s.low = timeline_h(s)
+        if t.pick(3) == 0 { s.settings.folds.push(EXPORT.clone()) }
+        if t.pick(4) == 0 { s.rendering = true; s.work = s.chosen.clone(); s.percent = 47 }
+        if t.bool() { s.look.ground = [rolling.look.Ground.Preset, .Colors, .Shader, .Picture, .Wallpaper, .Nothing][t.pick(6)] }
+        if t.pick(3) == 0 {
+            // A menu hanging from anywhere, even from a button that is half outside the window.
+            let at = ui.Rect.new(some(mut t, 0, 3200, 1.0).to_f32(), some(mut t, 0, 1800, 1.0).to_f32(), some(mut t, 0, 500, 1.0).to_f32(), 32.0)
+            s.hung = kit.menu_of("kind", at, ["One", "Two", "A choice whose name is long", "Four"], t.pick(6)) { _i => .Dismiss }
+        }
+        // A title with everything it can have, and all its groups open.
+        if t.bool() {
+            s.settings.folds = ["Letters", "In the scene"]
+            s.edit.titles[0].space = true
+            for _ in 0..3 { s.edit.titles.push(rolling.edit.Title { start: 1.0, end: 4.0, text: "Another" }) }
+            s.edit.titles[0].block = 0xDC1F3A
+            s.edit.titles[0].font = "compressed"
+            s.edit.titles[0].by = .Letter
+            s.edit.music[0].beats = [i.to_f64() * 0.5 for i in 0..28]
+            s.settings.zoom = 1.25
+        }
+        arrange(mut s)
+        showing(mut s, t.pick(SHOWN))
+        // Over a card a menu covers what is behind it on purpose.
+        if s.mixing || !(s.sheet is .Nothing) { s.hung.state.close() }
+        let bad = first(wrong(s))
+        if !bad.is_empty() { let _ = dbg("${s.w} by ${s.h}, ${s.left_w} and ${s.right_w}: $bad") }
+        bad.is_empty()
+    }
+}
+
+test "choosing what to film and the welcome fit any window" {
+    verify.property(verify.TrialOptions { seed: 72, trials: 200, name: "other screens" }) { mut t =>
+        let s = busy(some(mut t, 720, 2600, 1.0).to_f32(), some(mut t, 520, 1500, 1.0).to_f32())
+        s.left = t.bool()
+        if t.bool() {
+            s.screen = .Hello
+            s.hello.step = t.pick(PAGES.len())
+            if t.bool() { s.takes = [] }
+            for k in rolling.agents.kinds() { if t.bool() { s.hello.agents.push(rolling.agents.Agent { name: k.name.clone(), app: if t.bool() { "/A.app" } else { "" }, link: if k.links.is_empty() { "" } else { k.links[0].clone() } }) } }
+            if t.bool() { s.hello.agent = .Done }
+            if t.pick(4) == 0 { s.hello.copied = .Some(t.pick(4)) }
+        } else {
+            s.screen = .Choosing
+            s.may_film = t.pick(4) > 0
+            for i in 0..t.pick(9) { s.windows.push(rolling.capture.Window { id: i.to_u32() + 1, pid: 1, app: "An app", title: "Its window", width: 1200.0, height: 800.0 }) }
+            for w in s.windows { if t.bool() { s.picked.push(w.id) } }
+        }
+        let bad = first(wrong(s))
+        if !bad.is_empty() { let _ = dbg("${s.w} by ${s.h}: $bad") }
+        bad.is_empty()
+    }
+}
+
+test "each side pane has its own button to hide it, and the header one to bring it back" {
+    let s = busy(1410.0, 860.0)
+    for left in [true, false] { for right in [true, false] {
+        s.left = left
+        s.right = right
+        arrange(mut s)
+        let w = drawn(s)
+        assert said(w, "Hide recordings") == s.left && said(w, "Show recordings") == !s.left
+        assert said(w, "Hide settings") == has_panel(s) && said(w, "Show settings") == !has_panel(s)
+    } }
+}
+
+test "every page of settings starts with its groups closed" {
+    let s = busy(1410.0, 860.0)
+    s.settings.folds = []
+    for t in TABS {
+        s.tab = t.1
+        let w = drawn(s)
+        // Each page can be gone to by name, though only the open one shows it.
+        for x in TABS { assert said(w, x.0) }
+        if t.1 is .Camera { continue }
+        assert !said(w, "Type") && !said(w, "Padding") && !said(w, "Amount") && !said(w, "Voice") && !said(w, "Format")
+    }
+}
+
+test "the colour picker opens right under the colours it changes" {
+    let s = busy(1410.0, 1400.0)
+    s.look.ground = .Colors
+    s.settings.folds = ["Background"]
+    s.well = "start"
+    let w = drawn(s)
+    let wells = rect_said(w, "First colour")
+    let hex = rect_said(w, kit.hex_text(well_color(s)))
+    let angle = rect_said(w, "Angle")
+    assert wells.bottom() < hex.y && hex.y < angle.y && angle.y - wells.bottom() < 400.0
+}
+
+test "settings too narrow for what is in them are caught" {
+    let s = busy(900.0, 600.0)
+    s.settings.folds = ["Frame"]
+    s.right_w = 150.0
+    assert wrong(s).len() > 0
+}
+
+test "the preset stands over every page under its own name, and only for the whole video" {
+    let s = busy(1410.0, 1400.0)
+    s.presets = [rolling.look.preset_of("Studio", ""), rolling.look.preset_of("Mine", "zoom 3\n")]
+    s.look = s.presets[1].look.clone()
+    for t in TABS {
+        s.tab = t.1
+        let w = drawn(s)
+        assert said(w, "Preset") && said(w, s.presets[1].name) && !said(w, "Edited")
+        // The camera has a Reset of its own.
+        assert !said(w, "Reset") || t.1 is .Camera
+        assert rect_said(w, "Preset").y >= rect_said(w, "Hide settings").bottom()
+        assert rect_said(w, "Preset").bottom() <= rect_said(w, "Mine").y
+    }
+    s.look.padding = 0.21
+    let w = drawn(s)
+    assert said(w, s.presets[1].name) && said(w, "Reset") && said(w, "Edited")
+    s.look.base = "One that is gone"
+    assert said(drawn(s), "None") && !said(drawn(s), "Reset")
+    s.pick = .Title(0)
+    assert !said(drawn(s), "Preset")
+}
+
+/// Where these words are, on top of everything else that says the same.
+fn top_said(w: ui.Scene<Msg>, words: str) -> ui.Rect {
+    let on = ui.Rect.zero()
+    for i in 0..w.slab.v.decl.len() { if w.slab.shown.alpha[i] > 0.02 && says(w.slab.v.decl, i) == words { on = w.slab.shown.presented[i] } }
+    on
+}
+
+/// Where the button with these words is, not only the words on it, whether it can be pressed or not.
+fn button_said(w: ui.Scene<Msg>, words: str) -> ui.Rect {
+    let on = top_said(w, words)
+    let best = ui.Rect.zero()
+    for i in 0..w.slab.v.decl.len() {
+        let r = w.slab.shown.presented[i]
+        if std.f32.abs(r.h - kit.ROW) < 0.5 && r.x <= on.x && r.y <= on.y && r.right() >= on.right() && r.bottom() >= on.bottom() && (best.w <= 0.0 || r.w < best.w) { best = r }
+    }
+    best
+}
+
+/// The smallest box round both of these words that isn't a row of them.
+fn card_round(w: ui.Scene<Msg>, a: ui.Rect, b: ui.Rect) -> ui.Rect {
+    let best = ui.Rect.zero()
+    for i in 0..w.slab.v.decl.len() {
+        let r = w.slab.shown.presented[i]
+        if r.x < a.x && r.y < a.y && r.right() > b.right() && r.bottom() > b.bottom() && (best.w <= 0.0 || r.w * r.h < best.w * best.h) { best = r }
+    }
+    best
+}
+
+test "every card has the same room round what is in it, and none to spare under it" {
+    for n in 0..4u64 {
+        for size in [(720.0f32, 520.0f32), (1410.0, 900.0)] {
+            let s = busy(size.0, size.1)
+            let first = "Save as new preset"
+            let last = "Save"
+            if n == 0 { s.saving = true; s.hung.at = ui.Rect.new(size.0 - 290.0, 80.0, 270.0, 26.0)
+            } else if n == 1 { s.sheet = .Naming; first = "Rename recording"; last = "Rename"
+            } else if n == 2 {
+                s.sheet = .Update
+                s.news = .Some(rolling.update.Release { version: "9.0.0", notes: ["A note that is long enough to go on to a second line, whatever the card's width turns out to be."] })
+                first = "Rolling 9.0.0"
+                last = "Update and reopen"
+            } else { s.saving = true; s.hung.at = ui.Rect.new(20.0, size.1 - 60.0, 270.0, 26.0) }
+            let w = drawn(s)
+            let a = top_said(w, first)
+            let b = button_said(w, last)
+            let card = card_round(w, a, b)
+            assert a.w > 0.0 && b.w > 0.0
+            let sides = [a.x - card.x, card.right() - b.right(), card.bottom() - b.bottom(), a.y - card.y]
+            for x in sides { assert std.f32.abs(x - kit.WIDE) <= 0.5 }
+        }
+    }
+}
+
+/// What the menu of presets has under the list of them.
+fn offers(s: State) -> Vec<str> {
+    let h = unrolled(s, .Presets, ui.Rect.zero())
+    let out: Vec<str> = []
+    for i in s.presets.len() + 1..h.entries.len() { if h.entries[i] is .Action { label, .. } { out.push(label.clone()) } }
+    out
+}
+
+test "the menu of presets ticks the one in use and offers only what can be done to it" {
+    let s = busy(1410.0, 900.0)
+    s.presets = [rolling.look.preset_of("Studio", ""), rolling.look.preset_of("Mine", "zoom 3\n")]
+    s.look = rolling.look.Look {}
+    assert unrolled(s, .Presets, ui.Rect.zero()).ticked == 0 && offers(s) == ["Save as new preset…"]
+    s.look.padding = 0.2
+    assert unrolled(s, .Presets, ui.Rect.zero()).ticked == 0 && offers(s) == ["Save as new preset…"]
+    s.look = s.presets[1].look.clone()
+    assert unrolled(s, .Presets, ui.Rect.zero()).ticked == 1 && offers(s) == ["Save as new preset…", "Delete Mine"]
+    s.look.padding = 0.2
+    assert offers(s) == ["Save changes to Mine", "Save as new preset…", "Delete Mine"]
+    s.look.base = "Gone"
+    assert unrolled(s, .Presets, ui.Rect.zero()).ticked > 1 && offers(s) == ["Save as new preset…"]
+}
+
+test "the panes always leave the video room, and grow with the window until they are dragged" {
+    verify.property(verify.TrialOptions { seed: 73, trials: 20000, name: "panes" }) { mut t =>
+        let w = some(mut t, 900, 5000, 1.0).to_f32()
+        let list = t.bool()
+        let a = if t.bool() { some(mut t, 1, 900, 1.0).to_f32() } else { 0.0 }
+        let b = if t.bool() { some(mut t, 1, 2000, 1.0).to_f32() } else { 0.0 }
+        let (left, right) = panes(w, list, a, b)
+        let (left2, right2) = panes(w + 40.0, list, a, b)
+        let used = right + if list { left + SEAM } else { 0.0 }
+        left >= LEFT.0 && left <= LEFT.1 && right >= RIGHT.0 && right <= RIGHT.1 && w - used >= MIDDLE - 0.01 && left2 >= left - 0.01 && right2 >= right - 0.01
+    }
+}
+
+test "tiles fill their rows, and a row of choices is never wider than its room" {
+    verify.property(verify.TrialOptions { seed: 74, trials: 20000, name: "tiles" }) { mut t =>
+        let w = some(mut t, 230, 1500, 1.0).to_f32()
+        let n = 1 + t.pick(30)
+        let least = some(mut t, 20, 200, 1.0).to_f32()
+        let c = kit.across(w, n, least)
+        let one = kit.each(w, c)
+        let need = some(mut t, 10, 900, 1.0).to_f32()
+        let r = kit.Room { w }
+        let count = 2 + t.pick(7)
+        let ok = match kit.way(need, count, "Name", r) { .Beside => need <= w - r.name, .Under => need <= w, .List => count > kit.RAIL || need > w - r.name }
+        c >= 1 && c <= n && one * c.to_f32() + kit.NEAR * (c - 1).to_f32() <= w + 0.01 && (c == 1 || one >= least - 1.0) && (n > 8 || n % c == 0) && ok
+    }
+}
+
+test "whatever is being typed into is on show, in one column and in two" {
+    for wide in [0.0f32, 700.0] {
+        let all: Vec<(Typing, Tab, Pick, str)> = [
+            (.Line(0), .Words, .Nothing, ""), (.Fresh, .Words, .Nothing, ""), (.Caption(0), .Words, .Caption(0), ""), (.Title(0), .Scene, .Title(0), "")
+            (.Hex, .Scene, .Nothing, "start"), (.Hex, .Words, .Nothing, "caption-lit"), (.Hex, .Scene, .Title(0), "title-color"), (.Take, .Scene, .Nothing, ""), (.Preset, .Scene, .Nothing, "")
+        ]
+        for x in all {
+            let s = busy(1900.0, 900.0)
+            s.right_own = wide
+            arrange(mut s)
+            s.typing = x.0
+            if x.0 is .Take { s.sheet = .Naming }
+            if x.0 is .Preset { s.saving = true }
+            s.tab = x.1
+            s.pick = x.2
+            s.well = x.3.clone()
+            s.look.ground = .Colors
+            s.settings.folds = ["Background", "Narration", "Captions", "Caption style"]
+            if x.0 is .Caption(_) && s.edit.lines.len() > 0 { s.edit.lines = [] }
+            let w = drawn(s)
+            assert w.rect_of(typing_field(s)).is_some()
+        }
+    }
+}
+
+test "in a narrow window one pane makes way for the other, and comes back when there is room again" {
+    provide { std.sys.Host, rolling.mac.C, rolling.bar.Native, std.Unsafe } {
+        verify.property(verify.TrialOptions { seed: 75, trials: 1000, name: "tucked" }) { mut t =>
+            let s = busy(1320.0, 860.0)
+            for _ in 0..12 {
+                let before = (s.left, has_panel(s))
+                match t.pick(3) {
+                    0 => { s.w = some(mut t, 720, 1600, 1.0).to_f32(); arrange(mut s) }
+                    1 => { on(mut s, .Fold(true)); if s.left == before.0 { return false } }
+                    _ => { on(mut s, .Fold(false)); if has_panel(s) == before.1 { return false } }
+                }
+                // Never both where there isn't room, and the video keeps its share.
+                if s.w < BOTH && s.left && has_panel(s) { return false }
+                let used = if s.left { s.left_w + SEAM } else { 0.0 } + if has_panel(s) { s.right_w } else { 0.0 }
+                if s.w - used < MIDDLE - 0.01 { return false }
+            }
+            true
+        }
+        let s = busy(1320.0, 860.0)
+        s.w = 735.0
+        arrange(mut s)
+        assert !s.left && s.right
+        s.w = 1320.0
+        arrange(mut s)
+        assert s.left && s.right
+        // What was put away by hand stays away.
+        on(mut s, .Fold(true))
+        s.w = 735.0
+        arrange(mut s)
+        s.w = 1320.0
+        arrange(mut s)
+        assert !s.left && s.right
+    }
+}
+
+test "an edge of the window goes with the pointer, and the ones across from it stay" {
+    verify.property(verify.TrialOptions { seed: 76, trials: 20000, name: "edges" }) { mut t =>
+        let from = rolling.mac.Rect { x: some(mut t, -2000, 2000, 1.0), y: some(mut t, -1000, 1000, 1.0), w: some(mut t, 720, 3000, 1.0), h: some(mut t, 520, 1800, 1.0) }
+        let least = rolling.mac.Size { w: 720.0, h: 520.0 }
+        let roof = from.y + from.h + some(mut t, 0, 400, 1.0)
+        let side = t.pick(3)
+        let end = t.pick(3)
+        if side == 1 && end == 1 { return true }
+        let p = rolling.mac.Point {
+            x: match side { 0 => from.x, 1 => from.x + from.w / 2.0, _ => from.x + from.w } + some(mut t, -4, 4, 1.0)
+            y: match end { 0 => from.y, 1 => from.y + from.h / 2.0, _ => from.y + from.h } + some(mut t, -4, 4, 1.0)
+        }
+        let edges = rolling.bar.held(from, p)
+        let want = match side { 0 => rolling.bar.LEFT, 1 => 0u64, _ => rolling.bar.RIGHT } | match end { 0 => rolling.bar.BOTTOM, 1 => 0u64, _ => rolling.bar.TOP }
+        let dx = some(mut t, -3000, 3000, 1.0)
+        let dy = some(mut t, -3000, 3000, 1.0)
+        let to = rolling.bar.pulled(from, edges, dx, dy, least, roof)
+        let across = match side { 0 => to.x + to.w == from.x + from.w && to.w == std.f64.max(720.0, from.w - dx), 1 => to.x == from.x && to.w == from.w, _ => to.x == from.x && to.w == std.f64.max(720.0, from.w + dx) }
+        let along = match end { 0 => to.y + to.h == from.y + from.h && to.h == std.f64.max(520.0, from.h - dy), 1 => to.y == from.y && to.h == from.h, _ => to.y == from.y && to.y + to.h <= roof && to.h >= 520.0 }
+        edges == want && across && along
+    }
+}
+
+fn menu_of_kit(s: State, key: str, at: ui.Rect) -> kit.Hung<Msg> { kit.gallery.menu(on_show(s), key, at) }
+
+test "every page of the kit fits any window, with any menu open" {
+    verify.property(verify.TrialOptions { seed: 73, trials: 120, name: "kit" }) { mut t =>
+        let s = busy(some(mut t, 720, 2600, 1.0).to_f32(), some(mut t, 520, 1500, 1.0).to_f32())
+        s.screen = .Kit
+        s.tried.push(("page", t.pick(kit.gallery.PAGES.len()).to_f64()))
+        kit_sample(mut s)
+        s.tried.push(("width", some(mut t, 200, 2600, 1.0)))
+        let floats = t.pick(3)
+        s.tried.push(("card", if floats == 1 { 1.0 } else { 0.0 }))
+        if floats == 2 {
+            s.hung = menu_of_kit(s, if t.bool() { "fonts" } else { "presets" }, ui.Rect.new(some(mut t, 0, 2600, 1.0).to_f32(), some(mut t, 0, 1500, 1.0).to_f32(), some(mut t, 60, 500, 1.0).to_f32(), 32.0))
+            s.hung.bring(true, s.w, s.h)
+        }
+        let bad = first(wrong(s))
+        if !bad.is_empty() { let _ = dbg("${s.w} by ${s.h}: $bad") }
+        bad.is_empty()
+    }
+}
+
+test "a long menu keeps the line the keys are on in sight" {
+    let s = busy(900.0, 600.0)
+    s.screen = .Kit
+    let m = menu_of_kit(s, "fonts", ui.Rect.new(100.0, 80.0, 200.0, 32.0))
+    m.bring(true, s.w, s.h)
+    // The one in use is the seventh, which opens in the middle.
+    assert m.from > 0.0 && m.from < kit.ITEM * 6.0
+    for how in [kit.Steer.Last, .Next, .Prev, .First, .Prev, .Next] {
+        assert m.steer(how).is_none()
+        m.bring(false, s.w, s.h)
+        let y = (m.state.highlighted ?? 0).to_f32() * kit.ITEM
+        assert m.from <= y && y + kit.ITEM <= m.from + kit.LIST - 10.0
+    }
+    m.roll(-5000.0, s.w, s.h)
+    assert m.from == 0.0
+    m.roll(5000.0, s.w, s.h)
+    assert m.from == 40.0 * kit.ITEM - (kit.LIST - 10.0)
+}
+
+test "the keys move through an open menu, take from it and close it" {
+    let s = busy(900.0, 600.0)
+    s.screen = .Kit
+    s.hung = menu_of_kit(s, "fonts", ui.Rect.new(100.0, 80.0, 200.0, 32.0))
+    let shell = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(512, s.w, s.h)
+    let _ = w.step_with(s, mut shell, Mac {}, draw)
+    for k in [ui.KeyIn.Down, .Down, .Enter] { w.input_with(mut s, ui.Input.Key { key: k }, { s, mut v => draw(s, mut v) }, { mut s, move msg, move c =>
+        if msg is .Steer(how) { if s.hung.steer(how) is .Some(next) { if next is .Kit(.Try(_, x)) { s.tried.push(("font", x)) } } }
+        move c
+    }) }
+    assert kit.gallery.tried(on_show(s), "font", 0.0) == 8.0
+    assert !s.hung.state.open
+}
+
+test "the tick in the kit's menus follows what was taken" {
+    let s = busy(900.0, 600.0)
+    for i in 0..3u32 {
+        let m = menu_of_kit(s, "presets", ui.Rect.zero())
+        assert m.steer(.Take(i)) is .Some(.Kit(.Try(_, x))) && x == i.to_f64()
+        s.tried = [("preset", i.to_f64())]
+        assert menu_of_kit(s, "presets", ui.Rect.zero()).ticked == i.to_u64()
+    }
+}
+
+test "the page about Rolling says who made it, and where it and Blood are" {
+    let s = busy(1320.0, 860.0)
+    s.sheet = .Settings
+    s.page = ABOUT
+    s.can_update = true
+    let w = drawn(s)
+    for x in ["Made by @aak4shreddy", "x.com/aak4shreddy", "Rolling on GitHub", "github.com/skyaara/rolling", "Made with Blood", "blood-lang.org"] { assert said(w, x) }
+}
+
+test "the list starts closed, and what is at its foot is in the header until it opens" {
+    assert !State {}.left
+    for full in [false, true] {
+        let s = busy(1320.0, 860.0)
+        s.full = full
+        s.left = false
+        let w = drawn(s)
+        for x in ["Show recordings", "New recording", "Settings"] { assert said(w, x) }
+        // The window's own buttons are left room for, but only when there are any.
+        assert if full { rect_said(w, "Show recordings").x == BRIM } else { rect_said(w, "Show recordings").x == 88.0 }
+        s.left = true
+        let o = drawn(s)
+        assert said(o, "Hide recordings") && !said(o, "Show recordings") && said(o, "Recordings") == full
+    }
+}
+
+test "a recording's name is in the middle of the window, clear of the buttons, and Settings comes after the Trash" {
+    for wide in [720.0f32, 900.0, 1100.0, 1320.0, 1700.0] { for k in 0..4u64 { for name in ["Lisbon", "A recording whose name goes on for longer than most"] {
+        let s = busy(wide, 860.0)
+        s.left = k & 1 != 0
+        s.right = k & 2 != 0
+        for i in 0..s.takes.len() { if s.takes[i].dir == s.chosen { s.takes[i].name = name.clone() } }
+        arrange(mut s)
+        let w = drawn(s)
+        let gear = rect_said(w, "Settings")
+        assert gear.w > 0.0
+        let trash = rect_said(w, "Move recording to Trash")
+        let more = rect_said(w, "More for this recording")
+        assert (trash.w > 0.0) != (more.w > 0.0)
+        assert gear.x >= if trash.w > 0.0 { trash.right() } else { more.right() }
+        if wide >= 1320.0 && name == "Lisbon" {
+            let at = title_at(w, name)
+            assert std.f32.abs(at.x + at.w / 2.0 - wide / 2.0) <= 1.5
+        }
+    } } }
+}
+
+test "the settings say all of where recordings go" {
+    let s = busy(1320.0, 860.0)
+    s.sheet = .Settings
+    s.page = 0
+    s.folder = "/Users/someone/Movies/Rolling"
+    assert said(drawn(s), "/Users/someone/Movies/Rolling")
+    s.folder = "/Volumes/A disk with a long name/Work/Clients/Another long name for a folder/Videos of the app/Rolling"
+    let d = drawn(s)
+    assert said(d, "…/Videos of the app/Rolling") || said(d, "…/Another long name for a folder/Videos of the app/Rolling")
+}
+
+test "the video reaches the edges of its player, and every sound has a volume of its own" {
+    let s = busy(1320.0, 860.0)
+    for shape in [(1920.0f64, 1080.0f64), (1080.0, 1920.0), (1080.0, 1080.0)] {
+        s.shown_w = shape.0
+        s.shown_h = shape.1
+        let (w, h) = fit(s, s.left_w, s.right_w, s.low)
+        assert w == s.w - s.left_w - s.right_w || h == s.h - BAR * 2.0 - s.low
+    }
+    let other = s.edit.music[0].clone()
+    s.edit.music.push(other)
+    provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
+        loudness(mut s, 0, 0.4)
+        loudness(mut s, 1, 0.3)
+        loudness(mut s, 2, 1.2)
+        loudness(mut s, 3, 0.7)
+        loudness(mut s, 4, 0.0)
+        loudness(mut s, 5, 1.0)
+        assert s.settings.volume == 0.4 && s.look.sound_level == 0.3 && s.look.voice_level == 1.2 && s.edit.music[0].level == 0.7 && s.edit.music[1].level == 0.0
+        loudness(mut s, 1, 0.0)
+        assert !s.look.sound
+        loudness(mut s, 1, 0.5)
+        assert s.look.sound
+        // What is only heard here is not something to undo, and never louder than it was made.
+        let steps = s.past.len()
+        loudness(mut s, 0, 3.0)
+        assert s.settings.volume == 1.0 && s.past.len() == steps
+    }
+}
+
+test "the first button in the header keeps clear of the window's own three at every size" {
+    let s = busy(1320.0, 860.0)
+    for z in [0.8f64, 0.9, 1.0, 1.1, 1.25, 1.5] {
+        s.settings.zoom = z
+        assert start_of(s, 0.0) * z.to_f32() >= 84.0
+    }
+    assert [title_bar(z) for z in [0.8f64, 0.9, 1.0, 1.1, 1.25, 1.5]] == [TitleBar.Plain, .Compact, .Compact, .Compact, .Tall, .Tall]
+}
+
+test "the video is made from the foot of the window, and nothing at the top of it" {
+    for size in [(720.0f32, 520.0f32), (900.0, 600.0), (1410.0, 860.0), (2560.0, 1440.0)] {
+        for right in [true, false] { for open in [false, true] {
+            let s = busy(size.0, size.1)
+            s.right = right
+            if open { s.settings.folds.push(EXPORT.clone()) }
+            s.foot = foot_h(s)
+            s.low = timeline_h(s)
+            assert first(wrong(s)) == ""
+            let w = drawn(s)
+            let make = rect_said(w, "Render video")
+            // In the bottom right corner, whether the settings show or not.
+            assert make.w > 0.0 && make.bottom() > s.h - BAR && make.right() > s.w - EDGE - 1.0
+            assert said(w, "Format") == (right && open) && said(w, "Export settings") == !right
+        } }
+    }
+}
+
+test "asking for the export settings brings the panel with them open" {
+    let s = busy(1410.0, 860.0)
+    s.right = false
+    provide { std.sys.Host, rolling.mac.C, std.Unsafe, rolling.bar.Native } { on(mut s, .Exporting) }
+    assert s.right && s.settings.folds.contains(EXPORT)
+}
+
+test "at rest the window is hardly drawn, and at once when there is something to see" {
+    let s = busy(1410.0, 860.0)
+    s.seen = true
+    s.playing = false
+    s.busy = false
+    s.focus = false
+    s.staging = false
+    s.grab = .Nothing
+    s.curious = 99
+    assert !is_lively(s)
+    assert stays_right(s) >= 1.0 && rounds(s) >= 100
+    // Whatever moves is drawn as often as the screen shows it.
+    s.playing = true
+    assert stays_right(s) < 1.0 / 60.0 && rounds(s) <= 5
+    s.playing = false
+    // One nobody has seen yet is drawn until it has come up.
+    s.seen = false
+    assert stays_right(s) < 1.0 / 60.0
+    s.seen = true
+    // What comes in by itself shows without waiting for the next second.
+    let was = marks(s)
+    assert marks(s) == was
+    s.strip_done += 1
+    assert marks(s) != was
+    was = marks(s)
+    s.posters.push(("/r/One.take", ui.ImageId.none()))
+    assert marks(s) != was
+    was = marks(s)
+    s.note.until += 3.0
+    assert marks(s) != was
+    // Covered by another window, it only looks now and then.
+    s.covered = true
+    assert rounds(s) > 200
+}

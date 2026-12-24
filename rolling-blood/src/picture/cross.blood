@@ -1,0 +1,133 @@
+/// How one clip pours, dives or whips into the next, on the graphics card.
+namespace rolling.cross
+
+const CODE: str = """
+#include <metal_stdlib>
+using namespace metal;
+constexpr sampler near_by(coord::normalized, address::clamp_to_edge, filter::linear);
+struct Turn { float2 size; float u; float kind; float4 ink; };
+
+vertex float4 shader_vs(uint i [[vertex_id]]) {
+  float2 p = float2(float((i << 1u) & 2u), float(i & 2u));
+  return float4(p * 2.0f - 1.0f, 0.0f, 1.0f);
+}
+static float spot(float2 p) { return fract(sin(dot(p, float2(127.1f, 311.7f))) * 43758.5453f); }
+static float ease(float x) { return x * x * x * (x * (x * 6.0f - 15.0f) + 10.0f); }
+
+// How far in the liquid's edge is at a point, in shares of the height: below nothing there is none.
+static float deep(float2 p, float front, float back, float u, float wide) {
+  float s = (p.x + 0.38f * p.y) / (wide + 0.38f);
+  // It runs ahead in strands, which never keep their shape.
+  float w = p.y + 0.10f * sin(p.x * 4.3f + u * 3.0f);
+  float run = sin(w * 5.3f + u * 2.6f + 0.6f) + 0.6f * sin(w * 9.1f - u * 3.4f + 2.0f);
+  s -= 0.066f * run;
+  float d = min(front - s, s - back) * wide;
+  // Drops thrown ahead of it, and some left behind, drawn into it by necks.
+  float2 g = p / 0.19f;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    float2 c = floor(g) + float2(x, y);
+    float2 q = (c + 0.2f + 0.6f * float2(spot(c), spot(c + 31.0f))) * 0.19f;
+    float qs = (q.x + 0.38f * q.y) / (wide + 0.38f);
+    float ahead = max(qs - front, back - qs) * wide;
+    float size = 0.066f * spot(c + 7.0f) * smoothstep(0.40f, 0.02f, ahead) * step(-0.20f, ahead);
+    if (size < 0.004f) continue;
+    // Pulled long on their way.
+    float2 e = p - q;
+    float along = (e.x + 0.38f * e.y) / 1.07f;
+    float b = size - 0.05f * (1.0f - smoothstep(0.0f, 0.022f, size)) - sqrt(max(dot(e, e) - 0.45f * along * along, 0.0f));
+    float k = 0.10f, h = max(k - abs(d - b), 0.0f) / k;
+    d = max(d, b) + h * h * h * k / 6.0f;
+  }
+  return d;
+}
+
+fragment float4 crossing(float4 pos [[position]], texture2d<float> was [[texture(0)]], texture2d<float> now [[texture(1)]], constant Turn &t [[buffer(0)]]) {
+  float2 uv = pos.xy / t.size;
+  float wide = t.size.x / t.size.y;
+  if (t.kind < 0.5f) {
+    float2 p = float2(uv.x * wide, uv.y);
+    float front = mix(-0.22f, 1.64f, 1.0f - pow(1.0f - t.u, 1.7f)), back = mix(-0.64f, 1.24f, pow(t.u, 1.7f));
+    float at = deep(p, front, back, t.u, wide);
+    // What has been gone over is the next picture.
+    bool after = (p.x + 0.38f * p.y) / (wide + 0.38f) < (back + front) * 0.5f;
+    float4 bare = after ? now.sample(near_by, uv) : was.sample(near_by, uv);
+    float one = 1.0f / t.size.y;
+    if (at < -0.03f) return bare;
+    float e = 0.002f;
+    float2 up = float2(deep(p + float2(e, 0), front, back, t.u, wide) - deep(p - float2(e, 0), front, back, t.u, wide),
+                       deep(p + float2(0, e), front, back, t.u, wide) - deep(p - float2(0, e), front, back, t.u, wide)) / (2.0f * e);
+    float steep = length(up), climb = sqrt(steep * steep + 0.05f);
+    float2 out = float2(-up.x, up.y) / max(steep, 0.0001f);
+    float in = at / climb, rim = 0.062f;
+    // It darkens the picture just beside it.
+    bare.rgb *= 1.0f - 0.45f * exp(-max(-in, 0.0f) * 90.0f);
+    if (in < -one * 1.5f) return bare;
+    // Its top is a mirror that sags. What it shows stays where it is while the blood goes by.
+    float2 v = p + 0.20f * float2(sin(p.y * 3.1f), sin(p.x * 2.7f));
+    v += 0.09f * float2(sin(v.y * 6.3f), sin(v.x * 5.9f));
+    float far = v.x * 3.4f - v.y * 2.6f;
+    float4 full = float4(polished(t.ink.rgb, clamp(in / rim, 0.0f, 1.0f), out, steep / climb, far, 0.16f, one / rim, 1.0f), 1.0f);
+    return mix(bare, full, smoothstep(-one, one, in));
+  }
+  if (t.kind < 1.5f) {
+    // Into the middle of one picture and out into the next.
+    float u = ease(t.u);
+    float2 q = uv - 0.5f;
+    float turned = smoothstep(0.36f, 0.60f, t.u);
+    float pace = sin(3.14159265f * t.u);
+    float grain = spot(pos.xy) - 0.5f;
+    float4 a = float4(0.0f), b = float4(0.0f);
+    float near = mix(1.0f, 4.2f, u * u), far = mix(0.32f, 1.0f, 1.0f - (1.0f - u) * (1.0f - u));
+    for (int i = 0; i < 14; i++) {
+      float k = 1.0f + ((float(i) + grain) / 13.0f - 0.5f) * 0.34f * pace;
+      a += was.sample(near_by, 0.5f + q / (near * k));
+      b += now.sample(near_by, 0.5f + q / (far * k));
+    }
+    float ring = exp(-pow((length(q * float2(wide, 1.0f)) - turned * 0.9f) / 0.22f, 2.0f)) * pace;
+    float4 c = mix(a, b, turned) / 14.0f;
+    c.rgb += t.ink.rgb * ring * 0.34f * c.a;
+    return clamp(c, 0.0f, 1.0f);
+  }
+  // Swept aside, too quickly to see but as a streak.
+  float x = ease(t.u), pace = pow(sin(3.14159265f * t.u), 2.0f);
+  float grain = spot(pos.xy) - 0.5f;
+  float4 c = float4(0.0f);
+  for (int i = 0; i < 20; i++) {
+    float at = uv.x + x + ((float(i) + grain) / 19.0f - 0.5f) * 0.42f * pace;
+    c += at < 1.0f ? was.sample(near_by, float2(at, uv.y)) : now.sample(near_by, float2(at - 1.0f, uv.y));
+  }
+  return c / 20.0f;
+}
+"""
+
+/// Ready to run at one size: the picture before and the one after, and what it draws into by turns.
+pub struct Cross { queue: rolling.mac.Obj, pipeline: rolling.mac.Obj, was: rolling.mac.Obj, now: rolling.mac.Obj, done: Vec<rolling.mac.Obj>, held: u64, w: u64, h: u64 }
+
+pub fn open(device: rolling.mac.Obj, queue: rolling.mac.Obj, w: u64, h: u64) -> Cross needs { rolling.mac.C, std.Unsafe } fails { rolling.shade.Broken } {
+    let pipeline = rolling.shade.compile(device, "${rolling.shade.ROOM}\n$CODE", "crossing")?
+    Cross { queue, pipeline, was: rolling.shade.texture(device, w, h), now: rolling.shade.texture(device, w, h), done: [rolling.shade.texture(device, w, h) for _ in 0..3u64], held: 0, w, h }
+}
+
+pub fn Cross.close(c: Cross) needs { rolling.mac.C } {
+    rolling.mac.C.release(c.pipeline)
+    for t in [c.was, c.now] { if t.raw != 0 { rolling.mac.C.release(t) } }
+    for t in c.done { if t.raw != 0 { rolling.mac.C.release(t) } }
+}
+
+/// Which way of crossing this draws, or `None` for one that is only laid over.
+pub fn way(j: rolling.edit.Join) -> Option<f64> { match j { .Liquid => .Some(0.0), .Dive => .Some(1.0), .Whip => .Some(2.0), _ => .None } }
+
+/// The picture a share `u` of the way from `last` to `now`. `clip` says which join this is, so that
+/// the picture before, which stays as it was, is only handed over once.
+pub fn Cross.draw(mut c: Cross, context: rolling.mac.Obj, space: rolling.mac.Obj, last: rolling.mac.Obj, now: rolling.mac.Obj, clip: u64, how: f64, ink: u64, u: f64, turn: u64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    if c.held != clip { rolling.shade.into_texture(context, space, last, c.was, c.w, c.h); c.held = clip }
+    rolling.shade.into_texture(context, space, now, c.now, c.w, c.h)
+    let i = kit.rgb(ink)
+    let b = std.bytes.Bytes.new()
+    for x in [c.w.to_f64(), c.h.to_f64(), u, how, i.r, i.g, i.b, 1.0] { b.push_u32_le(std.f32.to_bits(x.to_f32())) }
+    let work = rolling.mac.C.get(c.queue, rolling.mac.C.sel(c"commandBuffer"))
+    let to = c.done[turn % 3]
+    rolling.shade.pass(work, c.pipeline, to, [c.was, c.now], std.bytes.Bytes.into_vec(b))
+    rolling.mac.send(work)
+    rolling.image.from_texture(to, c.h.to_f64())
+}

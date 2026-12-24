@@ -1,0 +1,179 @@
+/// Looks, paths, settings and times: anything written is read back the same.
+namespace rolling.path
+
+const VALUES: [str; 30] = ["0", "0.5", "1", "2", "30", "60", "-1", "360", "1e999", "inf", "nan", "on", "off", "#0E4D64", "#0E4D64,#7FC8B8", "#000000,#111111,#222222", "none", "left", "snap", "spring", "1:1", "1920x1080", "0.5,0.2", "bottom", "top", "aurora", "/a b/c.png", "cut", "é", ""]
+
+fn named(mut t: std.Tape, usual: Vec<(str, str)>) -> str { if t.pick(8) == 0 { ["shape", "size", "effect.a", "shader.b", "nothing", "background"][t.pick(6)].clone() } else { usual[t.pick(usual.len())].0.clone() } }
+
+test "a look reads back as it was written, whatever was set" {
+    let usual = (rolling.look.Look {}).pairs()
+    verify.property(verify.TrialOptions { seed: 21, trials: 8000, name: "looks" }) { mut t =>
+        let l = rolling.look.Look {}
+        for _n in 0..t.pick(24) {
+            let v = if t.pick(4) == 0 { t.utf8(12) } else { VALUES[t.pick(VALUES.len())].clone() }
+            l.set(named(mut t, usual), v) catch { rolling.look.Bad { why } => { if why.is_empty() { return false } } }
+        }
+        let text = l.write()
+        let again = rolling.look.read(text, rolling.look.Look {})
+        again.write() == text && again.ground == l.ground && std.f64.abs(again.pose.turn - l.pose.turn) < 0.0001 && again.picture == l.picture && again.caption_font == l.caption_font
+    }
+}
+
+fn a_pose(mut t: std.Tape) -> rolling.space.Pose { rolling.space.Pose { turn: t.int_span(-65, 65).to_f64(), tilt: t.int_span(-65, 65).to_f64(), roll: t.int_span(-45, 45).to_f64(), x: t.int_span(-100, 100).to_f64() / 100.0, y: t.int_span(-100, 100).to_f64() / 100.0, size: t.int_span(20, 400).to_f64() / 100.0, lens: t.int_span(16, 135).to_f64() } }
+fn a_way(mut t: std.Tape) -> Through { WAYS[t.pick(3)].1 }
+fn some_stops(mut t: std.Tape) -> Vec<Stop> {
+    let n = t.uint_span(2, 6)
+    let at: f64 = 0.0
+    let out: Vec<Stop> = []
+    for _i in 0..n { out.push(Stop { at, pose: a_pose(mut t) }); at += t.uint_span(1, 50).to_f64() / 50.0 }
+    [Stop { at: s.at / out[n - 1].at, pose: s.pose } for s in out]
+}
+
+test "a camera goes through every place on its path, and never past one" {
+    verify.property(verify.TrialOptions { seed: 22, trials: 6000, name: "along" }) { mut t =>
+        let stops = some_stops(mut t)
+        let how = a_way(mut t)
+        for s in stops { let p = parts(along(stops, how, s.at)); let q = parts(s.pose); for i in 0..7u64 { if std.f64.abs(p[i] - q[i]) > 1e-6 { return false } } }
+        for n in 0..40u64 {
+            let u = n.to_f64() / 39.0
+            let k: u64 = 0
+            while k + 2 < stops.len() && u >= stops[k + 1].at { k += 1 }
+            let (a, b, p) = (parts(stops[k].pose), parts(stops[k + 1].pose), parts(along(stops, how, u)))
+            for i in 0..7u64 { if !(p[i] >= std.f64.min(a[i], b[i]) - 1e-6 && p[i] <= std.f64.max(a[i], b[i]) + 1e-6) { return false } }
+        }
+        true
+    }
+}
+
+test "a camera never jumps on its way" {
+    verify.property(verify.TrialOptions { seed: 23, trials: 2000, name: "smooth" }) { mut t =>
+        let stops = some_stops(mut t)
+        let how = a_way(mut t)
+        let shortest = 1.0f64
+        for i in 1..stops.len() { shortest = std.f64.min(shortest, stops[i].at - stops[i - 1].at) }
+        let was = parts(along(stops, how, 0.0))
+        for n in 1..2001u64 {
+            let p = parts(along(stops, how, n.to_f64() / 2000.0))
+            // No faster than three times an even pace across the widest gap there can be.
+            for i in 0..7u64 { if std.f64.abs(p[i] - was[i]) > 3.1 * 140.0 / shortest / 2000.0 { return false } }
+            was = p
+        }
+        true
+    }
+}
+
+test "a path that is written down reads back the same" {
+    verify.property(verify.TrialOptions { seed: 24, trials: 4000, name: "written" }) { mut t =>
+        let stops = some_stops(mut t)
+        // A second or so apart, since moments are written to the hundredth.
+        let times = [i.to_f64() * 1.25 for i in 0..stops.len()]
+        let r = read(written(stops, times), rolling.space.Pose {}) catch { Bad { .. } => return false }
+        if r.stops.len() != stops.len() { return false }
+        for i in 0..stops.len() { if r.stops[i].pose != stops[i].pose { let _ = dbg("${written(stops, times)} | ${std.text.show(r.stops[i].pose)} | ${std.text.show(stops[i].pose)}") }; if r.stops[i].pose != stops[i].pose || std.f64.abs(r.stops[i].at - times[i]) > 0.006 { return false } }
+        true
+    }
+}
+
+const PLACES: [str; 26] = ["0", "1", "2.5", "50%", "0%", "100%", "3s", "left", "right", "front", "close", "turn=20", "tilt=-10", "size=1.2", "size=99", "lens=inf", "x=nan", "inf", "1e999", ",", ";", "\n", "orbit", "é", "=", "roll="]
+
+fn finite(x: f64) -> bool { x > -1.0e9 && x < 1.0e9 }
+
+test "a path of any words is read or refused, and holds only numbers" {
+    verify.property(verify.TrialOptions { seed: 25, trials: 12000, name: "places" }) { mut t =>
+        let text = ""
+        for _n in 0..t.uint_span(1, 12) { text.push(PLACES[t.pick(PLACES.len())]); text.push(if t.pick(3) == 0 { "," } else { " " }) }
+        let r = read(text, rolling.space.Pose {}) catch { Bad { why } => return !why.is_empty() }
+        for s in r.stops { if !finite(s.at) { return false }; for x in parts(s.pose) { if !finite(x) { return false } } }
+        finite(r.usual())
+    }
+}
+
+test "however a camera is steered while filming, its moves follow one another and can be saved" {
+    verify.property(verify.TrialOptions { seed: 26, trials: 6000, name: "steer" }) { mut t =>
+        let cams: Vec<rolling.edit.Cam> = []
+        let at: f64 = 0.0
+        let words = ["left", "right", "out", "corner", "path"]
+        for _n in 0..t.uint_span(1, 8) {
+            at += t.uint_span(0, 60).to_f64() / 10.0
+            let all: Vec<Said> = []
+            if t.bool() { all.push(Said { value: words[t.pick(words.len())].clone() }) }
+            if t.pick(3) == 0 { all.push(Said { name: "path", value: ["0 left, 2 right", "orbit", "1 left, 2 corner, 2.5 front", "0% left, 100% right"][t.pick(4)].clone() }) }
+            if t.pick(3) == 0 { all.push(Said { name: "for", value: "${t.uint_span(1, 9)}" }) }
+            if t.pick(4) == 0 { all.push(Said { name: "drift", value: ["5", "inf", "-3"][t.pick(3)].clone() }) }
+            if t.pick(4) == 0 { all.push(Said { name: "turn", value: "${t.int_span(-80, 80)}" }) }
+            let before = cams.clone()
+            let fine = try { steer(mut cams, at, all)?; true } catch { Bad { .. } => false }
+            // Refused leaves everything as it was.
+            if !fine && cams != before { return false }
+            for i in 0..cams.len() {
+                let c = cams[i].clone()
+                if !(c.end >= c.start) || c.end > OPEN + 1.0e6 { return false }
+                if i > 0 && c.start < cams[i - 1].end - 1e-9 { return false }
+            }
+            let back = std.json.decode<Vec<rolling.edit.Cam>>(std.json.encode(cams)) catch { std.json.Bad { .. } => return false }
+            if back != cams { return false }
+        }
+        true
+    }
+}
+
+test "times and limits read back as they are said" {
+    for s in 0..90_000u64 { let v = s.to_f64(); assert rolling.settings.seconds(rolling.settings.spoken(v))? == v }
+    verify.property(verify.TrialOptions { seed: 27, trials: 6000, name: "limits" }) { mut t =>
+        let s = rolling.settings.Settings {}
+        let bits = ["1h", "30m", "90s", "off", "inf", "nan", "-1", "h", "m", "é", "1e9h", "2", "gb", " "]
+        let v = "${bits[t.pick(bits.len())]}${if t.bool() { bits[t.pick(bits.len())].clone() } else { "" }}"
+        s.set(["max-length", "idle-stop", "lock-stop", "keep-free", "border"][t.pick(5)], v) catch { rolling.settings.Bad { why } => return !why.is_empty() }
+        let _ = rolling.settings.spoken(s.max_length)
+        s.max_length >= 0.0 && s.max_length < 1.0e10 && s.keep_free >= 0.0 && s.idle_stop < 1.0e10
+    }
+}
+
+test "every colour is written and read back" {
+    for n in 0..4096u64 { let v = n * 4099 % 0x1000000; assert rolling.look.hex("c", kit.hex_text(v))? == v && kit.packed(kit.rgb(v)) == v }
+    for n in 0..4096u64 {
+        let v = n * 4099 % 0x1000000
+        let (h, s, b) = kit.to_hsb(kit.rgb(v))
+        assert kit.packed(kit.from_hsb(h, s, b)) == v
+    }
+}
+
+/// What a camera step takes, from the least to the most.
+const TAKES: [(str, f64, f64); 12] = [
+    ("for", 0.1, 3600.0), ("duration", 0.1, 3600.0), ("seconds", 0.1, 3600.0), ("time", 0.0, 10.0), ("drift", -60.0, 60.0), ("turn", -65.0, 65.0)
+    ("tilt", -65.0, 65.0), ("roll", -45.0, 45.0), ("x", -1.0, 1.0), ("y", -1.0, 1.0), ("size", 0.2, 4.0), ("lens", 16.0, 135.0)
+]
+
+fn kept(c: rolling.edit.Cam, name: str) -> f64 {
+    if name == "time" { return c.time }
+    if name == "drift" { return c.drift }
+    for p in [("turn", c.pose.turn), ("tilt", c.pose.tilt), ("roll", c.pose.roll), ("x", c.pose.x), ("y", c.pose.y), ("size", c.pose.size), ("lens", c.pose.lens)] { if p.0 == name { return p.1 } }
+    c.end - c.start
+}
+
+test "a camera step takes everything from the least to the most, and nothing past either" {
+    let tried: u64 = 0
+    for k in TAKES {
+        for i in 0..101u64 {
+            // The least and the most themselves are the first and the last of these.
+            let v = if i == 0 { k.1 } else if i == 100 { k.2 } else { std.f64.round((k.1 + (k.2 - k.1) * i.to_f64() / 100.0) * 100.0) / 100.0 }
+            for path in ["", "0% left, 100% right"] {
+                if !path.is_empty() && k.0 != "for" && k.0 != "duration" && k.0 != "seconds" { continue }
+                let cams: Vec<rolling.edit.Cam> = []
+                let words: Vec<Said> = [Said { value: "left" }, Said { name: k.0.clone(), value: "$v" }]
+                if !path.is_empty() { words.push(Said { name: "path", value: path.clone() }) }
+                steer(mut cams, 2.0, words)?
+                assert cams.len() == 1 && std.f64.abs(kept(cams[0], k.0) - v) < 1e-9
+                tried += 1
+            }
+        }
+        for v in [k.1 - 0.01, k.1 - 1000.0, k.2 + 0.01, k.2 + 1000.0] {
+            let cams: Vec<rolling.edit.Cam> = []
+            let refused = false
+            steer(mut cams, 2.0, [Said { value: "left" }, Said { name: k.0.clone(), value: "$v" }]) catch { Bad { .. } => { refused = true } }
+            assert refused && cams.is_empty()
+            tried += 1
+        }
+    }
+    assert tried == 1563
+}

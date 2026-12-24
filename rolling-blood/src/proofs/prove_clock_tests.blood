@@ -1,0 +1,193 @@
+/// Whether the video's time and the recording's agree, on every edit that a few changes can make,
+/// with clips at different speeds and with pauses kept, cut and hurried.
+namespace rolling.clock
+
+const NEAR: f64 = 0.000001
+fn near(a: f64, b: f64) -> bool { std.f64.abs(a - b) < NEAR }
+
+/// A recording `long` seconds long, busy for its first second and quiet after.
+fn quiet_track(long: f64) -> rolling.track.Track {
+    rolling.track.Track {
+        app: "A", width: 800.0, height: 600.0, seconds: long, captions: []
+        samples: [rolling.track.Sample { t: 0.2, x: 10.0, y: 10.0, down: false }, rolling.track.Sample { t: 0.8, x: 90.0, y: 90.0, down: false }]
+    }
+}
+
+/// What is wrong with a clock, or nothing. `once` says that no moment is in it twice.
+fn trouble(c: Clock, once: bool) -> str {
+    if c.pieces.is_empty() || !(c.seconds > 0.0) { return "nothing plays" }
+    if c.spans.len() != c.clips.len() { return "a clip has no span" }
+    let at: f64 = 0.0
+    for p in c.pieces {
+        if !near(p.at, at) { return "the pieces don't meet" }
+        if !(p.to > p.from) || !(p.speed > 0.0) { return "a piece is empty" }
+        at += (p.to - p.from) / p.speed
+    }
+    if !near(at, c.seconds) { return "the pieces don't add up to the video" }
+    let end: f64 = 0.0
+    for s in c.spans { if !near(s.from, end) || s.to < s.from { return "the spans don't meet" }; end = s.to }
+    if !near(end, c.seconds) { return "the spans don't add up to the video" }
+    let steps = (c.seconds / 0.125).to_u64()
+    for n in 0..steps {
+        let t = n.to_f64() * 0.125 + 0.03
+        if t >= c.seconds { break }
+        let p = c.pieces[c.piece(t)]
+        if t < p.at - NEAR || t > p.at + (p.to - p.from) / p.speed + NEAR { return "the wrong piece plays at $t" }
+        let s = c.spans[c.clip_at(t)]
+        if t < s.from - NEAR || t > s.to + NEAR { return "the wrong clip plays at $t" }
+        let m = c.source(t)
+        if m < p.from || m > p.to { return "the moment at $t isn't in its piece" }
+        if !c.shows(m) { return "the moment at $t isn't shown" }
+        if once && !near(c.video(m), t) { return "the moment at $t is said to show at ${c.video(m)}" }
+        let (a, b) = c.run(t)
+        if t < a - NEAR || t > b + NEAR { return "the run at $t doesn't hold it" }
+        for long in [0.2f64, 1.0, 30.0] {
+            let (from, to) = c.fit(t, long)
+            if !(to >= from) && !rolling.clock.is_leap(from, to) { return "something put in at $t ends before it starts" }
+            let shown: f64 = 0.0
+            for q in c.shown(from, to) { shown += q.to - q.from }
+            let most = std.f64.min(long, b - a)
+            if once && !near(shown, most) && shown < most - 0.002 { return "$long seconds put in at $t show for $shown, not $most" }
+        }
+    }
+    ""
+}
+
+/// The clips of an edit, in tenths of a second: `from`, `to`, and which speed.
+@derive(Copy, Eq, Hash, Show)
+struct Cut { from: u16, to: u16, speed: u8, card: bool }
+@derive(Eq, Hash, Show)
+struct Laid { cuts: Vec<Cut> }
+
+@derive(Copy, Eq, Show)
+enum Do { Take { from: u16, to: u16 }, Part { at: u16 }, Swap { i: u8 }, Hurry { i: u8 }, Card }
+
+const SPEEDS: [f64; 3] = [1.0, 2.0, 0.5]
+
+/// What the walk goes through: edits made by changes at every whole second.
+@derive(Copy)
+struct Desk { long: u16, most: u64, pauses: rolling.look.Pauses }
+
+fn edit_of(l: Laid) -> rolling.edit.Edit {
+    let e = rolling.edit.Edit {}
+    for c in l.cuts {
+        let off = if c.card { rolling.edit.SPACE } else { 0.0 }
+        e.clips.push(rolling.edit.Clip { from: off + c.from.to_f64() / 10.0, to: off + c.to.to_f64() / 10.0, speed: SPEEDS[c.speed.to_u64()], kind: if c.card { .Card } else { .Film } })
+    }
+    e
+}
+fn laid_of(e: rolling.edit.Edit) -> Laid {
+    let cuts: Vec<Cut> = []
+    for c in e.clips {
+        let speed: u8 = 0
+        for i in 0..3u64 { if SPEEDS[i] == c.speed { speed = i.to_u8() } }
+        cuts.push(Cut { from: std.f64.round(rolling.edit.into(c.from) * 10.0).to_u16(), to: std.f64.round(rolling.edit.into(c.to) * 10.0).to_u16(), speed, card: c.kind is .Card })
+    }
+    Laid { cuts }
+}
+
+fn Desk.clock(d: Desk, l: Laid) -> Clock { of(quiet_track(d.long.to_f64() / 10.0), edit_of(l), rolling.look.Look { pauses: d.pauses }) }
+
+impl verify.Model<Laid, Do> for Desk {
+    fn init(d: Desk, mut out: Vec<Laid>) { out.push(Laid { cuts: [Cut { from: 0, to: d.long, speed: 0, card: false }] }) }
+    fn actions(d: Desk, s: Laid, mut out: Vec<Do>) {
+        for a in 0..d.long / 10 { for b in a + 1..d.long / 10 + 1 { out.push(.Take { from: a * 10, to: b * 10 }) }; out.push(.Part { at: a * 10 + 5 }) }
+        for i in 0..s.cuts.len() { out.push(.Swap { i: i.to_u8() }); out.push(.Hurry { i: i.to_u8() }) }
+        let some = false
+        for c in s.cuts { if c.card { some = true } }
+        if !some { out.push(.Card) }
+    }
+    fn step(d: Desk, s: Laid, a: Do) -> Option<Laid> {
+        let e = edit_of(s)
+        let long = d.long.to_f64() / 10.0
+        match a {
+            .Take { from, to } => e.cut(from.to_f64() / 10.0, to.to_f64() / 10.0, long)
+            .Part { at } => { let t = at.to_f64() / 10.0; for i in 0..e.clips.len() { if t > e.clips[i].from && t < e.clips[i].to { let _ = e.split(i, t, long); break } } }
+            .Swap { i } => e.move_clip(i.to_u64(), 0, long)
+            .Hurry { i } => { let now = s.cuts[i.to_u64()].speed.to_u64(); e.clips[i.to_u64()].speed = SPEEDS[(now + 1) % 3] }
+            .Card => e.insert(1, rolling.edit.Clip { from: rolling.edit.SPACE, to: rolling.edit.SPACE + 1.0, kind: .Card }, long)
+        }
+        if e.clips.len() > d.most { .None } else { .Some(laid_of(e)) }
+    }
+    fn check(d: Desk, s: Laid, mut broken: Vec<verify.FailureId>) {
+        let why = trouble(d.clock(s), true)
+        if !why.is_empty() { broken.push(verify.FailureId.invariant("clock", .Custom(why))) }
+    }
+}
+
+fn agree(long: u16, most: u64, pauses: rolling.look.Pauses, name: str) needs { std.test.Asserts } {
+    let found = verify.spec<Desk, Laid, Do>(Desk { long, most, pauses }).try_explore(verify.ExploreOptions { name: name.clone() })
+    let _ = dbg("$name: ${found.space.states_len()} edits")
+    found.verdict.assert_proved()
+}
+
+test "video time and recording time agree on every edit, pauses kept" { agree(30, 3, .Keep, "kept") }
+test "video time and recording time agree on every edit, pauses cut" { agree(40, 3, .Cut, "cut") }
+test "video time and recording time agree on every edit, pauses hurried" { agree(40, 3, .Hurry, "hurried") }
+
+// ---- Cutting and putting in, by the video's own time ----
+
+/// Whether two clocks show the same moments from `a` in the one and `b` in the other, for `long`.
+fn alike(x: Clock, a: f64, y: Clock, b: f64, long: f64) -> bool {
+    let n = (long / 0.125).to_u64()
+    for i in 0..n {
+        let t = i.to_f64() * 0.125 + 0.0625
+        if !near(x.source(a + t), y.source(b + t)) { return false }
+    }
+    true
+}
+
+test "taking out any stretch of any edit leaves the rest as it was" {
+    let d = Desk { long: 30, most: 3, pauses: .Keep }
+    let space = verify.spec<Desk, Laid, Do>(d).explore(verify.ExploreOptions { name: "cut out" })
+    let track = quiet_track(3.0)
+    let look = rolling.look.Look { pauses: .Keep }
+    let tried: u64 = 0
+    // Every ninth edit, and every stretch of it a quarter of a second at a time.
+    let at: u64 = 0
+    while at < space.states_len() {
+        let .Some(s) = space.get_cloned(at) else { break }
+        at += 9
+        let was = d.clock(s)
+        let steps = std.f64.round(was.seconds / 0.25).to_u64()
+        for i in 0..steps { for j in i + 1..steps + 1 {
+            let (a, b) = (i.to_f64() * 0.25, j.to_f64() * 0.25)
+            let e = edit_of(s)
+            let fine = cut_out(mut e, a, b, track, look)
+            tried += 1
+            // All there is stays.
+            assert fine == (i > 0 || j < steps)
+            let now = of(track, e, look)
+            if !fine { assert near(now.seconds, was.seconds); continue }
+            assert near(now.seconds, was.seconds - (b - a))
+            assert alike(was, 0.0, now, 0.0, a) && alike(was, b, now, a, was.seconds - b)
+        } }
+    }
+    let _ = dbg("$tried cuts")
+}
+
+test "putting something in at any moment of any edit moves the rest along" {
+    let d = Desk { long: 30, most: 3, pauses: .Keep }
+    let space = verify.spec<Desk, Laid, Do>(d).explore(verify.ExploreOptions { name: "put in" })
+    let track = quiet_track(3.0)
+    let look = rolling.look.Look { pauses: .Keep }
+    let new = rolling.edit.Clip { from: 5.0 * rolling.edit.SPACE, to: 5.0 * rolling.edit.SPACE + 1.5, kind: .Card }
+    let tried: u64 = 0
+    let at: u64 = 0
+    while at < space.states_len() {
+        let .Some(s) = space.get_cloned(at) else { break }
+        at += 2
+        let was = d.clock(s)
+        for i in 0..std.f64.round(was.seconds / 0.25).to_u64() + 1 {
+            let t = i.to_f64() * 0.25
+            let e = edit_of(s)
+            let k = put_in(mut e, new, t, track, look)
+            tried += 1
+            let now = of(track, e, look)
+            assert near(now.seconds, was.seconds + 1.5)
+            assert now.clips[k].from == new.from && near(now.spans[k].from, t)
+            assert alike(was, 0.0, now, 0.0, t) && alike(was, t, now, t + 1.5, was.seconds - t)
+        }
+    }
+    let _ = dbg("$tried put in")
+}

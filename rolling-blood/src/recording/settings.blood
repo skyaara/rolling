@@ -1,0 +1,178 @@
+/// What you have chosen for Rolling as a whole, and where it keeps its own files.
+namespace rolling.settings
+
+@derive(Eq, std.Json)
+pub struct Settings {
+    /// Where recordings go. Empty is Movies/Rolling.
+    pub folder: str = ""
+    /// Seconds a recording may last, and sit untouched, and go on with the Mac locked. 0 is no limit.
+    pub max_length: f64 = 1800.0
+    pub idle_stop: f64 = 600.0
+    pub lock_stop: f64 = 30.0
+    /// Gigabytes of disk a recording always leaves free.
+    pub keep_free: f64 = 1.0
+    /// Whether what is filmed has a line around it on the screen.
+    pub border: bool = true
+    /// Whether files a recording no longer uses go to the Trash by themselves.
+    pub tidy: bool = true
+    /// The colour of what matters most in the Studio.
+    pub accent: u64 = 0xDC1F3A
+    /// Colours used lately, newest first.
+    pub colors: Vec<u64> = []
+    /// The look new recordings start with, as a preset writes it.
+    pub look: str = ""
+    pub voice: str = ""
+    pub pace: f64 = 1.0
+    /// Whether the welcome has been seen through, and where to take it up again.
+    pub welcomed: bool = false
+    pub welcome_at: u64 = 0
+    /// Whether to say so when macOS doesn't allow all that Rolling can use.
+    pub asks: bool = true
+    /// Whether to look for a newer version once a day, the one not to mention, and the version last used.
+    pub updates: bool = true
+    pub skipped: str = ""
+    pub version: str = ""
+    /// The copy of Rolling that the `rolling` command was put in for.
+    pub command: str = ""
+    /// How large Rolling draws its own window's contents.
+    pub zoom: f64 = 1.0
+    /// How wide the list and the settings were dragged. 0 leaves them to follow the window.
+    pub left: f64 = 0.0
+    pub right: f64 = 0.0
+    /// How tall the timeline and each of its rows were dragged, the film's first. 0 is as they come.
+    pub low: f64 = 0.0
+    pub rows: Vec<f64> = []
+    /// Groups of settings that are open or closed the other way from how they come.
+    pub folds: Vec<str> = []
+    /// Pictures and shaders you have added, newest first, by their files' paths.
+    pub added: Vec<str> = []
+    /// Whether what older recordings use has been put on that list, and when the newest recording
+    /// there was then was filmed. Later ones are new until they are opened.
+    pub gathered: bool = false
+    pub new_after: i64 = 0
+    /// Whether what is dragged on the timeline lands on what is near it.
+    pub snap: bool = true
+    /// How loud the Studio plays, from 0 to 1.
+    pub volume: f64 = 1.0
+}
+
+pub fn home() -> str needs { std.sys.Env } { std.path.join(std.sys.Env.var("HOME") ?? "/tmp", "Library/Application Support/Rolling") }
+fn file() -> str needs { std.sys.Env } { std.path.join(home(), "settings.json") }
+
+pub fn load() -> Settings needs { std.sys.Env, std.sys.Fs } {
+    let raw = std.sys.Fs.read_text(file()) ?? ""
+    if raw.is_empty() { return Settings {} }
+    let s = std.json.decode<Settings>(raw) catch { std.json.Bad { .. } => { let _ = rolling.take.aside(file()); Settings {} } }
+    // Before they followed the window, these widths were written down without anybody choosing them.
+    if s.left == 232.0 && s.right == 336.0 { s.left = 0.0; s.right = 0.0 }
+    s
+}
+
+/// Settings changed in two places since they were `base`. Where both changed one, ours stays.
+pub fn Settings.merged(ours: Settings, base: Settings, theirs: Settings) -> Settings {
+    let s = theirs.clone()
+    if ours.folder != base.folder { s.folder = ours.folder.clone() }
+    if ours.max_length != base.max_length { s.max_length = ours.max_length }
+    if ours.idle_stop != base.idle_stop { s.idle_stop = ours.idle_stop }
+    if ours.lock_stop != base.lock_stop { s.lock_stop = ours.lock_stop }
+    if ours.keep_free != base.keep_free { s.keep_free = ours.keep_free }
+    if ours.border != base.border { s.border = ours.border }
+    if ours.tidy != base.tidy { s.tidy = ours.tidy }
+    if ours.accent != base.accent { s.accent = ours.accent }
+    if ours.colors != base.colors { s.colors = ours.colors.clone() }
+    if ours.look != base.look { s.look = ours.look.clone() }
+    if ours.voice != base.voice { s.voice = ours.voice.clone() }
+    if ours.pace != base.pace { s.pace = ours.pace }
+    if ours.welcomed != base.welcomed { s.welcomed = ours.welcomed }
+    if ours.welcome_at != base.welcome_at { s.welcome_at = ours.welcome_at }
+    if ours.asks != base.asks { s.asks = ours.asks }
+    if ours.updates != base.updates { s.updates = ours.updates }
+    if ours.skipped != base.skipped { s.skipped = ours.skipped.clone() }
+    if ours.version != base.version { s.version = ours.version.clone() }
+    if ours.command != base.command { s.command = ours.command.clone() }
+    if ours.zoom != base.zoom { s.zoom = ours.zoom }
+    if ours.left != base.left { s.left = ours.left }
+    if ours.right != base.right { s.right = ours.right }
+    if ours.low != base.low { s.low = ours.low }
+    if ours.rows != base.rows { s.rows = ours.rows.clone() }
+    if ours.folds != base.folds { s.folds = ours.folds.clone() }
+    if ours.added != base.added { s.added = ours.added.clone() }
+    if ours.gathered != base.gathered { s.gathered = ours.gathered }
+    if ours.new_after != base.new_after { s.new_after = ours.new_after }
+    if ours.snap != base.snap { s.snap = ours.snap }
+    if ours.volume != base.volume { s.volume = ours.volume }
+    s
+}
+
+pub fn save(s: Settings) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(home())?
+    std.sys.Fs.write_atomic(file(), std.bytes.of_str(std.json.encode(s)))?
+}
+
+/// Where recordings go.
+pub fn Settings.recordings(s: Settings) -> str needs { std.sys.Env } {
+    if !s.folder.is_empty() { return s.folder.clone() }
+    std.path.join(std.sys.Env.var("HOME") ?? "/tmp", "Movies/Rolling")
+}
+
+pub fn Settings.starting_look(s: Settings) -> rolling.look.Look { rolling.look.read(s.look, rolling.look.Look {}) }
+
+@derive(Show)
+pub struct Bad { pub why: str }
+
+/// Reads `90`, `90s`, `30m`, `1h30m` or `off` as seconds.
+pub fn seconds(written: str) -> f64 fails { Bad } {
+    let v = std.text.ascii_lower_str(written.trim())
+    if v == "off" || v == "none" || v == "never" { return 0.0 }
+    // `1h30m` is an hour and then the rest.
+    let hour: u64 = v.find("h") ?? v.len()
+    if hour + 1 < v.len() { return seconds(v[0..hour + 1])? + seconds(v[hour + 1..v.len()])? }
+    let minute: u64 = v.find("m") ?? v.len()
+    if minute + 1 < v.len() { return seconds(v[0..minute + 1])? + seconds(v[minute + 1..v.len()])? }
+    let n = v.len()
+    if n == 0 { fail Bad { why: "Write a time like 90s, 30m or 2h, or off." } }
+    let last = v.byte(n - 1)
+    let each: f64 = if last == 'h' { 3600.0 } else if last == 'm' { 60.0 } else { 1.0 }
+    let digits = if last == 'h' || last == 'm' || last == 's' { v[0..n - 1].clone() } else { v.clone() }
+    let x = rolling.numbers.parse(digits) ?? -1.0
+    if !(x >= 0.0 && x < 1_000_000.0) { fail Bad { why: "Write a time like 90s, 30m or 2h, or off." } }
+    x * each
+}
+
+/// A length with its unit: a bare number is taken as `unit`, so `45` can mean 45 minutes.
+pub fn measured(v: str, unit: str) -> str { if (rolling.numbers.parse(v.trim()) ?? -1.0) >= 0.0 { "${v.trim()}$unit" } else { v.clone() } }
+
+/// Seconds as they are written: `30m`, `90s`, `off`.
+pub fn spoken(v: f64) -> str {
+    if v <= 0.0 { return "off" }
+    let whole = std.f64.round(v).to_u64()
+    if whole % 3600 == 0 { "${whole / 3600}h" } else if whole % 60 == 0 { "${whole / 60}m" } else { "${whole}s" }
+}
+
+/// Sets one limit by name.
+pub fn Settings.set(mut s: Settings, name: str, v: str) fails { Bad } {
+    if name == "max-length" { s.max_length = seconds(v)?; return }
+    if name == "idle-stop" { s.idle_stop = seconds(v)?; return }
+    if name == "lock-stop" { s.lock_stop = if v == "on" { 30.0 } else { seconds(v)? }; return }
+    if name == "zoom" {
+        let x = rolling.numbers.parse(v.replace("%", "").replace("x", "")) ?? 0.0
+        if v.ends_with("%") { x /= 100.0 }
+        if x < 0.8 || x > 2.0 { fail Bad { why: "Rolling's window can be drawn from 80% to 200% of its size." } }
+        s.zoom = x
+        return
+    }
+    if name == "keep-free" {
+        let low = std.text.ascii_lower_str(v).replace("gb", "").trim().clone()
+        let x = if low == "off" { 0.0 } else { rolling.numbers.parse(low) ?? -1.0 }
+        if !(x >= 0.0 && x <= 10000.0) { fail Bad { why: "keep-free takes gigabytes, like 2, or off." } }
+        s.keep_free = x
+        return
+    }
+    if name == "border" || name == "clean-up" || name == "permissions" {
+        let low = std.text.ascii_lower_str(v)
+        if low != "on" && low != "off" { fail Bad { why: "$name is on or off." } }
+        if name == "border" { s.border = low == "on" } else if name == "clean-up" { s.tidy = low == "on" } else { s.asks = low == "on" }
+        return
+    }
+    fail Bad { why: "The settings are max-length, idle-stop, lock-stop, keep-free, border, clean-up, permissions and zoom." }
+}

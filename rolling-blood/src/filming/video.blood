@@ -1,0 +1,66 @@
+/// The video encoder's settings, shared by recording and export.
+namespace rolling.video
+
+/// What macOS calls each way of storing pictures. The third keeps see-through parts.
+pub const HEVC: str = "hvc1"
+pub const HEVC_CLEAR: str = "muxa"
+
+pub fn kind(look: rolling.look.Look) -> str {
+    match look.codec {
+        // The fuller ProRes is the one with room for see-through parts.
+        .Prores => if look.is_clear() { "ap4h" } else { "apcn" }
+        .H264 => "avc1"
+        .Hevc => if look.is_clear() { HEVC_CLEAR } else { HEVC }
+    }
+}
+
+/// Bits a second for a finished video.
+pub fn rate(w: u64, h: u64, look: rolling.look.Look) -> i64 {
+    let share = [0.045f64, 0.11f64, 0.24f64][std.num.min(look.quality, 3) - 1]
+    // The older codec needs about half as much again to look the same.
+    (w.to_f64() * h.to_f64() * look.fps.to_f64() * share * if look.codec is .H264 { 1.5 } else { 1.0 }).to_i64()
+}
+
+/// A picture input for an asset writer.
+pub fn input(w: i64, h: i64, bitrate: i64, kind: str) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let compression = rolling.mac.dict()
+    rolling.mac.put(compression, "AverageBitRate", rolling.mac.int(bitrate))
+    rolling.mac.put(compression, "ExpectedFrameRate", rolling.mac.int(60))
+    let color = rolling.mac.dict()
+    rolling.mac.put(color, "ColorPrimaries", rolling.mac.string("ITU_R_709_2"))
+    rolling.mac.put(color, "TransferFunction", rolling.mac.string("ITU_R_709_2"))
+    rolling.mac.put(color, "YCbCrMatrix", rolling.mac.string("ITU_R_709_2"))
+    let settings = rolling.mac.dict()
+    rolling.mac.put(settings, "AVVideoCodecKey", rolling.mac.string(kind))
+    rolling.mac.put(settings, "AVVideoWidthKey", rolling.mac.int(w))
+    rolling.mac.put(settings, "AVVideoHeightKey", rolling.mac.int(h))
+    // ProRes decides for itself how much to keep.
+    if !kind.starts_with("ap") { rolling.mac.put(settings, "AVVideoCompressionPropertiesKey", compression) }
+    rolling.mac.put(settings, "AVVideoColorPropertiesKey", color)
+    rolling.mac.C.with2(rolling.mac.alloc(c"AVAssetWriterInput"), rolling.mac.C.sel(c"initWithMediaType:outputSettings:"), rolling.mac.string("vide"), settings)
+}
+
+/// A stereo AAC input for an asset writer.
+pub fn sound_input() -> rolling.mac.Obj needs { rolling.mac.C } {
+    let settings = rolling.mac.dict()
+    // 'aac '
+    rolling.mac.put(settings, "AVFormatIDKey", rolling.mac.int(1633772320))
+    rolling.mac.put(settings, "AVSampleRateKey", rolling.mac.int(48000))
+    rolling.mac.put(settings, "AVNumberOfChannelsKey", rolling.mac.int(2))
+    rolling.mac.put(settings, "AVEncoderBitRateKey", rolling.mac.int(160000))
+    rolling.mac.C.with2(rolling.mac.alloc(c"AVAssetWriterInput"), rolling.mac.C.sel(c"initWithMediaType:outputSettings:"), rolling.mac.string("soun"), settings)
+}
+
+@derive(Show)
+pub struct Broken { pub why: str }
+
+/// Closes the movie file and waits until it is whole.
+pub fn finish(writer: rolling.mac.Obj) needs { rolling.mac.C, std.Unsafe } fails { Broken } {
+    let done = rolling.mac.Reply.end()
+    let _ = rolling.mac.C.with(writer, rolling.mac.C.sel(c"finishWritingWithCompletionHandler:"), done.block)
+    let ended = done.wait(60)
+    // AVAssetWriterStatusCompleted
+    if !ended || rolling.mac.C.get_i64(writer, rolling.mac.C.sel(c"status")) != 2 {
+        fail Broken { why: rolling.mac.why(rolling.mac.C.get(writer, rolling.mac.C.sel(c"error")), "The movie couldn't be finished.") }
+    }
+}

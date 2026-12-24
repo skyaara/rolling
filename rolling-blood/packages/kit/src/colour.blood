@@ -1,0 +1,48 @@
+/// Colours as numbers, as words and as hue, saturation and brightness.
+namespace kit
+
+@derive(Copy)
+pub struct Rgb { pub r: f64, pub g: f64, pub b: f64 }
+
+pub fn rgb(v: u64) -> Rgb {
+    Rgb { r: (v / 65536 % 256).to_f64() / 255.0, g: (v / 256 % 256).to_f64() / 255.0, b: (v % 256).to_f64() / 255.0 }
+}
+
+fn byte(v: f64) -> u64 { std.f64.round(std.f64.clamp(v, 0.0, 1.0) * 255.0).to_u64() }
+pub fn packed(c: Rgb) -> u64 { byte(c.r) * 65536 + byte(c.g) * 256 + byte(c.b) }
+
+/// Hue in degrees, then saturation and brightness from 0 to 1.
+pub fn from_hsb(h: f64, s: f64, b: f64) -> Rgb {
+    let turn = std.f64.clamp(h, 0.0, 359.999) / 60.0
+    let part = turn - std.f64.floor(turn)
+    let low = b * (1.0 - s)
+    let fall = b * (1.0 - s * part)
+    let rise = b * (1.0 - s * (1.0 - part))
+    match std.f64.floor(turn).to_u64() {
+        0 => Rgb { r: b, g: rise, b: low }
+        1 => Rgb { r: fall, g: b, b: low }
+        2 => Rgb { r: low, g: b, b: rise }
+        3 => Rgb { r: low, g: fall, b }
+        4 => Rgb { r: rise, g: low, b }
+        _ => Rgb { r: b, g: low, b: fall }
+    }
+}
+
+/// The other way: hue in degrees, saturation, brightness. Greys come back with hue 0.
+pub fn to_hsb(c: Rgb) -> (f64, f64, f64) {
+    let top = std.f64.max(c.r, std.f64.max(c.g, c.b))
+    let low = std.f64.min(c.r, std.f64.min(c.g, c.b))
+    let gap = top - low
+    if gap <= 0.0 { return (0.0, 0.0, top) }
+    let h = if top == c.r { (c.g - c.b) / gap } else if top == c.g { 2.0 + (c.b - c.r) / gap } else { 4.0 + (c.r - c.g) / gap }
+    ((if h < 0.0 { h + 6.0 } else { h }) * 60.0, gap / top, top)
+}
+
+/// As it is written, like #3F66E0.
+pub fn hex_text(v: u64) -> str {
+    let digits = "0123456789ABCDEF"
+    let out = "#"
+    let place: u64 = 0x100000
+    while place > 0 { let d = v / place % 16; out.push(digits[d..d + 1]); place = place / 16 }
+    out
+}

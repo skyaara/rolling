@@ -1,0 +1,53 @@
+/// How long the Studio takes to draw itself: `blood bench speed_tests.blood`. Nothing is shown. The
+/// work is the same every time, so two versions can be compared.
+namespace rolling.studio
+
+/// A recording of ten minutes with a lot on every lane.
+fn crowded() -> State {
+    let s = busy(1410.0, 860.0)
+    s.right = true
+    s.seconds = 600.0
+    s.length = 600.0
+    s.view_long = 600.0
+    let long = "Add a place, and it joins the walk, in the order you will pass it, with the time each stop takes and what is open then. "
+    let all: Vec<Block> = []
+    s.clips = [rolling.edit.Clip { from: i.to_f64() * 10.0, to: i.to_f64() * 10.0 + 10.0 } for i in 0..60u64]
+    s.spans = [rolling.track.Span { from: i.to_f64() * 10.0, to: i.to_f64() * 10.0 + 10.0 } for i in 0..60u64]
+    for i in 0..60u64 {
+        let t = i.to_f64() * 10.0
+        all.push(Block { pick: .Zoom(i), lane: .Zooms, from: t, to: t + 4.0, text: "2.0×", mine: true })
+        all.push(Block { pick: .Title(i), lane: .Titles, from: t + 1.0, to: t + 8.0, text: "A weekend in Lisbon $i", mine: true })
+        all.push(Block { pick: .Line(i), lane: .Words, from: t, to: t + 9.0, text: "$i $long$long$long$long", mine: true })
+    }
+    s.edit.music = [rolling.edit.Music { file: "", name: "Hum", seconds: 600.0, long: 600.0, beats: [i.to_f64() * 0.5 for i in 0..1200u64] }]
+    all.push(Block { pick: .Music(0), lane: .Music, from: 0.0, to: 600.0, text: "Hum", mine: true })
+    s.blocks = all
+    for l in LANES { stack_up(mut s.blocks, l) }
+    arrange(mut s)
+    s
+}
+
+/// Draws one frame after another of it, a thirtieth of a second further each time when it plays.
+fn frames(mut b: std.perf.Bencher, move s: State, plays: bool) -> u64 {
+    let shell = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(1024, s.w, s.h)
+    w.prefer(.Instant)
+    s.playing = plays
+    for _ in 0..3 { let _ = w.step_with(s, mut shell, Mac {}, draw) }
+    let n: u64 = 0
+    while b.step() {
+        n = n.wrapping_add(1)
+        if plays { s.at = (n % 400).to_f64() / 30.0 } else { s.over = (n % 400).to_f64() / 30.0 }
+        w.invalidate()
+        let _ = w.step_with(s, mut shell, Mac {}, draw)
+    }
+    // The same whatever number of frames were drawn.
+    0
+}
+
+pub fn bench_plays(mut b: std.perf.Bencher) -> u64 { frames(mut b, busy(1410.0, 860.0), true) }
+pub fn bench_plays_crowded(mut b: std.perf.Bencher) -> u64 { frames(mut b, crowded(), true) }
+pub fn bench_points(mut b: std.perf.Bencher) -> u64 { frames(mut b, busy(1410.0, 860.0), false) }
+pub fn bench_points_crowded(mut b: std.perf.Bencher) -> u64 { frames(mut b, crowded(), false) }
+
+test "a crowded recording draws without anything out of place" { let s = crowded(); let w = drawn(s); assert said(w, "Hum") }

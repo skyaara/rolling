@@ -1,0 +1,252 @@
+/// What is said in a take: adding lines, saying them again, and subtitles beside the video.
+namespace rolling.words
+
+/// A line's own captions are the ones that start with it, before the next line.
+fn is_of(c: rolling.track.Caption, l: rolling.track.Line) -> bool {
+    !c.beats.is_empty() && c.start >= l.t - 0.15 && c.start < l.t + std.f64.max(0.2, l.seconds) && std.text.join(rolling.voice.words_of(l.text), " ").contains(c.text)
+}
+
+/// Whether a caption belongs to one of these lines. The rest are ones somebody wrote, or heard in the sound.
+pub fn is_said(lines: Vec<rolling.track.Line>, c: rolling.track.Caption) -> bool { for l in lines { if is_of(c, l) { return true } }; false }
+
+/// Puts in captions for what was heard between two moments, in place of any heard there before.
+pub fn hear(mut e: rolling.edit.Edit, heard: Vec<rolling.track.Caption>, from: f64, to: f64) {
+    let lines = e.lines.clone()
+    e.captions = e.captions.filter { c => c.beats.is_empty() || c.start < from || c.start >= to || is_said(lines, c) }
+    for c in heard { e.captions.push(c.clone()) }
+    order(mut e)
+}
+
+pub fn without(captions: Vec<rolling.track.Caption>, l: rolling.track.Line) -> Vec<rolling.track.Caption> { captions.filter { c => !is_of(c, l) } }
+
+/// The captions that go in the video. A line that starts in a stretch cut out isn't heard, so its
+/// words don't show either.
+pub fn kept(e: rolling.edit.Edit, time: rolling.clock.Clock) -> Vec<rolling.track.Caption> {
+    let out = e.captions.clone()
+    for l in e.lines { if !l.file.is_empty() && !time.shows(l.t) { out = without(out, l) } }
+    out
+}
+
+/// When each line is heard in the video, by its place among them. Where a clip was hurried or something
+/// was cut out between two of them, the second waits until the first is over.
+pub fn heard(e: rolling.edit.Edit, time: rolling.clock.Clock) -> Vec<(u64, f64)> {
+    let out: Vec<(u64, f64)> = []
+    for i in 0..e.lines.len() { let l = e.lines[i].clone(); if !l.file.is_empty() && time.shows(l.t) { out.push((i, time.video(l.t))) } }
+    out.sort_by { a, b => if a.1 < b.1 { .Less } else if a.1 > b.1 { .Greater } else { .Equal } }
+    let free: f64 = 0.0
+    for o in mut out { if o.1 < free { o.1 = free }; free = o.1 + e.lines[o.0].seconds }
+    out
+}
+
+/// When line `i` is heard in the video, or nothing when what it starts on was left out.
+pub fn heard_at(e: rolling.edit.Edit, time: rolling.clock.Clock, i: u64) -> Option<f64> {
+    for h in heard(e, time) { if h.0 == i { return .Some(h.1) } }
+    // One that has no sound yet is waited for by no other.
+    if i < e.lines.len() && time.shows(e.lines[i].t) { .Some(time.video(e.lines[i].t)) } else { .None }
+}
+
+/// The captions as they are in the video, in its own time. A line's own go with its voice, which is never
+/// hurried or cut; the rest are up while the moments they belong to are.
+pub fn shown(e: rolling.edit.Edit, time: rolling.clock.Clock) -> Vec<rolling.track.Caption> {
+    let rest = kept(e, time)
+    let out: Vec<rolling.track.Caption> = []
+    for h in heard(e, time) {
+        let l = e.lines[h.0].clone()
+        for c in rest {
+            if !is_of(c, l) { continue }
+            let own = c.clone()
+            own.start = std.f64.max(0.0, c.start + h.1 - l.t)
+            own.end = std.f64.min(time.seconds, c.end + h.1 - l.t)
+            // One that began a little before the video does is that much further on.
+            let gone = own.start - (c.start + h.1 - l.t)
+            own.beats = [std.f64.max(0.0, b - gone) for b in c.beats]
+            if own.end > own.start { out.push(own) }
+        }
+        rest = without(rest, l)
+    }
+    for c in rest {
+        for s in time.shown(c.start, c.end) {
+            if s.to <= s.from { continue }
+            let one = c.clone()
+            one.start = s.from
+            one.end = s.to
+            one.beats = [through(time, s, c.start + b) - s.from for b in c.beats]
+            out.push(one)
+        }
+    }
+    out.sort_by { a, b => if a.start < b.start { .Less } else if a.start > b.start { .Greater } else { .Equal } }
+    out
+}
+
+/// When a moment of the recording is in the video, within a stretch of it. One that was cut is where what
+/// comes after it is.
+fn through(time: rolling.clock.Clock, s: rolling.track.Span, m: f64) -> f64 {
+    let out = s.from
+    for p in time.pieces {
+        if p.from > m || p.at >= s.to - 0.0005 || p.at + (p.to - p.from) / p.speed <= s.from + 0.0005 { continue }
+        out = std.f64.max(out, p.at + (std.f64.min(m, p.to) - p.from) / p.speed)
+    }
+    std.f64.clamp(out, s.from, s.to)
+}
+
+fn order(mut e: rolling.edit.Edit) {
+    e.lines.sort_by { a, b => if a.t < b.t { .Less } else if a.t > b.t { .Greater } else { .Equal } }
+    e.captions.sort_by { a, b => if a.start < b.start { .Less } else if a.start > b.start { .Greater } else { .Equal } }
+}
+
+/// Room between one line and the next.
+const BREATH: f64 = 0.15
+
+/// Moves lines that would talk over the one before later, and no further than they must go.
+pub fn spread(mut lines: Vec<rolling.track.Line>) {
+    for i in 1u64..std.num.max(1u64, lines.len()) {
+        let free = lines[i - 1].t + lines[i - 1].seconds + BREATH
+        if lines[i].t < free { lines[i].t = free }
+    }
+}
+
+/// The first moment from `t` on when a line `long` seconds long talks over none of `lines`.
+pub fn free_at(lines: Vec<rolling.track.Line>, t: f64, long: f64) -> f64 {
+    let at = t
+    // Each pass can only move it later, past one line or more.
+    for _pass in 0..lines.len() + 1 {
+        for l in lines { if at < l.t + l.seconds + BREATH && l.t < at + long + BREATH { at = l.t + l.seconds + BREATH } }
+    }
+    at
+}
+
+/// Speaks a line and puts it in at `t`.
+pub fn add(dir: str, mut e: rolling.edit.Edit, text: str, t: f64, voice: str, pace: f64, place: str = "") needs { std.sys.Env, rolling.mac.C, std.sys.Fs, std.Unsafe } fails { rolling.voice.Mute } {
+    let v = rolling.voice.find(voice)?
+    let file = rolling.voice.fresh(dir)
+    let s = rolling.voice.speak(text, v, pace, std.path.join(dir, file))?
+    e.lines.push(rolling.track.Line { t, text: text.clone(), voice: v.id.clone(), file, seconds: s.seconds })
+    for c in rolling.voice.captions(text, s, t, place) { e.captions.push(c.clone()) }
+    order(mut e)
+    resettle(mut e)
+}
+
+/// Keeps lines clear of each other, and their captions with them.
+pub fn resettle(mut e: rolling.edit.Edit) {
+    let was = e.lines.clone()
+    spread(mut e.lines)
+    for i in 0..was.len() {
+        let by = e.lines[i].t - was[i].t
+        if by == 0.0 { continue }
+        for c in mut e.captions { if is_of(c, was[i]) { c.start += by; c.end += by } }
+    }
+    order(mut e)
+}
+
+/// Where a line's captions were put, when that isn't with the rest.
+fn place_of(captions: Vec<rolling.track.Caption>, l: rolling.track.Line) -> str {
+    for c in captions { if is_of(c, l) { return c.place.clone() } }
+    ""
+}
+
+/// Says every line again in another voice. Each keeps its place unless the one before now runs into it.
+pub fn revoice(dir: str, mut e: rolling.edit.Edit, voice: str, pace: f64) needs { std.sys.Env, rolling.mac.C, std.sys.Fs, std.Unsafe } fails { rolling.voice.Mute } {
+    let lines = e.lines.clone()
+    let captions = e.captions.clone()
+    for l in lines { captions = without(captions, l) }
+    let fresh = e.clone()
+    fresh.lines = []
+    fresh.captions = captions
+    for l in lines { add(dir, mut fresh, l.text, l.t, voice, pace, place_of(e.captions, l))? }
+    e = fresh
+}
+
+/// Changes what one line says, or takes it out when nothing is left of it.
+pub fn reword(dir: str, mut e: rolling.edit.Edit, i: u64, text: str, pace: f64, voice: str = "", put: str = "") needs { std.sys.Env, rolling.mac.C, std.sys.Fs, std.Unsafe } fails { rolling.voice.Mute } {
+    let l = e.lines[i].clone()
+    let place = if put.is_empty() { place_of(e.captions, l) } else { put }
+    e.captions = without(e.captions, l)
+    let kept: Vec<rolling.track.Line> = []
+    for k in 0..e.lines.len() { if k != i { kept.push(e.lines[k].clone()) } }
+    e.lines = kept
+    if !text.trim().is_empty() { add(dir, mut e, text.trim(), l.t, if voice.is_empty() { l.voice } else { voice }, pace, place)? }
+}
+
+/// Moves a line, and the captions that go with it, to start at `t`.
+pub fn move_to(mut e: rolling.edit.Edit, i: u64, t: f64) {
+    let was = e.lines[i].clone()
+    let by = t - was.t
+    e.lines[i].t = t
+    for c in mut e.captions { if is_of(c, was) { c.start += by; c.end += by } }
+}
+
+/// Takes a line out, with its captions.
+pub fn drop(mut e: rolling.edit.Edit, i: u64) {
+    e.captions = without(e.captions, e.lines[i])
+    let kept: Vec<rolling.track.Line> = []
+    for k in 0..e.lines.len() { if k != i { kept.push(e.lines[k].clone()) } }
+    e.lines = kept
+}
+
+pub fn silence(mut e: rolling.edit.Edit) {
+    let captions = e.captions.clone()
+    for l in e.lines { captions = without(captions, l) }
+    e.captions = captions
+    e.lines = []
+}
+
+/// `1:02:03,456`, with the mark each kind of file puts before the thousandths.
+pub fn stamp(t: f64, mark: str) -> str {
+    let ms = std.f64.round(std.f64.max(0.0, t) * 1000.0).to_u64()
+    "${two(ms / 3600000)}:${two(ms / 60000 % 60)}:${two(ms / 1000 % 60)}$mark${three(ms % 1000)}"
+}
+fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+fn three(n: u64) -> str { if n < 10 { "00$n" } else if n < 100 { "0$n" } else { "$n" } }
+
+/// The captions just as the finished video shows them: one at a time and in the order they come up,
+/// wherever the moments they are on play, with what was cut left out.
+pub fn cues(track: rolling.track.Track, e: rolling.edit.Edit, look: rolling.look.Look) -> Vec<(f64, f64, str)> {
+    let time = rolling.clock.of(track, e, look)
+    let all = shown(e, time)
+    let out: Vec<(f64, f64, str)> = []
+    // Which caption the last of them is.
+    let last = all.len()
+    // Between two of these moments nothing changes.
+    let edges: Vec<f64> = []
+    for c in all { edges.push(c.start); edges.push(c.end) }
+    edges.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    for k in 1..std.num.max(1u64, edges.len()) {
+        let (from, to) = (edges[k - 1], edges[k])
+        if to <= from { continue }
+        let .Some(c) = rolling.track.caption_at(all, (from + to) / 2.0) else { continue }
+        let n = out.len()
+        if n > 0 && last == c && from - out[n - 1].1 < 0.005 { out[n - 1].1 = to } else { out.push((from, to, all[c].text.clone())); last = c }
+    }
+    // A blink is too short to read.
+    out.filter { c => c.1 - c.0 > 0.05 }
+}
+
+pub fn srt(cues: Vec<(f64, f64, str)>) -> str {
+    let out = ""
+    for i in 0..cues.len() { out.push("${i + 1}\n${stamp(cues[i].0, ",")} --> ${stamp(cues[i].1, ",")}\n${cues[i].2}\n\n") }
+    out
+}
+pub fn vtt(cues: Vec<(f64, f64, str)>) -> str {
+    let out = "WEBVTT\n\n"
+    for c in cues { out.push("${stamp(c.0, ".")} --> ${stamp(c.1, ".")}\n${c.2.replace("&", "&amp;").replace("<", "&lt;")}\n\n") }
+    out
+}
+
+fn stem(video: str) -> str { if video.ends_with(".mp4") || video.ends_with(".mov") { video[0..video.len() - 4].clone() } else { video.clone() } }
+
+/// Where the subtitles beside a video go.
+pub fn beside(video: str) -> Vec<str> { ["${stem(video)}.srt", "${stem(video)}.vtt"] }
+
+/// Takes away the subtitles beside a video.
+pub fn clear_away(video: str) needs { std.sys.Fs } {
+    for f in beside(video) { std.sys.Fs.remove(f) ?? () }
+}
+
+/// Writes subtitles beside a finished video, when there is anything to say.
+pub fn save(video: str, track: rolling.track.Track, e: rolling.edit.Edit, look: rolling.look.Look) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let all = cues(track, e, look)
+    if all.is_empty() { return }
+    let stem = stem(video)
+    std.sys.write_text("$stem.srt", srt(all))?
+    std.sys.write_text("$stem.vtt", vtt(all))?
+}

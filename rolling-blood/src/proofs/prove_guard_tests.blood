@@ -1,0 +1,126 @@
+/// Whether a recording stops exactly when it should.
+///
+/// Beside the real guard, which remembers as little as it can, runs a slow one that keeps everything
+/// it ever saw and works the answer out afresh each time. Every sequence of looks is tried up to a
+/// length, and then long random ones.
+namespace rolling.guard
+
+/// Everything that was seen, the beginning first.
+struct Witness { limits: rolling.settings.Settings, windows: u64, driven: bool, looks: Vec<Facts> }
+
+fn begun() -> Facts { Facts { now: 100.0, wall: 5000 } }
+
+/// Every reason there is to stop at the last look.
+fn Witness.reasons(w: Witness) -> Vec<str> {
+    let out: Vec<str> = []
+    let n = w.looks.len()
+    let f = w.looks[n - 1].clone()
+    let before = w.looks[n - 2].clone()
+    let went = f.now - 100.0
+    if (f.wall - before.wall).to_f64() - (f.now - before.now) > 5.0 { out.push("sleep") }
+    if !f.cut.is_empty() { out.push("macOS") }
+    if w.limits.max_length > 0.0 && went >= w.limits.max_length { out.push("longest") }
+    if !w.driven && w.limits.idle_stop > 0.0 && went > w.limits.idle_stop && f.untouched >= w.limits.idle_stop && f.now - f.sounded >= w.limits.idle_stop { out.push("nobody") }
+    // Locked at every look since a moment long enough ago.
+    let since = 100.0f64
+    for l in w.looks { if !l.locked { since = l.now } }
+    if w.limits.lock_stop > 0.0 && f.now - since >= w.limits.lock_stop { out.push("locked") }
+    if f.quit { out.push("quit") }
+    for i in 0..w.windows {
+        let there = 100.0f64
+        for k in 1..n { if i < w.looks[k].open.len() && w.looks[k].open[i] { there = w.looks[k].now } }
+        if i < f.open.len() && f.now - there >= 3.0 { out.push("closed") }
+    }
+    if f.free >= 0.0 && f.free < std.f64.max(0.3, w.limits.keep_free) * GB { out.push("disk") }
+    out
+}
+
+/// Whether what the guard said is one of the reasons there are, and it says nothing without one.
+fn agrees(said: str, reasons: Vec<str>) -> bool {
+    if said.is_empty() { return reasons.is_empty() }
+    for r in reasons { if said.contains(r) { return true } }
+    false
+}
+
+/// What one look can find, by number: one thing at a time, and time passing by different amounts.
+const LOOKS: u64 = 14
+fn look(n: u64, before: Facts) -> Facts {
+    let pass: f64 = if n % 2 == 0 { 1.0 } else { 31.0 }
+    let f = Facts { now: before.now + pass, wall: before.wall + pass.to_i64(), open: [true, true], sounded: before.now + pass, free: 50.0 * GB }
+    let what = n / 2
+    if what == 1 { f.locked = true }
+    if what == 2 { f.open = [true, false] }
+    if what == 3 { f.untouched = 1000.0; f.sounded = 0.0 }
+    if what == 4 { f.wall += 6 }
+    if what == 5 { f.locked = true; f.open = [false, true]; f.untouched = 1000.0; f.sounded = 0.0 }
+    if what == 6 { f.now = before.now + 2.5; f.wall = before.wall + 2; f.open = [false, false] }
+    f
+}
+
+/// Goes through every sequence from here on. Answers how many looks were right, or fails at one.
+fn all_from(g: Guard, w: Witness, left: u64, mut count: u64, mut wrong: Vec<str>) {
+    if left == 0 || !wrong.is_empty() { return }
+    for n in 0..LOOKS {
+        let f = look(n, w.looks[w.looks.len() - 1])
+        let real = copied(g)
+        let seen = Witness { limits: w.limits.clone(), windows: w.windows, driven: w.driven, looks: [l.clone() for l in w.looks] }
+        seen.looks.push(f.clone())
+        let warning = ""
+        let said = real.judge(f, mut warning)
+        count += 1
+        if !agrees(said, seen.reasons()) { wrong.push("said \"$said\" for ${std.text.join(seen.reasons(), ", ")} after ${seen.looks.len() - 1} looks") }
+        // Nothing comes after it has stopped.
+        if said.is_empty() { all_from(real, seen, left - 1, mut count, mut wrong) }
+    }
+}
+fn copied(g: Guard) -> Guard { Guard { limits: g.limits.clone(), pids: g.pids.clone(), windows: g.windows.clone(), folder: g.folder.clone(), began: g.began, unlocked: g.unlocked, seen: g.seen.clone(), looked: g.looked, wall: g.wall, odd: g.odd, warned: g.warned, driven: g.driven } }
+
+fn limits(longest: f64, idle: f64, lock: f64) -> rolling.settings.Settings {
+    let s = rolling.settings.Settings {}
+    s.max_length = longest
+    s.idle_stop = idle
+    s.lock_stop = lock
+    s.keep_free = 1.0
+    s
+}
+
+fn every(l: rolling.settings.Settings, driven: bool, deep: u64) needs { std.test.Asserts } {
+    let count: u64 = 0
+    let wrong: Vec<str> = []
+    all_from(fresh(l, 100.0, 5000, 2, driven), Witness { limits: l.clone(), windows: 2, driven, looks: [begun()] }, deep, mut count, mut wrong)
+    let _ = dbg("$count looks, all right: ${wrong.is_empty()} ${std.text.join(wrong, "; ")}")
+    assert wrong.is_empty()
+}
+
+test "every sequence of looks stops a recording exactly when it should" { every(limits(125.0, 60.0, 30.0), false, 6) }
+test "every sequence of looks, with a script at work" { every(limits(90.0, 30.0, 0.0), true, 6) }
+test "every sequence of looks, with no limits set" { every(limits(0.0, 0.0, 0.0), false, 6) }
+
+test "long recordings stop exactly when they should" {
+    verify.property(verify.TrialOptions { seed: 11, trials: 1500, name: "guard" }) { mut t =>
+        let l = limits(t.pick(4).to_f64() * 100.0, t.pick(3).to_f64() * 40.0, t.pick(3).to_f64() * 20.0)
+        let many = t.pick(4)
+        let driven = t.bool()
+        let g = fresh(l, 100.0, 5000, many, driven)
+        let w = Witness { limits: l.clone(), windows: many, driven, looks: [begun()] }
+        let warned: u64 = 0
+        let fine = true
+        for _n in 0..t.pick(60) {
+            let b = w.looks[w.looks.len() - 1].clone()
+            let pass = t.uint_span(1, 40).to_f64() / 2.0
+            let f = Facts { now: b.now + pass, wall: b.wall + pass.to_i64(), free: if t.pick(40) == 0 { t.pick(3).to_f64() * GB } else { -1.0 }, quit: t.pick(60) == 0, locked: t.pick(3) == 0 }
+            if t.pick(50) == 0 { f.wall += t.pick(20).to_i64() }
+            if t.pick(60) == 0 { f.cut = "it broke." }
+            f.untouched = t.pick(100).to_f64()
+            f.sounded = f.now - t.pick(100).to_f64()
+            for _i in 0..many { f.open.push(t.pick(6) != 0) }
+            w.looks.push(f.clone())
+            let warning = ""
+            let said = g.judge(f, mut warning)
+            if !warning.is_empty() { warned += 1; if l.max_length - (f.now - 100.0) > 60.0 { fine = false } }
+            if !agrees(said, w.reasons()) || said.ends_with(".") { fine = false }
+            if !said.is_empty() || !fine { break }
+        }
+        fine && warned <= 1
+    }
+}
