@@ -126,7 +126,9 @@ layer Desk(move folder: str, move edits: bool): ps.Host needs { Page, std.sys.Fs
     fn resolve(ns: str, _path: Vec<str>) -> ps.Resolved { ps.Resolved.Missing { failure: ps.failure("NotFound", "there's nothing called $ns") } }
     fn module(name: str) -> ps.ModuleSource {
         if name == "rolling" { return ps.ModuleSource.Code { name: OURS, code: "$BOTH\n${if edits { EDITING } else { FILMING }}" } }
-        let path = std.path.normalize(if name.starts_with("/") { name.clone() } else { std.path.join(folder, name) })
+        // Someone else's script has no business with the rest of what is on this Mac.
+        if name.starts_with("/") || std.path.normalize(name).starts_with("..") { return missing("Couldn't open $name: a script can only use files from its own folder") }
+        let path = std.path.normalize(std.path.join(folder, name))
         let text = std.sys.Fs.read_text(path) catch { std.sys.IoError { .. } | std.Malformed { .. } => return missing("Couldn't open $name") }
         let shown = std.path.relative(folder, path)
         if path.ends_with(".json") { return ps.ModuleSource.Code { name: shown, code: "const all = ($text\n); return Object.assign({ default: all, __esModule: true }, Array.isArray(all) ? {} : all)" } }

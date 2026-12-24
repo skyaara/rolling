@@ -67,13 +67,79 @@ fn after_space(s: str) -> str { if s.starts_with(" ") { s[1..s.len()].clone() } 
 pub fn marks(word: str) -> Vec<str> {
     let out: Vec<str> = []
     let joined = false
+    let flag = false
     for c in word.chars() {
+        // Letters of these change shape or place with the ones beside them, so such a word is drawn whole.
+        if is_woven(c) { return [word.clone()] }
         let s = ""
         s.push_char(c)
         let rides = c >= 0x300 && c <= 0x36F || c >= 0xFE00 && c <= 0xFE0F || c == 0x200D || c >= 0x1F3FB && c <= 0x1F3FF || c == 0x20E3
-        if (rides || joined) && !out.is_empty() { let k = out.len() - 1; out[k].push(s) } else { out.push(s) }
+        // A flag is two letters of its own kind.
+        let half = c >= 0x1F1E6 && c <= 0x1F1FF
+        if (rides || joined || half && flag) && !out.is_empty() { let k = out.len() - 1; out[k].push(s) } else { out.push(s) }
         joined = c == 0x200D
+        flag = half && !flag
     }
+    out
+}
+
+/// Whether a letter is of a script whose letters join, stack or swap places: Arabic and its like, those of
+/// India and Southeast Asia, and Mongolian.
+fn is_woven(c: u32) -> bool { c >= 0x600 && c <= 0x8FF || c >= 0x900 && c <= 0x109F || c >= 0x1780 && c <= 0x18AF || c >= 0xFB50 && c <= 0xFDFF || c >= 0xFE70 && c <= 0xFEFE }
+
+/// Which way a word runs: 1 from right to left, -1 from left to right, and 0 when nothing in it says.
+fn way_of(word: str) -> i64 {
+    for c in word.chars() {
+        if c >= 0x590 && c <= 0x8FF || c >= 0xFB1D && c <= 0xFDFF || c >= 0xFE70 && c <= 0xFEFE { return if c >= 0x660 && c <= 0x669 { 0 } else { 1 } }
+        if c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 0xC0 { return -1 }
+    }
+    0
+}
+
+/// Whether text begins with a word that is read from right to left, so that its rows are too.
+pub fn is_back(words: Vec<str>) -> bool { for w in words { let way = way_of(w); if way != 0 { return way > 0 } }; false }
+
+/// The words of a row from left to right as they are drawn. `back` is for text read from right to left,
+/// where a few words that aren't still keep their own order, and the other way round.
+pub fn order(words: Vec<str>, back: bool) -> Vec<u64> {
+    let n = words.len()
+    let out: Vec<u64> = [if back { n - 1 - i } else { i } for i in 0..n]
+    let i: u64 = 0
+    while i < n {
+        let j = i
+        while j < n && (if back { way_of(words[out[j]]) < 0 } else { way_of(words[out[j]]) > 0 }) { j += 1 }
+        for k in 0..(j - i) / 2 { let a = out[i + k]; out[i + k] = out[j - 1 - k]; out[j - 1 - k] = a }
+        i = if j > i { j } else { i + 1 }
+    }
+    out
+}
+
+/// The parts of a word that a row can end after: more than one where words are written without spaces.
+pub fn parts(word: str) -> Vec<str> needs { rolling.mac.C } {
+    let loose = false
+    let units: u64 = 0
+    for c in word.chars() {
+        if c >= 0xE00 && c <= 0xEFF || c >= 0x1000 && c <= 0x109F || c >= 0x1780 && c <= 0x17FF || c >= 0x2E80 && c <= 0xABFF || c >= 0xF900 && c <= 0xFAFF || c >= 0xFF00 && c <= 0xFFEF || c >= 0x20000 && c <= 0x3FFFF { loose = true }
+        units += if c > 0xFFFF { 2 } else { 1 }
+    }
+    if !loose { return [word.clone()] }
+    // kCFStringTokenizerUnitLineBreak
+    let tokens = rolling.mac.C.tokens(0, rolling.mac.string(word), 0, units, 3, 0)
+    if tokens.raw == 0 { return [word.clone()] }
+    let ends: Vec<u64> = []
+    while rolling.mac.C.token_next(tokens) != 0 { let r = rolling.mac.C.token_at(tokens); ends.push(r.at + r.length) }
+    rolling.mac.C.cf_release(tokens)
+    let out: Vec<str> = []
+    let part = ""
+    let at: u64 = 0
+    let k: u64 = 0
+    for c in word.chars() {
+        part.push_char(c)
+        at += if c > 0xFFFF { 2 } else { 1 }
+        while k < ends.len() && ends[k] < at { k += 1 }
+        if k < ends.len() { if ends[k] == at { out.push(std.mem.take(mut part)) } }
+    }
+    if !part.is_empty() { out.push(part) }
     out
 }
 
@@ -130,13 +196,17 @@ fn laid(t: rolling.edit.Title, all: Vec<Run>, w: f64, h: f64) -> (Vec<Mark>, Vec
         text.push("\u{0}")
         for c in text.chars() {
             if c != 32 && c != 10 && c != 0 { bit.push_char(c); continue }
+            let l = lines.len() - 1
             if !bit.is_empty() {
-                word.w += wide(bit, faces[k]) + track * marks(bit).len().to_f64()
-                word.bits.push((bit.clone(), k))
+                let some = parts(bit)
+                for q in 0..some.len() {
+                    if q > 0 { lines[l].push(word.clone()); word = Word { bits: [], w: 0.0, gap: 0.0 } }
+                    word.w += wide(some[q], faces[k]) + track * marks(some[q]).len().to_f64()
+                    word.bits.push((some[q].clone(), k))
+                }
                 bit = ""
             }
             if c == 0 { continue }
-            let l = lines.len() - 1
             if !word.bits.is_empty() { word.gap = space; lines[l].push(word.clone()); word = Word { bits: [], w: 0.0, gap: 0.0 } }
             if c == 10 { lines.push([]) }
         }
@@ -145,12 +215,13 @@ fn laid(t: rolling.edit.Title, all: Vec<Run>, w: f64, h: f64) -> (Vec<Mark>, Vec
     if !word.bits.is_empty() { lines[l].push(word) }
     let rows: Vec<Vec<Word>> = []
     for some in lines {
-        let gap: f64 = 0.0
-        for x in some { gap = std.f64.max(gap, x.gap) }
-        let limit = rolling.caption.even([x.w for x in some], gap, w * 0.9) + 0.01
+        let gaps = [if i == 0 { 0.0 } else { some[i - 1].gap } for i in 0..some.len()]
+        let limit = rolling.caption.even([x.w for x in some], gaps, w * 0.9) + 0.01
         let row: Vec<Word> = []
         let long: f64 = 0.0
-        for x in some {
+        for i in 0..some.len() {
+            let x = some[i].clone()
+            let gap = gaps[i]
             if !row.is_empty() && long + gap + x.w > limit { rows.push(row.clone()); row = []; long = 0.0 }
             long += if row.is_empty() { x.w } else { gap + x.w }
             row.push(x.clone())
@@ -175,6 +246,7 @@ fn laid(t: rolling.edit.Title, all: Vec<Run>, w: f64, h: f64) -> (Vec<Mark>, Vec
     }
     let out: Vec<Mark> = []
     let pieces: Vec<Piece> = []
+    let back = is_back([r.text.clone() for r in all])
     let top = tall / 2.0
     for i in 0..rows.len() {
         let x = match t.side { .Middle => 0.0 - longs[i] / 2.0, .Left => 0.0 - longest / 2.0, .Right => longest / 2.0 - longs[i] }
@@ -183,7 +255,16 @@ fn laid(t: rolling.edit.Title, all: Vec<Run>, w: f64, h: f64) -> (Vec<Mark>, Vec
         let y = top - talls[i] / 2.0 - cap / 2.0
         let row_from = out.len()
         let row_x = x
-        for word in rows[i] {
+        let across = order([std.text.join([b.0.clone() for b in word.bits], "") for word in rows[i]], back)
+        let xs = [x for _ in 0..rows[i].len()]
+        for q in 0..across.len() {
+            xs[across[q]] = x
+            // The gap is the one after whichever of the two is read first.
+            if q + 1 < across.len() { x += rows[i][across[q]].w + rows[i][std.num.min(across[q], across[q + 1])].gap }
+        }
+        for n in 0..rows[i].len() {
+            let word = rows[i][n].clone()
+            x = xs[n]
             let word_from = out.len()
             let word_x = x
             for b in word.bits {
@@ -207,7 +288,6 @@ fn laid(t: rolling.edit.Title, all: Vec<Run>, w: f64, h: f64) -> (Vec<Mark>, Vec
                 }
             }
             if t.by is .Word { pieces.push(boxed(word_x, y, x - word_x, size * largest(all, out, word_from), word_from, out.len())) }
-            x += word.gap
         }
         if t.by is .Line && out.len() > row_from { pieces.push(boxed(row_x, y, longs[i], size * largest(all, out, row_from), row_from, out.len())) }
         top -= talls[i]
@@ -568,7 +648,7 @@ pub fn Press.draw(mut p: Press, jobs: Vec<Job>, signs: Vec<(u64, Sign)>, at: f64
     let pen = rolling.mac.C.with(work, rolling.mac.C.sel(c"renderCommandEncoderWithDescriptor:"), plan)
     p.lay(pen, jobs, signs, at, flow, lamp)
     let _ = rolling.mac.C.get(pen, rolling.mac.C.sel(c"endEncoding"))
-    let _ = rolling.mac.C.get(work, rolling.mac.C.sel(c"commit"))
+    rolling.mac.send(work)
     to
 }
 

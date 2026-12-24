@@ -1148,4 +1148,4 @@ pub fn put_at<Msg>(mut v: ui.View<Msg>, key: str, x: f32, y: f32, w: f32, h: f32
     }
 }
 
-pub fn share(v: f64) -> str { "${std.f64.round(v * 100.0).to_u64()}%" }
+pub fn share(v: f64) -> str { "${std.f64.round(v * 100.0).to_i64()}%" }

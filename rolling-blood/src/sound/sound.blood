@@ -129,11 +129,11 @@ pub fn arrange(folder: str, time: rolling.clock.Clock, edit: rolling.edit.Edit, 
     // The lines that will be heard, each as (from, to) in the video.
     let spoken: Vec<(f64, f64)> = []
     if look.voice {
-        for l in edit.lines {
-            if l.file.is_empty() || !time.shows(l.t) { continue }
+        for h in rolling.words.heard(edit, time) {
+            let l = edit.lines[h.0].clone()
             let from = track_of(open(std.path.join(folder, l.file)), "soun", 0)
             if from.raw == 0 { continue }
-            let at = time.video(l.t)
+            let at = h.1
             let length = std.f64.min(l.seconds, time.seconds - at)
             if length <= 0.02 { continue }
             let to = row(whole, "soun")

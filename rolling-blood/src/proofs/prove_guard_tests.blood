@@ -73,7 +73,7 @@ fn all_from(g: Guard, w: Witness, left: u64, mut count: u64, mut wrong: Vec<str>
         if said.is_empty() { all_from(real, seen, left - 1, mut count, mut wrong) }
     }
 }
-fn copied(g: Guard) -> Guard { Guard { limits: g.limits.clone(), pids: g.pids.clone(), windows: g.windows.clone(), folder: g.folder.clone(), began: g.began, unlocked: g.unlocked, seen: g.seen.clone(), looked: g.looked, wall: g.wall, warned: g.warned, driven: g.driven } }
+fn copied(g: Guard) -> Guard { Guard { limits: g.limits.clone(), pids: g.pids.clone(), windows: g.windows.clone(), folder: g.folder.clone(), began: g.began, unlocked: g.unlocked, seen: g.seen.clone(), looked: g.looked, wall: g.wall, odd: g.odd, warned: g.warned, driven: g.driven } }
 
 fn limits(longest: f64, idle: f64, lock: f64) -> rolling.settings.Settings {
     let s = rolling.settings.Settings {}

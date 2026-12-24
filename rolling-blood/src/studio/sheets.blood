@@ -475,9 +475,9 @@ fn filming(s: State, mut v: ui.View<Msg>, left: f32) {
     bar(mut v, "header", kit.TIGHT, std.f32.max(EDGE, start_of(s, left)), EDGE) { mut v => title(mut v, "Filming ${s.app}") }
     kit.rule(mut v, "header-edge")
     v.col("time", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: kit.APART, style: v.style(ui.Style { bg: .Some(kit.ink(kit.PIT)) }) }) { mut v =>
-        if s.rolling { digits(mut v, clock(s.now - s.began)) } else { kit.words(mut v, "starting", "Starting", kit.DISPLAY, ui.FACE_LIGHT, kit.SOFT) }
+        if s.rolling { digits(mut v, clock(s.now - s.began)) } else { kit.words(mut v, "starting", if s.stopping { "Saving" } else { "Starting" }, kit.DISPLAY, ui.FACE_LIGHT, kit.SOFT) }
         kit.words(mut v, "hint", if s.scripted { "The script is doing the work. You can stop it at any time." } else { "Click in ${s.app.replace(" and ", " or ")} and the camera will zoom in there" }, kit.TEXT, ui.FACE_REGULAR, kit.SOFT)
-        kit.button(mut v, "stop", "Stop", .Main(s.settings.accent), .Fixed(112.0), !s.rolling && !s.scripted, .Stop)
+        kit.button(mut v, "stop", "Stop", .Main(s.settings.accent), .Fixed(112.0), s.stopping || !s.rolling && !s.scripted, .Stop)
     }
 }
 

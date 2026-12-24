@@ -18,6 +18,8 @@ pub struct Set {
     pub h: f64
     beats: Vec<f64>
     ahead: f64
+    /// Whether some of its words are read from right to left.
+    turned: bool
 }
 
 const DESIGNS: [(str, str); 3] = [("rounded", "NSCTFontUIFontDesignRounded"), ("serif", "NSCTFontUIFontDesignSerif"), ("mono", "NSCTFontUIFontDesignMonospaced")]
@@ -92,10 +94,13 @@ pub fn line(words: str, font: rolling.mac.Obj, color: rolling.mac.Obj) -> (rolli
 }
 
 /// How many rows words of these widths take when none runs past `limit`.
-fn rows_in(widths: Vec<f64>, space: f64, limit: f64) -> u64 {
+/// `gaps` is the space before each when it isn't the first of its row.
+fn rows_in(widths: Vec<f64>, gaps: Vec<f64>, limit: f64) -> u64 {
     let rows: u64 = 1
     let x: f64 = 0.0
-    for w in widths {
+    for i in 0..widths.len() {
+        let w = widths[i]
+        let space = gaps[i]
         if x > 0.0 && x + space + w > limit { rows += 1; x = 0.0 }
         x += if x > 0.0 { space + w } else { w }
     }
@@ -103,14 +108,14 @@ fn rows_in(widths: Vec<f64>, space: f64, limit: f64) -> u64 {
 }
 
 /// The narrowest limit that still takes no more rows than it has to, so the rows come out even.
-pub fn even(widths: Vec<f64>, space: f64, most: f64) -> f64 {
-    let rows = rows_in(widths, space, most)
+pub fn even(widths: Vec<f64>, gaps: Vec<f64>, most: f64) -> f64 {
+    let rows = rows_in(widths, gaps, most)
     let low: f64 = 0.0
     for w in widths { low = std.f64.max(low, w) }
     let high = std.f64.max(low, most)
     for _i in 0..24 {
         let mid = (low + high) / 2.0
-        if rows_in(widths, space, mid) > rows { low = mid } else { high = mid }
+        if rows_in(widths, gaps, mid) > rows { low = mid } else { high = mid }
     }
     high
 }
@@ -123,21 +128,43 @@ fn ink(rgb: u64, alpha: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
 /// Sets caption `index` for a frame `w` by `h`.
 pub fn set(index: u64, c: rolling.track.Caption, look: rolling.look.Look, w: f64, h: f64) -> Set needs { rolling.mac.C } {
     let size = std.f64.min(w, h) * look.caption_size
-    let words: Vec<str> = c.text.split(" ").filter { x => !x.is_empty() }
-    if words.is_empty() { words.push(" ") }
+    let whole: Vec<str> = c.text.split(" ").filter { x => !x.is_empty() }
+    if whole.is_empty() { whole.push(" ") }
+    // Where words are written without spaces, a row can end inside one.
+    let words: Vec<str> = []
+    let beats: Vec<f64> = []
+    let first: Vec<bool> = []
+    for i in 0..whole.len() {
+        let some = rolling.letters.parts(whole[i])
+        for q in 0..some.len() {
+            words.push(some[q].clone())
+            first.push(q == 0)
+            if c.beats.len() != whole.len() { continue }
+            // Each part of a word comes alight in its turn, until the next word does.
+            let next = if i + 1 < whole.len() { c.beats[i + 1] } else { std.f64.max(c.beats[i], c.end - c.start - 0.5) }
+            beats.push(c.beats[i] + (next - c.beats[i]) * q.to_f64() / some.len().to_f64())
+        }
+    }
     let most = std.f64.min(w * 0.86, size * 24.0)
     // A word too long for a row on its own, like an address, brings the whole caption down in size.
     let face = font(look.caption_font, look.caption_weight, size)
     let clear = ink(0xFFFFFF, 1.0)
     let widest: f64 = 0.0
+    let sizes: Vec<f64> = []
     for x in words {
         let (l, wide) = line(x, face, clear)
         rolling.mac.C.cf_release(l)
+        sizes.push(wide)
         widest = std.f64.max(widest, wide)
     }
-    if widest > most { size = size * most / widest; face = font(look.caption_font, look.caption_weight, size) }
     let (gap_line, space) = line(" ", face, clear)
     rolling.mac.C.cf_release(gap_line)
+    let less: f64 = if widest > most { most / widest } else { 1.0 }
+    // So does more of it than there is room for.
+    let tall = h * ROOM - size * less * 1.5
+    while less > 0.04 && rows_in([x * less for x in sizes], [if q { space * less } else { 0.0 } for q in first], most).to_f64() * size * less * 1.3 + size * less * 0.76 > tall { less *= 0.94 }
+    if less < 1.0 { size *= less; space *= less; face = font(look.caption_font, look.caption_weight, size) }
+    let gaps = [if q { space } else { 0.0 } for q in first]
     rolling.mac.C.cf_release(clear)
 
     let plain_ink = ink(look.caption_color, 1.0)
@@ -152,21 +179,39 @@ pub fn set(index: u64, c: rolling.track.Caption, look: rolling.look.Look, w: f64
         lit_lines.push(b)
         widths.push(wide)
     }
-    let limit = even(widths, space, most) + 0.01
+    let limit = even(widths, gaps, most) + 0.01
     let row_h = size * 1.3
     let row: u64 = 0
     let x: f64 = 0.0
     let boxes: Vec<Box> = []
     let runs: Vec<f64> = [0.0]
-    for wide in widths {
-        if x > 0.0 && x + space + wide > limit { row += 1; x = 0.0; runs.push(0.0) }
-        if x > 0.0 { x += space }
+    for i in 0..widths.len() {
+        let wide = widths[i]
+        if x > 0.0 && x + gaps[i] + wide > limit { row += 1; x = 0.0; runs.push(0.0) }
+        if x > 0.0 { x += gaps[i] }
         boxes.push(Box { x, y: 0.0, w: wide, row })
         x += wide
         runs[row] = x
     }
     let longest: f64 = 0.0
     for r in runs { longest = std.f64.max(longest, r) }
+    // Words read from right to left go in their places from the right.
+    let back = rolling.letters.is_back(whole)
+    let turned = false
+    let from: u64 = 0
+    while from < boxes.len() {
+        let to = from
+        while to < boxes.len() && boxes[to].row == boxes[from].row { to += 1 }
+        let across = rolling.letters.order(words.slice(from, to), back)
+        let at: f64 = 0.0
+        for q in 0..across.len() {
+            if across[q] != q { turned = true }
+            boxes[from + across[q]].x = at
+            at += boxes[from + across[q]].w
+            if q + 1 < across.len() { at += gaps[from + std.num.max(across[q], across[q + 1])] }
+        }
+        from = to
+    }
     // Room round the plate for its shadow, or round the words for theirs.
     let margin = size * 0.9
     let side = size * 0.8
@@ -217,7 +262,7 @@ pub fn set(index: u64, c: rolling.track.Caption, look: rolling.look.Look, w: f64
     Set {
         index, boxes, row_h, w: plate_w, h: plate_h, ahead: look.caption_ahead
         plate: rolling.image.finish(under, cw, ch, ax, margin), plain: rolling.image.finish(over, cw, ch, ax, margin), lit: rolling.image.finish(bright, cw, ch, ax, margin)
-        beats: if c.beats.len() == boxes.len() { c.beats.clone() } else { [] }
+        beats, turned
     }
 }
 
@@ -226,6 +271,19 @@ fn Set.said(s: Set, age: f64) -> u64 {
     let n: u64 = 0
     for b in s.beats { if b <= age { n += 1 } }
     n
+}
+
+/// How far word `i` has its row to itself: half way to the words beside it, and to the end past the last.
+fn Set.sides(s: Set, i: u64) -> (f64, f64) {
+    let at = s.boxes[i]
+    let a: f64 = 0.0
+    let b = s.plain.w
+    for k in 0..s.boxes.len() {
+        let o = s.boxes[k]
+        if k == i || o.row != at.row { continue }
+        if o.x < at.x { a = std.f64.max(a, (o.x + o.w + at.x) / 2.0) } else { b = std.f64.min(b, (at.x + at.w + o.x) / 2.0) }
+    }
+    (a, b)
 }
 
 /// The part of `image` holding the words of `row` that lie between `from` and `to`.
@@ -245,14 +303,21 @@ pub fn Set.draw(s: Set, age: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
     let at = s.boxes[n - 1]
     // Everything already said, in full: whole rows, then this row up to the word.
     let done = rolling.mac.C.get(rolling.mac.C.class(c"CIImage"), rolling.mac.C.sel(c"emptyImage"))
+    let glow = std.f64.smoothstep(0.0, 0.09, age - s.beats[n - 1])
+    if s.turned {
+        // The words of this row aren't in order across it, so each is taken by itself.
+        for r in 0..at.row { done = rolling.image.over(part(s, s.plain.image, r, 0.0, far), done) }
+        for i in 0..n - 1 { if s.boxes[i].row == at.row { let (a, b) = s.sides(i); done = rolling.image.over(part(s, s.plain.image, at.row, a, b), done) } }
+        let (a, b) = s.sides(n - 1)
+        return rolling.image.over(rolling.image.fade(part(s, s.lit.image, at.row, a, b), glow), rolling.image.over(done, out))
+    }
     for r in 0..at.row { done = rolling.image.over(part(s, s.plain.image, r, 0.0, far), done) }
     let edge = if n > 1 && s.boxes[n - 2].row == at.row { (s.boxes[n - 2].x + s.boxes[n - 2].w + at.x) / 2.0 } else { 0.0 }
     if edge > 0.0 { done = rolling.image.over(part(s, s.plain.image, at.row, 0.0, edge), done) }
     // The word itself, coming alight rather than switching on.
     let next = if n < s.boxes.len() && s.boxes[n].row == at.row { (at.x + at.w + s.boxes[n].x) / 2.0 } else { far }
-    let heat = std.f64.smoothstep(0.0, 0.09, age - s.beats[n - 1])
     let word = part(s, s.lit.image, at.row, edge, next)
-    rolling.image.over(rolling.image.fade(word, heat), rolling.image.over(done, out))
+    rolling.image.over(rolling.image.fade(word, glow), rolling.image.over(done, out))
 }
 
 pub fn Set.anchor(s: Set) -> (f64, f64) { (s.plate.ax, s.plate.ay) }
@@ -269,7 +334,7 @@ pub fn title(text: str, face: rolling.mac.Obj, rgb: u64, size: f64, most: f64) -
         let words: Vec<str> = part_of.split(" ").filter { x => !x.is_empty() }
         let widths: Vec<f64> = []
         for x in words { let (l, wide) = line(x, face, paint); rolling.mac.C.cf_release(l); widths.push(wide) }
-        let limit = even(widths, space, most) + 0.01
+        let limit = even(widths, [space for _ in 0..widths.len()], most) + 0.01
         let row = ""
         let x: f64 = 0.0
         for i in 0..words.len() {
@@ -301,13 +366,22 @@ pub fn title(text: str, face: rolling.mac.Obj, rgb: u64, size: f64, most: f64) -
     rolling.image.finish(ctx, cw, ch, cw.to_f64() / 2.0, ch.to_f64() / 2.0)
 }
 
+/// The most of a frame's height that a caption takes, with the room round it.
+const ROOM: f64 = 0.38
+
 /// About how much height a caption will need, for making room before any is set.
 pub fn room(captions: Vec<rolling.track.Caption>, look: rolling.look.Look, w: f64, h: f64) -> f64 {
     let size = std.f64.min(w, h) * look.caption_size
     let per_row = std.f64.max(8.0, std.f64.min(w * 0.86, size * 24.0) / (size * 0.52))
     let rows: f64 = 0.0
-    for c in captions { rows = std.f64.max(rows, std.f64.ceil(c.text.len().to_f64() / per_row)) }
-    if rows == 0.0 { 0.0 } else { size * (1.3 * rows + 0.76 + 1.5) }
+    for c in captions {
+        // Letters of Chinese, Japanese and Korean are about twice as wide.
+        let long: f64 = 0.0
+        for k in c.text.chars() { long += if k >= 0x2E80 { 1.9 } else { 1.0 } }
+        rows = std.f64.max(rows, std.f64.ceil(long / per_row))
+    }
+    // A caption that would take more is set smaller.
+    if rows == 0.0 { 0.0 } else { std.f64.min(h * ROOM, size * (1.3 * rows + 0.76 + 1.5)) }
 }
 
 /// A shortcut as keys side by side, `size` pixels tall. Its anchor is the bottom middle.

@@ -1,6 +1,6 @@
 // Runs the page without a browser, over many windows and ways of getting there, and says how the bulbs went.
 import { readFileSync } from 'node:fs'
-const bytes = readFileSync(process.argv[2]), TOLD = 876, B = 528
+const bytes = readFileSync(process.argv[2]), TOLD = 884, B = 528
 const stub = new Proxy({}, { get: () => new Proxy({}, { get: () => () => 0 }) })
 const mod = await WebAssembly.compile(bytes)
 const imports = {}; for (const i of WebAssembly.Module.imports(mod)) (imports[i.module] ??= {})[i.name] = () => 0
@@ -13,12 +13,14 @@ for (const [w, h] of [[1440, 900], [1920, 1080], [1100, 800], [900, 1200], [375,
   const step = (k, a) => e.step_surface(o, BigInt(Math.round(now * 1e9)), k, 0, a, 0, hd, 64)
   step(0, 0)
   const tall = e.page_tall(o) - h
-  const frame = f => { now += f; e.page_look(o, now, 1, at, TOLD); return new Float32Array(e.memory.buffer, at, TOLD) }
+  const frame = f => { now += f; if (!e.page_look(o, now, 1, at, TOLD)) throw Error('page_look had too little room'); return new Float32Array(e.memory.buffer, at, TOLD) }
   for (let i = 0; i < 240; i++) frame(1 / 60)
+  // How far down the page the bulbs are, so that it can stop with them in sight.
+  step(100, 0); const down = frame(1 / 60)[B + 1]
   for (let n = 0; n < 24; n++) {
     // Up, and down again: at once, or at one of several paces, at one of several frame rates.
     step(100, 0); for (let i = 0; i < 90 + n * 7; i++) frame(1 / 60)
-    const f = [1 / 60, 1 / 120, 1 / 30][n % 3], pace = [0, 0.6, 1.5, 3][n % 4]; const to = w < 700 ? tall * 0.93 - (n % 5) * 20 : tall
+    const f = [1 / 60, 1 / 120, 1 / 30][n % 3], pace = [0, 0.6, 1.5, 3][n % 4]; const to = Math.min(tall, down - h * (0.35 + (n % 5) * 0.05))
     let lit = -1, loose = -1, crash = -1, turns = 0, was = 1, reach = [], t = 0, most = 0
     for (; t < 14; t += f) {
       step(100, Math.round(16 * to * (pace ? Math.min(1, t / pace) : 1)))
@@ -35,3 +37,4 @@ for (const [w, h] of [[1440, 900], [1920, 1080], [1100, 800], [900, 1200], [375,
   }
 }
 console.log({ all, missedFirstSwing: miss })
+if (miss) process.exitCode = 1

@@ -88,17 +88,17 @@ test "subtitles come in order, inside the video, and one at a time" {
         let all = cues(k, e, look)
         // At any moment the words are the ones on the picture, but for those there only for a blink.
         let time = rolling.clock.of(k, e, look)
-        let seen = kept(e, time)
+        let seen = shown(e, time)
         for i in 0..(long * 10.0).to_u64() {
             let t = i.to_f64() * 0.1 + 0.05
             let here: Option<str> = .None
             for q in all { if q.0 <= t && t < q.1 { here = .Some(q.2.clone()) } }
-            let want: Option<str> = match rolling.track.caption_at(seen, time.source(t)) { .Some(c) => .Some(seen[c].text.clone()), .None => .None }
+            let want: Option<str> = match rolling.track.caption_at(seen, t) { .Some(c) => .Some(seen[c].text.clone()), .None => .None }
             if here == want { continue }
             // A blink: other words a twentieth of a second either way.
             let blink = false
             for d in [0.0 - 0.051f64, 0.051] {
-                let near: Option<str> = match rolling.track.caption_at(seen, time.source(std.f64.clamp(t + d, 0.0, long))) { .Some(c) => .Some(seen[c].text.clone()), .None => .None }
+                let near: Option<str> = match rolling.track.caption_at(seen, std.f64.clamp(t + d, 0.0, long)) { .Some(c) => .Some(seen[c].text.clone()), .None => .None }
                 if near != want { blink = true }
             }
             if !blink { return false }

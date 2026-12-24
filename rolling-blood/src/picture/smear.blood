@@ -73,6 +73,6 @@ pub fn Smear.draw(s: Smear, context: rolling.mac.Obj, space: rolling.mac.Obj, pi
     for x in [w, h, dx, 0.0 - dy, grow, taps(far), 0.0, 0.0] { b.push_u32_le(std.f32.to_bits(x.to_f32())) }
     let to = s.done[n % 3]
     rolling.shade.pass(work, s.pipeline, to, [s.whole], std.bytes.Bytes.into_vec(move b))
-    let _ = rolling.mac.C.get(work, rolling.mac.C.sel(c"commit"))
+    rolling.mac.send(work)
     rolling.image.from_texture(to, h)
 }

@@ -104,7 +104,8 @@ pub fn Clock.piece(c: Clock, t: f64) -> u64 {
     let high = c.pieces.len()
     while high - low > 1 {
         let mid = (low + high) / 2
-        if c.pieces[mid].at <= t { low = mid } else { high = mid }
+        // Where pieces begin is a long sum, so a frame's own moment can fall a hair short of it.
+        if c.pieces[mid].at <= t + 0.0005 { low = mid } else { high = mid }
     }
     low
 }

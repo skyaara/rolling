@@ -123,6 +123,8 @@ pub fn fits(label: str, wanted: str) -> u64 {
 /// Apps with more than this in them are looked through in part.
 const MOST: u64 = 25_000
 
+fn has_size(e: rolling.mac.Obj) -> bool needs { rolling.mac.C, std.Unsafe } { let f = frame(e); f.w >= 1.0 && f.h >= 1.0 }
+
 /// Looks through what's inside `root`, nearest first. A name that fits exactly beats one that
 /// only contains the words, and a control beats plain text saying the same.
 pub fn search(root: rolling.mac.Obj, wanted: Wanted) -> Option<Found> needs { rolling.mac.C, std.Unsafe } {
@@ -142,7 +144,9 @@ pub fn search(root: rolling.mac.Obj, wanted: Wanted) -> Option<Found> needs { ro
                 let best: u64 = if wanted.text.is_empty() { 2 } else { 0 }
                 if best == 0 { for l in LABELS { best = std.num.max(best, fits(said(rolling.mac.item(facts, l)), wanted.text)) } }
                 let plain = role == "AXStaticText" && wanted.role.is_empty()
-                if best > 0 { found[(2 - best) * 2 + if plain { 1 } else { 0 }].push(rolling.mac.C.retain(e)) }
+                // Something with no size can't be pointed at, such as a control in a closed pane. It
+                // mustn't stand in the way of one of the same name that can.
+                if best > 0 && has_size(e) { found[(2 - best) * 2 + if plain { 1 } else { 0 }].push(rolling.mac.C.retain(e)) }
             }
             let kids = rolling.mac.item(facts, 7)
             if rolling.mac.C.cf_type(kids) == rolling.mac.C.cf_array_type() {
@@ -156,15 +160,10 @@ pub fn search(root: rolling.mac.Obj, wanted: Wanted) -> Option<Found> needs { ro
     for e in queue { rolling.mac.C.release(e) }
     let out: Option<Found> = .None
     for kind in 0..4u64 {
-        // Something with no size can't be pointed at, such as a control in a closed pane.
-        let nth: u64 = 0
-        for e in found[kind] {
-            if out.is_some() { break }
-            let f = frame(e)
-            if f.w < 1.0 || f.h < 1.0 { continue }
-            if nth == wanted.index { out = .Some(Found { element: rolling.mac.C.retain(e), x: f.x, y: f.y, w: f.w, h: f.h, plain: kind % 2 == 1 }) }
-            nth += 1
-        }
+        if out.is_some() || found[kind].len() <= wanted.index { continue }
+        let e = found[kind][wanted.index]
+        let f = frame(e)
+        out = .Some(Found { element: rolling.mac.C.retain(e), x: f.x, y: f.y, w: f.w, h: f.h, plain: kind % 2 == 1 })
     }
     for kind in found { for e in kind { rolling.mac.C.release(e) } }
     out
@@ -226,8 +225,10 @@ pub fn list(root: rolling.mac.Obj) -> Vec<Thing> needs { rolling.mac.C, std.Unsa
     let names = questions()
     let out: Vec<Thing> = []
     let queue: Vec<rolling.mac.Obj> = [rolling.mac.C.retain(root)]
+    // A page that answers slowly gives what there was time for.
+    let until = rolling.mac.C.now() + 8.0
     let i: u64 = 0
-    while i < queue.len() && i < MOST {
+    while i < queue.len() && i < MOST && rolling.mac.C.now() < until {
         let e = queue[i]
         let pool = rolling.mac.C.pool_push()
         let facts = ask(e, names)

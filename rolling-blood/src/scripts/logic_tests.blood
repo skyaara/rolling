@@ -444,15 +444,21 @@ test "a zoom asked for wins over the one a click would make" {
 
 test "caption rows come out even" {
     let widths: Vec<f64> = [30.0, 30.0, 30.0, 30.0]
-    assert near(rolling.caption.even(widths, 5.0, 110.0), 65.0, 0.1)
-    assert near(rolling.caption.even(widths, 5.0, 500.0), 135.0, 0.1)
+    assert near(rolling.caption.even(widths, [5.0 for _ in widths], 110.0), 65.0, 0.1)
+    assert near(rolling.caption.even(widths, [5.0 for _ in widths], 500.0), 135.0, 0.1)
 }
 
 test "shortcuts are shown, and typing never is" {
-    assert rolling.keys.worth(1, 0x10_0000) == "cmd+s"
-    assert rolling.keys.worth(1, 0x12_0000) == "cmd+shift+s"
-    assert rolling.keys.worth(1, 0) == "" && rolling.keys.worth(1, 0x2_0000) == ""
-    assert rolling.keys.worth(36, 0) == "return"
+    assert rolling.keys.worth(1, 0x10_0000, []) == "cmd+s"
+    assert rolling.keys.worth(1, 0x12_0000, []) == "cmd+shift+s"
+    assert rolling.keys.worth(1, 0, []) == "" && rolling.keys.worth(1, 0x2_0000, []) == ""
+    assert rolling.keys.worth(36, 0, []) == "return"
+    // Option by itself types a character; with an arrow it is a shortcut.
+    assert rolling.keys.worth(37, 0x8_0000, []) == "" && rolling.keys.worth(37, 0xA_0000, []) == ""
+    assert rolling.keys.worth(37, 0x18_0000, []) == "option+cmd+l" && rolling.keys.worth(123, 0x8_0000, []) == "option+left"
+    // Where an American keyboard has Z, a German one has Y.
+    let german: Vec<rolling.board.Key> = [rolling.board.Key { character: 'y', code: 6, flags: 0 }]
+    assert rolling.keys.worth(6, 0x10_0000, german) == "cmd+y" && rolling.keys.worth(6, 0x10_0000, []) == "cmd+z"
     assert rolling.keys.caps("cmd+shift+s") == ["⇧", "⌘", "S"]
 }
 
@@ -832,4 +838,53 @@ test "a title is held by the side it was put down by" {
     assert std.f64.abs(t.middle(0.1) - 0.3) < 0.000001
     t.hold = .Right
     assert std.f64.abs(t.middle(0.1) - 0.1) < 0.000001
+}
+
+test "words read from right to left are drawn from the right, and others keep their order among them" {
+    let some: Vec<str> = ["مرحبا", "بكم", "في", "Rolling", "Studio", "التطبيق"]
+    assert rolling.letters.is_back(some)
+    assert rolling.letters.order(some, true) == [5, 3, 4, 2, 1, 0]
+    let plain: Vec<str> = ["Say", "שלום", "עולם", "now"]
+    assert !rolling.letters.is_back(plain) && rolling.letters.order(plain, false) == [0, 2, 1, 3]
+    assert rolling.letters.order([], true).is_empty()
+}
+
+test "a flag stays one letter, and letters that join stay together" {
+    assert rolling.letters.marks("a🇫🇷🇮🇳b") == ["a", "🇫🇷", "🇮🇳", "b"]
+    assert rolling.letters.marks("مرحبا") == ["مرحبا"] && rolling.letters.marks("नमस्ते") == ["नमस्ते"]
+}
+
+test "a paragraph written without spaces is parted into captions, with nothing lost" {
+    let one = "你好，欢迎使用这个应用程序。今天我们来看看如何录制屏幕，然后剪辑视频，最后把它分享给你的朋友！准备好了吗？"
+    let all = rolling.voice.captions("$one ok", rolling.voice.Spoken { seconds: 12.0, beats: [0.0, 11.0] }, 2.0, "")
+    assert all.len() >= 3
+    let back = ""
+    for i in 0..all.len() {
+        back.push(all[i].text)
+        assert all[i].text.len() <= rolling.voice.LONGEST + 12
+        assert all[i].beats.len() == all[i].text.split(" ").len()
+        if i > 0 { assert all[i].start > all[i - 1].start }
+    }
+    assert back.replace(" ", "") == "${one}ok"
+}
+
+test "lines never talk over each other, however the video was hurried or cut" {
+    let k = rolling.track.Track { app: "A", width: 800.0, height: 600.0, seconds: 12.0, samples: [], captions: [] }
+    let e = rolling.edit.Edit {
+        clips: [rolling.edit.Clip { from: 0.0, to: 12.0, speed: 2.0 }]
+        lines: [rolling.track.Line { t: 1.0, text: "One two", file: "a.caf", seconds: 2.0 }, rolling.track.Line { t: 3.4, text: "Three", file: "b.caf", seconds: 2.0 }]
+        captions: [rolling.track.Caption { start: 1.0, end: 3.2, text: "One two", beats: [0.0, 1.0] }, rolling.track.Caption { start: 3.4, end: 5.6, text: "Three", beats: [0.0] }]
+    }
+    let time = rolling.clock.of(k, e, rolling.look.Look { pauses: .Keep })
+    let all = rolling.words.heard(e, time)
+    assert near(all[0].1, 0.5, 0.001) && near(all[1].1, 2.5, 0.001)
+    let seen = rolling.words.shown(e, time)
+    // Lit as they are said, which is at their own pace.
+    assert near(seen[0].start, 0.5, 0.001) && near(seen[0].beats[1], 1.0, 0.001) && near(seen[1].start, 2.5, 0.001)
+}
+
+test "a very long caption leaves room for the window" {
+    let long = std.text.join(["word" for _ in 0..400], " ")
+    let some: Vec<rolling.track.Caption> = [rolling.track.Caption { start: 0.0, end: 9.0, text: long }]
+    assert rolling.caption.room(some, rolling.look.Look {}, 1920.0, 1080.0) < 540.0
 }

@@ -104,11 +104,18 @@ pub fn is_modifier(code: u16) -> bool { code >= 54 && code <= 63 }
 /// Keys that say something on their own. The rest only count with a modifier held.
 const LOUD: [str; 13] = ["return", "tab", "delete", "escape", "left", "right", "up", "down", "home", "end", "pageup", "pagedown", "forwarddelete"]
 
-/// Writes a key press as a chord worth showing, or nothing when it is only typing.
-pub fn worth(code: u16, flags: u64) -> str {
+fn letter(c: u32) -> str { std.text.from_utf8([c.to_u8()]) catch { std.Malformed { .. } => "" } }
+
+/// Writes a key press as a chord worth showing, or nothing when it is only typing. `board` is the
+/// keyboard as it is set up here, or empty to name keys as on an American one.
+pub fn worth(code: u16, flags: u64, board: Vec<rolling.board.Key>) -> str {
     let name = ""
     for k in NAMES { if k.1 == code { name = k.0.clone() } }
     if name.is_empty() { return name }
+    // The digits keep their names: on a French keyboard they take shift, and menus still say 1.
+    if name.len() == 1 && !(name.byte(0) >= '0' && name.byte(0) <= '9') {
+        for k in board { if k.code == code && k.flags == 0 && k.character > 32 && k.character < 127 && k.character != '+' { name = rolling.keys.letter(k.character) } }
+    }
     let out = ""
     if flags & 0x4_0000 != 0 { out.push("ctrl+") }
     if flags & 0x8_0000 != 0 { out.push("option+") }
@@ -117,7 +124,8 @@ pub fn worth(code: u16, flags: u64) -> str {
     for k in LOUD { if k == name { loud = true } }
     // F1 to F12.
     if name.len() > 1 && name.starts_with("f") && name.byte(1) <= '9' { loud = true }
-    if out.is_empty() && !loud { return "" }
+    // Option on its own is how many characters are typed.
+    if flags & 0x14_0000 == 0 && !loud { return "" }
     if flags & 0x2_0000 != 0 { out.push("shift+") }
     out.push(name)
     out

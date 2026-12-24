@@ -70,8 +70,9 @@ pub fn holds(w: f64, h: f64) -> bool needs { rolling.mac.C } {
     false
 }
 
-/// Makes a hidden display and moves a window to it, at another size if `w` is more than 0. `note` is a file the two programs may share.
-pub fn lend(window: rolling.mac.Obj, note: str, wide: f64, tall: f64) -> Away needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Unsafe } fails { Refused } {
+/// Makes a hidden display and moves a window to it, at another size if `w` is more than 0. `note` is a
+/// file the two programs may share, and `home` is where the window goes afterwards.
+pub fn lend(window: rolling.mac.Obj, note: str, home: rolling.mac.Rect, wide: f64, tall: f64) -> Away needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Unsafe } fails { Refused } {
     let was = rolling.ax.frame(window)
     let sized = wide > 0.0 && tall > 0.0
     let (w, h) = if sized { around(wide, tall) } else { around(was.w, was.h) }
@@ -95,7 +96,7 @@ pub fn lend(window: rolling.mac.Obj, note: str, wide: f64, tall: f64) -> Away ne
     let x = rolling.numbers.parse(at[0]) ?? 0.0
     let y = rolling.numbers.parse(at[1]) ?? 0.0
     rolling.ax.move_to(window, x + SIDE, y + ABOVE)
-    let away = Away { job, window, x: was.x, y: was.y, w: was.w, h: was.h, shown: rolling.mac.Rect { x, y, w: w.to_f64(), h: h.to_f64() }, pointer: pointer() }
+    let away = Away { job, window, x: home.x, y: home.y, w: home.w, h: home.h, shown: rolling.mac.Rect { x, y, w: w.to_f64(), h: h.to_f64() }, pointer: pointer() }
     // It counts as moved once macOS says it is there.
     for i in 0..60u64 {
         let f = rolling.ax.frame(window)

@@ -137,7 +137,7 @@ fn paint_with(context: rolling.mac.Obj, space: rolling.mac.Obj, image: rolling.m
 
 /// A frame the graphics card is drawing, and the recorded picture it reads if that has to be kept for it.
 @derive(Copy)
-pub struct Job { task: rolling.mac.Obj, mark: rolling.mac.Obj, held: rolling.mac.Obj = rolling.mac.NIL }
+pub struct Job { task: rolling.mac.Obj, mark: rolling.mac.Obj, held: rolling.mac.Obj = rolling.mac.NIL, passes: rolling.mac.Obj = rolling.mac.NIL, begun: bool = true }
 
 /// Whether it is finished, without waiting to see.
 pub fn Job.is_done(j: Job) -> bool needs { rolling.mac.C } {
@@ -145,15 +145,20 @@ pub fn Job.is_done(j: Job) -> bool needs { rolling.mac.C } {
     j.mark.raw == 0 || rolling.mac.C.get_u64(j.mark, rolling.mac.C.sel(c"status")) >= 4
 }
 
-/// Waits until it is finished.
-pub fn Job.wait(j: Job) needs { rolling.mac.C } {
-    if j.task.raw != 0 { let _ = rolling.mac.C.with(j.task, rolling.mac.C.sel(c"waitUntilCompletedAndReturnError:"), rolling.mac.NIL)
-    } else if j.mark.raw != 0 { let _ = rolling.mac.C.get(j.mark, rolling.mac.C.sel(c"waitUntilCompleted")) }
+/// Waits until it is finished. The answer is whether all of it was drawn: macOS stops work that takes too long.
+pub fn Job.wait(j: Job) -> bool needs { rolling.mac.C } {
+    let good = j.begun
+    if j.task.raw != 0 { good = rolling.mac.C.with(j.task, rolling.mac.C.sel(c"waitUntilCompletedAndReturnError:"), rolling.mac.NIL).raw != 0 }
+    if j.mark.raw != 0 { let _ = rolling.mac.C.get(j.mark, rolling.mac.C.sel(c"waitUntilCompleted")) }
+    // MTLCommandBufferStatusError
+    for i in 0..rolling.mac.count(j.passes) { if rolling.mac.C.get_u64(rolling.mac.item(j.passes, i), rolling.mac.C.sel(c"status")) == 5 { good = false } }
+    good && (j.mark.raw == 0 || rolling.mac.C.get_u64(j.mark, rolling.mac.C.sel(c"status")) != 5)
 }
 
 /// Waits until it is finished, and lets it go.
 pub fn Job.close(j: Job) needs { rolling.mac.C } {
-    j.wait()
+    let _ = j.wait()
+    if j.passes.raw != 0 { rolling.mac.C.release(j.passes) }
     if j.task.raw != 0 { rolling.mac.C.release(j.task) }
     if j.mark.raw != 0 { rolling.mac.C.release(j.mark) }
     if j.held.raw != 0 { rolling.mac.C.cf_release(j.held) }
@@ -171,7 +176,7 @@ pub fn Scene.start(s: Scene, image: rolling.mac.Obj, into: rolling.mac.Obj) -> J
         mark = rolling.mac.C.retain(rolling.mac.C.get(s.queue, rolling.mac.C.sel(c"commandBuffer")))
         let _ = rolling.mac.C.get(mark, rolling.mac.C.sel(c"commit"))
     }
-    Job { task: if task.raw == 0 { task } else { rolling.mac.C.retain(task) }, mark }
+    Job { task: if task.raw == 0 { task } else { rolling.mac.C.retain(task) }, mark, passes: rolling.mac.sent(), begun: task.raw != 0 }
 }
 
 /// Sets the video up at `wide` by `tall` pixels, which can be smaller than it will be exported.
@@ -231,7 +236,7 @@ pub fn open(mut card: rolling.shade.Card, clean: rolling.mac.Obj, track: rolling
     let deep = !poses.is_empty() || any_behind(edit.titles)
     Scene {
         look: look.clone(), window_w: track.width, window_h: track.height, clean, buttons: track.buttons.clone(), windows: whole_windows(track), w, h, stage, time, views, hands
-        captions: if look.captions { rolling.words.kept(edit, time) } else { [] }
+        captions: if look.captions { rolling.words.shown(edit, time) } else { [] }
         keys: if look.keys { track.keys.clone() } else { [] }
         context, queue: card.queue, space, panes: track.panes.clone(), drawn: 0, poses, base: plate(worn, stage, track.panes, corners, deep, w, h), guests: [], worn, frozen: [], titles: edit.titles.clone(), signs: [], press, inks, cross, beats: rolling.beat.heard(edit.music, time.seconds)
         glow: [], glow_size: 92.0 * stage.scale * near, near, fine, stretched: (0.0, 0.0)
@@ -452,8 +457,8 @@ pub fn Scene.draw(mut s: Scene, n: u64, mut shelf: rolling.reel.Shelf) -> rollin
     drawn = s.finished(drawn, i, t)
     drawn = s.titled(false, i, at, drawn)
     let taken: f64 = 0.0
-    if rolling.track.caption_at(s.captions, at) is .Some(c) {
-        let (with, height) = words(mut s, c, at, drawn)
+    if rolling.track.caption_at(s.captions, t) is .Some(c) {
+        let (with, height) = words(mut s, c, t, drawn)
         drawn = with
         taken = height
     }
@@ -554,7 +559,7 @@ fn Scene.guest(mut s: Scene, c: rolling.edit.Clip, at: f64, mut shelf: rolling.r
     let stage = if c.fill { rolling.camera.Stage { x: 0.0, y: 0.0, w: s.w, h: s.h, scale: k } } else { rolling.camera.stage(e.w, e.h, s.w, s.h, s.worn.padding) }
     let look = s.worn.clone()
     if c.fill { look.shadow = 0.0 }
-    let p = s.baked(plate(look, stage, [], if c.fill { 0.0 } else { look.corners * s.stage.scale / stage.scale }, !s.poses.is_empty(), s.w, s.h))
+    let p = s.baked(plate(look, stage, [], if c.fill { 0.0 } else { look.corners * s.stage.scale / stage.scale }, !s.poses.is_empty() || any_behind(s.titles), s.w, s.h))
     s.guests.push((name, p))
     (put(s, i, e, stage), p)
 }
@@ -665,7 +670,9 @@ fn Scene.titled(mut s: Scene, behind: bool, i: u64, at: f64, under: rolling.mac.
     if s.press.is_empty() { return under }
     let jobs = s.jobs(behind, i, at)
     if jobs.is_empty() { return under }
-    rolling.image.over(rolling.image.from_texture(s.press[0].draw(jobs, s.signs, at, s.flow ?? at, rolling.shade.lit(s.look, s.flow ?? at), i, behind), s.h), under)
+    // By the video's own time: a put-in clip's moments are too far along to tell one frame from the next.
+    let flow = s.flow ?? i.to_f64() / s.look.fps.to_f64()
+    rolling.image.over(rolling.image.from_texture(s.press[0].draw(jobs, s.signs, at, flow, rolling.shade.lit(s.look, flow), i, behind), s.h), under)
 }
 
 /// The titles there are on frame `i`, on one side of the window.
@@ -709,7 +716,7 @@ pub fn Scene.lay(mut s: Scene, table: rolling.cards.Table, ink: u64, n: u64, mut
     }
     // With none of it in view, nothing is unpacked either.
     let film = if slots.is_empty() { rolling.mac.NIL } else { rolling.mac.C.cf_retain(shelf.frame(at)?) }
-    let flow = s.flow ?? at
+    let flow = s.flow ?? i.to_f64() / s.look.fps.to_f64()
     let jobs = if s.press.is_empty() { [] } else { s.jobs(false, i, at) }
     let work = rolling.mac.C.get(s.queue, rolling.mac.C.sel(c"commandBuffer"))
     let pen = s.shade[0].begin(work, to, flow)

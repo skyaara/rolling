@@ -157,6 +157,6 @@ pub fn Finish.draw(f: Finish, context: rolling.mac.Obj, space: rolling.mac.Obj, 
     ])
     let to = f.done[n % 3]
     rolling.shade.pass(work, f.pipes.finish, to, [f.whole, f.small[2], f.small[3], f.small[4]], settings)
-    let _ = rolling.mac.C.get(work, rolling.mac.C.sel(c"commit"))
+    rolling.mac.send(work)
     to
 }

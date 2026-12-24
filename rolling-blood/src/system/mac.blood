@@ -195,6 +195,9 @@ pub extern service C {
     fn text_line(attributed: Obj) -> Obj = "CTLineCreateWithAttributedString"
     fn line_bounds(line: Obj, options: u64) -> Rect = "CTLineGetBoundsWithOptions"
     fn draw_line(line: Obj, ctx: Obj) = "CTLineDraw"
+    fn tokens(allocator: u64, text: Obj, at: u64, length: u64, options: u64, locale: u64) -> Obj = "CFStringTokenizerCreate"
+    fn token_next(tokens: Obj) -> u64 = "CFStringTokenizerAdvanceToNextToken"
+    fn token_at(tokens: Obj) -> Range = "CFStringTokenizerGetCurrentTokenRange"
 
     fn ax_trusted() -> bool = "AXIsProcessTrusted"
     fn ax_ask(options: Obj) -> bool = "AXIsProcessTrustedWithOptions"
@@ -296,6 +299,30 @@ pub fn put(d: Obj, key: str, value: Obj) needs { C } { let _ = C.with2(d, C.sel(
 pub fn file_url(path: str) -> Obj needs { C } { C.with(C.class(c"NSURL"), C.sel(c"fileURLWithPath:"), string(path)) }
 pub fn count(a: Obj) -> u64 needs { C } { if a.raw == 0 { 0 } else { C.get_u64(a, C.sel(c"count")) } }
 pub fn item(a: Obj, i: u64) -> Obj needs { C } { C.at(a, C.sel(c"objectAtIndex:"), i) }
+/// Sends a pass to the graphics card, and keeps it until `sent` is asked for, so that one that fails is seen.
+pub fn send(work: Obj) needs { C } {
+    let _ = C.get(work, C.sel(c"commit"))
+    let kept = C.get(C.get(C.class(c"NSThread"), C.sel(c"currentThread")), C.sel(c"threadDictionary"))
+    let all = C.with(kept, C.sel(c"objectForKey:"), string("rolling-passes"))
+    if all.raw == 0 {
+        all = C.get(C.class(c"NSMutableArray"), C.sel(c"array"))
+        put(kept, "rolling-passes", all)
+    }
+    let _ = C.with(all, C.sel(c"addObject:"), work)
+    // Nobody asked for those of a frame that was given up.
+    if count(all) > 48 { let _ = C.at(all, C.sel(c"removeObjectAtIndex:"), 0) }
+}
+
+/// The passes sent since the last time, which the caller releases.
+pub fn sent() -> Obj needs { C } {
+    let kept = C.get(C.get(C.class(c"NSThread"), C.sel(c"currentThread")), C.sel(c"threadDictionary"))
+    let all = C.with(kept, C.sel(c"objectForKey:"), string("rolling-passes"))
+    if all.raw == 0 { return all }
+    let out = C.retain(all)
+    let _ = C.with(kept, C.sel(c"removeObjectForKey:"), string("rolling-passes"))
+    out
+}
+
 /// What an NSError says, or `fallback` when there is none.
 pub fn why(err: Obj, fallback: str) -> str needs { C, std.Unsafe } {
     if err.raw == 0 { return fallback.clone() }

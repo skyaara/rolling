@@ -15,6 +15,8 @@ pub struct Guard {
     /// Both clocks at the last look. The Mac's own stops while it sleeps, and the wall's doesn't.
     wall: i64
     warned: bool
+    /// Whether it was said that the window isn't as it was.
+    odd: bool
     /// Whether a script is doing the work, so nobody touching the Mac isn't idleness.
     pub driven: bool
 }
@@ -29,7 +31,7 @@ pub fn over(limits: rolling.settings.Settings, r: rolling.capture.Recorder, fold
 
 /// One that has just begun, over this many windows.
 pub fn fresh(limits: rolling.settings.Settings, now: f64, wall: i64, windows: u64, driven: bool) -> Guard {
-    Guard { limits: limits.clone(), pids: [], windows: [], folder: "", began: now, unlocked: now, seen: [now for _w in 0..windows], looked: now, wall, warned: false, driven }
+    Guard { limits: limits.clone(), pids: [], windows: [], folder: "", began: now, unlocked: now, seen: [now for _w in 0..windows], looked: now, wall, warned: false, odd: false, driven }
 }
 
 /// Bytes free where `folder` is.
@@ -98,7 +100,9 @@ pub fn Guard.check(mut g: Guard, r: rolling.capture.Recorder, mut warning: str) 
         now, wall: rolling.mac.C.wall(0), cut: r.cut(), locked: locked(), untouched: rolling.mac.C.quiet_for(0, 0xFFFF_FFFF), sounded: r.sounded(), quit
         open: [rolling.capture.exists(w) for w in g.windows], free: free(g.folder)
     }
-    g.judge(f, mut warning)
+    let why = g.judge(f, mut warning)
+    if why.is_empty() && warning.is_empty() && !g.odd && !r.odd.is_empty() { g.odd = true; warning = r.odd.clone() }
+    why
 }
 
 /// When every window was last there, or 0 if they all still are.

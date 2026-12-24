@@ -200,7 +200,7 @@ Several apps, and several things at once:
 const LOOK: str = """
 How the video looks. Use these with render, run, record and preset save:
   --background B       a named one (dark light slate sand ink midnight ember brass sea rose sunset plum
-                       ocean cobalt mint forest), one to three colours like #0E4D64,#7FC8B8, a
+                       ocean cobalt mint forest), one to three colours like "#0E4D64,#7FC8B8", a
                        picture's path, desktop, or none for see-through
   --shader S           a moving background; --shader.NAME V sets one of its dials
   --effect E           a shader over the whole picture: lens crt halftone duotone pixels water rush
@@ -263,7 +263,7 @@ it is spoken, and videos come with .srt and .vtt subtitles beside them.
 const PRESET: str = """
 rolling preset list [--json]
 rolling preset show NAME
-rolling preset save NAME [look options] [--from TAKE] [--base PRESET]
+rolling preset save NAME [look options] [--from TAKE] [--base PRESET] [--force]
 rolling preset set NAME [look options]      change a saved one
 rolling preset apply NAME TAKE...
 rolling preset default NAME                 what new recordings start with; none to undo
@@ -348,7 +348,8 @@ rolling edit TAKE --do "title('Hi', { at: 1 })"     the same, typed here; - read
 rolling undo TAKE     rolling redo TAKE     what was done in the Studio since counts as one step
 
 Clips
-rolling cut TAKE 4.5 7                  leave out a stretch; or --start S, --end S. --clear puts all of it back
+rolling cut TAKE 4.5 7                  leave out a stretch; or --start S, --end S. --clear starts over: one
+                                        recording, with nothing cut, split or put in
 rolling split TAKE AT                   part the clip playing then
 rolling merge TAKE N                    make clip N and the next one clip again
 rolling add TAKE FILE [--at S] [--for 3] [--fill] [--join dissolve]     a picture or a video; `card`
@@ -369,7 +370,7 @@ rolling camera TAKE --at S --path "0 left, 2 turn=10 tilt=20, 4 front size=1.2" 
                --through flow goes by in one line, steady keeps an even pace, rest stops at each
 
 Words and sound
-rolling title TAKE "Text" --at S [--for 3] [--place 0.5,0.2 | random] [--size 0.085] [--color #FFFFFF]
+rolling title TAKE "Text" --at S [--for 3] [--place 0.5,0.2 | random] [--size 0.085] [--color "#FFFFFF"]
               [--font F or FILE.ttf] [--weight bold]     `rolling help title` has its letters, how
               they arrive and leave, blocks, torn edges, shaders in the letters, and depth
 rolling caption TAKE "Text" --at S [--for 3] [--place top]     words nobody says
@@ -385,7 +386,7 @@ rolling change TAKE clip 2 --speed 2 --volume 0 --fill on
                     --from S --to S, or --for S      which part of the recording or file it plays
                     --join cut dissolve fade slide liquid dive whip  --join-time 0.5
                                         how it takes over from the last; liquid pours over the
-                                        picture, in --join-color #DC1F3A
+                                        picture, in --join-color "#DC1F3A"
                     --refresh           a clip that is another recording, as that one is now
 rolling move TAKE title 2 --at 5        or --by -0.5; clips go by their order: --to 1
 rolling copy TAKE title 2 [--at 8]      right after the first one, unless you say
@@ -396,13 +397,6 @@ after each change.
 Every time is in seconds into the video as it plays now, so cuts and speed count. --x and --y are
 points from the window's top left, as `clicks` in `rolling edit --json` gives them; --place is shares
 of the picture.
-
-Changes can also be a plain list, one a line, without `rolling` and TAKE. `at=3` is the same as `--at 3`:
-
-    cut 0 1.2
-    title "Orders in a minute" at=0.2 for=2 size=0.12
-    change clip 2 join=dissolve
-    camera at=8 path="0 left, 2 turn=5 tilt=24, 4 front"
 
 To see it: `rolling render TAKE --sheet all.png` lays frames from all through it on one picture, with
 their times; --frames 12 is how many. `--frame 3 --output f.png` is one moment in full.
@@ -427,7 +421,7 @@ takes them too.
   --time 0.5 --each 0.04      how long each takes, and how long after the one before
   --scatter 0.4        letters strewn about, from 0 to 1      --creep 0.05  it goes on growing
   --metal 1            poured in liquid metal, in the title's colour
-  --rough 0.4          torn edges       --block #DC1F3A  a torn strip behind each part
+  --rough 0.4          torn edges       --block "#DC1F3A"  a torn strip behind each part
   --shader aura        a moving background fills the letters; --shader.NAME V sets a dial
   --shadow 0.3 --beat 0.1     swell on each beat of the music
   --space on           it stands in the scene, and the 3D camera turns round it with the window

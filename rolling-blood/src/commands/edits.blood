@@ -150,6 +150,7 @@ fn go_to(dir: str, s: Step) needs { std.sys.Fs } fails { std.sys.IoError } {
 pub fn undo(w: Words, again: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Usage, Oops, std.sys.IoError } {
     need(w, 1, if again { "redo TAKE" } else { "undo TAKE" })?
     w.done()?
+    most(w, 1, if again { "redo TAKE" } else { "undo TAKE" })?
     let dir = take(w.values[0])?
     let turn = alone(dir)?
     defer let_in(move turn)
@@ -162,26 +163,27 @@ pub fn undo(w: Words, again: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Stdi
 
 // ---- One change, or many ----
 
-/// Every change, how many words it needs after its name, and how it is written.
-const EDITS: [(str, u64, str); 18] = [
-    ("cut", 1, "cut TAKE FROM TO, or cut TAKE --start S --end S, or cut TAKE --clear")
-    ("split", 2, "split TAKE AT")
-    ("merge", 2, "merge TAKE NUMBER, which makes that clip and the next one clip again")
-    ("add", 2, "add TAKE FILE [--at SECONDS] [--for 3] [--over 4-7] [--fill], with card for FILE for a plain background, or another recording's name")
-    ("zoom", 1, "zoom TAKE --from S --to S [--scale 2] [--x X --y Y]")
-    ("track", 1, "track TAKE --at SECONDS --x X --y Y [--for 6] [--scale 2.2] [--box 80]")
-    ("camera", 1, "camera TAKE --from S --to S [--angle left] [--turn -28] [--tilt 8] [--size 1], or --path \"0 left, 2 turn=10 tilt=20, 4 front\"")
-    ("title", 1, "title TAKE \"Text\" --at SECONDS [--for 3] [--place 0.5,0.5]")
-    ("caption", 1, "caption TAKE \"Text\" --at SECONDS [--for 3] [--place top], or caption TAKE --from-sound --with elevenlabs")
-    ("say", 1, "say TAKE \"Text\" --at SECONDS, or say TAKE --revoice VOICE")
-    ("music", 1, "music TAKE FILE [--at 0] [--from 0] [--for S] [--volume 0.5] [--fade off]")
-    ("beat", 1, "beat TAKE [--json], with --snap all or cuts titles cameras zooms [--every 1], or --bpm 120 [--first 0]")
-    ("look", 1, "look TAKE [look options], such as look last --background aura --bloom 0.4")
-    ("change", 3, "change TAKE title 2 [\"New words\"] [the options it was made with]")
-    ("move", 3, "move TAKE title 2 --at 5, or --by -0.5, or move TAKE clip 3 --to 1")
-    ("copy", 3, "copy TAKE title 2 [--at 5]")
-    ("remove", 3, "remove TAKE title 2, or 2,4-6, or all")
-    ("clip", 2, "change TAKE clip NUMBER [--speed 2] [--volume 0] [--join dissolve] [--from S --to S] [--for S]")
+/// Every change, how many words it needs after its name, how many it can have at most, where 0 is any number, and
+/// how it is written.
+const EDITS: [(str, u64, u64, str); 18] = [
+    ("cut", 1, 3, "cut TAKE FROM TO, or cut TAKE --start S --end S, or cut TAKE --clear")
+    ("split", 2, 2, "split TAKE AT")
+    ("merge", 2, 2, "merge TAKE NUMBER, which makes that clip and the next one clip again")
+    ("add", 2, 2, "add TAKE FILE [--at SECONDS] [--for 3] [--over 4-7] [--fill], with card for FILE for a plain background, or another recording's name")
+    ("zoom", 1, 1, "zoom TAKE --from S --to S [--scale 2] [--x X --y Y]")
+    ("track", 1, 1, "track TAKE --at SECONDS --x X --y Y [--for 6] [--scale 2.2] [--box 80]")
+    ("camera", 1, 1, "camera TAKE --from S --to S [--angle left] [--turn -28] [--tilt 8] [--size 1], or --path \"0 left, 2 turn=10 tilt=20, 4 front\"")
+    ("title", 1, 0, "title TAKE \"Text\" --at SECONDS [--for 3] [--place 0.5,0.5]")
+    ("caption", 1, 0, "caption TAKE \"Text\" --at SECONDS [--for 3] [--place top], or caption TAKE --from-sound --with elevenlabs")
+    ("say", 1, 0, "say TAKE \"Text\" --at SECONDS, or say TAKE --revoice VOICE")
+    ("music", 1, 2, "music TAKE FILE [--at 0] [--from 0] [--for S] [--volume 0.5] [--fade off]")
+    ("beat", 1, 1, "beat TAKE [--json], with --snap all or cuts titles cameras zooms [--every 1], or --bpm 120 [--first 0]")
+    ("look", 1, 1, "look TAKE [look options], such as look last --background aura --bloom 0.4")
+    ("change", 3, 0, "change TAKE title 2 [\"New words\"] [the options it was made with]")
+    ("move", 3, 3, "move TAKE title 2 --at 5, or --by -0.5, or move TAKE clip 3 --to 1")
+    ("copy", 3, 3, "copy TAKE title 2 [--at 5]")
+    ("remove", 3, 3, "remove TAKE title 2, or 2,4-6, or all")
+    ("clip", 2, 2, "change TAKE clip NUMBER [--speed 2] [--volume 0] [--join dissolve] [--from S --to S] [--for S]")
 ]
 pub fn is_edit(verb: str) -> bool { for e in EDITS { if e.0 == verb { return true } }; false }
 
@@ -189,7 +191,7 @@ fn Open.tell_length(o: Open) needs { std.sys.Stdio } { out("The video is ${round
 
 /// Makes one change, and says how long the video is once it has made one.
 pub fn change_one(verb: str, mut w: Words) needs { std.sys.Process, rolling.mac.C, rolling.control.Signals, rolling.follow.Pixels, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Usage, Oops, rolling.voice.Mute, std.sys.IoError } {
-    for e in EDITS { if e.0 == verb { need(w, e.1, e.2)? } }
+    for e in EDITS { if e.0 == verb { need(w, e.1, e.3)?; if e.2 > 0 { most(w, e.2, e.3)? } } }
     let dir = take(w.values[0])?
     let turn = alone(dir)?
     defer let_in(move turn)
@@ -201,7 +203,7 @@ pub fn change_one(verb: str, mut w: Words) needs { std.sys.Process, rolling.mac.
 
 /// Makes a change to what is open. Nothing is written yet.
 fn change(verb: str, mut o: Open, mut w: Words) needs { std.sys.Process, rolling.mac.C, rolling.control.Signals, rolling.follow.Pixels, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Usage, Oops, rolling.voice.Mute, std.sys.IoError } {
-    for e in EDITS { if e.0 == verb { need(w, e.1, e.2)? } }
+    for e in EDITS { if e.0 == verb { need(w, e.1, e.3)?; if e.2 > 0 { most(w, e.2, e.3)? } } }
     meant(mut w)?
     timed(o, mut w)?
     let was = if o.ids.is_empty() { rolling.edit.Edit {} } else { o.edit.clone() }
@@ -263,10 +265,11 @@ fn Open.name_all(mut o: Open) {
 }
 
 /// Names for what there is now, from what there was. What is the same keeps its name, what was
-/// changed is taken to be the one it stands in for, and the rest is new.
-fn renamed<T: std.Eq>(was: Vec<T>, ids: Vec<u64>, now: Vec<T>, mut next: u64) -> Vec<u64> {
+/// changed is taken to be the one it stands in for, and the rest is new. `hit` is the one something was
+/// done to, when that is known, so that it isn't taken for another just like it.
+fn renamed<T: std.Eq>(was: Vec<T>, ids: Vec<u64>, now: Vec<T>, hit: Option<u64>, mut next: u64) -> Vec<u64> {
     let out: Vec<u64> = [0 for _ in 0..now.len()]
-    let used: Vec<bool> = [false for _ in 0..was.len()]
+    let used: Vec<bool> = [hit == Option.Some(k) for k in 0..was.len()]
     let from: u64 = 0
     for i in 0..now.len() {
         // Most are still in order, so the one after the last found is looked at first.
@@ -279,7 +282,7 @@ fn renamed<T: std.Eq>(was: Vec<T>, ids: Vec<u64>, now: Vec<T>, mut next: u64) ->
             break
         }
     }
-    let left: Vec<u64> = [ids[k] for k in 0..was.len() if !used[k]]
+    let left: Vec<u64> = [ids[k] for k in 0..was.len() if !used[k] || hit == Option.Some(k)]
     let n: u64 = 0
     for i in 0..now.len() {
         if out[i] > 0 { continue }
@@ -290,14 +293,18 @@ fn renamed<T: std.Eq>(was: Vec<T>, ids: Vec<u64>, now: Vec<T>, mut next: u64) ->
 
 fn spoken_for(e: rolling.edit.Edit) -> Vec<rolling.track.Caption> { [e.captions[i].clone() for i in silent(e)] }
 
-fn Open.recount(mut o: Open, was: rolling.edit.Edit) {
+/// Which of a kind was changed, when it is one of that kind.
+fn among(hit: Option<(u64, u64)>, kind: u64) -> Option<u64> { if hit is .Some(h) { if h.0 == kind { return .Some(h.1) } }; .None }
+
+fn Open.recount(mut o: Open, was: rolling.edit.Edit, hit: Option<(u64, u64)> = .None) {
     if o.ids.is_empty() { return }
+    let on = [among(hit, k) for k in 0..rolling.arrange.NAMES.len()]
     let long = o.track.seconds
     let next = o.next
     o.ids = [
-        renamed(was.laid(long), o.ids[0], o.edit.laid(long), mut next), renamed(was.zooms, o.ids[1], o.edit.zooms, mut next), renamed(was.cams, o.ids[2], o.edit.cams, mut next)
-        renamed(was.titles, o.ids[3], o.edit.titles, mut next), renamed(spoken_for(was), o.ids[4], spoken_for(o.edit), mut next), renamed(was.lines, o.ids[5], o.edit.lines, mut next)
-        renamed(was.music, o.ids[6], o.edit.music, mut next)
+        renamed(was.laid(long), o.ids[0], o.edit.laid(long), on[0], mut next), renamed(was.zooms, o.ids[1], o.edit.zooms, on[1], mut next), renamed(was.cams, o.ids[2], o.edit.cams, on[2], mut next)
+        renamed(was.titles, o.ids[3], o.edit.titles, on[3], mut next), renamed(spoken_for(was), o.ids[4], spoken_for(o.edit), on[4], mut next), renamed(was.lines, o.ids[5], o.edit.lines, on[5], mut next)
+        renamed(was.music, o.ids[6], o.edit.music, on[6], mut next)
     ]
     o.next = next
 }
@@ -404,7 +411,7 @@ fn act(verb: str, mut o: Open, what: rolling.arrange.What, i: u64, given: Words)
         rolling.arrange.sort(mut o.edit)
         o.moved()
     }
-    o.recount(was)
+    if verb == "remove" { if !o.ids.is_empty() { o.ids[seat(what)] = left_of(o.ids[seat(what)], i) } } else { o.recount(was, if verb == "copy" { .None } else { .Some((seat(what), i)) }) }
 }
 
 /// Makes a clip and the one after it one again.
@@ -838,6 +845,16 @@ fn left_of<T: std.Clone>(all: Vec<T>, i: u64) -> Vec<T> {
     out
 }
 
+/// A moment of a video `most` long. One just before it or just after it, as round a click, is its start or end.
+fn Words.near(mut w: Words, name: str, fallback: f64, most: f64) -> f64 fails { Usage } {
+    for o in mut w.options {
+        if o.0 != name { continue }
+        let v = rolling.numbers.parse(o.1) ?? continue
+        if v < 0.0 && v >= -2.0 { o.1 = "0" } else if v > most && v <= most + 2.0 { o.1 = "$most" }
+    }
+    w.number(name, fallback, 0.0, most)?
+}
+
 /// The moments a thing takes, from --from and --to or --at and --for. What isn't said stays as it was.
 fn Open.moments(o: Open, mut w: Words, was: Option<(f64, f64)>, usual: f64, what: str) -> (f64, f64) fails { Usage } {
     let most = o.time.seconds
@@ -847,8 +864,8 @@ fn Open.moments(o: Open, mut w: Words, was: Option<(f64, f64)>, usual: f64, what
         let all = o.time.shown(m.0, m.1)
         if !all.is_empty() { start = all[0].from; long = all[0].to - start }
     }
-    let from = w.number("from", w.number("at", -1.0, 0.0, most)?, 0.0, most)?
-    let to = w.number("to", -1.0, 0.0, most)?
+    let from = w.near("from", w.number("at", -1.0, 0.0, most)?, most)?
+    let to = w.near("to", -1.0, most)?
     let wide = w.number("for", -1.0, 0.1, 3600.0)?
     if was is .Some(m) { if from < 0.0 && to < 0.0 && wide < 0.0 { return m } }
     if from >= 0.0 { start = from }
@@ -1437,7 +1454,10 @@ fn snap_cuts(mut e: rolling.edit.Edit, track: rolling.track.Track, look: rolling
 fn narrate(mut o: Open, mut w: Words) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Usage, Oops, rolling.voice.Mute, std.sys.IoError } {
     let s = rolling.settings.load()
     let named = w.take("voice")
-    let voice = if with_eleven(mut w)? { rolling.eleven.find(named ?? "")?.id.clone() } else { named ?? s.voice.clone() }
+    let eleven = with_eleven(mut w)?
+    let voice = if eleven { rolling.eleven.find(named ?? "")?.id.clone() } else { named ?? s.voice.clone() }
+    let other = eleven || named.is_some()
+    for o in w.options { if o.0 == "pace" || o.0 == "caption" { other = true } }
     let pace = w.number("pace", s.pace, 0.5, 2.0)?
     let place = if w.take("caption") is .Some(p) { caption_place(p)? } else { "" }
     let clear = w.has("clear")
@@ -1450,9 +1470,12 @@ fn narrate(mut o: Open, mut w: Words) needs { rolling.mac.C, std.sys.Env, std.sy
     if clear { rolling.words.silence(mut o.edit)
     } else if gone is .Some(i) { rolling.words.drop(mut o.edit, i)
     } else if which is .Some(i) {
-        if said.is_empty() && at < 0.0 { fail Usage { why: "Say what changes: new words, --at, or both." } }
+        if said.is_empty() && at < 0.0 && !other { fail Usage { why: "Say what changes: new words, --at, --voice, --pace or --caption." } }
         if at >= 0.0 { rolling.words.move_to(mut o.edit, i, o.time.source(at)) }
-        if !said.is_empty() { rolling.words.reword(o.dir, mut o.edit, i, said, pace)? }
+        if other || !said.is_empty() {
+            let l = o.edit.lines[i].clone()
+            rolling.words.reword(o.dir, mut o.edit, i, if said.is_empty() { l.text } else { said }, pace, if eleven || named.is_some() { voice } else { l.voice }, place)?
+        }
         o.edit.lines.sort_by { a, b => earlier(a.t, b.t) }
         o.edit.captions.sort_by { a, b => earlier(a.start, b.start) }
     } else {

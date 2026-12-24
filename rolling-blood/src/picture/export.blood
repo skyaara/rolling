@@ -157,7 +157,10 @@ fn hand_over(mut line: Vec<Underway>, writer: rolling.mac.Obj, input: rolling.ma
     let u = line[0]
     let _ = line.remove(0) catch { NotFound { .. } => u }
     defer u.drop()
-    u.job.wait()
+    if !u.job.wait() {
+        let _ = rolling.mac.C.get(writer, rolling.mac.C.sel(c"cancelWriting"))
+        fail Failed { why: "The graphics card gave up on the picture at ${rolling.look.short(u.n.to_f64() / fps.to_f64())} seconds. A shader that does too much for one picture can do that, and so can too little free memory." }
+    }
     if !rolling.mac.C.append_at(feed, rolling.mac.C.sel(c"appendPixelBuffer:withPresentationTime:"), u.frame, rolling.mac.C.time_make(u.n.to_i64(), fps.to_i32())) {
         fail Failed { why: rolling.mac.why(rolling.mac.C.get(writer, rolling.mac.C.sel(c"error")), "The video encoder stopped.") }
     }

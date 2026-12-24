@@ -232,6 +232,13 @@ pub fn source(word: str) -> str needs { std.sys.Fs } fails { Broken } {
     text
 }
 
+/// Whether a shader can be used with these settings of its own.
+pub fn suits(id: str, tuned: Vec<rolling.look.Setting>) needs { std.sys.Fs } fails { Broken } {
+    let (sh, _) = load(id)?
+    let given: Vec<shader.Setting> = [shader.Setting { name: s.name.clone(), value: s.value.clone() } for s in tuned]
+    let _ = shader.bind_values(sh.schema, given, []) catch { e => fail Broken { why: "The shader can't use a setting: ${e.text()}" } }
+}
+
 pub fn dials(id: str) -> Vec<Dial> needs { std.sys.Fs } fails { Broken } {
     let (sh, _) = load(id)?
     let out: Vec<Dial> = []
@@ -642,7 +649,7 @@ fn Shade.drawn(s: Shade, n: u64, t: f64, under: rolling.mac.Obj, k: f64 = 1.0, x
     let work = rolling.mac.C.get(s.queue, rolling.mac.C.sel(c"commandBuffer"))
     s.count(work, frame, start)
     pass_with(work, s.pipeline, to, if s.grid.raw != 0 { [s.grid] } else if under.raw == 0 { [] } else { [under] }, frame, s.params, start)
-    let _ = rolling.mac.C.get(work, rolling.mac.C.sel(c"commit"))
+    rolling.mac.send(work)
     to
 }
 

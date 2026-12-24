@@ -258,6 +258,13 @@ pub struct Recorder {
     /// closed only leaves black.
     pub until: f64
     corner: rolling.mac.Point
+    /// The display it is cut from, and how many looks in a row the window wasn't as it was filmed.
+    desk: rolling.mac.Rect
+    odd_for: u64
+    /// What someone filming should know about the window: it was resized, or went to another screen.
+    pub odd: str
+    /// The keyboard as it is set up here, for naming shortcuts.
+    pub board: Vec<rolling.board.Key>
     writer: rolling.mac.Obj
     input: rolling.mac.Obj
     sound: rolling.mac.Obj
@@ -663,7 +670,7 @@ pub fn start(plan: Plan, dir: str) -> Recorder needs { rolling.mac.C, Callbacks,
     if rolling.mac.peek<u64>(state + FRAMES) == 0 { fail Failed { why: "The window sent no picture. Is it minimised?" } }
     Recorder {
         windows, corners, track, stream, listener, config: cfg, follows: screen.raw != 0 && !whole && targets.len() == 1
-        away: 0.0, until: 0.0, corner, writer, input, sound, delegate, state
+        away: 0.0, until: 0.0, corner, desk: if screen.raw == 0 { rolling.mac.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } } else { rolling.mac.C.get_rect(screen, rolling.mac.C.sel(c"frame")) }, odd_for: 0, odd: "", board: [], writer, input, sound, delegate, state
         origin: rolling.mac.Point { x: place.x, y: place.y }
         origin_at: -1.0, held: [], listens: false, chases: [], asked: []
     }
@@ -817,6 +824,17 @@ fn follow(r: Recorder) needs { rolling.mac.C, std.Unsafe } {
     let _ = rolling.mac.C.with2(r.stream, rolling.mac.C.sel(c"updateConfiguration:completionHandler:"), r.config, done.block)
 }
 
+/// What is wrong with where a filmed window is now, or empty. The picture has the size and the display
+/// it began with.
+pub fn oddity(f: rolling.mac.Rect, w: f64, h: f64, desk: rolling.mac.Rect) -> str {
+    let x = f.x + f.w / 2.0
+    let y = f.y + f.h / 2.0
+    if desk.w > 0.0 && (x < desk.x || y < desk.y || x > desk.x + desk.w || y > desk.y + desk.h) { return "The window went to another screen, so the video is blank there. Keep it on the screen it began on." }
+    if f.w > w + 2.0 || f.h > h + 2.0 { return "The window was made larger, so the video shows part of it. Set its size before filming." }
+    if f.w < w - 2.0 || f.h < h - 2.0 { return "The window was made smaller, so the video has empty space beside it. Set its size before filming." }
+    ""
+}
+
 /// Keeps up with the window as it moves. Call it often; it looks ten times a second.
 pub fn Recorder.watch(mut r: Recorder) needs { rolling.mac.C, std.Unsafe } {
     let t = r.clock()
@@ -828,6 +846,12 @@ pub fn Recorder.watch(mut r: Recorder) needs { rolling.mac.C, std.Unsafe } {
         let was = r.origin
         r.origin = r.corners[0]
         if was.x != r.origin.x || was.y != r.origin.y { follow(r) }
+        if r.odd.is_empty() {
+            let why = if seen_at(r.windows[0].id) is .Some(f) { oddity(f, r.track.width, r.track.height, r.desk) } else { "" }
+            // Half a second of it, so a window that is only passing through isn't mentioned.
+            r.odd_for = if why.is_empty() { 0 } else { r.odd_for + 1 }
+            if r.odd_for >= 5 { r.odd = why }
+        }
     }
     r.origin_at = t
     rolling.mac.C.pool_pop(pool)
@@ -858,7 +882,7 @@ pub fn Recorder.tick(mut r: Recorder) needs { rolling.mac.C, std.Unsafe } {
         for code in 0..127u16 { if !rolling.keys.is_modifier(code) && rolling.mac.C.key_held(0, code) { now.push(code) } }
         for code in now {
             if r.held.contains(code) || !in_front(r) { continue }
-            let said = rolling.keys.worth(code, rolling.mac.C.flags_held(0))
+            let said = rolling.keys.worth(code, rolling.mac.C.flags_held(0), r.board)
             if said.is_empty() { r.track.typing.push(t) } else { r.track.keys.push(rolling.track.Key { t, text: said }) }
         }
         r.held = now

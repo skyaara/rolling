@@ -2,7 +2,8 @@
 // in each strip of the window, is Blood's to say (look.blood, bands.blood), and so is the shader (shader.blood).
 const BANDS = 824, STRIPS = 828, EVERY = 15, LAYERS = 4
 
-export async function liquid(blood, behind) {
+export async function liquid(blood, behind, plain = false) {
+  if (plain) return flat(blood, behind)
   try { return await poured(blood, behind) }
   catch (err) { console.info('The headings are drawn flat:', err.message); return flat(blood, behind) }
 }
@@ -71,7 +72,10 @@ async function poured(blood, behind) {
       p = run.beginRenderPass({ colorAttachments: [{ view: canvas.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store' }] })
       p.setBindGroup(0, both)
       for (let i = 0; i < look[BANDS]; i++) {
-        const [top, foot, lights] = look.subarray(STRIPS + i * 3)
+        const [top, low, lights] = look.subarray(STRIPS + i * 3)
+        // Blood and the browser can round the window's height to either side.
+        const foot = Math.min(low, behind.height)
+        if (foot <= top) continue
         p.setPipeline(back(lights)); p.setScissorRect(0, top, behind.width, foot - top); p.draw(3)
       }
       p.end()

@@ -128,6 +128,6 @@ pub fn Cross.draw(mut c: Cross, context: rolling.mac.Obj, space: rolling.mac.Obj
     let work = rolling.mac.C.get(c.queue, rolling.mac.C.sel(c"commandBuffer"))
     let to = c.done[turn % 3]
     rolling.shade.pass(work, c.pipeline, to, [c.was, c.now], std.bytes.Bytes.into_vec(b))
-    let _ = rolling.mac.C.get(work, rolling.mac.C.sel(c"commit"))
+    rolling.mac.send(work)
     rolling.image.from_texture(to, c.h.to_f64())
 }

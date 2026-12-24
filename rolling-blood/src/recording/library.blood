@@ -78,7 +78,9 @@ pub fn list(dir: str, known: Vec<Entry>) -> Vec<Entry> needs { std.sys.Fs } {
         let path = std.path.join(dir, e.name)
         // One still being filmed, or cut off by a crash, isn't a recording yet.
         if rolling.take.is_unfinished(path) { continue }
-        let made = try { std.sys.Fs.stat(rolling.take.notes(path))?.modified.ns } catch { std.sys.IoError { .. } => continue }
+        // By when it was filmed. The notes are written again when something in it is followed.
+        if !(std.sys.Fs.exists(rolling.take.notes(path)) ?? false) { continue }
+        let made = try { std.sys.Fs.stat(rolling.take.movie(path))?.modified.ns } catch { std.sys.IoError { .. } => try { std.sys.Fs.stat(rolling.take.notes(path))?.modified.ns } catch { std.sys.IoError { .. } => continue } }
         let old = known.filter { k => k.dir == path }
         if old.len() > 0 {
             let same = old[0].clone()
@@ -108,6 +110,13 @@ pub fn unfinished(dir: str) -> Vec<str> needs { std.sys.Fs } {
 }
 
 /// Whether there is a take there, or anything that would be beside it.
+/// Whether anything a recording there would write over is there. An empty folder made for it is fine.
+pub fn is_taken(dir: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(dir)? { for e in std.sys.Fs.list(dir)? { if !e.name.starts_with(".") { return true } } }
+    for end in BESIDE { if std.sys.Fs.exists(beside(dir, end))? { return true } }
+    false
+}
+
 fn is_had(dir: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
     if std.sys.Fs.exists(dir)? { return true }
     for end in BESIDE { if std.sys.Fs.exists(beside(dir, end))? { return true } }

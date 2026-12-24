@@ -92,6 +92,7 @@ test "a program can't reach anything it isn't given" {
         std.sys.Fs.make_dir_all("/s")?
         std.sys.write_text("/s/secret.txt", "hidden")?
         assert told("import x from './secret.txt'").contains("isn't a script or JSON")
+        for out in ["../rows.json", "./lib/../../rows.json", "/s/rows.json"] { assert told("import x from '$out'").contains("from its own folder") }
         assert !told("app('A')\nfetch('https://example.com')\nclick('x')").starts_with("3 ")
         assert !told("app('A')\nrequire('fs').readFileSync('/s/secret.txt')\nclick('x')").starts_with("3 ")
     }

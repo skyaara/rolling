@@ -50,7 +50,8 @@ pub struct Stage {
 }
 
 pub fn stage(move r: rolling.capture.Recorder, move cast: Vec<Player>, move setup: rolling.script.Setup, move ready: Vec<Ready>, move guard: rolling.guard.Guard, folder: str) -> Stage {
-    let seed = setup.seed * 2654435761 + 12345
+    // Within what `chance` works in, whatever seed was asked for.
+    let seed = (setup.seed * 2654435761 + 12345) % 2147483648
     Stage { r, cast, setup, ready, guard, ended: "", said: 0, quiet_at: 0.0, seed, holds: 0, mine: rolling.mac.Point { x: 0.0, y: 0.0 }, moved: false, board: [], following: [], checked: 0.0, folder: folder.clone(), saved: 0.0, ears: rolling.control.Ears { hush: 0, watched: false }, status: "", quit: false, x: 0.0, y: 0.0, who: 0 }
 }
 
@@ -411,12 +412,7 @@ fn work(mut s: Stage, mut a: Act, p: Part, t: f64) -> bool needs { rolling.mac.C
             }
             if s.setup.mouse == "quiet" { fail Stuck { why: "${s.cast[a.who].name} has no window at that spot." } }
             if !borrow(mut s, a.lane) { a.presses -= 1; return false }
-            if !in_front(s.cast[a.who]) {
-                s.front(a.who)
-                let tries: u64 = 0
-                while !in_front(s.cast[a.who]) && tries < 40 { let _ = rolling.mac.C.usleep(10_000); tries += 1 }
-                let _ = rolling.mac.C.usleep(60_000)
-            }
+            come_forward(s, a.who)?
             mouse(s, a.hand, MOVED, 0)
             let _ = rolling.mac.C.usleep(12_000)
             mouse(s, a.hand, if a.step.right { RIGHT_DOWN } else { LEFT_DOWN }, a.presses)
@@ -494,7 +490,7 @@ fn work(mut s: Stage, mut a: Act, p: Part, t: f64) -> bool needs { rolling.mac.C
                 a.straight = if s.setup.mouse == "quiet" { window_under(s, a) } else { .None }
                 if s.setup.mouse != "quiet" {
                     if !borrow(mut s, a.lane) { a.began = -1.0; return false }
-                    if !in_front(s.cast[a.who]) { s.front(a.who); let _ = rolling.mac.C.usleep(150_000) }
+                    come_forward(s, a.who)?
                     mouse(s, a.hand, MOVED, 0)
                 }
                 a.scrolled = Hand { x: 0.0, y: 0.0 }
@@ -689,6 +685,18 @@ pub fn lasting(v: f64) -> str {
 }
 
 /// Stops a script whose app has lost its place in front, before a real key goes somewhere else.
+/// Brings an app to the front before the real mouse is used on it. Never pressed on the off chance: it
+/// would land in whatever is there instead.
+fn come_forward(s: Stage, who: u64) needs { rolling.mac.C, std.Unsafe } fails { Stuck } {
+    if in_front(s.cast[who]) { return }
+    s.front(who)
+    for i in 0..150u64 {
+        if in_front(s.cast[who]) { let _ = rolling.mac.C.usleep(60_000); return }
+        let _ = rolling.mac.C.usleep(10_000)
+    }
+    fail Stuck { why: "${s.cast[who].name} wouldn't come to the front, so the mouse stopped there. Nothing was pressed." }
+}
+
 fn still_front(s: Stage, who: u64) needs { rolling.mac.C, std.Unsafe } fails { Stuck } {
     if s.real_keys() && !in_front(s.cast[who]) { fail Stuck { why: "${s.cast[who].name} was no longer in front, so the keys stopped there." } }
 }
@@ -722,31 +730,36 @@ fn played(mut s: Stage, mut acts: Vec<Act>) needs { rolling.mac.C, rolling.board
             if a.lane == 0 && a.next != a.told { a.told = a.next; rolling.control.doing(a.step.doing()) }
         }
         s.follow(s.r.clock())
-        let warning = ""
-        s.ended = s.guard.check(s.r, mut warning)
-        if !warning.is_empty() { std.sys.Stdio.eprintln(warning); rolling.control.report(s.status, "~$warning"); rolling.control.announce(warning, false) }
-        if s.r.clock() - s.checked > 0.1 {
-            s.checked = s.r.clock()
-            for raw in rolling.control.taken(rolling.mac.C.my_pid().to_i64()) {
-                let o = rolling.control.read(raw)
-                if o.what == "stop" { s.ended = "you stopped it" } else { s.r.obey(o, s.r.clock()) }
-            }
-            match s.ears.asked() {
-                .Nothing => {}
-                .Stop => s.ended = "you stopped it"
-                .Quit => { s.ended = "you stopped it"; s.quit = true }
-            }
-        }
-        if s.r.clock() - s.saved > rolling.capture.rest(s.saved) {
-            s.saved = s.r.clock()
-            s.r.so_far()
-            rolling.take.so_far(s.folder, s.r.track) catch { std.sys.IoError { .. } => {
-                // Filming goes on; what this loses is only being able to recover from a crash.
-                rolling.control.report(s.status, "~Couldn't save the notes of the recording so far. Is the disk full?")
-            } }
-        }
+        heed(mut s)
         if !left { break }
         let _ = rolling.mac.C.usleep(7000)
+    }
+}
+
+/// Stops filming when it has to end or is asked to, and saves the notes so far.
+fn heed(mut s: Stage) needs { rolling.mac.C, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } {
+    let warning = ""
+    s.ended = s.guard.check(s.r, mut warning)
+    if !warning.is_empty() { std.sys.Stdio.eprintln(warning); rolling.control.report(s.status, "~$warning"); rolling.control.announce(warning, false) }
+    if s.r.clock() - s.checked > 0.1 {
+        s.checked = s.r.clock()
+        for raw in rolling.control.taken(rolling.mac.C.my_pid().to_i64()) {
+            let o = rolling.control.read(raw)
+            if o.what == "stop" { s.ended = "you stopped it" } else { s.r.obey(o, s.r.clock()) }
+        }
+        match s.ears.asked() {
+            .Nothing => {}
+            .Stop => s.ended = "you stopped it"
+            .Quit => { s.ended = "you stopped it"; s.quit = true }
+        }
+    }
+    if s.r.clock() - s.saved > rolling.capture.rest(s.saved) {
+        s.saved = s.r.clock()
+        s.r.so_far()
+        rolling.take.so_far(s.folder, s.r.track) catch { std.sys.IoError { .. } => {
+            // Filming goes on; what this loses is only being able to recover from a crash.
+            rolling.control.report(s.status, "~Couldn't save the notes of the recording so far. Is the disk full?")
+        } }
     }
 }
 
@@ -767,6 +780,8 @@ pub fn begin(mut s: Stage) needs { rolling.mac.C, rolling.board.Native, rolling.
 pub fn finish(mut s: Stage) needs { rolling.mac.C, rolling.board.Native, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Stuck } {
     let _ = rest(mut s, std.f64.max(0.0, s.quiet_at - s.r.clock()) + s.setup.postroll, s.x, s.y)?
 }
+
+fn whole(x: f64) -> str { rolling.look.short(std.f64.round(x)) }
 
 /// Looks something up in an app for a script written as a program, and answers in JSON: a list of
 /// what fits, best first, with places counted from the window's top left.
@@ -794,13 +809,17 @@ pub fn answer(s: Stage, asks: str) -> str needs { rolling.mac.C, std.Unsafe } fa
         if f is .Some(got) { found.push(got.thing()); got.close() }
     }
     let c = s.r.corners[i]
+    // As the window will look, which is how a script gives places back.
+    let k = s.setup.dense
     let out: Vec<str> = []
-    for t in found { out.push("{\"text\":${std.json.encode(t.label)},\"value\":${std.json.encode(t.value)},\"role\":${std.json.encode(t.role)},\"id\":${std.json.encode(t.id)},\"x\":${rolling.look.short(std.f64.round(t.place.x + t.place.w / 2.0 - c.x))},\"y\":${rolling.look.short(std.f64.round(t.place.y + t.place.h / 2.0 - c.y))},\"width\":${rolling.look.short(t.place.w)},\"height\":${rolling.look.short(t.place.h)}}") }
+    for t in found { out.push("{\"text\":${std.json.encode(t.label)},\"value\":${std.json.encode(t.value)},\"role\":${std.json.encode(t.role)},\"id\":${std.json.encode(t.id)},\"x\":${whole((t.place.x + t.place.w / 2.0 - c.x) / k)},\"y\":${whole((t.place.y + t.place.h / 2.0 - c.y) / k)},\"width\":${whole(t.place.w / k)},\"height\":${whole(t.place.h / k)}}") }
     "[${std.text.join(out, ",")}]"
 }
 
 /// Plays steps into the recording, from where the last ones left off.
 pub fn perform(mut s: Stage, steps: Vec<rolling.script.Step>) needs { rolling.mac.C, rolling.board.Native, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Stuck } {
+    // A script that only asks, such as one that waits in a loop of its own, can be stopped as well.
+    if steps.is_empty() { s.r.watch(); heed(mut s); return }
     let x = s.x
     let y = s.y
     let who = s.who

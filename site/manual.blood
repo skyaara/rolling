@@ -70,7 +70,7 @@ rolling render last --sheet all.png"#, "")
         ] }
         Section { name: "Look", about: "These options work with render, run and record. If you'd like a recording to keep them, set them with rolling look TAKE.", rows: [
             ("--background sunset", "Takes a named background, up to three colours, a picture or your desktop. Use none to leave it see-through.")
-            ("dark light slate sand ink midnight ember brass sea rose sunset plum ocean cobalt mint forest", "The named backgrounds. For your own colours, write them like #0E4D64,#7FC8B8.")
+            ("dark light slate sand ink midnight ember brass sea rose sunset plum ocean cobalt mint forest", "The named backgrounds. For your own colours, write them like \"#0E4D64,#7FC8B8\", in quotes.")
             ("--shader aura", "Uses a moving background. You can see them all with rolling shader list.")
             ("--shader.speed 0.5", "Sets one of a shader's dials. Each shader has its own, and rolling shader list shows them.")
             ("--effect lens", "Puts an effect over the whole picture. You can choose lens, crt, halftone, duotone, pixels, water, rush or glitch.")
@@ -90,12 +90,12 @@ rolling render last --sheet all.png"#, "")
         Section { name: "Edit", about: "Each edit is a command of its own, and any time you give is in seconds from the start of the video as it plays now.", rows: [
             ("rolling timeline TAKE", "Draws the timeline in the terminal.")
             ("rolling edit TAKE --json", "Lists everything in the video along with the number you use to change it.")
-            ("rolling cut TAKE 4.5 7", "Cuts out everything between two times. If you change your mind, --clear brings it all back.")
+            ("rolling cut TAKE 4.5 7", "Cuts out everything between two times. If you change your mind, rolling undo TAKE puts it back.")
             ("rolling split TAKE 5", "Splits the clip that's playing at that moment in two.")
             ("rolling merge TAKE 1", "Joins clip 1 and the one after it back into a single clip.")
             ("rolling add TAKE FILE --at 3", "Adds a picture, a video or another recording. Use card instead of a file for a plain background.")
             ("rolling change TAKE clip 2 --join liquid", "Changes how one clip turns into the next, with a cut, dissolve, fade, slide, liquid, dive or whip.")
-            ("--join-time 1 --join-color #DC1F3A", "Go with --join, and set how long the change takes and what colour the liquid is.")
+            ("--join-time 1 --join-color \"#DC1F3A\"", "Go with --join, and set how long the change takes and what colour the liquid is.")
             ("rolling change TAKE clip 2 --speed 2 --volume 0", "Speeds up one clip and mutes it.")
             ("rolling change TAKE title 2 --size 0.1", "Changes anything in the video, as long as you say what kind of thing it is and its number.")
             ("rolling move TAKE title 2 --at 5", "Moves something to a new time. You can also nudge it with --by -0.5.")
@@ -121,14 +121,14 @@ rolling render last --sheet all.png"#, "")
             ("--enter melt --leave fade", "Set how it arrives and leaves. You can use rise, fade, grow, still, drop, slide, slam, blur, flip, spin, type, melt or scatter.")
             ("--by letter", "Animates it all together, or one line, word or letter at a time.")
             ("--metal 1", "Makes the letters out of liquid metal.")
-            ("--rough 0.4 --block #DC1F3A", "Tears the edges of the letters, and puts a torn strip of colour behind them.")
+            ("--rough 0.4 --block \"#DC1F3A\"", "Tears the edges of the letters, and puts a torn strip of colour behind them.")
             ("--shader aura", "Fills the letters with a moving background.")
             ("--space on", "Stands the title in the scene, so the 3D camera moves around it.")
             (r#""Made with {font=mono color=#DC1F3A: blood}""#, "Styles part of a title differently. The words after the colon get the font, size or colour you name.")
         ] }
         Section { name: "Narration and captions", about: "The voices run on your own Mac. You can use ElevenLabs as well if you like, and it only ever gets the lines you ask it to read.", rows: [
             ("rolling voices", "Lists all the voices you can use.")
-            (r#"rolling voice say "Text" --voice Emma"#, "Tells you how long a line takes and when each word is said, so you can time a script around it.")
+            (r#"rolling voice say "Text" --voice Samantha"#, "Tells you how long a line takes and when each word is said, so you can time a script around it.")
             (r#"rolling say TAKE "Text" --at 3.5"#, "Speaks a line and shows it as a caption. You can change the voice with --voice and the speed with --pace.")
             ("rolling say TAKE --revoice Daniel", "Records every line again in a different voice.")
             (r#"rolling caption TAKE "Text" --at 3"#, "Shows words on screen without anyone saying them.")
@@ -240,7 +240,7 @@ type('5')
 pause(1)"#, "")
             ("", "Take a value from the command line, and one script can make several videos. Running this one with --set lang=fr films it in French.")
             (r#"const words = {
-  en: { voice: 'Emma', hello: 'Here is a quick sum.', done: 'And that is all.' },
+  en: { voice: 'Samantha', hello: 'Here is a quick sum.', done: 'And that is all.' },
   fr: { voice: 'Thomas', hello: 'Voici un petit calcul.', done: 'Et voilà.' },
 }
 const { voice, hello, done } = words[args.lang ?? 'en']
@@ -304,7 +304,7 @@ look({ background: 'aura', vignette: 0.3 })"#, "")
             ("apps('Terminal', 'Safari')", "Films several apps at once.")
             ("set({ fps: 60, mouse: 'quiet' })", "Changes how it's filmed. You can also set the layout, capture, voice, pace, speed and more.")
             ("render({ background: 'sunset', zoom: 1.8 })", "Changes how the video looks, using the same names as the look options in the CLI docs.")
-            ("set({ voice: 'Emma', pace: 1.1 })", "Chooses who reads the lines and how fast. A single line can have its own with say('Hi.', { voice: 'Daniel' }).")
+            ("set({ voice: 'Samantha', pace: 1.1 })", "Chooses who reads the lines and how fast. A single line can have its own with say('Hi.', { voice: 'Daniel' }).")
             ("set({ preroll: 0.5, postroll: 1 })", "Films a little before the first step and after the last, in seconds.")
             ("set({ capture: 'window', sound: false })", "Films the window on its own, without its menus, and leaves out the sound.")
         ] }

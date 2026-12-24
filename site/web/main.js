@@ -42,7 +42,12 @@ async function run() {
     words: what => new TextDecoder().decode(from(e.page_words(handle, what, 0, 0), Uint8Array, (at, n) => e.page_words(handle, what, at, n))),
     told: TOLD,
   }
-  const metal = await liquid(blood, el('behind'))
+  let metal = await liquid(blood, el('behind')), poured = 1
+  // A graphics card can go away while the page is open. The headings are poured again, or drawn flat if that keeps on.
+  const repour = async () => {
+    const next = await liquid(blood, el('behind'), poured++ > 2)
+    metal = next; scrolled = -1
+  }
   const told = e.blood_alloc(TOLD * 4, 16) >>> 0
 
   // The scrollbar and its light on the cards are painted in Blood, pixel by pixel, and only shown here.
@@ -108,7 +113,7 @@ async function run() {
     shown = what
     if (e.page_show(handle, what)) metal.cast()
     document.title = blood.words(TITLE)
-    if (what === HOME) article.innerHTML = first
+    if (what === HOME) { article.innerHTML = first; keyboard(false) }
     else article.replaceChildren(Object.assign(document.createElement('pre'), { textContent: blood.words(PLAIN) }))
     document.body.style.height = `${e.page_tall(handle)}px`
     scrollTo({ top: 0, behavior: 'instant' })
@@ -158,9 +163,12 @@ async function run() {
   }
   let scrolled = -1
   sync = semantics(access, accessOverlay, send, () => false, () => byPointer)
-  resize()
   show()
-  addEventListener('resize', resize)
+  resize()
+  // Pinching in changes what some browsers say the window is, but not the page.
+  const pinched = () => (globalThis.visualViewport?.scale ?? 1) > 1.01
+  addEventListener('resize', () => { if (!pinched()) resize() })
+  globalThis.visualViewport?.addEventListener('resize', () => { if (!pinched() && (width !== document.documentElement.clientWidth || height !== innerHeight)) resize() })
 
   const at = ev => [Math.round(ev.clientX * 16), Math.round(ev.clientY * 16)]
   // The scrollbar is Blood's too: it says where a press on it, or a drag, takes the page.
@@ -197,22 +205,51 @@ async function run() {
 
   let drawn = 0
   function frame(t) {
-    if (document.hidden) return void requestAnimationFrame(frame)
+    if (over) return
+    try { shows(t) } catch (err) { return fail(err) }
+    requestAnimationFrame(frame)
+  }
+  function shows(t) {
+    if (document.hidden) return
     const now = Math.max(0, scrollY)
     // A screen that shows more than 60 pictures a second has them all while the page moves, and every other
     // one while it is only the lights and the metal that do.
-    if (now === scrolled && !due && t - drawn < 12) return void requestAnimationFrame(frame)
+    if (now === scrolled && !due && t - drawn < 12) return
     drawn = t
+    if (metal?.lost) { metal = null; repour().catch(fail) }
+    // With less motion asked for, the metal is as it was until the page moves.
+    const asleep = still.matches && now === scrolled && !due
     if (now !== scrolled) { scrolled = now; send(SCROLLED, 0, Math.round(now * 16)) }
     else if (due) send()
-    if (e.page_look(handle, performance.now() / 1000, sharp, told, TOLD)) metal.draw(new Float32Array(e.memory.buffer, told, TOLD))
+    if (!asleep && metal && e.page_look(handle, performance.now() / 1000, sharp, told, TOLD)) metal.draw(new Float32Array(e.memory.buffer, told, TOLD))
     neon.draw(); cast.draw(); bits.draw()
-    // Last, so that whatever goes wrong goes wrong once.
-    requestAnimationFrame(frame)
   }
   requestAnimationFrame(frame)
   document.documentElement.classList.add('runs')
+  keyboard(false)
 }
 
-function fail(err) { console.error(err); document.documentElement.classList.remove('runs') }
+// Whether the article's own links can be tabbed to: only while they are what is on screen.
+function keyboard(on) { for (const a of document.querySelectorAll('article a')) if (on) a.removeAttribute('tabindex'); else a.tabIndex = -1 }
+
+// Leaves the page as plain text, which it is without any of this. Once, it is tried again from the start:
+// what most often goes wrong is a graphics card that went away, and it comes back.
+let over = false
+function fail(err) {
+  if (over) return
+  over = true
+  console.error(err)
+  const page = document.documentElement
+  const began = page.classList.contains('runs')
+  page.classList.remove('runs', 'neon')
+  document.body.style.height = ''
+  keyboard(true)
+  if (!began) return
+  try {
+    if (Date.now() - (sessionStorage.failed ?? 0) < 60e3) return
+    sessionStorage.failed = Date.now()
+  } catch { return }
+  const retry = () => { if (!document.hidden) location.reload() }
+  retry(); document.addEventListener('visibilitychange', retry)
+}
 run().catch(fail)

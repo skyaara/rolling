@@ -61,6 +61,7 @@ pub fn after(e: rolling.edit.Edit, time: rolling.clock.Clock, what: What, i: u64
 /// Puts another one like it in, starting at `t`, and answers its place among its kind. Narration has
 /// to be spoken again, so it isn't done here.
 pub fn copy(mut e: rolling.edit.Edit, time: rolling.clock.Clock, what: What, i: u64, t: f64) -> u64 {
+    if place(e, time, what, i).is_none() { return i }
     let n: u64 = match what {
         .Clip => { let c = time.clips[i].clone(); e.insert(i + 1, c, time.clips[time.clips.len() - 1].to); return i + 1 }
         .Zoom => { let x = e.zooms[i]; e.zooms.push(x); e.zooms.len() }

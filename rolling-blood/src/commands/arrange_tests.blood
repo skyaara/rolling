@@ -88,6 +88,28 @@ test "what a script holds stays the same thing as others come and go" {
     assert gone
 }
 
+test "one of two just alike is told from the other" {
+    let o = bench(rolling.edit.Edit { titles: [titled(1.0, 2.0, "a"), titled(1.0, 2.0, "a"), titled(5.0, 6.0, "c")] })
+    o.name_all()
+    let ids = o.ids[3].clone()
+    let was = o.edit.clone()
+    // The second goes before the first and changes. The first is still the first.
+    o.edit.titles = [titled(0.0, 1.0, "b"), titled(1.0, 2.0, "a"), titled(5.0, 6.0, "c")]
+    o.recount(was, .Some((3, 1)))
+    assert o.ids[3] == [ids[1], ids[0], ids[2]]
+    was = o.edit.clone()
+    o.edit.titles[1].text = "d"
+    o.recount(was, .Some((3, 1)))
+    assert o.ids[3] == [ids[1], ids[0], ids[2]]
+}
+
+test "a moment just off either end of the video is that end" {
+    let w = Words { values: [], options: [("from", "-0.3"), ("to", "20.4")] }
+    assert w.near("from", -1.0, 20.0)? == 0.0 && w.near("to", -1.0, 20.0)? == 20.0
+    let far = Words { values: [], options: [("to", "60")] }
+    assert try { let _ = far.near("to", -1.0, 20.0)?; false } catch { Usage { .. } => true }
+}
+
 test "a mistyped word is answered with the one it may have been" {
     let all: Vec<str> = ["title", "timeline", "zoom", "size"]
     assert nearly("titel", all, "") == " Did you mean title?"

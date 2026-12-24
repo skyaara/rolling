@@ -327,7 +327,7 @@ pub enum Lit { Right, Dark, Early, Late }
 /// Frames come one at a time, so a word may light up to one frame after it is heard.
 pub fn Player.lights(p: Player, all: Vec<rolling.track.Caption>, c: u64, k: u64) -> Lit {
     let cap = all[c].clone()
-    let heard = p.time.video(cap.start + cap.beats[k])
+    let heard = cap.start + cap.beats[k]
     let fps = p.look.fps.to_f64()
     let before = p.word(all, std.f64.floor((heard - 0.002) * fps + 0.001) / fps)
     let after = p.word(all, (std.f64.floor(heard * fps + 0.001) + 1.0) / fps)
@@ -338,7 +338,7 @@ pub fn Player.lights(p: Player, all: Vec<rolling.track.Caption>, c: u64, k: u64)
 
 /// The caption shown `t` seconds into the video, and how many of its words are lit.
 fn Player.word(p: Player, all: Vec<rolling.track.Caption>, t: f64) -> (u64, u64) {
-    let at = p.time.source(std.f64.clamp(t, 0.0, p.time.seconds))
+    let at = std.f64.clamp(t, 0.0, p.time.seconds)
     let .Some(c) = rolling.track.caption_at(all, at) else { return (all.len(), 0) }
     let n: u64 = 0
     for b in all[c].beats { if all[c].start + b <= at + 0.0001 { n += 1 } }

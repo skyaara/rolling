@@ -24,7 +24,7 @@ pub fn main() -> u8 {
             let rest = args.slice(1, args.len())
             filmed = verb == "record" || verb == "run"
             let asks = rest.len() > 0 && (rest[0] == "--help" || rest[0] == "-h")
-            if verb == "studio" && !asks { return rolling.studio.open(if rest.len() > 0 { std.path.normalize(rest[0]) } else { "" }, "") }
+            if verb == "studio" && !asks { return rolling.studio.open(if rest.len() > 0 { rolling.cli.opening(rest[0])? } else { "" }, "") }
             if verb == "welcome" && !asks { return rolling.studio.open("", "welcome") }
             if verb == "kit" && !asks { return rolling.studio.open(if rest.len() > 0 { rest[0].clone() } else { "" }, "kit") }
             // Whether macOS lets Rolling film now, for a copy of it that was told when it opened.

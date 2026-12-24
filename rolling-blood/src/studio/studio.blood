@@ -358,6 +358,14 @@ struct State {
     talking: str = ""
     /// The recording it is for, and how its edit was when it was asked.
     talk_dir: str = ""
+    /// Words that were to be spoken and weren't, so they needn't be typed again.
+    unsaid: str = ""
+    /// The clips while something else is changing them, and a newer Rolling that is ready to be opened.
+    held: Vec<rolling.edit.Clip> = []
+    held_in: str = ""
+    updated: str = ""
+    /// Whether filming was told to stop, and is being saved.
+    stopping: bool = false
     talk_from: rolling.edit.Edit = rolling.edit.Edit {}
     /// The settings as they were last read or saved.
     set_from: rolling.settings.Settings = rolling.settings.Settings {}
@@ -516,9 +524,10 @@ fn settle(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
 /// Saves what was changed. What something else has changed since stays changed too.
 fn keep(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
     if !is_open(s) || s.look == s.kept_look && s.edit == s.kept_edit { return }
+    if is_gone(s) { s.save_again = s.now + 4.0; warn(mut s, "${plain_name(s.chosen)} isn't in its folder any more, so your changes can't be saved."); return }
     let was = s.edit.clone()
     meet(mut s)
-    if s.edit != was { settle(mut s) }
+    if s.edit != was { find_again(mut s, was); settle(mut s) }
     let failed = false
     if s.look != s.kept_look {
         let text = s.look.write()
@@ -535,8 +544,51 @@ fn keep(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
     if failed { warn(mut s, "Couldn't save your changes beside the recording. Check there's room on the disk.") }
 }
 
+/// Whether the open recording was moved or thrown away by something else.
+fn is_gone(s: State) -> bool needs { std.sys.Fs } { !(std.sys.Fs.exists(rolling.take.movie(s.chosen)) ?? true) }
+
+/// Where `list` has what was at `i` in `old`.
+fn same_as<T: std.Clone + std.Eq>(old: Vec<T>, list: Vec<T>, i: u64) -> Option<u64> {
+    if i >= old.len() { return .None }
+    for k in 0..list.len() { if list[k] == old[i] { return .Some(k) } }
+    .None
+}
+
+/// Has what is chosen or being typed stay the same thing when the edit has changed under it.
+fn find_again(mut s: State, was: rolling.edit.Edit) {
+    let e = s.edit.clone()
+    s.pick = match s.pick {
+        .Nothing => .Nothing
+        .Clip(i) => if e.clips == was.clips { .Clip(i) } else { .Nothing }
+        .Zoom(i) => if same_as(was.zooms, e.zooms, i) is .Some(k) { .Zoom(k) } else { .Nothing }
+        .Auto(i) => if e.zooms == was.zooms { .Auto(i) } else { .Nothing }
+        .Cam(i) => if same_as(was.cams, e.cams, i) is .Some(k) { .Cam(k) } else { .Nothing }
+        .Title(i) => if same_as(was.titles, e.titles, i) is .Some(k) { .Title(k) } else { .Nothing }
+        .Caption(i) => if same_as(was.captions, e.captions, i) is .Some(k) { .Caption(k) } else { .Nothing }
+        .Line(i) => if same_as(was.lines, e.lines, i) is .Some(k) { .Line(k) } else { .Nothing }
+        .Music(i) => if same_as(was.music, e.music, i) is .Some(k) { .Music(k) } else { .Nothing }
+    }
+    let now: Typing = match s.typing {
+        .Line(i) => if same_as(was.lines, e.lines, i) is .Some(k) { .Line(k) } else { .Nothing }
+        .Caption(i) => if same_as(was.captions, e.captions, i) is .Some(k) { .Caption(k) } else { .Nothing }
+        .Title(i) => if same_as(was.titles, e.titles, i) is .Some(k) { .Title(k) } else { .Nothing }
+        _ => return
+    }
+    s.typing = now
+}
+
+/// While something else puts a clip in, the clips stay as they are: they are only right as a whole, so
+/// one of the two changes would be lost.
+fn hold_clips(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if s.changer.is_none() || s.chosen != s.held_in || s.edit.clips == s.held { return }
+    s.edit.clips = s.held.clone()
+    settle(mut s)
+    warn(mut s, "The clips can be changed once that is done.")
+}
+
 /// Brings what the recording's files say now together with what has been changed here.
 fn meet(mut s: State) needs { std.sys.Fs } {
+    if is_gone(s) { return }
     let look_text = std.sys.Fs.read_text(rolling.take.saved_look(s.chosen)) ?? ""
     if look_text != s.file_look {
         // It may be made from a preset that wasn't there before.
@@ -551,6 +603,8 @@ fn meet(mut s: State) needs { std.sys.Fs } {
         // Half a file is no edit. The rest of it will be there next time.
         let theirs = if edit_text.is_empty() { rolling.edit.from(s.player[0].track) } else { std.json.decode<rolling.edit.Edit>(edit_text) catch { std.json.Bad { .. } => return } }
         theirs.folded(s.length)
+        // What a zoom follows is kept with the recording itself.
+        for z in theirs.zooms { if z.aim is .Thing && z.path >= s.player[0].track.paths.len() { s.player[0].track = rolling.take.load(s.chosen) catch { rolling.take.Unreadable { .. } => break }; break } }
         s.edit = s.edit.merged(s.kept_edit, theirs)
         s.kept_edit = theirs
         s.file_edit = edit_text
@@ -587,7 +641,7 @@ fn sweep_all(mut s: State) needs { rolling.mac.C, std.sys.Fs } {
     let n: u64 = 0
     let bytes: u64 = 0
     for t in s.takes {
-        if t.dir == s.chosen && !s.past.is_empty() { continue }
+        if t.dir == s.chosen && !(s.past.is_empty() && s.future.is_empty()) { continue }
         let one = rolling.clean.sweep(t.dir)
         n += one.0
         bytes += one.1
@@ -635,7 +689,10 @@ fn keep_preset(mut s: State, name: str) -> bool needs { std.sys.Fs } {
     true
 }
 
-fn open_take(mut s: State, dir: str) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+fn open_take(mut s: State, dir: str) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } { reopen_take(mut s, dir, [], []) }
+
+/// The same for one that has only moved: what was done to it can still be undone.
+fn reopen_take(mut s: State, dir: str, past: Vec<Moment>, future: Vec<Moment>) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
     close_take(mut s)
     try {
         let lost = rolling.take.is_damaged(dir)
@@ -660,8 +717,10 @@ fn open_take(mut s: State, dir: str) needs { rolling.mac.C, std.sys.Fs, std.Unsa
         s.file_look = std.sys.Fs.read_text(rolling.take.saved_look(dir)) ?? ""
         s.file_edit = std.sys.Fs.read_text(rolling.take.changes(dir)) ?? ""
         s.player.push(move p)
-        // Nothing can be undone here yet, so what is unused now stays unused.
-        if s.settings.tidy { let _ = rolling.clean.sweep(dir) }
+        s.past = past.clone()
+        s.future = future.clone()
+        // When nothing can be undone here yet, what is unused now stays unused.
+        if s.settings.tidy && past.is_empty() && future.is_empty() { let _ = rolling.clean.sweep(dir) }
         rolling.clean.hold(dir)
         s.shown = s.look.clone()
         let (w, h) = s.look.size(s.window_w, s.window_h)
@@ -909,21 +968,25 @@ fn begin(mut s: State, args: Vec<str>) -> bool needs { rolling.mac.C, std.sys.Pr
     let all: Vec<str> = ["--status", status_file(s)]
     for a in args { all.push(a.clone()) }
     s.job = rolling.helper.start(all)
+    s.stopping = false
     if s.job.is_none() { warn(mut s, "Couldn't start. Try opening Rolling again.") }
     s.job.is_some()
 }
 
 /// Has a line spoken by a copy of the program. The edit comes back with it in.
-fn speak(mut s: State, what: str, rest: Vec<str>) needs { rolling.mac.C, std.sys.Process, std.sys.Fs, std.Unsafe } {
-    if s.talk.is_some() || !is_open(s) { return }
+fn speak(mut s: State, what: str, rest: Vec<str>) -> bool needs { rolling.mac.C, std.sys.Process, std.sys.Fs, std.Unsafe } {
+    if !is_open(s) { return false }
+    if s.talk.is_some() { warn(mut s, "Wait until the line before it is spoken."); return false }
     let ask = std.path.join(s.chosen, "say.json")
-    std.sys.write_text(ask, std.json.encode(s.edit)) catch { std.sys.IoError { .. } => { warn(mut s, "Couldn't write beside the recording."); return } }
+    std.sys.write_text(ask, std.json.encode(s.edit)) catch { std.sys.IoError { .. } => { warn(mut s, "Couldn't write beside the recording."); return false } }
     let args: Vec<str> = ["words", s.chosen.clone(), ask, std.path.join(s.chosen, "said.json")]
     for r in rest { args.push(r.clone()) }
     s.talk = rolling.helper.start(args)
     s.talking = what.clone()
     s.talk_dir = s.chosen.clone()
     s.talk_from = s.edit.clone()
+    if s.talk.is_none() { warn(mut s, "Couldn't start. Try opening Rolling again."); return false }
+    true
 }
 
 fn see_key(mut s: State) needs { rolling.mac.C, std.sys.Env, std.Unsafe } { s.eleven_outside = rolling.eleven.from_outside(); s.eleven = rolling.eleven.has_key() }
@@ -950,8 +1013,10 @@ fn is_dropped(s: State, now: rolling.edit.Edit) -> bool {
 
 fn hear_back(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
     let .Some(job) = s.talk else { return }
-    if job.is_running() { return }
+    // What is being dragged is worked out from where it was, so nothing new may come in under it.
+    if job.is_running() || !(s.grab is .Nothing) || s.staging { return }
     s.talk = .None
+    let unsaid = std.mem.take(mut s.unsaid)
     let dir = s.talk_dir.clone()
     // It went to the Trash meanwhile.
     if !(std.sys.Fs.exists(dir) ?? false) { return }
@@ -961,6 +1026,7 @@ fn hear_back(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
     let _ = std.sys.Fs.remove(ask) ?? ()
     let _ = std.sys.Fs.remove(said) ?? ()
     let good = job.worked() && !raw.is_empty()
+    if !good || raw.starts_with("!") { s.unsaid = unsaid }
     if raw.starts_with("!") { warn(mut s, raw[1..raw.len()].clone()) } else if good && s.talking == "voices" {
         let some = std.json.decode<Vec<rolling.voice.Voice>>(raw) catch { std.json.Bad { .. } => [] }
         let rest = s.voices.filter { v => !rolling.eleven.is_theirs(v.id) }
@@ -974,8 +1040,10 @@ fn hear_back(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
         if dir == s.chosen {
             if is_dropped(s, s.edit) { return }
             remember(mut s, "words ${s.now}")
+            let was = s.edit.clone()
             s.edit = s.edit.merged(s.talk_from, spoken)
             rolling.words.resettle(mut s.edit)
+            find_again(mut s, was)
             settle(mut s)
         } else {
             try {
@@ -1032,7 +1100,7 @@ fn hear_updater(mut s: State) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, st
     let why = if word.len() > 1 && word.starts_with("!") { word[1..word.len()].clone() } else { "" }
     if what is .Installing {
         // Closing this copy opens the new one.
-        if job.worked() { s.reopen = rolling.update.home(); return }
+        if job.worked() { s.updated = rolling.update.home(); return }
         if !why.is_empty() { s.sheet = .Nothing; warn(mut s, why) }
         return
     }
@@ -1122,6 +1190,8 @@ fn run_script(mut s: State, path: str) needs { rolling.mac.C, std.sys.Fs, std.sy
         keep(mut s)
         s.changes_in = s.chosen.clone()
         std.sys.write_text(change_file(s), "") ?? ()
+        s.held = s.edit.clips.clone()
+    s.held_in = s.chosen.clone()
         s.changer = rolling.helper.start(["--status", change_file(s), "edit", s.chosen.clone(), path.clone()])
         s.changing = "Made the changes in $name"
         s.changes_from = name
@@ -1167,6 +1237,8 @@ fn have_changed(mut s: State, words: Vec<str>, saying: str, said: str) needs { r
     std.sys.write_text(change_file(s), "") ?? ()
     let all: Vec<str> = ["--status", change_file(s)]
     for x in words { all.push(x.clone()) }
+    s.held = s.edit.clips.clone()
+    s.held_in = s.chosen.clone()
     s.changer = rolling.helper.start(all)
     tell(mut s, saying, "")
     s.changing = said.clone()
@@ -1270,12 +1342,14 @@ fn tick(mut s: State) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Pr
     }
     hear_back(mut s)
     hear_updater(mut s)
+    // Never in the middle of filming, or of making something.
+    if !s.updated.is_empty() && s.job.is_none() && s.talk.is_none() && s.changer.is_none() { s.reopen = s.updated.clone() }
     hear_command(mut s)
     hear_changer(mut s)
     let .Some(job) = s.job else { return }
     let word = std.sys.Fs.read_text(status_file(s)) ?? ""
     if s.rendering { s.percent = std.num.max(s.percent, std.num.parse_u64(word) ?? s.percent)
-    } else if !s.rolling && word.starts_with("started") { s.rolling = true; s.began = s.now }
+    } else if !s.rolling && !s.stopping && word.starts_with("started") { s.rolling = true; s.began = s.now }
     if job.is_running() { return }
     s.job = .None
     let _ = std.sys.Fs.remove(status_file(s)) ?? ()
@@ -1304,7 +1378,7 @@ fn tick(mut s: State) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Pr
     }
     if s.rendering {
         s.rendering = false
-        if good { s.percent = 100; tell(mut s, "Saved ${rolling.library.file_name(rolling.library.video_as(s.work, s.look))}", "Show in Finder") }
+        if good { s.percent = 100; tell(mut s, "Saved ${rolling.library.file_name(rolling.library.made(s.work))}", "Show in Finder") }
         if good && word.starts_with("~") { warn(mut s, "Saved. ${word[1..word.len()]}") }
         relist(mut s)
     } else {
@@ -1336,7 +1410,7 @@ fn fresh_line(mut s: State) {
     s.right = true
     s.tab = .Words
     s.pick = .Nothing
-    write_in(mut s, .Fresh, "")
+    write_in(mut s, .Fresh, s.unsaid)
 }
 
 // Doing what is asked
@@ -1421,13 +1495,16 @@ fn accept(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.sys.Env, std.sys.
             if s.look != s.kept_look || s.edit != s.kept_edit { return }
             try {
                 let there = rolling.library.rename(s.chosen, said)?
+                if there == s.chosen { s.sheet = .Nothing; s.typing = .Nothing; return }
+                let past = s.past.clone()
+                let future = s.future.clone()
                 let at = s.at
                 // The poster goes with it to its new name.
                 for p in mut s.posters { if p.0 == s.chosen { p.0 = there.clone() } }
                 s.chosen = ""
                 s.takes = []
                 relist(mut s)
-                open_take(mut s, there)
+                reopen_take(mut s, there, past, future)
                 s.fade = false
                 if s.player.len() > 0 { s.player[0].seek(at); s.at = at }
                 s.sheet = .Nothing
@@ -1442,9 +1519,12 @@ fn accept(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.sys.Env, std.sys.
             if !keep_preset(mut s, said) { return }
             shut(mut s)
         }
-        .Fresh => if !said.is_empty() { speak(mut s, "new", ["add", "${here(s)}", s.settings.voice.clone(), "${s.settings.pace}", said.clone()]) }
+        .Fresh => if !said.is_empty() {
+            if !speak(mut s, "new", ["add", "${here(s)}", s.settings.voice.clone(), "${s.settings.pace}", said.clone()]) { return }
+            s.unsaid = said.clone()
+        }
         .Line(i) => if i < s.edit.lines.len() {
-            if said.is_empty() { s.pick = .Line(i); remove(mut s) } else if said != s.edit.lines[i].text { speak(mut s, "line $i", ["say", "$i", "${s.settings.pace}", said.clone()]) }
+            if said.is_empty() { s.pick = .Line(i); remove(mut s) } else if said != s.edit.lines[i].text { if !speak(mut s, "line $i", ["say", "$i", "${s.settings.pace}", said.clone()]) { return } }
         }
         .Caption(i) => if i < s.edit.captions.len() {
             if said.is_empty() { s.pick = .Caption(i); remove(mut s) } else if said != s.edit.captions[i].text {
@@ -1524,6 +1604,7 @@ fn type_in(mut s: State, what: Typing) needs { rolling.mac.C } {
         if i >= s.edit.lines.len() { return }
         go_moment(mut s, s.edit.lines[i].t)
         s.pick = .Line(i)
+        s.right = true
         s.tab = .Words
         unfold(mut s, "Narration")
         write_in(mut s, what, s.edit.lines[i].text.clone())
@@ -1531,6 +1612,7 @@ fn type_in(mut s: State, what: Typing) needs { rolling.mac.C } {
         if i >= s.edit.captions.len() { return }
         go_moment(mut s, std.f64.min(s.edit.captions[i].start + 0.4, s.edit.captions[i].end))
         s.pick = .Caption(i)
+        s.right = true
         s.tab = .Words
         unfold(mut s, "Captions")
         write_in(mut s, what, s.edit.captions[i].text.clone())
@@ -1663,12 +1745,14 @@ fn on(mut s: State, move msg: Msg) needs { rolling.mac.C, rolling.bar.Native, st
             let next = beside(s, dir)
             close_take(mut s)
             if rolling.library.trash(dir) {
+                // The next one filmed may have its name.
+                s.posters = s.posters.filter { p => p.0 != dir }
                 relist(mut s)
                 if !next.is_empty() { open_take(mut s, next) }
                 tell(mut s, "Moved the recording to the Trash", "")
             } else { warn(mut s, "Couldn't move the recording to the Trash.") }
         }
-        .Reveal => rolling.helper.reveal(rolling.library.video_as(if s.work.is_empty() { s.chosen } else { s.chosen }, s.look))
+        .Reveal => { let made = rolling.library.made(s.chosen); if !made.is_empty() { rolling.helper.reveal(made) } }
         .Sample => { open_sample(mut s); s.soon = s.chosen.clone() }
         .New => if s.job.is_none() {
             s.awaiting = false
@@ -1692,7 +1776,7 @@ fn on(mut s: State, move msg: Msg) needs { rolling.mac.C, rolling.bar.Native, st
         .Hearing => s.hearing = !s.hearing
         .Film => film(mut s)
         .FilmThis(id) => { s.picked = [id]; film(mut s) }
-        .Stop => if s.job is .Some(j) { s.rolling = false; j.stop() }
+        .Stop => if s.job is .Some(j) { s.stopping = true; s.rolling = false; j.stop() }
         .Play => flip_play(mut s)
         .Step(d) => if s.player.len() > 0 {
             if s.playing { s.player[0].pause(); s.playing = false }
@@ -1846,8 +1930,8 @@ fn on(mut s: State, move msg: Msg) needs { rolling.mac.C, rolling.bar.Native, st
         .LinePlace(k) => line_place(mut s, k)
         .Voice(id) => { s.settings.voice = id; shut(mut s); keep_settings(mut s) }
         .Pace(x) => { s.settings.pace = std.f64.round(x * 20.0) / 20.0; s.changed = s.now }
-        .Hear => if s.eleven { speak(mut s, "sound", ["heard"]) } else if ask_key(mut s) { tell(mut s, "The key is in your Keychain. Press the button again to send the sound.", "") }
-        .TheirVoices => speak(mut s, "voices", ["voices"])
+        .Hear => if s.eleven { let _ = speak(mut s, "sound", ["heard"]) } else if ask_key(mut s) { tell(mut s, "The key is in your Keychain. Press the button again to send the sound.", "") }
+        .TheirVoices => { let _ = speak(mut s, "voices", ["voices"]) }
         .Key(on) => {
             if on { if ask_key(mut s) { tell(mut s, "The key is in your Keychain", "") } } else {
                 let _ = rolling.eleven.forget()
@@ -1858,7 +1942,7 @@ fn on(mut s: State, move msg: Msg) needs { rolling.mac.C, rolling.bar.Native, st
             }
             see_key(mut s)
         }
-        .Revoice => { keep_settings(mut s); speak(mut s, "all", ["again", s.settings.voice.clone(), "${s.settings.pace}"]) }
+        .Revoice => { keep_settings(mut s); let _ = speak(mut s, "all", ["again", s.settings.voice.clone(), "${s.settings.pace}"]) }
         .Silence => { remember(mut s, "silence ${s.now}"); rolling.words.silence(mut s.edit); s.pick = .Nothing; settle(mut s) }
         .Fold(left) => {
             if left { s.left = !s.left; s.tucked_left = false } else { s.right = !s.right; s.tucked_right = false }
@@ -1937,7 +2021,8 @@ fn on(mut s: State, move msg: Msg) needs { rolling.mac.C, rolling.bar.Native, st
         .Asks(on_) => { s.settings.asks = on_; keep_settings(mut s) }
         .Border(on_) => { s.settings.border = on_; keep_settings(mut s) }
         .Often(on_) => { s.settings.updates = on_; keep_settings(mut s) }
-        .Follow => { on(mut s, .Reveal); s.note.until = 0.0 }
+        // What the note says was saved, whichever recording is open now.
+        .Follow => { let made = rolling.library.made(s.work); if !made.is_empty() { rolling.helper.reveal(made) }; s.note.until = 0.0 }
     }
 }
 
@@ -2562,6 +2647,7 @@ pub fn open(take: str, first: str) -> u8 needs { ui.WindowHost, ui.MacUnsafeHost
             { _w, s, mut v => draw(s, mut v) },
             { mut s, move msg, mut cmds => {
                 on(mut s, move msg)
+                hold_clips(mut s)
                 if s.focus {
                     // A card takes a draw or two to come up, and can't take the keyboard until then.
                     s.patience += 1
@@ -2578,7 +2664,7 @@ pub fn open(take: str, first: str) -> u8 needs { ui.WindowHost, ui.MacUnsafeHost
             let full = rolling.bar.is_full_screen()
             if !dressed || full != s.full { dressed = true; s.full = full; settle_buttons(full, s.settings.zoom); if !placed && !full { placed = true; rolling.bar.centre() } }
             if s.asking != 0 { rolling.bar.popup(choices(s)); s.asking = 0 }
-            for what in rolling.bar.taken() { obey(mut s, what); s.drawn = 0.0 }
+            for what in rolling.bar.taken() { obey(mut s, what); hold_clips(mut s); s.drawn = 0.0 }
             menus(s)
             // Nobody sees it, unless it is being filmed.
             let hidden = rolling.bar.is_covered()
