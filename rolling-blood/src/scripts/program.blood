@@ -129,6 +129,12 @@ layer Desk(move folder: str, move edits: bool): ps.Host needs { Page, std.sys.Fs
         // Someone else's script has no business with the rest of what is on this Mac.
         if name.starts_with("/") || std.path.normalize(name).starts_with("..") { return missing("Couldn't open $name: a script can only use files from its own folder") }
         let path = std.path.normalize(std.path.join(folder, name))
+        // Nor by way of a link to it.
+        let at = folder.clone()
+        for part in std.path.normalize(name).split("/") {
+            at = std.path.join(at, part)
+            if (std.sys.Fs.lstat(at) catch { std.sys.IoError { .. } => break }).kind is .Symlink { return missing("Couldn't open $name: a script can only use files from its own folder, and that is a link") }
+        }
         let text = std.sys.Fs.read_text(path) catch { std.sys.IoError { .. } | std.Malformed { .. } => return missing("Couldn't open $name") }
         let shown = std.path.relative(folder, path)
         if path.ends_with(".json") { return ps.ModuleSource.Code { name: shown, code: "const all = ($text\n); return Object.assign({ default: all, __esModule: true }, Array.isArray(all) ? {} : all)" } }

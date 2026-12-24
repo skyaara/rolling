@@ -83,15 +83,17 @@ pub fn marks(word: str) -> Vec<str> {
     out
 }
 
-/// Whether a letter is of a script whose letters join, stack or swap places: Arabic and its like, those of
-/// India and Southeast Asia, and Mongolian.
-fn is_woven(c: u32) -> bool { c >= 0x600 && c <= 0x8FF || c >= 0x900 && c <= 0x109F || c >= 0x1780 && c <= 0x18AF || c >= 0xFB50 && c <= 0xFDFF || c >= 0xFE70 && c <= 0xFEFE }
+/// Whether a letter is of a script whose letters join, stack, swap places or run back: Arabic,
+/// Hebrew and their like, those of India and Southeast Asia, and Mongolian.
+fn is_woven(c: u32) -> bool { c >= 0x590 && c <= 0x8FF || c >= 0x900 && c <= 0x109F || c >= 0x1780 && c <= 0x18AF || c >= 0xFB1D && c <= 0xFDFF || c >= 0xFE70 && c <= 0xFEFE }
 
 /// Which way a word runs: 1 from right to left, -1 from left to right, and 0 when nothing in it says.
 fn way_of(word: str) -> i64 {
     for c in word.chars() {
         if c >= 0x590 && c <= 0x8FF || c >= 0xFB1D && c <= 0xFDFF || c >= 0xFE70 && c <= 0xFEFE { return if c >= 0x660 && c <= 0x669 { 0 } else { 1 } }
-        if c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 0xC0 { return -1 }
+        // Not the marks and pictures between the letters, which go along with whatever is round them.
+        let mark = c >= 0x2000 && c <= 0x2BFF || c >= 0x3000 && c <= 0x303F || c >= 0xFE00 && c <= 0xFE6F || c >= 0x1F000 && c <= 0x1FFFF || c == 0xD7 || c == 0xF7
+        if c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 0xC0 && !mark { return -1 }
     }
     0
 }
@@ -99,15 +101,33 @@ fn way_of(word: str) -> i64 {
 /// Whether text begins with a word that is read from right to left, so that its rows are too.
 pub fn is_back(words: Vec<str>) -> bool { for w in words { let way = way_of(w); if way != 0 { return way > 0 } }; false }
 
+/// Whether each word of a row is read from right to left. One that doesn't say, like a number, goes with the
+/// words before it; and a mark by itself does if those after it go the same way, or else as the row does.
+fn ways_of(words: Vec<str>, back: bool) -> Vec<bool> {
+    let out: Vec<bool> = []
+    let last = back
+    for i in 0..words.len() {
+        let way = way_of(words[i])
+        if way != 0 { last = way > 0; out.push(last); continue }
+        let numbers = false
+        for c in words[i].chars() { if c >= 48 && c <= 57 || c >= 0x660 && c <= 0x669 { numbers = true } }
+        let next = back
+        for k in i + 1..words.len() { let w = way_of(words[k]); if w != 0 { next = w > 0; break } }
+        out.push(if numbers || next == last { last } else { back })
+    }
+    out
+}
+
 /// The words of a row from left to right as they are drawn. `back` is for text read from right to left,
 /// where a few words that aren't still keep their own order, and the other way round.
 pub fn order(words: Vec<str>, back: bool) -> Vec<u64> {
     let n = words.len()
     let out: Vec<u64> = [if back { n - 1 - i } else { i } for i in 0..n]
+    let ways = ways_of(words, back)
     let i: u64 = 0
     while i < n {
         let j = i
-        while j < n && (if back { way_of(words[out[j]]) < 0 } else { way_of(words[out[j]]) > 0 }) { j += 1 }
+        while j < n && ways[out[j]] != back { j += 1 }
         for k in 0..(j - i) / 2 { let a = out[i + k]; out[i + k] = out[j - 1 - k]; out[j - 1 - k] = a }
         i = if j > i { j } else { i + 1 }
     }

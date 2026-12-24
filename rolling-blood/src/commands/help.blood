@@ -237,7 +237,7 @@ rolling render TAKE --sheet all.png [--frames 12]    frames from all through it 
 
 const NARRATION: str = """
 rolling voices                          Kokoro's voices if its files are here, then the Mac's own
-rolling voice say "Text" --voice Ava    how long it takes, and when each word is said
+rolling voice say "Text" --voice Daniel   how long it takes, and when each word is said
 rolling say TAKE "Text" --at 3.5        add a line; --voice, --pace 0.5 to 2, --caption top
 rolling say TAKE --revoice Daniel       say them all again
 rolling change TAKE say 2 "Other words"     and move, copy, remove; remove TAKE say all
@@ -249,7 +249,7 @@ rolling caption TAKE --from-sound --with elevenlabs    captions for the words in
 rolling caption TAKE FILE --from-sound --with elevenlabs [--at 0]    or in another file's
 
 ElevenLabs is a paid service. Rolling sends it only the sound, or the words, of a command that names
-it or a voice of its (`eleven:...`). ELEVENLABS_API_KEY is used ahead of the Keychain.
+it or a voice of its (`eleven:...`), or that speaks when the voice you chose in Settings is one of its. ELEVENLABS_API_KEY is used ahead of the Keychain.
 
 rolling sync TAKE                       listens to the video, and checks each line and the subtitles
 rolling sync TAKE --preview             the same for what the Studio plays, word by word
@@ -348,8 +348,9 @@ rolling edit TAKE --do "title('Hi', { at: 1 })"     the same, typed here; - read
 rolling undo TAKE     rolling redo TAKE     what was done in the Studio since counts as one step
 
 Clips
-rolling cut TAKE 4.5 7                  leave out a stretch; or --start S, --end S. --clear starts over: one
-                                        recording, with nothing cut, split or put in
+rolling cut TAKE 4.5 7                  leave out a stretch. --start S and --end S keep only what is
+                                        between them. --clear starts over: one recording, with
+                                        nothing cut, split or put in
 rolling split TAKE AT                   part the clip playing then
 rolling merge TAKE N                    make clip N and the next one clip again
 rolling add TAKE FILE [--at S] [--for 3] [--fill] [--join dissolve]     a picture or a video; `card`

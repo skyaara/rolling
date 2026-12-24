@@ -1,5 +1,4 @@
-/// What an agent reads to set Rolling up, at setup.md. The app puts the command in when it first opens, but version
-/// 1.0.4 doesn't yet, so this has to work without it too.
+/// What an agent reads to set Rolling up, at setup.md. The app puts the command in when it first opens.
 namespace site
 
 /// Where the site is, for what is read away from it.
@@ -24,13 +23,20 @@ Rolling needs `arm64` and macOS 15 or later. If this Mac has something else, say
 
 ## 2. Install the app
 
-Skip this if `/Applications/Rolling.app` is there. With Homebrew:
+See whether it is there already:
 
 ```sh
-brew install --cask skyaara/tap/rolling
+/Applications/Rolling.app/Contents/MacOS/rolling version
 ```
 
-Without it:
+Skip this step if that prints 2 or later. If it prints 1, ask the user to quit Rolling, then move the old app out of
+the way:
+
+```sh
+mv /Applications/Rolling.app ~/.Trash/"Rolling 1.app"
+```
+
+Now put the new one in:
 
 ```sh
 tmp=$$(mktemp -d)
@@ -65,9 +71,9 @@ Then read what `rolling skill show` prints, since it won't be loaded until your 
 rolling check
 ```
 
-Rolling needs Screen Recording to film and Accessibility to click and type. They are given to the app you are
-running in, such as Terminal or your editor. If one is off, ask the user to turn it on in System Settings, Privacy &
-Security, and to open that app again. Wait for them, then run it again. You can't turn these on yourself.
+Rolling needs Screen Recording to film and Accessibility to click and type. If one is off, ask the user to turn on
+Rolling for it in System Settings, Privacy & Security. It has to be Rolling, not Terminal or the app you are running
+in. Wait for them, then run it again. You can't turn these on yourself.
 
 ## 6. Film something
 

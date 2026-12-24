@@ -125,6 +125,11 @@ fn mark(text: str) -> str {
 /// The page as it is written.
 pub fn page() -> str { let text = "${skill.PAGE}\n\n"; "$text$STAMP${mark(text)} -->\n" }
 
+/// The pages of the versions before 2, which had no such line.
+const BEFORE: [str; 3] = ["9216928579976854724", "13683849919727416034", "15399690288444182295"]
+
+fn is_before(m: str) -> bool { for b in BEFORE { if b == m { return true } }; false }
+
 pub enum Page { Missing, Current, Older, Changed }
 
 /// How a page that is there compares with ours.
@@ -132,7 +137,15 @@ pub fn state(old: str) -> Page {
     if old.is_empty() { return .Missing }
     if old == page() || old == skill.PAGE { return .Current }
     let at: u64 = old.find(STAMP) ?? old.len()
-    if at < old.len() && old == "${old[0..at]}$STAMP${mark(old[0..at])} -->\n" { .Older } else { .Changed }
+    if at < old.len() && old == "${old[0..at]}$STAMP${mark(old[0..at])} -->\n" || is_before(mark(old)) { .Older } else { .Changed }
+}
+
+/// Puts the page as it is now wherever an older one of ours is. A folder without one stays without.
+pub fn renew() needs { std.sys.Env, std.sys.Fs } {
+    for f in FOLDERS {
+        let path = std.path.join(home(), "$f/${rolling.cli.COMMAND}/SKILL.md")
+        if state(std.sys.Fs.read_text(path) ?? "") is .Older { std.sys.write_text(path, page()) ?? () }
+    }
 }
 
 /// Whether every folder has the page as it is now, or one somebody has made their own.

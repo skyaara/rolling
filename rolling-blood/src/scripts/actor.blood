@@ -737,7 +737,7 @@ fn played(mut s: Stage, mut acts: Vec<Act>) needs { rolling.mac.C, rolling.board
 }
 
 /// Stops filming when it has to end or is asked to, and saves the notes so far.
-fn heed(mut s: Stage) needs { rolling.mac.C, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } {
+pub fn heed(mut s: Stage) needs { rolling.mac.C, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } {
     let warning = ""
     s.ended = s.guard.check(s.r, mut warning)
     if !warning.is_empty() { std.sys.Stdio.eprintln(warning); rolling.control.report(s.status, "~$warning"); rolling.control.announce(warning, false) }

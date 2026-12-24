@@ -243,6 +243,7 @@ pub extern service C {
     fn speak(o: Obj, s: Sel, a: Obj, sound: Obj, marks: Obj) = "objc_msgSend"
 
     fn block_signals(how: i32, set: u64, was: u64) -> i32 = "sigprocmask"
+    fn on_signal(which: i32, does: u64) -> u64 = "signal"
     fn waiting_signals(set: u64) -> i32 = "sigpending"
 
     fn poll(fds: u64, n: u32, ms: i32) -> i32 = "poll"
@@ -438,6 +439,12 @@ pub fn Reply.wait(r: Reply, seconds: i64) -> bool needs { C, std.Unsafe } {
 pub fn Reply.got(r: Reply) -> Obj needs { std.Unsafe } { peek<Obj>(r.block.raw + VALUE) }
 pub fn Reply.error(r: Reply) -> Obj needs { std.Unsafe } { peek<Obj>(r.block.raw + ERROR) }
 
+/// Has the program live on when whoever reads what it says goes away. Otherwise the next word ends it at once.
+pub fn talk_on() needs { C } {
+    // SIGPIPE, SIG_IGN
+    let _ = C.on_signal(13, 1)
+}
+
 /// Holds back control-C and requests to quit, so the program can finish its work first. A second
 /// control-C can't get through either, so whoever calls this must keep asking `asked_to_quit`.
 pub fn quit_quietly() -> u64 needs { C, std.Unsafe } {
@@ -450,4 +457,12 @@ pub fn quit_quietly() -> u64 needs { C, std.Unsafe } {
 pub fn asked_to_quit(set: u64) -> bool needs { C, std.Unsafe } {
     let _ = C.waiting_signals(set + 4)
     peek<u32>(set + 4) & (1 | 2 | 16384) != 0
+}
+
+/// The path of the program that has a number, or nothing when none does.
+pub fn program_of(pid: i32) -> str needs { C } {
+    let b: Vec<u8> = Vec.zeroed_u8(4096)
+    let n = C.path_of(pid, mut b.items.slice_mut(0, 4096), 4096)
+    if n <= 0 { return "" }
+    std.text.from_utf8_slice(b[0..n.to_u64()]) catch { std.Malformed { .. } => "" }
 }

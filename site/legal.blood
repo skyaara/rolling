@@ -26,7 +26,7 @@ fn privacy() -> Vec<Section> {
         Section { name: "When it goes online", about: "Rolling only uses the internet for these.", rows: [
             ("Updates", "Once a day it asks GitHub whether there's a newer version. You can turn this off in Settings.")
             ("Narration voice", "The voice runs on your Mac. Some versions download its files from Hugging Face first.")
-            ("ElevenLabs", "If you choose to use it, Rolling sends it the words or the sound it needs for that command. Your key is kept in your Keychain.")
+            ("ElevenLabs", "If you choose to use it, Rolling sends it the words you have it speak in one of its voices, or the sound you have it listen to, and nothing else. Your key is kept in your Keychain.")
         ] }
         Section { name: "Your agent", about: "An agent that runs Rolling can read what Rolling tells it, such as the names of buttons in the app you're filming, and any pictures it asks for. What happens to that is up to the company that makes your agent, so have a look at their privacy policy too.", rows: [] }
         Section { name: "This site", about: "This site sets no cookies, has no analytics and doesn't ask you for anything. Everything on it comes from the same place as the page itself. As with any site, the company that hosts it may keep a short log of visits, with things like your IP address, to keep it running.", rows: [] }

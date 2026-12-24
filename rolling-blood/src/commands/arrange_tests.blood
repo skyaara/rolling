@@ -105,9 +105,12 @@ test "one of two just alike is told from the other" {
 
 test "a moment just off either end of the video is that end" {
     let w = Words { values: [], options: [("from", "-0.3"), ("to", "20.4")] }
-    assert w.near("from", -1.0, 20.0)? == 0.0 && w.near("to", -1.0, 20.0)? == 20.0
+    assert w.near("from", -1.0, 20.0, false)? == 0.0 && w.near("to", -1.0, 20.0, true)? == 20.0
     let far = Words { values: [], options: [("to", "60")] }
-    assert try { let _ = far.near("to", -1.0, 20.0)?; false } catch { Usage { .. } => true }
+    assert try { let _ = far.near("to", -1.0, 20.0, true)?; false } catch { Usage { .. } => true }
+    // Nothing can start after the end.
+    let late = Words { values: [], options: [("from", "21")] }
+    assert try { let _ = late.near("from", -1.0, 20.0, false)?; false } catch { Usage { .. } => true }
 }
 
 test "a mistyped word is answered with the one it may have been" {

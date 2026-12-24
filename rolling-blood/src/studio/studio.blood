@@ -522,9 +522,16 @@ fn settle(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
 // Opening and saving
 
 /// Saves what was changed. What something else has changed since stays changed too.
-fn keep(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+fn keep(mut s: State, later: bool = false) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
     if !is_open(s) || s.look == s.kept_look && s.edit == s.kept_edit { return }
     if is_gone(s) { s.save_again = s.now + 4.0; warn(mut s, "${plain_name(s.chosen)} isn't in its folder any more, so your changes can't be saved."); return }
+    let fd = std.sys.Fs.open(s.chosen, .Read) catch { std.sys.IoError { .. } => { s.save_again = s.now + 4.0; return } }
+    // A command may be in the middle of changing it. There is time to wait for that, unless this is the last chance.
+    if rolling.take.has_turn(fd, if later { 1 } else { 40 }) || !later { write_down(mut s) } else { s.save_again = s.now + 0.2 }
+    std.sys.Fs.close(move fd) ?? ()
+}
+
+fn write_down(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
     let was = s.edit.clone()
     meet(mut s)
     if s.edit != was { find_again(mut s, was); settle(mut s) }
@@ -550,7 +557,17 @@ fn is_gone(s: State) -> bool needs { std.sys.Fs } { !(std.sys.Fs.exists(rolling.
 /// Where `list` has what was at `i` in `old`.
 fn same_as<T: std.Clone + std.Eq>(old: Vec<T>, list: Vec<T>, i: u64) -> Option<u64> {
     if i >= old.len() { return .None }
+    // Two can be just alike.
+    if i < list.len() { if list[i] == old[i] { return .Some(i) } }
     for k in 0..list.len() { if list[k] == old[i] { return .Some(k) } }
+    .None
+}
+
+/// The same for a line, which is still the one it was when it says something else at the same moment.
+fn same_line(old: Vec<rolling.track.Line>, list: Vec<rolling.track.Line>, i: u64) -> Option<u64> {
+    if same_as(old, list, i) is .Some(k) { return .Some(k) }
+    if i >= old.len() || old.len() != list.len() { return .None }
+    for k in 0..list.len() { if std.f64.abs(list[k].t - old[i].t) < 0.001 { return .Some(k) } }
     .None
 }
 
@@ -565,11 +582,11 @@ fn find_again(mut s: State, was: rolling.edit.Edit) {
         .Cam(i) => if same_as(was.cams, e.cams, i) is .Some(k) { .Cam(k) } else { .Nothing }
         .Title(i) => if same_as(was.titles, e.titles, i) is .Some(k) { .Title(k) } else { .Nothing }
         .Caption(i) => if same_as(was.captions, e.captions, i) is .Some(k) { .Caption(k) } else { .Nothing }
-        .Line(i) => if same_as(was.lines, e.lines, i) is .Some(k) { .Line(k) } else { .Nothing }
+        .Line(i) => if same_line(was.lines, e.lines, i) is .Some(k) { .Line(k) } else { .Nothing }
         .Music(i) => if same_as(was.music, e.music, i) is .Some(k) { .Music(k) } else { .Nothing }
     }
     let now: Typing = match s.typing {
-        .Line(i) => if same_as(was.lines, e.lines, i) is .Some(k) { .Line(k) } else { .Nothing }
+        .Line(i) => if same_line(was.lines, e.lines, i) is .Some(k) { .Line(k) } else { .Nothing }
         .Caption(i) => if same_as(was.captions, e.captions, i) is .Some(k) { .Caption(k) } else { .Nothing }
         .Title(i) => if same_as(was.titles, e.titles, i) is .Some(k) { .Title(k) } else { .Nothing }
         _ => return
@@ -605,7 +622,9 @@ fn meet(mut s: State) needs { std.sys.Fs } {
         theirs.folded(s.length)
         // What a zoom follows is kept with the recording itself.
         for z in theirs.zooms { if z.aim is .Thing && z.path >= s.player[0].track.paths.len() { s.player[0].track = rolling.take.load(s.chosen) catch { rolling.take.Unreadable { .. } => break }; break } }
+        let added = theirs.clips != s.kept_edit.clips
         s.edit = s.edit.merged(s.kept_edit, theirs)
+        if added && s.chosen == s.held_in { s.held = s.edit.clips.clone() }
         s.kept_edit = theirs
         s.file_edit = edit_text
     }
@@ -961,7 +980,7 @@ fn learn(mut s: State) needs { std.sys.Fs } {
 
 // Helpers in the background
 
-fn status_file(s: State) -> str { std.path.join(s.work, "status") }
+fn status_file(s: State) -> str { std.path.join(s.work, rolling.library.STATUS) }
 
 fn begin(mut s: State, args: Vec<str>) -> bool needs { rolling.mac.C, std.sys.Process, std.sys.Fs, std.Unsafe } {
     let _ = std.sys.write_text(status_file(s), "") ?? ()
@@ -1016,7 +1035,8 @@ fn hear_back(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
     // What is being dragged is worked out from where it was, so nothing new may come in under it.
     if job.is_running() || !(s.grab is .Nothing) || s.staging { return }
     s.talk = .None
-    let unsaid = std.mem.take(mut s.unsaid)
+    // Words for a new line come back to be tried again, and only its own success is done with them.
+    let unsaid = if s.talking == "new" { std.mem.take(mut s.unsaid) } else { "" }
     let dir = s.talk_dir.clone()
     // It went to the Trash meanwhile.
     if !(std.sys.Fs.exists(dir) ?? false) { return }
@@ -1026,7 +1046,7 @@ fn hear_back(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
     let _ = std.sys.Fs.remove(ask) ?? ()
     let _ = std.sys.Fs.remove(said) ?? ()
     let good = job.worked() && !raw.is_empty()
-    if !good || raw.starts_with("!") { s.unsaid = unsaid }
+    if s.talking == "new" && dir == s.chosen && (!good || raw.starts_with("!")) { s.unsaid = unsaid }
     if raw.starts_with("!") { warn(mut s, raw[1..raw.len()].clone()) } else if good && s.talking == "voices" {
         let some = std.json.decode<Vec<rolling.voice.Voice>>(raw) catch { std.json.Bad { .. } => [] }
         let rest = s.voices.filter { v => !rolling.eleven.is_theirs(v.id) }
@@ -1048,6 +1068,9 @@ fn hear_back(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
         } else {
             try {
                 let track = rolling.take.load(dir)?
+                let fd = std.sys.Fs.open(dir, .Read)?
+                defer std.sys.Fs.close(move fd) ?? ()
+                let _ = rolling.take.has_turn(fd, 40)
                 let e = rolling.take.edit(dir, track)
                 if is_dropped(s, e) { return }
                 e = e.merged(s.talk_from, spoken)
@@ -1335,7 +1358,7 @@ fn tick(mut s: State) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Pr
     if s.sheet is .Access { hello_allowed(mut s) }
     if !s.note.text.is_empty() && s.now > s.note.until { s.note.until = 0.0 }
     // A script that is changing it saves too, one thing after another, so this waits until it is done.
-    if s.now - s.changed > 0.6 && s.now >= s.save_again && s.grab is .Nothing && s.changer.is_none() { keep(mut s); keep_dragged(mut s) }
+    if s.now - s.changed > 0.6 && s.now >= s.save_again && s.grab is .Nothing && s.changer.is_none() { keep(mut s, true); keep_dragged(mut s) }
     take_in(mut s)
     if s.now - s.listed > 3.0 {
         if s.screen is .Choosing { refresh(mut s) } else if !s.playing && !s.busy { s.listed = s.now; relist(mut s); welcome_first(mut s) }
@@ -1410,7 +1433,8 @@ fn fresh_line(mut s: State) {
     s.right = true
     s.tab = .Words
     s.pick = .Nothing
-    write_in(mut s, .Fresh, s.unsaid)
+    // While they are being spoken they are not to be written again.
+    write_in(mut s, .Fresh, if s.talk.is_some() { "" } else { s.unsaid })
 }
 
 // Doing what is asked
@@ -1501,6 +1525,7 @@ fn accept(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.sys.Env, std.sys.
                 let at = s.at
                 // The poster goes with it to its new name.
                 for p in mut s.posters { if p.0 == s.chosen { p.0 = there.clone() } }
+                if s.work == s.chosen { s.work = there.clone() }
                 s.chosen = ""
                 s.takes = []
                 relist(mut s)
@@ -2607,13 +2632,13 @@ pub fn open(take: str, first: str) -> u8 needs { ui.WindowHost, ui.MacUnsafeHost
     } else if s.takes.len() > 0 { open_take(mut s, s.takes[0].dir.clone()) }
     rolling.fonts.ready(rolling.library.root())
     command_first(mut s)
-    // Only the app is asked for them. A command has those of the terminal it runs in.
+    // Only the app is asked for them, and only when nothing else was wanted of it.
     if take.is_empty() && first.is_empty() && s.screen is .Studio && !rolling.update.home().is_empty() { let _ = ask_access(mut s) }
     s.can_update = rolling.update.can()
     if s.can_update {
         learn_news(mut s, false)
         if !s.settings.version.is_empty() && rolling.update.is_newer(rolling.VERSION, s.settings.version) { tell(mut s, "Rolling is now ${rolling.VERSION}", "") }
-        if s.settings.version != rolling.VERSION { s.settings.version = rolling.VERSION; keep_settings(mut s) }
+        if s.settings.version != rolling.VERSION { s.settings.version = rolling.VERSION; keep_settings(mut s); rolling.agents.renew() }
     }
     let still = calm()
     let dressed = false

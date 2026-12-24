@@ -23,6 +23,8 @@ pub fn main() -> u8 {
             let verb = args[0].clone()
             let rest = args.slice(1, args.len())
             filmed = verb == "record" || verb == "run"
+            // What would be left half done if it ended there and then.
+            if filmed || verb == "render" || verb == "export" || verb == "update" { rolling.mac.talk_on() }
             let asks = rest.len() > 0 && (rest[0] == "--help" || rest[0] == "-h")
             if verb == "studio" && !asks { return rolling.studio.open(if rest.len() > 0 { rolling.cli.opening(rest[0])? } else { "" }, "") }
             if verb == "welcome" && !asks { return rolling.studio.open("", "welcome") }

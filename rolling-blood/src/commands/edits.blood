@@ -723,7 +723,7 @@ fn tell_all(o: Open, json: bool) needs { std.sys.Stdio } {
         for i in 0..e.zooms.len() { let z = e.zooms[i]; out("zoom ${i + 1}\t${spanned(t, z.start, z.end)}\t${if z.scale > 0.0 { "${round2(z.scale)} times" } else { "as the look says" }}, on ${aim_name(z)}") }
         for i in 0..e.cams.len() { let c = e.cams[i].clone(); out("camera ${i + 1}\t${spanned(t, c.start, c.end)}\t${if c.path.is_empty() { rolling.path.said(c.pose) } else { "path ${path_text(t, c)}" }}") }
         for i in 0..e.titles.len() { let x = e.titles[i].clone(); out("title ${i + 1}\t${spanned(t, x.start, x.end)}\t${x.text.replace("\n", " / ")}") }
-        for i in 0..e.lines.len() { let l = e.lines[i].clone(); out("say ${i + 1}\t${said_at(t, l)}\t${l.text}") }
+        for i in 0..e.lines.len() { let l = e.lines[i].clone(); out("say ${i + 1}\t${said_at(t, e, i)}\t${l.text}") }
         let mute = silent(e)
         for i in 0..mute.len() { let c = e.captions[mute[i]].clone(); out("caption ${i + 1}\t${spanned(t, c.start, c.end)}\t${c.text}") }
         for i in 0..e.music.len() { let m = e.music[i].clone(); out("music ${i + 1}\t${round2(m.at)} to ${round2(std.f64.min(t.seconds, m.at + m.seconds))}\t${m.name}, volume ${round2(m.level)}") }
@@ -785,7 +785,7 @@ fn all_json(o: Open) -> str {
     some = []
     for i in 0..e.lines.len() {
         let l = e.lines[i].clone()
-        let at = if t.shows(l.t) { round2(t.video(l.t)) } else { "null" }
+        let at = if rolling.words.heard_at(e, t, i) is .Some(x) { round2(x) } else { "null" }
         some.push("{\"say\":${i + 1}${o.tag(rows, .Line, i)},\"at\":$at,\"seconds\":${round2(l.seconds)},\"text\":${text_of(l.text)},\"voice\":${text_of(l.voice)}}")
     }
     parts.push("\"lines\":${joined(some)}")
@@ -826,7 +826,7 @@ fn all_json(o: Open) -> str {
 
 fn spanned(t: rolling.clock.Clock, a: f64, b: f64) -> str { let all = t.shown(a, b); if all.is_empty() { "not in the video" } else { std.text.join(["${round2(x.from)} to ${round2(x.to)}" for x in all], ", ") } }
 /// When a line is heard. One that starts in a stretch left out never is, and one that starts goes on to its end.
-fn said_at(t: rolling.clock.Clock, l: rolling.track.Line) -> str { if t.shows(l.t) { let at = t.video(l.t); "${round2(at)} to ${round2(at + l.seconds)}" } else { "not in the video" } }
+fn said_at(t: rolling.clock.Clock, e: rolling.edit.Edit, i: u64) -> str { if rolling.words.heard_at(e, t, i) is .Some(at) { "${round2(at)} to ${round2(at + e.lines[i].seconds)}" } else { "not in the video" } }
 fn aim_name(z: rolling.track.Zoom) -> str { match z.aim { .Clicks => "clicks", .Pointer => "pointer", .Spot => "spot", .Thing => "thing" } }
 
 // ---- Numbers ----
@@ -845,12 +845,13 @@ fn left_of<T: std.Clone>(all: Vec<T>, i: u64) -> Vec<T> {
     out
 }
 
-/// A moment of a video `most` long. One just before it or just after it, as round a click, is its start or end.
-fn Words.near(mut w: Words, name: str, fallback: f64, most: f64) -> f64 fails { Usage } {
+/// A moment of a video `most` long. A start just before it, as round a click, is its own start, and an end
+/// just after it its end.
+fn Words.near(mut w: Words, name: str, fallback: f64, most: f64, ends: bool) -> f64 fails { Usage } {
     for o in mut w.options {
         if o.0 != name { continue }
         let v = rolling.numbers.parse(o.1) ?? continue
-        if v < 0.0 && v >= -2.0 { o.1 = "0" } else if v > most && v <= most + 2.0 { o.1 = "$most" }
+        if !ends && v < 0.0 && v >= -2.0 { o.1 = "0" } else if ends && v > most && v <= most + 2.0 { o.1 = "$most" }
     }
     w.number(name, fallback, 0.0, most)?
 }
@@ -864,8 +865,8 @@ fn Open.moments(o: Open, mut w: Words, was: Option<(f64, f64)>, usual: f64, what
         let all = o.time.shown(m.0, m.1)
         if !all.is_empty() { start = all[0].from; long = all[0].to - start }
     }
-    let from = w.near("from", w.number("at", -1.0, 0.0, most)?, most)?
-    let to = w.near("to", -1.0, most)?
+    let from = w.near("from", w.number("at", -1.0, 0.0, most)?, most, false)?
+    let to = w.near("to", -1.0, most, true)?
     let wide = w.number("for", -1.0, 0.1, 3600.0)?
     if was is .Some(m) { if from < 0.0 && to < 0.0 && wide < 0.0 { return m } }
     if from >= 0.0 { start = from }
@@ -1025,7 +1026,7 @@ fn add(mut o: Open, mut w: Words) needs { std.sys.Process, rolling.mac.C, rollin
         let other = recording(w.values[1])?
         let b = if other.is_empty() { o.bring(w.values[1])? } else { o.filmed(other)? }
         // It has a background of its own already.
-        if !other.is_empty() { c.take = other.clone(); if filled.is_none() { c.fill = true } }
+        if !other.is_empty() { c.take = from_here(other); if filled.is_none() { c.fill = true } }
         c.file = b.file.clone()
         c.kind = match b.kind {
             .Picture => .Picture
@@ -1488,7 +1489,7 @@ fn narrate(mut o: Open, mut w: Words) needs { rolling.mac.C, std.sys.Env, std.sy
     o.moved()
     // A script is told by `video()`.
     if !o.ids.is_empty() { return }
-    for i in 0..o.edit.lines.len() { let l = o.edit.lines[i].clone(); out("say ${i + 1}\t${said_at(o.time, l)}\t${l.text}") }
+    for i in 0..o.edit.lines.len() { let l = o.edit.lines[i].clone(); out("say ${i + 1}\t${said_at(o.time, o.edit, i)}\t${l.text}") }
     if o.edit.lines.is_empty() { out("Nothing is said in it.") }
 }
 

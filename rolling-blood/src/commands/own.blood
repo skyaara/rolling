@@ -13,7 +13,7 @@ pub fn stand_alone(args: Vec<str>) needs { rolling.mac.C, std.sys.Env, std.sys.P
     if rolling.update.home().is_empty() || (std.sys.Env.var("ROLLING_ALONE") ?? "") == "$mine" { return }
     let me = std.sys.Process.self_path() ?? ""
     let whose = rolling.mac.C.answers_for(mine)
-    if whose <= 0 || whose == mine || path_of(whose) == me { return }
+    if whose <= 0 || whose == mine || rolling.mac.program_of(whose) == me { return }
     let plan = rolling.mac.C.calloc(1, 64)
     // SETEXEC: in the place of this one.
     if rolling.mac.C.spawn_plan(plan) != 0 || rolling.mac.C.spawn_flags(plan, 64) != 0 || rolling.mac.C.spawn_alone(plan, 1) != 0 { return }
@@ -32,11 +32,4 @@ fn put(list: u64, i: u64, text: str) needs { rolling.mac.C, std.Unsafe } { std.f
 /// Text as C has it. It is never given back: this program is about to be replaced.
 fn kept(text: str) -> u64 needs { rolling.mac.C, std.Unsafe } {
     rolling.mac.C.get_ptr(rolling.mac.C.retain(rolling.mac.string(text)), rolling.mac.C.sel(c"UTF8String")).raw()
-}
-
-fn path_of(pid: i32) -> str needs { rolling.mac.C } {
-    let b: Vec<u8> = Vec.zeroed_u8(4096)
-    let n = rolling.mac.C.path_of(pid, mut b.items.slice_mut(0, 4096), 4096)
-    if n <= 0 { return "" }
-    std.text.from_utf8_slice(b[0..n.to_u64()]) catch { std.Malformed { .. } => "" }
 }

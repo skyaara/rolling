@@ -38,6 +38,13 @@ pub fn heard(e: rolling.edit.Edit, time: rolling.clock.Clock) -> Vec<(u64, f64)>
     out
 }
 
+/// When line `i` is heard in the video, or nothing when what it starts on was left out.
+pub fn heard_at(e: rolling.edit.Edit, time: rolling.clock.Clock, i: u64) -> Option<f64> {
+    for h in heard(e, time) { if h.0 == i { return .Some(h.1) } }
+    // One that has no sound yet is waited for by no other.
+    if i < e.lines.len() && time.shows(e.lines[i].t) { .Some(time.video(e.lines[i].t)) } else { .None }
+}
+
 /// The captions as they are in the video, in its own time. A line's own go with its voice, which is never
 /// hurried or cut; the rest are up while the moments they belong to are.
 pub fn shown(e: rolling.edit.Edit, time: rolling.clock.Clock) -> Vec<rolling.track.Caption> {
@@ -50,6 +57,9 @@ pub fn shown(e: rolling.edit.Edit, time: rolling.clock.Clock) -> Vec<rolling.tra
             let own = c.clone()
             own.start = std.f64.max(0.0, c.start + h.1 - l.t)
             own.end = std.f64.min(time.seconds, c.end + h.1 - l.t)
+            // One that began a little before the video does is that much further on.
+            let gone = own.start - (c.start + h.1 - l.t)
+            own.beats = [std.f64.max(0.0, b - gone) for b in c.beats]
             if own.end > own.start { out.push(own) }
         }
         rest = without(rest, l)
@@ -224,9 +234,12 @@ pub fn vtt(cues: Vec<(f64, f64, str)>) -> str {
 
 fn stem(video: str) -> str { if video.ends_with(".mp4") || video.ends_with(".mov") { video[0..video.len() - 4].clone() } else { video.clone() } }
 
+/// Where the subtitles beside a video go.
+pub fn beside(video: str) -> Vec<str> { ["${stem(video)}.srt", "${stem(video)}.vtt"] }
+
 /// Takes away the subtitles beside a video.
 pub fn clear_away(video: str) needs { std.sys.Fs } {
-    for end in ["srt", "vtt"] { std.sys.Fs.remove("${stem(video)}.$end") ?? () }
+    for f in beside(video) { std.sys.Fs.remove(f) ?? () }
 }
 
 /// Writes subtitles beside a finished video, when there is anything to say.

@@ -46,7 +46,8 @@ async function run() {
   // A graphics card can go away while the page is open. The headings are poured again, or drawn flat if that keeps on.
   const repour = async () => {
     const next = await liquid(blood, el('behind'), poured++ > 2)
-    metal = next; scrolled = -1
+    // Another page may have been opened meanwhile, with a heading of its own.
+    next.cast(); metal = next; scrolled = -1
   }
   const told = e.blood_alloc(TOLD * 4, 16) >>> 0
 
@@ -109,9 +110,9 @@ async function run() {
   let shown = HOME
   function show() {
     const what = [1, 2, 3, 4].map(i => HOME + i).find(what => '#' + blood.words(what) === location.hash) ?? HOME
-    if (what === shown) return
+    if (what === shown || over) return
     shown = what
-    if (e.page_show(handle, what)) metal.cast()
+    if (e.page_show(handle, what)) metal?.cast()
     document.title = blood.words(TITLE)
     if (what === HOME) { article.innerHTML = first; keyboard(false) }
     else article.replaceChildren(Object.assign(document.createElement('pre'), { textContent: blood.words(PLAIN) }))
@@ -146,6 +147,7 @@ async function run() {
   }
 
   function resize() {
+    if (over) return
     document.documentElement.classList.toggle('neon', document.documentElement.clientWidth >= 700)
     // A phone says it is wider than it is while something on the page is too wide for it.
     width = document.documentElement.clientWidth; height = innerHeight; scale = Math.min(devicePixelRatio || 1, 3)
@@ -224,6 +226,7 @@ async function run() {
     if (!asleep && metal && e.page_look(handle, performance.now() / 1000, sharp, told, TOLD)) metal.draw(new Float32Array(e.memory.buffer, told, TOLD))
     neon.draw(); cast.draw(); bits.draw()
   }
+  if (over) return
   requestAnimationFrame(frame)
   document.documentElement.classList.add('runs')
   keyboard(false)

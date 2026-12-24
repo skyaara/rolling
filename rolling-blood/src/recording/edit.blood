@@ -299,6 +299,10 @@ pub fn Edit.laid(e: Edit, seconds: f64) -> Vec<Clip> { if e.clips.is_empty() { [
 
 /// Turns ends and cuts kept the old way into clips.
 pub fn Edit.folded(mut e: Edit, seconds: f64) {
+    // A recording may be someone else's, and has no business with any file but its own.
+    e.clips = e.clips.filter { c => is_own(c.file) }
+    e.lines = e.lines.filter { l => is_own(l.file) }
+    e.music = e.music.filter { m => is_own(m.file) }
     if e.start <= 0.0 && e.end <= 0.0 && e.cuts.is_empty() { return }
     let cuts = std.mem.take(mut e.cuts)
     let (start, end) = (e.start, e.end)
@@ -308,6 +312,9 @@ pub fn Edit.folded(mut e: Edit, seconds: f64) {
     if end > 0.0 && end < seconds { e.cut(end, seconds, seconds) }
     e.cut(0.0, start, seconds)
 }
+
+/// Whether a name is one of a file in the recording's folder, or none.
+pub fn is_own(file: str) -> bool { !file.contains("/") && file != ".." }
 
 /// Takes `from` to `to` of the recording out, wherever it plays. Something always stays.
 pub fn Edit.cut(mut e: Edit, from: f64, to: f64, seconds: f64) {

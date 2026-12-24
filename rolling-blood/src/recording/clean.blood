@@ -47,7 +47,8 @@ pub fn hold(dir: str) needs { rolling.mac.C, std.sys.Fs } { std.sys.write_text(m
 pub fn let_go(dir: str) needs { std.sys.Fs } { std.sys.Fs.remove(mark(dir)) ?? () }
 pub fn is_held(dir: str) -> bool needs { rolling.mac.C, std.sys.Fs } {
     let pid = std.num.parse_i64((std.sys.Fs.read_text(mark(dir)) ?? "").trim()) ?? 0
-    pid > 0 && pid.to_i32() != rolling.mac.C.my_pid() && rolling.mac.C.kill(pid.to_i32(), 0) == 0
+    // One that ended without letting go leaves its number behind, which may be another program's by now.
+    pid > 0 && pid.to_i32() != rolling.mac.C.my_pid() && rolling.mac.program_of(pid.to_i32()).ends_with("/rolling")
 }
 
 /// Seconds since 1970.

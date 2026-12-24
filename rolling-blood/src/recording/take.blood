@@ -91,6 +91,16 @@ pub fn edit(dir: str, track: rolling.track.Track) -> rolling.edit.Edit needs { s
     e
 }
 
+/// Waits a little for its turn to write in a take, behind a command that is changing it. `fd` is the folder,
+/// opened, and closing it ends the turn.
+pub fn has_turn(fd: std.os.Fd, tries: u64) -> bool needs { rolling.mac.C, std.sys.Fs } {
+    for i in 0..tries {
+        if i > 0 { let _ = rolling.mac.C.usleep(10_000) }
+        if try { std.sys.Fs.lock(fd, .ExclusiveNonBlocking)?; true } catch { std.sys.IoError { .. } => false } { return true }
+    }
+    false
+}
+
 pub fn save_edit(dir: str, e: rolling.edit.Edit) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.write_text(changes(dir), std.json.encode(e))?
 }
@@ -121,6 +131,7 @@ pub fn load(dir: str) -> rolling.track.Track needs { std.sys.Fs } fails { Unread
         _ => fail Unreadable { why: "The take at $dir is damaged." }
     }
     if t.width < 1.0 || t.height < 1.0 { fail Unreadable { why: "The take at $dir has no window size." } }
+    t.lines = t.lines.filter { l => rolling.edit.is_own(l.file) }
     t
 }
 

@@ -10,12 +10,12 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(dirname "$here")
 app="$here/build/Rolling.app"
 work=$(mktemp -d)
+export PATH="$HOME/.blood/bin:$PATH"
 trap 'rm -rf "$work"' EXIT
 
 if [ $# -gt 0 ]; then
   cp "$1" "$work/rolling"
 else
-  export PATH="$HOME/.blood/bin:$PATH"
   (cd "$root" && blood build --opt z --lto full -o "$work/rolling") >&2
 fi
 
@@ -43,6 +43,12 @@ cp -R "$here/fonts" "$made/Contents/Resources/fonts"
 cp "$here/Credits.html" "$made/Contents/Resources/Credits.html"
 
 cp "$root/packages/psychoscript/LICENSE" "$made/Contents/Resources/Psychoscript LICENSE.txt"
+
+# So does Blood, whose library and tables are part of the program.
+blood=$(dirname "$(readlink -f "$(command -v blood)")")
+cp "$blood/LICENSE" "$made/Contents/Resources/Blood LICENSE.txt"
+cp "$blood/THIRD-PARTY-NOTICES.md" "$made/Contents/Resources/Blood THIRD-PARTY-NOTICES.txt"
+cp "$blood/UNICODE-LICENSE.txt" "$made/Contents/Resources/Unicode LICENSE.txt"
 
 # The clips the welcome shows, and a recording to try the Studio on.
 mkdir "$made/Contents/Resources/bento.take"

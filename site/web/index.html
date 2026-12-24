@@ -39,7 +39,7 @@ html { background: #090708; color: #f0edee; color-scheme: dark; scrollbar-color:
 #page > :is(#cast, #bits) { left: auto; right: 0; width: 300px }
 html:not(.neon) :is(#neon, #cast, #bits) { display: none }
 body { margin: 0; font: 16px/1.5 system-ui, sans-serif }
-#page { position: fixed; inset: 0; overflow: hidden; visibility: hidden; touch-action: pan-y pinch-zoom; -webkit-user-select: none; user-select: none }
+#page { position: fixed; inset: 0; overflow: hidden; visibility: hidden; touch-action: manipulation; -webkit-user-select: none; user-select: none }
 #page > canvas, #clips, #access { position: absolute; inset: 0; width: 100%; height: 100% }
 #page > canvas, #clips { pointer-events: none }
 #clips > div { position: absolute; border-radius: 10px; overflow: hidden; background: #0b0909 }

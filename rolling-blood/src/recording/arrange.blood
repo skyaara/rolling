@@ -25,7 +25,7 @@ fn moments(e: rolling.edit.Edit, what: What, i: u64) -> (f64, f64) {
 pub fn place(e: rolling.edit.Edit, time: rolling.clock.Clock, what: What, i: u64) -> Option<rolling.track.Span> {
     match what {
         .Clip => if i < time.spans.len() { .Some(time.spans[i]) } else { .None }
-        .Line => if time.shows(e.lines[i].t) { let at = time.video(e.lines[i].t); .Some(rolling.track.Span { from: at, to: at + e.lines[i].seconds }) } else { .None }
+        .Line => if rolling.words.heard_at(e, time, i) is .Some(at) { .Some(rolling.track.Span { from: at, to: at + e.lines[i].seconds }) } else { .None }
         .Music => if e.music[i].at < time.seconds { .Some(rolling.track.Span { from: e.music[i].at, to: std.f64.min(time.seconds, e.music[i].at + e.music[i].seconds) }) } else { .None }
         _ => {
             let (a, b) = moments(e, what, i)

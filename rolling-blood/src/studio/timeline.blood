@@ -164,7 +164,7 @@ fn lay_out(mut s: State) {
     for i in 0..s.edit.lines.len() {
         let l = s.edit.lines[i].clone()
         // What is said goes on whatever is cut under it.
-        if p.shows(l.t) { let at = p.video(l.t); all.push(Block { pick: .Line(i), lane: .Words, from: at, to: at + l.seconds, text: l.text, mine: true }) }
+        if rolling.words.heard_at(s.edit, p, i) is .Some(at) { all.push(Block { pick: .Line(i), lane: .Words, from: at, to: at + l.seconds, text: l.text, mine: true }) }
     }
     for i in 0..s.edit.captions.len() {
         let c = s.edit.captions[i].clone()
@@ -589,7 +589,7 @@ fn drag(mut s: State, by: f64, wide: f32) needs { rolling.mac.C, std.sys.Fs, std
         e.music[i] = m
     } else if s.pick is .Line(i) {
         if i >= e.lines.len() { return }
-        let at = std.f64.clamp(landed(s, c.video(e.lines[i].t) + by, e.lines[i].seconds, wide), 0.0, std.f64.max(0.0, s.seconds - 0.1))
+        let at = std.f64.clamp(landed(s, (rolling.words.heard_at(e, c, i) ?? c.video(e.lines[i].t)) + by, e.lines[i].seconds, wide), 0.0, std.f64.max(0.0, s.seconds - 0.1))
         rolling.words.move_to(mut e, i, c.source(at))
         shows = at + 0.02
     } else {

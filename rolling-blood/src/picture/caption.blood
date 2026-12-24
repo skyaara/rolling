@@ -161,7 +161,8 @@ pub fn set(index: u64, c: rolling.track.Caption, look: rolling.look.Look, w: f64
     rolling.mac.C.cf_release(gap_line)
     let less: f64 = if widest > most { most / widest } else { 1.0 }
     // So does more of it than there is room for.
-    let tall = h * ROOM - size * less * 1.5
+    // Two rows always have it, so that a caption with two is no smaller than one with one.
+    let tall = std.f64.max(h * ROOM - size * less * 1.5, size * less * (2.0 * 1.3 + 0.77))
     while less > 0.04 && rows_in([x * less for x in sizes], [if q { space * less } else { 0.0 } for q in first], most).to_f64() * size * less * 1.3 + size * less * 0.76 > tall { less *= 0.94 }
     if less < 1.0 { size *= less; space *= less; face = font(look.caption_font, look.caption_weight, size) }
     let gaps = [if q { space } else { 0.0 } for q in first]
@@ -381,7 +382,7 @@ pub fn room(captions: Vec<rolling.track.Caption>, look: rolling.look.Look, w: f6
         rows = std.f64.max(rows, std.f64.ceil(long / per_row))
     }
     // A caption that would take more is set smaller.
-    if rows == 0.0 { 0.0 } else { std.f64.min(h * ROOM, size * (1.3 * rows + 0.76 + 1.5)) }
+    if rows == 0.0 { 0.0 } else { std.f64.min(std.f64.max(h * ROOM, size * (2.0 * 1.3 + 0.76 + 1.5)), size * (1.3 * rows + 0.76 + 1.5)) }
 }
 
 /// A shortcut as keys side by side, `size` pixels tall. Its anchor is the bottom middle.

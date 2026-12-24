@@ -268,14 +268,18 @@ pub fn elements(mut w: Words) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, st
 }
 
 /// Says whether macOS lets Rolling film and work other apps, and asks for what is missing.
-pub fn check(w: Words) needs { rolling.mac.C, std.sys.Stdio, std.Unsafe } fails { Usage, Oops } {
+pub fn check(w: Words) needs { rolling.mac.C, std.sys.Process, std.sys.Stdio, std.Unsafe } fails { Usage, Oops } {
     w.done()?
     let films = rolling.mac.C.may_record()
     let works = rolling.mac.C.ax_trusted()
     out("Screen Recording   ${if films { "on" } else { "off: needed to film anything" }}")
     out("Accessibility      ${if works { "on" } else { "off: needed for scripts, and to size or place windows" }}")
+    if films && works { return }
+    // Asking is also what puts Rolling on the list there.
     if !films { let _ = rolling.mac.C.ask_record() }
-    if !films || !works { fail Oops { why: "Turn on what is off in System Settings, Privacy & Security, for the app you run rolling from. Then open that app again." } }
+    if !works { let _ = rolling.mac.C.ax_ask(rolling.mac.C.with2(rolling.mac.C.class(c"NSDictionary"), rolling.mac.C.sel(c"dictionaryWithObject:forKey:"), rolling.mac.yes(), rolling.mac.string("AXTrustedCheckOptionPrompt"))) }
+    // An app's own command counts as the app, whatever it is run from. Any other counts as what runs it.
+    fail Oops { why: if rolling.update.home().is_empty() { "Turn on what is off in System Settings, Privacy & Security, for the app you run rolling from. Then open that app again." } else { "Turn on Rolling for what is off, in System Settings, Privacy & Security. Then run this again." } }
 }
 
 // ---- Filming ----
@@ -297,8 +301,10 @@ const BY_YOU: str = "you stopped it"
 /// Where a new take was asked to go. Nothing is made there until filming is about to start.
 struct Spot { out: str, name: str }
 
-fn spot(mut w: Words) -> Spot needs { std.sys.Env, std.sys.Fs } fails { Usage, Oops } {
-    let s = Spot { out: full(w.take("out") ?? ""), name: rolling.library.tidy(w.take("name") ?? "") }
+fn spot(mut w: Words) -> Spot needs { rolling.mac.C, std.Unsafe, std.sys.Env, std.sys.Fs } fails { Usage, Oops } {
+    let out = full(w.take("out") ?? "")
+    // In full, since whoever stops or mends it may be somewhere else.
+    let s = Spot { out: if out.is_empty() { out.clone() } else { from_here(out) }, name: rolling.library.tidy(w.take("name") ?? "") }
     if !s.out.is_empty() && !s.name.is_empty() { fail Usage { why: "Use --out or --name, not both." } }
     if s.name.starts_with(".") { fail Usage { why: "A name can't start with a full stop." } }
     let dir = if !s.out.is_empty() { s.out.clone() } else if !s.name.is_empty() { std.path.join(home(), "${s.name}.take") } else { return s }
@@ -342,10 +348,15 @@ fn video_of(mut w: Words) -> Video needs { std.sys.Env, std.sys.Fs } fails { Oop
     let no = w.has("no-video")
     let nor = w.has("no-render")
     let v = Video { make: !no && !nor, to: full(w.take("video") ?? ""), force: w.has("force") }
-    if v.make && !v.to.is_empty() && !v.force && (std.sys.Fs.exists(v.to) ?? false) { fail Oops { why: taken_already(v.to) } }
+    if v.make && !v.to.is_empty() && !v.force { is_clear(v.to)? }
     v
 }
-fn taken_already(path: str) -> str { "There's already a file at $path. Choose another name, or add --force to replace it." }
+/// Fails when a video put there would take the place of something: a file of its name, or the subtitles beside it.
+fn is_clear(video: str) needs { std.sys.Fs } fails { Oops } {
+    let all: Vec<str> = [video.clone()]
+    for f in rolling.words.beside(video) { all.push(f.clone()) }
+    for f in all { if std.sys.Fs.exists(f) ?? false { fail Oops { why: "There's already a file at $f. Choose another name, or add --force to replace it." } } }
+}
 
 /// Reads what is to be filmed, and how, from the options.
 fn planned(mut w: Words, mut limits: rolling.settings.Settings) -> rolling.capture.Plan fails { Usage } {
@@ -641,8 +652,9 @@ fn printed(r: rolling.program.Ran, before: u64) needs { std.sys.Stdio } { for i 
 /// A line spoken before it is needed.
 struct Early { ready: rolling.actor.Ready, pace: f64 }
 
-/// The files for what some steps say, spoken now unless they already are.
-fn voiced(steps: Vec<rolling.script.Step>, setup: rolling.script.Setup, usual: str, dir: str, early: Vec<Early>, ears: rolling.control.Ears) -> Vec<rolling.actor.Ready> needs { rolling.mac.C, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Oops, rolling.voice.Mute } {
+/// The files for what some steps say, spoken now unless they already are. Before filming, `ears` can call
+/// it off between two of them.
+fn voiced(steps: Vec<rolling.script.Step>, setup: rolling.script.Setup, usual: str, dir: str, early: Vec<Early>, ears: Option<rolling.control.Ears>) -> Vec<rolling.actor.Ready> needs { rolling.mac.C, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Oops, rolling.voice.Mute } {
     let out: Vec<rolling.actor.Ready> = []
     for s in steps {
         if !(s.does is .Say) { continue }
@@ -654,7 +666,7 @@ fn voiced(steps: Vec<rolling.script.Step>, setup: rolling.script.Setup, usual: s
         let file = rolling.voice.fresh(dir)
         let said = rolling.voice.speak(s.text, v, pace, std.path.join(dir, file))?
         out.push(rolling.actor.Ready { text: s.text.clone(), voice: v.id.clone(), file, spoken: said })
-        still_wanted(ears)?
+        if ears is .Some(e) { still_wanted(e)? }
     }
     out
 }
@@ -693,7 +705,7 @@ pub fn run(mut w: Words, text: str, path: str, status: str) -> str needs { std.s
     for r in setup.render { if r.0 == "preset" { look = preset(r.1)? } }
     for r in setup.render {
         if r.0 == "preset" { continue }
-        if r.0 == "output" { if video.to.is_empty() { video.to = full(r.1); if video.make && !video.force && (std.sys.Fs.exists(video.to) ?? false) { fail Oops { why: taken_already(video.to) } } }; continue }
+        if r.0 == "output" { if video.to.is_empty() { video.to = full(r.1); if video.make && !video.force { is_clear(video.to)? } }; continue }
         dress(mut look, r.0, meaning(r.0, r.1)?)?
     }
     let plan = rolling.capture.Plan { fps: setup.fps, sound: setup.sound, prores: setup.codec == "prores", sound_from: setup.sound_from.clone() }
@@ -737,13 +749,13 @@ pub fn run(mut w: Words, text: str, path: str, status: str) -> str needs { std.s
     let kept = false
     defer if !kept { forget(dir, new) }
     // Every line is spoken before filming, so nothing waits on it.
-    let ready = voiced(script.steps, setup, limits.voice, dir, [], ears)?
+    let ready = voiced(script.steps, setup, limits.voice, dir, [], .Some(ears))?
     // What a program says after reading the app isn't known yet, but the lines written out in it are.
     let early: Vec<Early> = []
     if !ran.asks.is_empty() {
         let known = [r.text.clone() for r in ready]
         let steps = [rolling.script.Step { does: .Say, text: l.clone() } for l in rolling.program.lines(text) if !known.contains(l)]
-        for r in voiced(steps, setup, limits.voice, dir, [], ears)? { early.push(Early { ready: r.clone(), pace: setup.pace }) }
+        for r in voiced(steps, setup, limits.voice, dir, [], .Some(ears))? { early.push(Early { ready: r.clone(), pace: setup.pace }) }
         for r in ready { early.push(Early { ready: r.clone(), pace: setup.pace }) }
     }
     if setup.mouse != "quiet" || setup.keys == "real" {
@@ -758,6 +770,8 @@ pub fn run(mut w: Words, text: str, path: str, status: str) -> str needs { std.s
     let stage = rolling.actor.stage(move r, move cast, setup.clone(), move ready, move guard, dir)
     stage.ears = ears
     stage.status = status.clone()
+    // Whether every step was done.
+    let whole = false
     // Finish the movie even if the script gets stuck, so the take can be watched.
     let trouble = try {
         rolling.actor.begin(mut stage)?
@@ -769,11 +783,18 @@ pub fn run(mut w: Words, text: str, path: str, status: str) -> str needs { std.s
             more.setup.apps = setup.apps.clone()
             more.steps = more.steps.slice(script.steps.len(), more.steps.len())
             proofread(more)?
-            for r in voiced(more.steps, setup, limits.voice, dir, early, ears)? { stage.ready.push(r.clone()) }
+            // It is filming by now, so what is asked of it meanwhile is done, and not thrown away.
+            for s in more.steps {
+                if !(s.does is .Say) || !stage.ended.is_empty() { continue }
+                for r in voiced([s.clone()], setup, limits.voice, dir, early, .None)? { stage.ready.push(r.clone()) }
+                rolling.actor.heed(mut stage)
+            }
+            if !stage.ended.is_empty() { break }
             rolling.actor.perform(mut stage, more.steps)?
             for s in more.steps { script.steps.push(s.clone()) }
             ran = next
         }
+        whole = stage.ended.is_empty()
         rolling.actor.finish(mut stage)?
         ""
     } catch {
@@ -798,6 +819,8 @@ pub fn run(mut w: Words, text: str, path: str, status: str) -> str needs { std.s
     // The pill says it without the path, which nobody could read off it.
     if !trouble.is_empty() { rolling.control.announce("$trouble What was filmed is saved.", true) }
     if !trouble.is_empty() { fail Oops { why: "$trouble What was filmed is in $dir." } }
+    // Half a script is not what was asked for, unless whoever asked stopped it. The Studio shows what there is.
+    if !whole && !watched && !ended.is_empty() && ended != BY_YOU { fail Oops { why: "The script didn't get to its end. What was filmed is in $dir, and `rolling render` makes a video of it." } }
     out(dir)
     if video.make && !quit && !(watched && !ended.is_empty()) { rendered(dir, look, video.to, true, status, ears)? }
     dir.clone()
@@ -1069,7 +1092,7 @@ pub fn render(mut w: Words, status: str) needs { rolling.mac.C, rolling.control.
         return
     }
     // A video asked for by name never replaces one unasked; the take's own is made again.
-    if !to.is_empty() && !force && std.sys.Fs.exists(to)? { fail Oops { why: taken_already(to) } }
+    if !to.is_empty() && !force { is_clear(to)? }
     rendered(dir, look, to, false, status, rolling.control.ears(!status.is_empty()))?
 }
 
@@ -1506,7 +1529,10 @@ fn home_path(rest: str) -> str needs { std.sys.Env } { std.path.join(std.sys.Env
 /// A line every command file of ours has, so none but ours is ever replaced or removed.
 const OURS: str = "# Runs Rolling. Put here by `rolling install-cli`."
 
-fn is_ours(path: str) -> bool needs { std.sys.Fs } { (std.sys.Fs.read_text(path) ?? "").contains(OURS) }
+/// What the line was before version 2.
+const WAS_OURS: str = "# The Rolling command line, installed by Rolling.app"
+
+fn is_ours(path: str) -> bool needs { std.sys.Fs } { let text = std.sys.Fs.read_text(path) ?? ""; text.contains(OURS) || text.contains(WAS_OURS) }
 
 /// Where a new terminal window looks for commands, or nothing when its shell didn't say in time. It
 /// is asked as a terminal asks it, knowing nothing of where this program was started from.
