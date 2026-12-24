@@ -1,9 +1,8 @@
+.blood/
 .build/
-.swiftpm/
+/.claude/
 /recordings/
+/rolling-web/
 *.mov
 *.mp4
 .DS_Store
-.blood/
-/rolling-web/
-/.claude/

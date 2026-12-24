@@ -1,6 +1,6 @@
-# dmgbuild settings for Rolling's disk image (scripts/make-dmg.sh passes
+# dmgbuild settings for Rolling's disk image (app/release.sh passes
 # app= and background= with -D). Rolling.app on the left, Applications on
-# the right, over the background scripts/dmg-background.swift draws.
+# the right, over the background background.swift draws.
 import os.path
 
 app = defines["app"]  # noqa: F821 (dmgbuild provides `defines`)

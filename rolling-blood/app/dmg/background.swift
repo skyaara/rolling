@@ -1,11 +1,11 @@
-// Draws the DMG window's background, kept minimal: warm paper and one swoosh
-// of colour in motion, soft ribbons streaming from Rolling.app toward
+// Draws the DMG window's background, kept minimal: pale paper and one swoosh
+// of blood in motion, soft ribbons streaming from Rolling.app toward
 // Applications, faint at the tail and bright at the head, with a few speed
 // lines. The paper under the icons' labels stays clear, so Finder's dark
 // labels read on it.
-//   swift scripts/dmg-background.swift OUT_DIR
+//   swift app/dmg/background.swift OUT_DIR
 // Writes OUT_DIR/background.png (660×400) and background@2x.png; dmgbuild
-// joins them. The icon positions are the ones scripts/dmg-settings.py uses.
+// joins them. The icon positions are the ones settings.py uses.
 import AppKit
 import CoreImage
 
@@ -13,15 +13,15 @@ let out = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
 
 let size = CGSize(width: 660, height: 400)
 let app = CGPoint(x: 150, y: 190), applications = CGPoint(x: 510, y: 190)
-let paper = NSColor(srgbRed: 0.957, green: 0.949, blue: 0.925, alpha: 1)
+let paper = NSColor(srgbRed: 0.955, green: 0.945, blue: 0.947, alpha: 1)
 
 /// One ribbon: a wave along the swoosh, its colour, thickness and phase.
 struct Ribbon { var color: NSColor; var amplitude: CGFloat; var frequency: CGFloat; var phase: CGFloat; var offset: CGFloat; var width: CGFloat }
 let ribbons = [
-  Ribbon(color: NSColor(srgbRed: 0.56, green: 0.42, blue: 0.93, alpha: 1), amplitude: 16, frequency: 0.011, phase: 0.4, offset: -18, width: 22),
-  Ribbon(color: NSColor(srgbRed: 0.93, green: 0.4, blue: 0.45, alpha: 1), amplitude: 20, frequency: 0.009, phase: 1.9, offset: -4, width: 26),
-  Ribbon(color: NSColor(srgbRed: 0.97, green: 0.58, blue: 0.27, alpha: 1), amplitude: 14, frequency: 0.013, phase: 3.1, offset: 10, width: 22),
-  Ribbon(color: NSColor(srgbRed: 0.85, green: 0.68, blue: 0.24, alpha: 1), amplitude: 18, frequency: 0.010, phase: 4.6, offset: 2, width: 18),
+  Ribbon(color: NSColor(srgbRed: 0.42, green: 0.06, blue: 0.12, alpha: 1), amplitude: 16, frequency: 0.011, phase: 0.4, offset: -18, width: 22),
+  Ribbon(color: NSColor(srgbRed: 0.86, green: 0.12, blue: 0.23, alpha: 1), amplitude: 20, frequency: 0.009, phase: 1.9, offset: -4, width: 26),
+  Ribbon(color: NSColor(srgbRed: 0.94, green: 0.27, blue: 0.33, alpha: 1), amplitude: 14, frequency: 0.013, phase: 3.1, offset: 10, width: 22),
+  Ribbon(color: NSColor(srgbRed: 0.66, green: 0.08, blue: 0.16, alpha: 1), amplitude: 18, frequency: 0.010, phase: 4.6, offset: 2, width: 18),
 ]
 
 /// Where a ribbon is at `x`: a wave that settles flat as it nears the head.
