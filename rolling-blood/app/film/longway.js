@@ -9,7 +9,7 @@ scroll(-95, { at: [640, 250], duration: 0.8 })
 pause(0.1)
 scroll(95, { at: [640, 250], duration: 0.8 })
 click('Sunday hills')
-pause(3.7)
+pause(6.6)
 // Along the hills, with the runner on the map keeping up.
 drag('Position', { text: 'Position', dx: 330, dy: -40 }, { duration: 3.4 })
 pause(1.6)

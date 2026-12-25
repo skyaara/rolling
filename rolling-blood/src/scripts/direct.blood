@@ -269,8 +269,9 @@ pub fn place(
             setup.gap,
         )
         if all.w > own.w + 1.0 || all.h > own.h + 1.0 {
+            let other = if layout == "grid" { "" } else { ", or set({ layout: 'grid' })" }
             fail Lost {
-                why: "Those windows don't fit on the screen together. Try fewer, smaller ones with `size`, or set({ layout: 'grid' })."
+                why: "Those windows don't fit on the screen together. Try fewer, or smaller ones with `size`$other."
             }
         }
         for i in 0..n {

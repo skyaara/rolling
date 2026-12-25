@@ -43,7 +43,10 @@ fn Open.moments(o: Open, mut w: Words, was: Option<(f64, f64)>, usual: f64, what
     let wide = w.number("for", -1.0, 0.1, 3600.0)?
     if was is .Some(m) { if from < 0.0 && to < 0.0 && wide < 0.0 { return m } }
     if from >= 0.0 { start = from }
-    if start < 0.0 { fail Usage { why: "Say when $what starts: --at SECONDS, up to ${round2(most)}." } }
+    if start < 0.0 {
+        w.slip()?
+        fail Usage { why: "Say when $what starts: --at SECONDS, up to ${round2(most)}." }
+    }
     if wide > 0.0 { long = wide }
     if to >= 0.0 { long = to - start }
     if long < 0.05 { fail Usage { why: "The end has to come after the start." } }

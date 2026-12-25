@@ -159,6 +159,22 @@ test "a mistyped word is answered with the one it may have been" {
         Usage { why } => why
     }
     assert said == "There's no option called --sise here. Did you mean --size?"
+    // It is said before what is missing is asked for, as that is what it was meant to be.
+    for x in [
+        ("form", "There's no option called --form here. Did you mean --from?")
+        ("dry-run", "There's no option called --dry-run here."), ("scale", "")
+    ] {
+        let slip = Words { values: [], options: [(x.0.clone(), "2")] }
+        let _ = slip.take("at")
+        let _ = slip.take("from")
+        let why = try {
+            slip.slip()?
+            ""
+        } catch {
+            Usage { why } => why
+        }
+        assert why == x.1
+    }
 }
 
 test "a recording's name is one line, and short enough for a file" {

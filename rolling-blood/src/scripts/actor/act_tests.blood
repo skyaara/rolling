@@ -1,0 +1,12 @@
+/// What a script asks of the pointer, without an app to point at.
+namespace rolling.actor
+
+test "how long a drag takes says nothing of the way to where it starts" {
+    let step = rolling.script.Step { does: .Drag, seconds: 4.0 }
+    assert given(step, false) < 0.0 && given(step, true) == 4.0
+    step.does = .Scroll
+    assert given(step, false) < 0.0
+    // For a click it is the way there, as nothing else of it takes time.
+    step.does = .Click
+    assert given(step, false) == 4.0
+}

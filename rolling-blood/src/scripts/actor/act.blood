@@ -49,6 +49,8 @@ pub struct Act {
     found: Vec<rolling.ax.Found>
     /// What is being pressed.
     on: rolling.ax.Named
+    /// What the pointer becomes over the thing it is on its way to, until it gets there.
+    shape: rolling.track.Shape
     letters: Vec<u32>
     typed: u64
     scrolled: Hand
@@ -71,7 +73,7 @@ pub fn act(steps: Vec<rolling.script.Step>, lane: u64, who: u64, x: f64, y: f64)
     let h = Hand { x, y }
     Act {
         steps: steps.clone(), next: 0, step: rolling.script.Step {}, parts: [], at: 0, began: -1.0, looked: -9.0, hand: h, from: h, bend: h, to: h, end: h, long: 0.0
-        found: [], on: rolling.ax.Named { role: "", label: "" }, letters: [], typed: 0, scrolled: Hand {
+        found: [], on: rolling.ax.Named { role: "", label: "" }, shape: .Arrow, letters: [], typed: 0, scrolled: Hand {
             x: 0.0, y: 0.0
         }, quiet: false, straight: .None, holding: .None, presses: 0, down: false, who, lane, done: false, told: 0
     }
@@ -127,6 +129,7 @@ fn Act.turn(
             for f in a.found { f.close() }
             a.found = []
             a.on = rolling.ax.Named { role: "", label: "" }
+            a.shape = .Arrow
             if !a.step.app.is_empty() { a.who = who(s, a.step.app)? }
             continue
         }
@@ -197,18 +200,25 @@ fn work(
     }
 }
 
+/// The seconds a script gives the pointer to get somewhere, or below 0 when that goes by how far it is. What it says of
+/// a drag or of scrolling is how long those take, not the way there.
+fn given(s: rolling.script.Step, carry: bool) -> f64 {
+    if !carry && (s.does is .Drag || s.does is .Scroll) { -1.0 } else { s.seconds }
+}
+
 /// Moves the pointer on towards where it goes, with the button down if it is to `carry` something.
-fn glide(mut s: Stage, mut a: Act, carry: bool, fresh: bool, age: f64) -> bool needs { rolling.mac.C } {
+fn glide(mut s: Stage, mut a: Act, carry: bool, fresh: bool, age: f64) -> bool needs { rolling.mac.C, std.Unsafe } {
     if fresh {
         if carry { a.to = a.end }
         a.from = a.hand
         let far = std.f64.hypot(a.to.x - a.from.x, a.to.y - a.from.y)
-        a.long = if a.step.seconds >= 0.0 {
-            a.step.seconds
+        let asked = given(a.step, carry)
+        a.long = if asked >= 0.0 {
+            asked
         } else {
             std.f64.clamp(0.22 + far / 1500.0, 0.28, 1.0)
         }
-        if far < 1.0 && a.step.seconds < 0.0 { a.long = 0.0 }
+        if far < 1.0 && asked < 0.0 { a.long = 0.0 }
         // A hand moves in a slight arc.
         let side = (s.chance() - 0.5) * std.f64.min(far * 0.16, 60.0)
         if far > 1.0 {
@@ -224,12 +234,26 @@ fn glide(mut s: Stage, mut a: Act, carry: bool, fresh: bool, age: f64) -> bool n
         x: a.from.x + (a.to.x - a.from.x) * e + a.bend.x * arc
         y: a.from.y + (a.to.y - a.from.y) * e + a.bend.y * arc
     }
+    if !carry { arrive(mut s, mut a) }
     if carry {
         click(s, a, DRAGGED, 0)
     } else if s.setup.mouse == "real" && s.cast.len() > 0 {
         mouse(s, a.hand, MOVED, 0)
     }
     u >= 1.0
+}
+
+/// Changes the pointer as it comes over what it goes to. A script knows what that is, so no app has to be asked, which
+/// can take it a while.
+fn arrive(mut s: Stage, mut a: Act) needs { rolling.mac.C, std.Unsafe } {
+    if a.shape == .Arrow || a.found.is_empty() { return }
+    let f = a.found[0]
+    let place = rolling.mac.Rect { x: f.x, y: f.y, w: f.w, h: f.h }
+    let x = a.hand.x + s.r.origin.x
+    let y = a.hand.y + s.r.origin.y
+    if !rolling.asking.within(place, x, y) { return }
+    s.r.enters(a.lane, x, y, a.shape, place)
+    a.shape = .Arrow
 }
 
 /// How far along a glide is, `u` of the way through its time.
