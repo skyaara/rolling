@@ -1,10 +1,11 @@
 /// Putting something in the video: a picture, a video, a plain card or another recording.
 namespace rolling.cli
 
-/// Puts a picture, a video, another recording or a plain card in the video, or in place of part of it.
+/// Puts a picture, a video, another recording or a plain card in the video, or in place of part of it. Answers
+/// which clip it is.
 fn add(
     mut o: Open, mut w: Words
-) needs {
+) -> u64 needs {
     std.sys.Process, rolling.mac.C, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
 } fails { Usage, Oops, std.sys.IoError } {
     let whole = o.time.seconds
@@ -49,8 +50,8 @@ fn add(
         at = std.f64.min(x.0, rolling.clock.of(o.track, o.edit, o.look).seconds)
     }
     let i = rolling.clock.put_in(mut o.edit, c, at, o.track, o.look)
-    o.told("It is clip ${i + 1}.")
     o.moved()
+    i
 }
 
 /// `4-7` as two moments of the video.

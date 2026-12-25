@@ -53,13 +53,6 @@ fn narrate(
         } else if again.is_none() { fail Usage { why: "Say what is said: rolling say TAKE \"Text\" --at 3." } }
     }
     o.moved()
-    // A script is told by `video()`.
-    if !o.ids.is_empty() { return }
-    for i in 0..o.edit.lines.len() {
-        let l = o.edit.lines[i].clone()
-        out("say ${i + 1}\t${said_at(o.time, o.edit, i)}\t${l.text}")
-    }
-    if o.edit.lines.is_empty() { out("Nothing is said in it.") }
 }
 
 /// Captions nobody says. Those of narration belong to their line, which `say` changes.

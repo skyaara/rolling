@@ -91,7 +91,7 @@ the app itself did the wrong thing, change the script and film again. Anything e
    stays for whatever is left of it, so move or remove it if that looks wrong. Draw the timeline again after.
 5. Music: `rolling music TAKE song.wav`, then `rolling beat TAKE` lists its beats, and any time can be one: `b8` is
    beat 8, counted from 0.
-6. `rolling undo TAKE` takes back the last command, or a whole file of changes.
+6. `rolling undo TAKE` takes back the last command, or a whole file of changes, and says what that was.
 7. `rolling render TAKE film.mp4` makes the video, with its subtitles beside it as .srt and .vtt.
 
 If one part came out badly, film only that: `rolling run part.js --into TAKE --over 4-7.5`. To make one video
