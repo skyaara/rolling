@@ -13,6 +13,14 @@ fn tune(mut s: State, name: str, x: f64) needs { rolling.mac.C, std.sys.Fs, std.
             tune_title(mut s, i, name, x)
             return
         }
+        .Note(i) => if i < s.edit.notes.len() {
+            tune_note(mut s, i, name, x)
+            return
+        }
+        .Overlay(i) => if i < s.edit.overlays.len() {
+            if name == "size" { s.edit.overlays[i].size = x }
+            if name == "level" { s.edit.overlays[i].level = x }
+        }
         .Music(i) => if i < s.edit.music.len() {
             if name == "level" { s.edit.music[i].level = x }
             if name == "fade" { s.edit.music[i].fade = x > 0.5 }

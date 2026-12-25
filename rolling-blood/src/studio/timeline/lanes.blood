@@ -4,7 +4,19 @@ namespace rolling.studio
 
 /// What is chosen on the timeline.
 @derive(Copy, Eq)
-enum Pick { Nothing, Clip(u64), Zoom(u64), Auto(u64), Cam(u64), Title(u64), Caption(u64), Line(u64), Music(u64) }
+enum Pick {
+    Nothing
+    Clip(u64)
+    Zoom(u64)
+    Auto(u64)
+    Cam(u64)
+    Title(u64)
+    Caption(u64)
+    Line(u64)
+    Music(u64)
+    Note(u64)
+    Overlay(u64)
+}
 
 /// What a drag is doing: showing the moment under the pointer, drawing something new out along a
 /// lane, or moving what is chosen, one of its ends, or a place on a camera's path.
@@ -12,8 +24,8 @@ enum Pick { Nothing, Clip(u64), Zoom(u64), Auto(u64), Cam(u64), Title(u64), Capt
 enum Grab { Nothing, Seek, Stretch(Lane), Whole, Front, Back, Stop(u64) }
 
 @derive(Copy, Eq)
-enum Lane { Film, Zooms, Cams, Titles, Words, Music }
-const LANES: [Lane; 5] = [.Zooms, .Cams, .Titles, .Words, .Music]
+enum Lane { Film, Zooms, Cams, Titles, Tops, Words, Music }
+const LANES: [Lane; 6] = [.Zooms, .Cams, .Titles, .Tops, .Words, .Music]
 
 /// Something on a lane. One thing can be in two places when the clip it is on was parted.
 @derive(Eq)
@@ -35,8 +47,10 @@ const ROWS: (f32, f32) = (18.0, 64.0)
 const FILMS: (f32, f32) = (28.0, 112.0)
 const VIDEO: f32 = 160.0
 
-/// Which place in `tall_own` is a lane's, with the film's first.
-fn seat(l: Lane) -> u64 { match l { .Film => 0, .Zooms => 1, .Cams => 2, .Titles => 3, .Words => 4, .Music => 5 } }
+/// Which place in `tall_own` is a lane's, with the film's first. They are saved like this, so a new lane's comes last.
+fn seat(l: Lane) -> u64 {
+    match l { .Film => 0, .Zooms => 1, .Cams => 2, .Titles => 3, .Words => 4, .Music => 5, .Tops => 6 }
+}
 fn own_h(s: State, l: Lane) -> f32 {
     let i = seat(l)
     if i < s.tall_own.len() { s.tall_own[i] } else { 0.0 }
@@ -52,7 +66,7 @@ fn grown(s: State) -> f32 {
     if s.low_own <= 0.0 { return 0.0 }
     let used = RULER + EDGE
     let free: f32 = 0.0
-    for l in [Lane.Film, .Zooms, .Cams, .Titles, .Words, .Music] {
+    for l in [Lane.Film, .Zooms, .Cams, .Titles, .Tops, .Words, .Music] {
         let n = if l is .Film { 1.0f32 } else { rows(s, l).to_f32() }
         let own = own_h(s, l)
         used += n * (if own > 0.0 { own } else if l is .Film { FILM } else { LANE })
@@ -69,6 +83,7 @@ fn lane_hint(l: Lane) -> str {
         .Zooms => "Double-click to add a zoom"
         .Cams => "Double-click to add a camera move"
         .Titles => "Double-click to add a title"
+        .Tops => "Double-click to put a picture or video on top"
         .Words => "Double-click to add narration"
         .Music => "Double-click to add music"
     }
@@ -85,18 +100,22 @@ fn lane_tint(l: Lane) -> u64 {
         .Zooms => kit.ZOOMS
         .Cams => kit.CAMERAS
         .Titles => kit.TITLES
+        .Tops => kit.OVERLAYS
         .Words => kit.CAPTIONS
         .Music => kit.MUSIC
     }
 }
 
-fn lane_no(l: Lane) -> u64 { match l { .Film => 0, .Zooms => 0, .Cams => 1, .Titles => 2, .Words => 3, .Music => 4 } }
+fn lane_no(l: Lane) -> u64 {
+    match l { .Film => 0, .Zooms => 0, .Cams => 1, .Titles => 2, .Tops => 3, .Words => 4, .Music => 5 }
+}
 fn lane_mark(l: Lane) -> str {
     match l {
         .Film => "film"
         .Zooms => "plus.magnifyingglass"
         .Cams => "rotate.3d"
         .Titles => "textformat"
+        .Tops => "square.on.square"
         .Words => "text.bubble"
         .Music => "music.note"
     }
@@ -107,6 +126,7 @@ fn lane_key(l: Lane) -> str {
         .Zooms => "zooms"
         .Cams => "cameras"
         .Titles => "titles"
+        .Tops => "on top"
         .Words => "words"
         .Music => "music"
     }
@@ -119,6 +139,7 @@ fn lane_adds(l: Lane) -> (str, str) {
         .Zooms => ("Add a zoom here", "add zoom")
         .Cams => ("Add a camera move here", "add camera")
         .Titles => ("Add a title here", "add title")
+        .Tops => ("Put a picture or video on top", "add top")
         .Words => ("Add narration here", "add line")
         .Music => ("Add music", "add sound")
     }

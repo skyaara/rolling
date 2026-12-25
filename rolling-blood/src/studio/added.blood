@@ -118,6 +118,10 @@ fn use_file(mut s: State, path: str) needs { std.sys.Process, std.sys.Env, rolli
     }
     // A picture on the timeline goes into the video. Anywhere else it is the background.
     let low = s.drop_y > deep(s) - s.low - BAR
+    if low && lane_at(s, s.drop_y - (deep(s) - s.low)) is .Tops && goes_on_top(path) {
+        add_overlay(mut s, path)
+        return
+    }
     if !path.ends_with(".wgsl") && (low || !rolling.take.is_picture(path)) {
         add_file(mut s, path)
         return
@@ -153,6 +157,13 @@ fn use_file(mut s: State, path: str) needs { std.sys.Process, std.sys.Env, rolli
     }
     add_own(mut s, path)
     s.fade = true
+}
+
+/// Whether this is a file that can lie on top of the video.
+fn goes_on_top(path: str) -> bool {
+    if rolling.take.is_picture(path) { return true }
+    let end = std.text.ascii_lower_str(rolling.take.ending(path))
+    end == "mov" || end == "mp4" || end == "m4v"
 }
 
 /// The fonts to pick from, your own first. Those of `SYSTEM_FONTS` are left out, since the menus show them above

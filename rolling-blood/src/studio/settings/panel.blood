@@ -20,6 +20,8 @@ fn settings_key(s: State) -> str {
             .Clip(_) => "clip"
             .Zoom(_) => "zoom"
             .Title(_) => "title"
+            .Note(_) => "label"
+            .Overlay(_) => "overlay"
             .Music(_) => "music"
             .Caption(_) => "caption"
             _ => ""
@@ -35,6 +37,8 @@ fn alone(s: State) -> bool {
         .Clip(i) => i < s.clips.len() && i < s.spans.len()
         .Zoom(i) => i < s.edit.zooms.len()
         .Title(i) => i < s.edit.titles.len()
+        .Note(i) => i < s.edit.notes.len()
+        .Overlay(i) => i < s.edit.overlays.len()
         .Music(i) => i < s.edit.music.len()
         _ => false
     }

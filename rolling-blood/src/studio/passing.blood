@@ -77,6 +77,7 @@ fn tick(mut s: State) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Pr
     }
     hello_tick(mut s)
     if s.sheet is .Access { hello_allowed(mut s) }
+    if !(s.screen is .Studio) || !(s.sheet is .Nothing) { unaim(mut s) }
     if !s.note.text.is_empty() && s.now > s.note.until { s.note.until = 0.0 }
     // A script that is changing it saves too, one thing after another, so this waits until it is done.
     if s.now - s.changed > 0.6 && s.now >= s.save_again && s.grab is .Nothing && s.changer.is_none() {

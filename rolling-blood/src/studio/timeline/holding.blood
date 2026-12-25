@@ -113,6 +113,7 @@ fn press(mut s: State, x: f32, y: f32, clicks: u32, wide: f32) needs { rolling.m
     if clicks >= 2 {
         match pick {
             .Title(i) => type_in(mut s, .Title(i))
+            .Note(i) => type_in(mut s, .Label(i))
             .Line(i) => type_in(mut s, .Line(i))
             .Caption(i) => type_in(mut s, .Caption(i))
             _ => {}
@@ -152,7 +153,8 @@ fn add_on(mut s: State, l: Lane, t: f64) needs { rolling.mac.C, std.sys.Fs, std.
         .Cams => add_cam(mut s)
         .Titles => add_title(mut s)
         .Words => fresh_line(mut s)
-        .Music => s.asked_music = true
+        .Tops => s.asked_file = "media"
+        .Music => s.asked_file = "sound"
         _ => {}
     }
 }
@@ -198,13 +200,14 @@ fn drop_place(s: State, i: u64, t: f64) -> u64 {
     n
 }
 
-fn let_go(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+fn let_go(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.Unsafe } {
     let was = s.grab
     s.grab = .Nothing
-    if s.asked_music {
-        s.asked_music = false
-        let path = rolling.bar.choose("sound")
-        if !path.is_empty() { add_file(mut s, path) }
+    if !s.asked_file.is_empty() {
+        let kind = std.mem.replace(mut s.asked_file, "")
+        let path = rolling.bar.choose(kind)
+        if path.is_empty() { return }
+        if kind == "sound" { add_file(mut s, path) } else { add_overlay(mut s, path) }
         return
     }
     if s.pick is .Clip(i) {
@@ -214,6 +217,13 @@ fn let_go(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
             s.pick = .Clip(s.drop_at)
             settle(mut s)
             if s.drop_at < s.spans.len() { go(mut s, s.spans[s.drop_at].from) }
+        }
+    }
+    if s.pick is .Note(i) {
+        // At another time its thing may be somewhere else.
+        if i < s.before.notes.len() && i < s.edit.notes.len() {
+            let (a, b) = (s.before.notes[i].clone(), s.edit.notes[i].clone())
+            if a.start != b.start || a.end != b.end { find_label(mut s, i) }
         }
     }
     s.carry = 0.0
@@ -227,6 +237,8 @@ fn let_go(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
 fn bring_up(mut s: State) needs { rolling.mac.C } {
     match s.pick {
         .Title(i) => show_title(mut s, i)
+        .Note(_) => show_whole(mut s)
+        .Overlay(_) => show_whole(mut s)
         .Cam(i) => show_cam(mut s, i)
         .Clip(_) => {}
         .Music(_) => {}

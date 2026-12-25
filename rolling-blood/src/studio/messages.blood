@@ -171,6 +171,7 @@ fn on(
         .AddZoom => add_zoom(mut s)
         .AddCam => add_cam(mut s)
         .AddTitle => add_title(mut s)
+        .Aim(how) => aim(mut s, how)
         .AddLine => if is_open(s) { fresh_line(mut s) }
         .Remove => remove(mut s)
         .Take(p) => take(mut s, p)
@@ -299,7 +300,10 @@ fn on(
         }
         .Loud(which, x) => loudness(mut s, which, x)
         .Link(to) => rolling.helper.open_link("https://$to")
-        .Hush => s.note.until = 0.0
+        .Hush => {
+            unaim(mut s)
+            s.note.until = 0.0
+        }
         .LookForUpdate => if s.can_update {
             ask_updater(mut s, .Asked)
         } else {
@@ -334,7 +338,9 @@ fn on(
             keep_settings(mut s)
         }
         // What the note says was saved, whichever recording is open now.
-        .Follow => {
+        .Follow => if !(s.aiming is .Nothing) {
+            unaim(mut s)
+        } else {
             let made = rolling.library.made(s.work)
             if !made.is_empty() { rolling.helper.reveal(made) }
             s.note.until = 0.0

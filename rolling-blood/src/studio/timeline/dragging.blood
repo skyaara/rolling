@@ -275,7 +275,7 @@ fn drag_stop(
     go(mut s, stop_time(s, after, k))
 }
 
-/// Moves a zoom, a camera move, a title or a caption in `e`, or one end of it. Gives the second of the
+/// Moves a zoom, a camera move, a title, a label, a caption or what lies on top in `e`, or one end of it. Gives the second of the
 /// video to show, or nothing when it isn't there to move.
 fn drag_span(s: State, mut e: rolling.edit.Edit, by: f64, wide: f32) -> Option<f64> {
     let c = s.player[0].time
@@ -284,6 +284,8 @@ fn drag_span(s: State, mut e: rolling.edit.Edit, by: f64, wide: f32) -> Option<f
         .Cam(i) => if i < e.cams.len() { (e.cams[i].start, e.cams[i].end) } else { return .None }
         .Title(i) => if i < e.titles.len() { (e.titles[i].start, e.titles[i].end) } else { return .None }
         .Caption(i) => if i < e.captions.len() { (e.captions[i].start, e.captions[i].end) } else { return .None }
+        .Note(i) => if i < e.notes.len() { (e.notes[i].start, e.notes[i].end) } else { return .None }
+        .Overlay(i) => if i < e.overlays.len() { (e.overlays[i].start, e.overlays[i].end) } else { return .None }
         _ => return .None
     }
     let .Some((from, to)) = c.ends(was.0, was.1) else { return .None }
@@ -318,6 +320,14 @@ fn drag_span(s: State, mut e: rolling.edit.Edit, by: f64, wide: f32) -> Option<f
         .Caption(i) => {
             e.captions[i].start = a
             e.captions[i].end = b
+        }
+        .Note(i) => {
+            e.notes[i].start = a
+            e.notes[i].end = b
+        }
+        .Overlay(i) => {
+            e.overlays[i].start = a
+            e.overlays[i].end = b
         }
         _ => {}
     }
