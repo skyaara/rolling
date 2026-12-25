@@ -161,8 +161,7 @@ fn rehearsed(
         let app = rolling.mac.NIL
         let window = rolling.mac.NIL
         if seen is .Some(w) {
-            app = rolling.mac.C.ax_app(w.pid)
-            let _ = rolling.mac.C.ax_patience(app, 2.0)
+            app = rolling.ax.app(w.pid, 2.0)
             // The first answer can be empty, as when filming.
             let until = rolling.mac.C.now() + 4.0
             window = rolling.ax.window(app, w.id)

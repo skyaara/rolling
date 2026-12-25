@@ -298,8 +298,7 @@ pub fn gather(
     let cast: Vec<rolling.actor.Player> = []
     for a in setup.apps {
         let w = find(a)?
-        let app = rolling.mac.C.ax_app(w.pid)
-        let _ = rolling.mac.C.ax_patience(app, 2.0)
+        let app = rolling.ax.app(w.pid, 2.0)
         // Many apps only describe themselves once something asks, so the first answer can be empty.
         let until = rolling.mac.C.now() + 4.0
         let window = rolling.ax.window(app, w.id)

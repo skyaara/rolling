@@ -300,6 +300,15 @@ pub fn holds(e: rolling.mac.Obj, value: str) -> bool needs { rolling.mac.C, std.
     false
 }
 
+/// An app by its number, to ask things of, which may take `patience` seconds for each answer. Chrome, and apps made
+/// with it, tell nothing about a page until the app itself is asked what it is. The page follows a moment later.
+pub fn app(pid: i32, patience: f64) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } {
+    let a = rolling.mac.C.ax_app(pid)
+    let _ = rolling.mac.C.ax_patience(a, patience.to_f32())
+    let _ = words(a, "AXRole")
+    a
+}
+
 /// The Accessibility element for a window, kept until released, or nil.
 pub fn window(app: rolling.mac.Obj, id: u32) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } {
     let list = attribute(app, "AXWindows")

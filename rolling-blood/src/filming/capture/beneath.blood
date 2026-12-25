@@ -89,17 +89,35 @@ fn around(e: rolling.mac.Obj) -> (rolling.track.Shape, rolling.mac.Rect) needs {
     (shape_for(roles, upright), place)
 }
 
-/// A question that was put: about which pointer, when, and where it was.
+/// A question that was put: about which pointer, when, where it was, and whether it was there the time before too.
 @derive(Copy)
-struct Put { lane: u64, t: f64, x: f64, y: f64 }
+struct Put { lane: u64, t: f64, x: f64, y: f64, again: bool = false }
 
-/// Where a pointer was last seen, the thing it is over while it isn't an arrow, and when it last left one.
+/// Where a pointer was last seen, the thing it is over while it isn't an arrow, when it last left one, and whether the
+/// last answer said that it is over nothing after all.
 @derive(Copy)
-struct Seen { lane: u64, t: f64, x: f64, y: f64, slow: bool, on: Option<rolling.mac.Rect>, left: f64 }
+struct Seen {
+    lane: u64
+    t: f64
+    x: f64
+    y: f64
+    slow: bool
+    on: Option<rolling.mac.Rect>
+    left: f64
+    doubt: bool = false
+}
 
-/// What an app answered about a pointer: when that was asked, what to draw, and where the thing is.
+/// What an app answered about a pointer: when that was asked, what to draw, where the thing is, and where the pointer
+/// was.
 @derive(Copy, Eq, Show)
-pub struct Answer { pub lane: u64, pub t: f64, pub shape: rolling.track.Shape, pub place: rolling.mac.Rect }
+pub struct Answer {
+    pub lane: u64
+    pub t: f64
+    pub shape: rolling.track.Shape
+    pub place: rolling.mac.Rect
+    pub x: f64
+    pub y: f64
+}
 
 pub struct Asker {
     at: u64
@@ -135,23 +153,21 @@ fn ready(pids: Vec<i32>, work: u64) -> Asker needs { rolling.mac.C, std.Unsafe }
         let known = false
         for p in a.apps { if p.0 == pid { known = true } }
         if known { continue }
-        let app = rolling.mac.C.ax_app(pid)
-        let _ = rolling.mac.C.ax_patience(app, PATIENCE.to_f32())
-        a.apps.push((pid, app))
+        a.apps.push((pid, rolling.ax.app(pid, PATIENCE)))
     }
     a
 }
 
-/// Whether to ask about a pointer again, `t` seconds in.
+/// Whether to ask about a pointer again, `t` seconds in. One that has just come to rest is asked about twice: Chrome
+/// answers first for where the pointer was before, and only then for where it is.
 fn is_due(last: Vec<Put>, lane: u64, x: f64, y: f64, t: f64) -> bool {
     for p in last {
-        if p.lane == lane {
-            let moved = std.f64.abs(p.x - x) >= 1.0 || std.f64.abs(p.y - y) >= 1.0
-            return t - p.t >= if moved { EVERY } else { RESTING }
-        }
+        if p.lane == lane { return t - p.t >= if p.again && !has_moved(p, x, y) { RESTING } else { EVERY } }
     }
     true
 }
+
+fn has_moved(p: Put, x: f64, y: f64) -> bool { std.f64.abs(p.x - x) >= 1.0 || std.f64.abs(p.y - y) >= 1.0 }
 
 /// Whether a place is on a thing.
 pub fn within(r: rolling.mac.Rect, x: f64, y: f64) -> bool { x >= r.x && y >= r.y && x <= r.x + r.w && y <= r.y + r.h }
@@ -170,6 +186,7 @@ pub fn Asker.moved(mut a: Asker, lane: u64, x: f64, y: f64, t: f64) -> bool {
         let .Some(r) = s.on else { return false }
         if within(r, x, y) { return false }
         s.on = .None
+        s.doubt = false
         s.left = t
         return true
     }
@@ -184,20 +201,32 @@ pub fn Asker.left(mut a: Asker, lane: u64, t: f64) -> bool {
         if s.lane != lane { continue }
         let was = s.on.is_some()
         s.on = .None
+        s.doubt = false
         s.left = t
         return was
     }
     false
 }
 
-/// Keeps where the thing is that a pointer is over, so that leaving it is seen. `false` when the answer came so late
-/// that the pointer has left it already.
+/// Keeps where the thing is that a pointer is over, so that leaving it is seen. `false` when the answer isn't to be
+/// used: it came so late that the pointer has left already, it is about a thing somewhere else, or it says for the
+/// first time that there is nothing where there was something.
 pub fn Asker.over(mut a: Asker, got: Answer) -> bool {
     for s in mut a.seen {
         if s.lane != got.lane { continue }
         if got.t < s.left { return false }
-        // One that doesn't say how large it is counts as left with the next move.
-        s.on = if got.shape == .Arrow { .None } else { .Some(got.place) }
+        if got.shape == .Arrow {
+            if s.on.is_some() && !s.doubt {
+                s.doubt = true
+                return false
+            }
+            s.on = .None
+        } else {
+            // One that doesn't say how large it is counts as left with the next move.
+            if got.place.w > 0.0 && !within(got.place, got.x, got.y) { return false }
+            s.on = .Some(got.place)
+        }
+        s.doubt = false
     }
     true
 }
@@ -209,6 +238,7 @@ pub fn Asker.entered(mut a: Asker, lane: u64, x: f64, y: f64, t: f64, place: rol
         if s.lane != lane { continue }
         s.on = .Some(place)
         s.left = t
+        s.doubt = false
     }
 }
 
@@ -225,7 +255,8 @@ pub fn Asker.ask(mut a: Asker, lane: u64, pid: i32, x: f64, y: f64, t: f64) need
         rolling.mac.poke<rolling.mac.Obj>(a.at + APP, app.1)
         rolling.mac.poke<f64>(a.at + X, x)
         rolling.mac.poke<f64>(a.at + Y, y)
-        let put = Put { lane, t, x, y }
+        let again = a.last.any { p => p.lane == lane && !has_moved(p, x, y) }
+        let put = Put { lane, t, x, y, again }
         a.open = .Some(put)
         a.last = [p for p in a.last if p.lane != lane]
         a.last.push(put)
@@ -248,6 +279,6 @@ pub fn Asker.answer(
             .Arrow
         } else {
             rolling.track.SHAPES[n]
-        }, place: rolling.mac.peek<rolling.mac.Rect>(a.at + PLACE)
+        }, place: rolling.mac.peek<rolling.mac.Rect>(a.at + PLACE), x: put.x, y: put.y
     })
 }
