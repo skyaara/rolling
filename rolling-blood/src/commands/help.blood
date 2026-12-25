@@ -368,7 +368,8 @@ TAKE is a name from the list, a folder, or `last`. `rolling help edit` is about 
 """
 
 const EDIT: str = """
-rolling timeline TAKE                   its timeline, drawn: a row for each kind of thing, more where they overlap
+rolling timeline TAKE                   its timeline, drawn: a row for each kind of thing, more where they
+                                        overlap, and what was clicked, typed and pressed while filming
 rolling edit TAKE [--json]              all that is in it, with numbers, and what was clicked and typed when
 rolling edit TAKE CHANGES.js            many changes at once: all, or none when one can't be made
 rolling edit TAKE --do "title('Hi', { at: 1 })"     the same, typed here; - reads them from another program
@@ -603,10 +604,54 @@ pub fn knows(name: str) -> bool {
     false
 }
 
-/// The page on a topic or a command. One nobody has heard of gets the first page.
+/// Whether any page has a word such as `--size`, and not only a longer one that begins like it.
+pub fn mentions(word: str) -> bool {
+    for p in PAGES {
+        let from: u64 = 0
+        loop {
+            from = p.1.find_from(word, from) catch { NotFound => break }
+            from += word.len()
+            if from >= p.1.len() { return true }
+            let next = p.1.byte(from)
+            if next != '-' && !(next >= 'a' && next <= 'z') { return true }
+        }
+    }
+    false
+}
+
+/// What the page on editing says of one command, as it is written there: the lines it begins, and the ones under them.
+fn one_edit(command: str) -> str {
+    let out = ""
+    let on = false
+    for line in EDIT.lines() {
+        if !line.starts_with(" ") { on = line.starts_with("rolling ") && line.contains("rolling $command") }
+        if on { out.push("$line\n") }
+    }
+    if out.is_empty() { return out }
+    // These two take neither a time nor a number.
+    if command.starts_with("undo") || command.starts_with("redo") {
+        out.push("\n`rolling help edit` has the rest.\n\n")
+        return out
+    }
+    out.push("\nTimes are seconds into the video as it plays now. ")
+    if out.contains("--y Y") || out.contains("--y 200") {
+        out.push("--x and --y are points from the window's top left. ")
+    }
+    out.push("Numbers are as `rolling timeline TAKE` shows them.\n`rolling help edit` has the rest.\n\n")
+    out
+}
+
+/// The page on a topic. A command that changes a video gets only its own part of the page on editing. One nobody has heard of gets the first page.
 pub fn topic(name: str) -> str {
     let page = "main"
-    for t in TOPICS { if t.0 == rolling.script.plain(name) { page = t.1.clone() } }
+    let want = rolling.script.plain(name)
+    for t in TOPICS { if t.0 == want { page = t.1.clone() } }
+    if page == "edit" && want != "edit" && want != "editing" {
+        let own = one_edit(
+            if want == "path" { "camera TAKE" } else if want == "clip" { "change TAKE clip" } else { "$want TAKE" }
+        )
+        if !own.is_empty() { return own }
+    }
     let out = ""
     for p in PAGES { if p.0 == page || page == "all" { out.push(p.1) } }
     out

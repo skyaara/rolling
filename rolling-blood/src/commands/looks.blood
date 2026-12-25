@@ -14,7 +14,7 @@ fn saved(name: str) -> rolling.look.Preset needs { std.sys.Env, std.sys.Fs } fai
         why: if all.is_empty() {
             "There's no preset called $name, and none is saved yet. `rolling preset save` makes one."
         } else {
-            "There's no preset called $name. `rolling preset list` shows them."
+            "There's no preset called $name. There ${if all.len() == 1 { "is" } else { "are" }} ${std.text.join([p.name.clone() for p in all], ", ")}."
         }
     }
 }
@@ -93,7 +93,7 @@ pub fn presets(
         if json {
             out(as_json(preset(name)?))
         } else {
-            for p in preset(name)?.pairs() { if p.0 != "preset" { out("--${p.0} ${p.1}") } }
+            for p in preset(name)?.settings() { if p.0 != "preset" { out("--${p.0} ${p.1}") } }
         }
         return
     }
@@ -143,17 +143,9 @@ pub fn presets(
     keep_preset(mut w, name, what == "set")?
 }
 
-/// A preset's look as JSON, by the names its options have.
+/// A look as JSON, by the names its options have.
 fn as_json(l: rolling.look.Look) -> str {
-    let out: Vec<str> = []
-    let all = l.pairs()
-    for i in 0..all.len() {
-        // Some are written twice, and the last is the one that counts.
-        let again = all[i].0 == "preset"
-        for k in i + 1..all.len() { if all[k].0 == all[i].0 { again = true } }
-        if !again { out.push("${std.json.encode(all[i].0)}:${std.json.encode(all[i].1)}") }
-    }
-    "{${std.text.join(out, ",")}}"
+    "{${std.text.join(["${std.json.encode(p.0)}:${std.json.encode(p.1)}" for p in l.settings() if p.0 != "preset"], ",")}}"
 }
 
 fn list_shaders(
@@ -302,6 +294,20 @@ fn show_dials(id: str) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { 
 /// The option that uses a shader.
 fn way_of(id: str) -> str needs { std.sys.Fs } {
     match rolling.shade.part(id) { .Ground => "shader", .Over => "effect", .Cut => "join" }
+}
+
+/// The shaders that go with an option, those that come with Rolling and your own, by their names.
+fn shaders_for(option: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    let over = option == "effect"
+    let all: Vec<str> = [n.1.clone() for n in if over { rolling.shade.over_names() } else { rolling.shade.names() }]
+    for s in rolling.library.shaders(home()) {
+        if (rolling.shade.part(s) is .Over) != over || rolling.shade.part(s) is .Cut { continue }
+        let name = rolling.library.file_name(s)
+        all.push(name[0..name.len() - 5].clone())
+    }
+    // An effect can be left out again.
+    if over { all.push("none") }
+    "${std.text.join(all.slice(0, all.len() - 1), ", ")} and ${all[all.len() - 1]}"
 }
 
 /// A shader by its name, by a file's path, or by the name of one of your own.

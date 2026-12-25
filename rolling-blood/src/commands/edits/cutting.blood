@@ -19,8 +19,8 @@ fn cut(
     if w.values.len() == 2 { fail Usage { why: "A cut needs where it starts and where it ends, in seconds." } }
     let parts: Vec<(f64, f64)> = [(end, whole)]
     if w.values.len() >= 3 {
-        let a = ranged(w.values[1], "FROM", 0.0, whole)?
-        let b = ranged(w.values[2], "TO", 0.0, whole)?
+        let a = moment(w.values[1], "The start", whole)?
+        let b = moment(w.values[2], "The end", whole)?
         parts.push((std.f64.min(a, b), std.f64.max(a, b)))
     }
     parts.push((0.0, start))
@@ -43,11 +43,20 @@ fn split(
     mut o: Open, mut w: Words
 ) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { Usage, Oops, std.sys.IoError } {
     w.done()?
-    let t = ranged(w.values[1], "AT", 0.0, o.time.seconds)?
+    let t = moment(w.values[1], "The moment", o.time.seconds)?
     if !o.edit.split(o.time.clip_at(t), o.time.source(t), o.track.seconds) {
         fail Oops { why: "That is too near the end of a clip to part it there." }
     }
     o.moved()
+}
+
+/// Which clips are two halves of one, to go on from "Clips 3 and 4 aren't": "Clips 1 and 2 are.", or
+/// "These are: 1 and 2, 2 and 3."
+fn Open.halves(o: Open, are: str) -> str {
+    let all = o.time.clips
+    let pairs: Vec<str> = ["${i + 1} and ${i + 2}" for i in 0..all.len() if rolling.arrange.meets(all, i)]
+    if pairs.is_empty() { return "No two clips here $are." }
+    if pairs.len() == 1 { "Clips ${pairs[0]} $are." } else { "These $are: ${std.text.join(pairs, ", ")}." }
 }
 
 /// Makes a clip and the one after it one again.
@@ -57,11 +66,13 @@ fn merge(mut o: Open, w: Words) fails { Usage, Oops } {
     if picks.len() != 1 { fail Usage { why: "One at a time: the number of the first of the two." } }
     let i = picks[0]
     if i + 1 >= o.time.clips.len() {
-        fail Oops { why: "Clip ${i + 1} is the last one, so there's nothing after it to merge it with." }
+        fail Oops {
+            why: "Clip ${i + 1} is the last one, so there's nothing after it to merge it with. ${o.halves("can be merged")}"
+        }
     }
     if !rolling.arrange.merge(mut o.edit, i, o.track.seconds) {
         fail Oops {
-            why: "Clips ${i + 1} and ${i + 2} aren't two halves of one clip with nothing left out between them."
+            why: "Clips ${i + 1} and ${i + 2} aren't two halves of one clip with nothing left out between them. ${o.halves("are")}"
         }
     }
     o.moved()

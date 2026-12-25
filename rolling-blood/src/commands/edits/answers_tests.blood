@@ -1,0 +1,262 @@
+/// What the editing commands answer.
+namespace rolling.cli
+
+/// What a command says is wrong, or nothing when it goes through.
+fn refusal(verb: str, mut o: Open, args: Vec<str>) -> str needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } {
+    try {
+        let w = read(args)?
+        if verb == "cut" {
+            cut(mut o, mut w)?
+        } else if verb == "split" {
+            split(mut o, mut w)?
+        } else {
+            merge(mut o, w)?
+        }
+        ""
+    } catch {
+        Usage { why } => why
+        Oops { why } => why
+        std.sys.IoError { .. } => "Couldn't write."
+    }
+}
+
+test "a moment past the end is answered in plain words" {
+    provide { std.sys.Host } {
+        let o = bench(rolling.edit.Edit {})
+        assert refusal("cut", mut o, ["One", "0", "100"]) == "The end has to be between 0 and 20."
+        assert refusal("cut", mut o, ["One", "x", "3"]) == "The start has to be between 0 and 20."
+        assert refusal("split", mut o, ["One", "21"]) == "The moment has to be between 0 and 20."
+        // It is told as the timeline tells it, and goes when it is typed.
+        o.track.seconds = 15.6757
+        o.moved()
+        assert refusal("split", mut o, ["One", "40"]) == "The moment has to be between 0 and 15.68."
+        assert refusal("cut", mut o, ["One", "15", "15.68"]).is_empty() && o.time.seconds == 15.0
+        o = bench(rolling.edit.Edit {})
+        // The end as it is told may be a hair past the real one.
+        assert refusal("cut", mut o, ["One", "5", "20.005"]).is_empty() && o.time.seconds == 5.0
+    }
+}
+
+test "a merge that can't be made says which can" {
+    provide { std.sys.Host } {
+        let o = bench(rolling.edit.Edit {})
+        assert refusal("merge", mut o, ["One", "1"]).ends_with("No two clips here can be merged.")
+        // Something is left out after the second, so only the first two belong together.
+        assert refusal("split", mut o, ["One", "4"]).is_empty()
+        assert refusal("cut", mut o, ["One", "8", "10"]).is_empty()
+        assert refusal("merge", mut o, ["One", "2"]).ends_with("between them. Clips 1 and 2 are.")
+        assert refusal("split", mut o, ["One", "12"]).is_empty()
+        assert refusal("merge", mut o, ["One", "2"]).ends_with("between them. These are: 1 and 2, 3 and 4.")
+        assert refusal("merge", mut o, ["One", "4"]).ends_with("These can be merged: 1 and 2, 3 and 4.")
+        assert refusal("merge", mut o, ["One", "3"]).is_empty() && o.time.clips.len() == 3
+    }
+}
+
+/// What is wrong with a background, or nothing.
+fn unfit(
+    v: str
+) -> str needs { std.sys.Process, rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } {
+    try {
+        let w = Words { values: [], options: [("background", v.clone())] }
+        meant(mut w)?
+        let _ = w.look(rolling.look.Look {})?
+        ""
+    } catch {
+        Usage { why } => why
+        Oops { why } => why
+    }
+}
+
+test "only a picture that is there can be a background" {
+    provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
+        let dir = std.r#test.TempDir.with_prefix("rolling")?
+        let at = dir.path()
+        for f in ["clip.mp4", "wall.png"] { std.sys.write_text(std.path.join(at, f), "x") ?? () }
+        let video = unfit("$at/clip.mp4")
+        let gone = unfit("$at/gone.png")
+        let fine = true
+        for v in ["$at/wall.png", "sea", "aura", "#112233", "none", "desktop"] {
+            if !unfit(v).is_empty() { fine = false }
+        }
+        dir.close() ?? ()
+        assert video == "$at/clip.mp4 isn't a picture, so it can't be the background. `rolling help look` says what can."
+        assert gone == "There's no picture at $at/gone.png." && fine
+    }
+}
+
+test "a name nobody knows is answered with those there are" {
+    provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
+        let why = unfit("purpel")
+        assert why.starts_with("There's no background called purpel. There are dark, light, ")
+        for name in ["sea", "forest", "desktop", "none", "aura"] { assert why.contains(name) }
+        for x in [("shader", "aura", "crt"), ("effect", "crt", "aura")] {
+            let said = try {
+                let w = Words { values: [], options: [(x.0.clone(), "purpel")] }
+                meant(mut w)?
+                ""
+            } catch {
+                Usage { why } => why
+                Oops { why } => why
+            }
+            assert said.starts_with("There's no ${x.0} called purpel. There are ")
+            assert said.contains(x.1) && !said.contains(x.2)
+            assert said.ends_with(if x.0 == "effect" { "glitch and none." } else { "horizon and beams." })
+        }
+    }
+    let said = try {
+        let l = rolling.look.Look {}
+        dress(mut l, "blom", "0.4")?
+        ""
+    } catch {
+        Usage { why } => why
+    }
+    assert said == "There's no setting called blom. Did you mean bloom?"
+}
+
+/// What a command made, as it is told. The change stays.
+fn told_of(
+    verb: str, mut o: Open, args: Vec<str>
+) -> str needs {
+    std.sys.Process
+    rolling.mac.C
+    rolling.control.Signals
+    rolling.follow.Pixels
+    std.sys.Env
+    std.sys.Fs
+    std.sys.Stdio
+    std.Unsafe
+} {
+    try {
+        let w = read(args)?
+        o.ids = []
+        o.name_all()
+        let first = o.next
+        let touched = o.touched(verb, w)
+        change(verb, mut o, mut w)?
+        o.made(verb, first, touched)
+    } catch {
+        Usage { why } => why
+        Oops { why } => why
+        rolling.voice.Mute { why } => why
+        std.sys.IoError { .. } => "Couldn't write."
+    }
+}
+
+test "a command says what it made, by its number" {
+    provide { std.sys.Host, rolling.mac.C, rolling.control.Signals, rolling.follow.Pixels, std.Unsafe } {
+        let o = bench(rolling.edit.Edit { titles: [titled(1.0, 3.0, "a"), titled(8.0, 9.0, "b")] })
+        assert told_of("copy", mut o, ["One", "title", "1"]) == "It is title 2, from 3 to 5."
+        assert told_of("copy", mut o, ["One", "title", "1,2", "--at", "15"])
+        == "They are title 4, from 15 to 17; title 5, from 15 to 17."
+        assert told_of("title", mut o, ["One", "Hi", "--at", "6", "--for", "1"]) == "It is title 3, from 6 to 7."
+        // Its number changes as it goes past the others.
+        assert told_of("move", mut o, ["One", "title", "1", "--at", "7"]) == "It is title 3, from 7 to 9."
+        assert told_of("change", mut o, ["One", "title", "3", "--size", "0.1"]) == "It is title 3, from 7 to 9."
+        assert told_of("split", mut o, ["One", "4"]) == "It is clip 2, from 4 to 20."
+        assert told_of("zoom", mut o, ["One", "--from", "2", "--to", "5"]) == "It is zoom 1, from 2 to 5."
+        assert told_of("cut", mut o, ["One", "18", "19"]).is_empty()
+            && told_of("remove", mut o, ["One", "zoom", "1"]).is_empty()
+    }
+}
+
+test "what was put in is told, wherever it went" {
+    provide { std.sys.Host, rolling.mac.C, rolling.control.Signals, rolling.follow.Pixels, std.Unsafe } {
+        // The stretch it takes the place of parts the clip, or takes off its start.
+        for x in [
+            ("--at 6", "It is clip 2, from 6 to 9.", 3u64), ("--at 0", "It is clip 1, from 0 to 3.", 2)
+            ("--at 20", "It is clip 2, from 20 to 23.", 2), ("--over 6-8", "It is clip 2, from 6 to 9.", 3)
+            ("--over 0-8", "It is clip 1, from 0 to 3.", 2)
+        ] {
+            let o = bench(rolling.edit.Edit {})
+            assert told_of("add", mut o, "One card ${x.0}".split(" ")) == x.1
+            assert o.ids[0].len() == x.2
+            for i in 0..o.ids[0].len() { for k in i + 1..o.ids[0].len() { assert o.ids[0][i] != o.ids[0][k] } }
+        }
+    }
+}
+
+/// What going from one edit to another is told as.
+fn between(a: rolling.edit.Edit, b: rolling.edit.Edit) -> str {
+    let was = bench(a)
+    was.name_all()
+    let now = bench(b)
+    differs(was, mut now)
+}
+
+test "undo says what it took back" {
+    let one = rolling.edit.Edit { titles: [titled(1.0, 3.0, "a"), titled(8.0, 9.0, "b")] }
+    let two = one.clone()
+    two.titles.push(titled(12.0, 14.0, "a"))
+    assert between(two, one) == "title 3 is gone" && between(one, two) == "title 3 is there again"
+    let three = one.clone()
+    three.titles[1].text = "c"
+    assert between(three, one) == "title 2 is as it was"
+    let four = one.clone()
+    assert four.split(0, 4.0, 20.0)
+    four.auto = false
+    assert between(four, one) == "clip 2 is gone, clip 1 is as it was, zooming in on clicks by itself is on"
+    assert between(two, rolling.edit.Edit {}) == "titles 1, 2 and 3 are gone" && between(one, one).is_empty()
+    // Several clips changed at once.
+    let five = one.clone()
+    assert five.split(0, 4.0, 20.0) && five.split(1, 6.0, 20.0)
+    five.clips[2].speed = 2.0
+    five.clips[0].from = 1.0
+    assert between(five, one) == "the clips are as they were"
+    let was = bench(one)
+    was.name_all()
+    let now = bench(one)
+    now.look.zoom = 3.0
+    assert differs(was, mut now) == "the look is as it was"
+}
+
+/// A bench whose recording has clicks, typing and a shortcut in it.
+fn busy(e: rolling.edit.Edit) -> Open {
+    let o = bench(e)
+    for t in [3.0f64, 10.0] {
+        for x in [(t, true), (t + 0.1, false)] {
+            o.track.samples.push(rolling.track.Sample { t: x.0, x: 100.0, y: 100.0, down: x.1 })
+        }
+    }
+    o.track.typing = [14.0, 14.2, 14.4, 17.0]
+    o.track.keys = [rolling.track.Key { t: 19.0, text: "cmd+s" }]
+    o
+}
+
+fn row(o: Open, name: str) -> str {
+    for line in o.drawn() { if line.starts_with(name) { return line.clone() } }
+    ""
+}
+
+test "the timeline tells of zooms nobody placed, and of what was done" {
+    let o = busy(rolling.edit.Edit {})
+    assert row(o, "zooms") == "zooms   on 2 clicks, by itself"
+    let did = row(o, "done")
+    assert did.ends_with("(t typing, s shortcut, c click)")
+    // One letter for each click, each stretch of typing and each shortcut, where it is.
+    let drawn = did[8..did.len()].clone().split("(")[0].clone()
+    assert drawn.byte(o.across(3.0)) == 'c' && drawn.byte(o.across(10.0)) == 'c' && drawn.byte(o.across(14.0)) == 't'
+    assert drawn.byte(o.across(17.0)) == 't' && drawn.byte(o.across(19.0)) == 's'
+    assert drawn.trim().replace(" ", "").len() == 5
+    // A zoom of one's own takes the place of the one it is over.
+    let asked = busy(rolling.edit.Edit { zooms: [rolling.track.Zoom { start: 1.0, end: 7.0 }] })
+    assert row(asked, "zooms").contains("[1 1.7x") && asked.drawn().contains("        on 1 click, by itself")
+    let off = busy(rolling.edit.Edit { auto: false })
+    assert row(off, "zooms").contains("nothing yet")
+    let still = bench(rolling.edit.Edit {})
+    assert row(still, "zooms").contains("nothing yet") && row(still, "done").is_empty()
+    // A second pointer's clicks are among what was done.
+    o.track.others = [
+        rolling.track.Hand {
+            samples: [
+                rolling.track.Sample { t: 8.0, x: 9.0, y: 9.0, down: true }
+                rolling.track.Sample { t: 8.1, x: 9.0, y: 9.0, down: false }
+            ]
+        }
+    ]
+    assert row(o, "done").byte(8 + o.across(8.0)) == 'c'
+    o.track.others = []
+    // What was cut is not told of.
+    assert rolling.clock.cut_out(mut o.edit, 9.0, 20.0, o.track, o.look)
+    o.moved()
+    assert row(o, "zooms") == "zooms   on 1 click, by itself" && row(o, "done").ends_with("(c click)")
+}

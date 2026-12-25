@@ -81,9 +81,17 @@ pub fn change_one(
     let o = opened(dir)?
     o.name_all()
     let heard = o.voiced()
+    let first = o.next
+    let touched = o.touched(verb, w)
     change(verb, mut o, mut w)?
     o.hushed(heard)
-    if done(dir, o.save(was)?) { o.tell_length() }
+    let made = o.made(verb, first, touched)
+    let before = o.save(was)?
+    if done(dir, before) {
+        // Changed in the Studio meanwhile, the numbers may be others by now.
+        if before == was && !made.is_empty() { out(made) }
+        o.tell_length()
+    }
 }
 
 /// Makes a change to what is open. Nothing is written yet.
@@ -116,7 +124,11 @@ fn change(
     } else if verb == "merge" {
         merge(mut o, w)?
     } else if verb == "add" {
-        add(mut o, mut w)?
+        let first = o.next
+        let i = add(mut o, mut w)?
+        o.recount(was)
+        o.is_new(i, first)
+        return
     } else if verb == "zoom" {
         zoom(mut o, mut w)?
     } else if verb == "track" {
@@ -149,7 +161,7 @@ fn dressed(
     mut o: Open, mut w: Words
 ) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Usage, Oops, std.sys.IoError } {
     if w.options.is_empty() {
-        for p in o.look.pairs() { out("${p.0}\t${p.1}") }
+        for p in o.look.settings() { out("${p.0}\t${p.1}") }
         return
     }
     o.look = w.look(o.look)?
