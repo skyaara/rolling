@@ -16,3 +16,18 @@ pub fn parse(s: str) -> f64 fails { std.Malformed } {
 pub fn sooner(a: f64, b: f64) -> std.Ordering {
     if a < b { .Less } else if a > b { .Greater } else { .Equal }
 }
+
+/// How many letters have to change to make one word the other.
+pub fn apart(a: str, b: str) -> u64 {
+    let row: Vec<u64> = [i for i in 0..b.len() + 1]
+    for i in 0..a.len() {
+        let last = row[0]
+        row[0] = i + 1
+        for k in 0..b.len() {
+            let was = row[k + 1]
+            row[k + 1] = if a.byte(i) == b.byte(k) { last } else { 1 + std.num.min(last, std.num.min(row[k], was)) }
+            last = was
+        }
+    }
+    row[b.len()]
+}

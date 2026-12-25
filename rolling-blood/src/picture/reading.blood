@@ -10,6 +10,8 @@ pub struct Seen { pub text: str, pub x: f64, pub y: f64, pub w: f64, pub h: f64 
 const WHOLE: u64 = 0
 const WORDS: u64 = 1
 const INSIDE: u64 = 2
+/// All but a letter or so, which may only have been misread.
+const NEARLY: u64 = 3
 const NOT: u64 = 9
 
 /// Words that look the same are the same, however large their letters are and whichever dots end them.
@@ -27,29 +29,70 @@ pub fn answers(said: str, wanted: str) -> u64 {
     let b = plain(wanted)
     if b.is_empty() || a.is_empty() { return NOT }
     if a == b { return WHOLE }
-    let at: u64 = a.find(b) ?? a.len()
-    if at >= a.len() { return NOT }
-    let end = at + b.len()
-    let before = at == 0 || !is_letter(a.byte(at - 1))
-    let after = end >= a.len() || !is_letter(a.byte(end))
-    if before && after { WORDS } else { INSIDE }
+    let out = NOT
+    let from: u64 = 0
+    // It may be in there more than once, and a later one can be the better.
+    loop {
+        let at: u64 = a.find_from(b, from) ?? a.len()
+        if at >= a.len() { break }
+        let end = at + b.len()
+        let before = at == 0 || !is_letter(a.byte(at - 1))
+        let after = end >= a.len() || !is_letter(a.byte(end))
+        if before && after { return WORDS }
+        out = INSIDE
+        from = at + 1
+    }
+    if out == NOT && b.len() >= 5 && rolling.numbers.apart(a, b) * 5 <= b.len() { NEARLY } else { out }
+}
+
+/// What was read without what isn't words: a picture on a button is often read as a letter before its name.
+pub fn clean(text: str) -> str {
+    let all: Vec<str> = text.split(" ").filter { x => !x.is_empty() }
+    let from: u64 = 0
+    let to = all.len()
+    while to - from > 1 && is_scrap(all[from]) { from += 1 }
+    // "Plan B" ends in a letter that means something.
+    while to - from > 1 && letters(all[to - 1]) == 0 { to -= 1 }
+    std.text.join(all.slice(from, to), " ")
+}
+
+fn letters(word: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..word.len() { if is_letter(word.byte(i)) { n += 1 } }
+    n
+}
+
+fn is_scrap(word: str) -> bool {
+    if word == "A" || word == "I" || letters(word) > 1 { return false }
+    for i in 0..word.len() { if word.byte(i) >= '0' && word.byte(i) <= '9' { return false } }
+    true
 }
 
 /// A box as macOS tells it, in shares from the bottom left, in pixels from the top left.
 fn boxed(text: str, r: rolling.mac.Rect, w: f64, h: f64) -> Seen {
-    Seen { text: text.clone(), x: r.x * w, y: (1.0 - r.y - r.h) * h, w: r.w * w, h: r.h * h }
+    Seen { text: clean(text), x: r.x * w, y: (1.0 - r.y - r.h) * h, w: r.w * w, h: r.h * h }
 }
 
+/// How many pixels wide a picture is made before it is read, when it isn't that wide: small letters are misread.
+const WIDE: f64 = 2800.0
+
 /// Every line of words there is, as macOS found it, in the order it is read. The caller holds the pool.
+///
+/// macOS has two readers. This is the quick one, which reads names of buttons well at this size. The other can take
+/// minutes to get ready, for each new version of the app and on any processor.
 fn lines(image: rolling.mac.Obj) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } {
+    let e = rolling.image.extent(image)
+    if e.w < 1.0 || e.h < 1.0 { return rolling.mac.NIL }
     let ask = rolling.mac.make(c"VNRecognizeTextRequest")
     if ask.raw == 0 { return ask }
+    let _ = rolling.mac.C.set_i64(ask, rolling.mac.C.sel(c"setRecognitionLevel:"), 1)
     // Names of buttons aren't sentences, so nothing is made into the likelier word.
     rolling.mac.C.set_bool(ask, rolling.mac.C.sel(c"setUsesLanguageCorrection:"), false)
+    let k = std.f64.clamp(WIDE / e.w, 1.0, 3.0)
     let reader = rolling.mac.C.with2(
         rolling.mac.alloc(c"VNImageRequestHandler"),
         rolling.mac.C.sel(c"initWithCIImage:options:"),
-        image,
+        if k > 1.01 { rolling.image.place(image, k, 0.0, 0.0) } else { image },
         rolling.mac.dict(),
     )
     let all = rolling.mac.C.with(
@@ -78,12 +121,19 @@ fn part(
 ) -> rolling.mac.Rect needs { rolling.mac.C, std.Unsafe } {
     let whole = rolling.mac.C.get_rect(line, rolling.mac.C.sel(c"boundingBox"))
     // 1 and 128 are for any case and any accents.
-    let r = rolling.mac.C.range_in(
-        rolling.mac.C.get(said, rolling.mac.C.sel(c"string")),
-        rolling.mac.C.sel(c"rangeOfString:options:"),
-        rolling.mac.string(wanted.trim()),
-        129,
+    let text = rolling.mac.C.get(said, rolling.mac.C.sel(c"string"))
+    let look = rolling.mac.C.sel(c"rangeOfString:options:")
+    let safe = rolling.mac.text(
+        rolling.mac.C.with(
+            rolling.mac.C.class(c"NSRegularExpression"),
+            rolling.mac.C.sel(c"escapedPatternForString:"),
+            rolling.mac.string(wanted.trim()),
+        )
     )
+    // As words of their own where they are that, which 1024, for a pattern, can ask for.
+    let own = rolling.mac.string("(?<![\\p{L}\\p{N}])$safe(?![\\p{L}\\p{N}])")
+    let r = rolling.mac.C.range_in(text, look, own, 129 + 1024)
+    if r.length == 0 { r = rolling.mac.C.range_in(text, look, rolling.mac.string(wanted.trim()), 129) }
     if r.length == 0 { return whole }
     let box = rolling.mac.C.rect_in(said, rolling.mac.C.sel(c"boundingBoxForRange:error:"), r, 0)
     if box.raw == 0 { whole } else { rolling.mac.C.get_rect(box, rolling.mac.C.sel(c"boundingBox")) }

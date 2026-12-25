@@ -1,0 +1,382 @@
+/// Tests of putting labels on things and laying pictures and videos on top, by command and by script.
+namespace rolling.cli
+
+/// What is wrong with a change to what is open, or nothing when it goes through.
+fn told_off(
+    verb: str, mut o: Open, args: Vec<str>
+) -> str needs {
+    std.sys.Process
+    rolling.mac.C
+    rolling.control.Signals
+    rolling.follow.Pixels
+    std.sys.Env
+    std.sys.Fs
+    std.sys.Stdio
+    std.Unsafe
+} {
+    try {
+        let w = read(args)?
+        change(verb, mut o, mut w)?
+        ""
+    } catch {
+        Usage { why } => why
+        Oops { why } => why
+        rolling.voice.Mute { why } => why
+        std.sys.IoError { .. } => "Couldn't write."
+    }
+}
+
+/// The same as the command itself does it, on a recording on the disk.
+fn commanded(
+    verb: str, args: Vec<str>
+) -> str needs {
+    std.sys.Process
+    rolling.mac.C
+    rolling.control.Signals
+    rolling.follow.Pixels
+    std.sys.Env
+    std.sys.Fs
+    std.sys.Stdio
+    std.Unsafe
+} {
+    try {
+        let w = read(args)?
+        change_one(verb, mut w)?
+        ""
+    } catch {
+        Usage { why } => why
+        Oops { why } => why
+        rolling.voice.Mute { why } => why
+        std.sys.IoError { .. } => "Couldn't write."
+    }
+}
+
+/// A recording to try things on: what was filmed for the sample, with nothing done to it yet.
+fn a_take(room: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = std.path.join(room, "One.take")
+    std.sys.Fs.make_dir_all(dir)?
+    for f in ["recording.mov", "track.json"] {
+        let _ = std.sys.Fs.copy_file("app/sample.take/$f", std.path.join(dir, f))?
+    }
+    dir
+}
+
+/// The files that were brought into a recording.
+fn brought_in(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    [f.name.clone() for f in std.sys.Fs.list(dir)? if f.name.starts_with("in-")]
+}
+
+const LOGO: str = "app/logos/x.png"
+
+test "what is wrong with a label is said, and none is put in" {
+    provide { std.sys.Host, rolling.mac.C, rolling.control.Signals, rolling.follow.Pixels, std.Unsafe } {
+        let o = bench(rolling.edit.Edit {})
+        for x in [
+            ("One Hi --at 2", "Say what it is on: --on"), ("One Hi --on 9,9", "Say when it starts")
+            ("One Hi --on 9,9 --at 2 --place 1.2,0.5", "--place is where the label goes")
+            ("One Hi --on 9,9 --at 2 --place 5", "A place is written like")
+            ("One Hi --on 9,9 --at 2 --dim 0.96", "--dim"), ("One Hi --on 9,9 --at 2 --dim -0.1", "--dim")
+            ("One Hi --on 9,9 --at 2 --size 0.5", "--size")
+            ("One Hi --on 9,9 --at 2 --mark star", "--mark is one of box, circle, none.")
+            ("One Hi --on 9,9 --at 2 --color nope", "--color"), ("One Hi --on 9,9 --at 2 --colour red", "--color?")
+            ("One Hi --on 9,9 --from 5 --to 4", "The end has to come after the start.")
+            ("One Hi --om 9,9 --at 2", "Did you mean --on?"), ("One --remove 1", "There's no note in it yet.")
+            ("One Hi --change 1", "There's no note in it yet.")
+        ] {
+            assert told_off("note", mut o, x.0.split(" ")).contains(x.1)
+            assert o.edit.notes.is_empty() && !o.changed
+        }
+    }
+}
+
+test "a label on a plain card is refused" {
+    provide { std.sys.Host, rolling.mac.C, rolling.control.Signals, rolling.follow.Pixels, std.Unsafe } {
+        let room = std.r#test.TempDir.with_prefix("card")?
+        defer room.close() ?? ()
+        let dir = a_take(room.path())?
+        assert commanded("add", [dir.clone(), "card", "--at", "0", "--for", "3"]).is_empty()
+        assert commanded("note", [
+            dir.clone(), "Hi", "--on", "9,9,20,20", "--at", "1"
+        ]).contains("A plain card has nothing")
+        assert opened(dir)?.edit.notes.is_empty()
+    }
+}
+
+test "a label goes on a box, is changed, moved, copied and taken off, and undone" {
+    provide { std.sys.Host, rolling.mac.C, rolling.control.Signals, rolling.follow.Pixels, std.Unsafe } {
+        let room = std.r#test.TempDir.with_prefix("label")?
+        defer room.close() ?? ()
+        let dir = a_take(room.path())?
+        let box = "200,100,120,40"
+        assert commanded("note", [dir.clone(), "This one", "--on", box, "--at", "2", "--for", "2"]).is_empty()
+        let o = opened(dir)?
+        assert o.edit.notes.len() == 1
+        let n = o.edit.notes[0].clone()
+        assert n.text == "This one" && n.start == 2.0 && n.end > 2.3 && n.end <= 4.001 && n.on.is_empty()
+        assert n.x == 260.0 && n.y == 120.0 && n.w == 120.0 && n.h == 40.0 && n.mark is .Box && !n.is_placed()
+        // Outside the window there is nothing to be on.
+        for x in ["5000,20", "20,5000,10,10", "20,20,0,10", "-5,20"] {
+            assert !commanded("note", [dir.clone(), "Hi", "--on=$x", "--at", "2"]).is_empty()
+        }
+        assert opened(dir)?.edit.notes.len() == 1
+        let change: Vec<str> = [
+            dir.clone(), "note", "1", "That one", "--dim", "0.5", "--mark", "circle", "--place", "0.8,0.2"
+        ]
+        assert commanded("change", change).is_empty()
+        o = opened(dir)?
+        let m = o.edit.notes[0].clone()
+        assert m.text == "That one" && m.dim == 0.5 && m.mark is .Circle && m.at_x == 0.8 && m.at_y == 0.2
+        // The rest of it is as it was.
+        assert m.start == n.start && m.end == n.end && m.x == n.x && m.w == n.w
+        assert commanded("change", [dir.clone(), "note", "1", "--place", "auto"]).is_empty()
+        assert !opened(dir)?.edit.notes[0].is_placed()
+        assert commanded("move", [dir.clone(), "note", "1", "--at", "5"]).is_empty()
+        o = opened(dir)?
+        assert o.edit.notes[0].start == 5.0 && std.f64.abs(o.edit.notes[0].end - 5.0 - (n.end - n.start)) < 0.001
+        assert commanded("copy", [dir.clone(), "note", "1", "--at", "1"]).is_empty()
+        o = opened(dir)?
+        assert [x.start for x in o.edit.notes] == [1.0, 5.0] && o.edit.notes[0].text == "That one"
+        assert commanded("remove", [dir.clone(), "note", "1"]).is_empty()
+        assert [x.start for x in opened(dir)?.edit.notes] == [5.0]
+        undo(read([dir.clone()])?, false)?
+        assert [x.start for x in opened(dir)?.edit.notes] == [1.0, 5.0]
+        undo(read([dir.clone()])?, true)?
+        assert opened(dir)?.edit.notes.len() == 1
+        assert commanded("note", [dir.clone(), "--remove", "2"]).contains("from 1 to 1")
+        assert commanded("note", [dir.clone(), "--clear"]).is_empty() && opened(dir)?.edit.notes.is_empty()
+        undo(read([dir.clone()])?, false)?
+        assert opened(dir)?.edit.notes.len() == 1
+    }
+}
+
+test "a label without words needs something to see" {
+    provide { std.sys.Host, rolling.mac.C, rolling.control.Signals, rolling.follow.Pixels, std.Unsafe } {
+        let room = std.r#test.TempDir.with_prefix("wordless")?
+        defer room.close() ?? ()
+        let dir = a_take(room.path())?
+        let on: Vec<str> = [dir.clone(), "--on", "200,100,120,40", "--at", "2", "--for", "1"]
+        let bare = on.clone()
+        for x in ["--mark", "none"] { bare.push(x.clone()) }
+        assert commanded("note", bare).contains("nothing to see")
+        assert opened(dir)?.edit.notes.is_empty()
+        // An outline alone is something, and so is a dimmed page.
+        assert commanded("note", on).is_empty()
+        for x in ["--dim", "0.5"] { bare.push(x.clone()) }
+        assert commanded("note", bare).is_empty()
+        assert opened(dir)?.edit.notes.len() == 2
+        assert commanded("change", [dir.clone(), "note", "1", "--mark", "none"]).contains("nothing to see")
+    }
+}
+
+test "a picture is laid on top, changed, moved, copied and taken off, and undone" {
+    provide { std.sys.Host, rolling.mac.C, rolling.control.Signals, rolling.follow.Pixels, std.Unsafe } {
+        let room = std.r#test.TempDir.with_prefix("laid")?
+        defer room.close() ?? ()
+        let dir = a_take(room.path())?
+        assert commanded("add", [dir.clone(), LOGO, "--at", "2", "--place", "0.8,0.2"]).is_empty()
+        let o = opened(dir)?
+        assert o.edit.overlays.len() == 1 && o.time.clips.len() == 1 && brought_in(dir)? == ["in-1.png"]
+        let p = o.edit.overlays[0].clone()
+        assert p.kind is .Picture && p.file == "in-1.png" && p.name == "x.png" && p.x == 0.8 && p.y == 0.2
+        assert p.start == 2.0 && std.f64.abs(p.end - 5.0) < 0.001 && p.size == 0.35
+        assert commanded("change", [dir.clone(), "overlay", "1", "--size", "0.1", "--for", "1"]).is_empty()
+        o = opened(dir)?
+        assert o.edit.overlays[0].size == 0.1 && o.edit.overlays[0].x == 0.8
+        assert std.f64.abs(o.edit.overlays[0].end - 3.0) < 0.001
+        assert commanded("change", [dir.clone(), "overlay", "1", "Words"]).contains("no words to change")
+        assert commanded("change", [dir.clone(), "overlay", "1", "--size", "9"]).contains("--size")
+        assert commanded("change", [dir.clone(), "overlay", "1", "--place", "2,2"]).contains("--place")
+        assert commanded("move", [dir.clone(), "overlay", "1", "--by", "4"]).is_empty()
+        assert commanded("copy", [dir.clone(), "overlay", "1", "--at", "0"]).is_empty()
+        o = opened(dir)?
+        assert [x.start for x in o.edit.overlays] == [0.0, 6.0] && o.edit.overlays[0].file == "in-1.png"
+        assert commanded("remove", [dir.clone(), "overlay", "all"]).is_empty()
+        assert opened(dir)?.edit.overlays.is_empty()
+        undo(read([dir.clone()])?, false)?
+        assert opened(dir)?.edit.overlays == o.edit.overlays
+    }
+}
+
+test "a video on top is there for as long as it is, unless it is said" {
+    provide { std.sys.Host, rolling.mac.C, rolling.control.Signals, rolling.follow.Pixels, std.Unsafe } {
+        let room = std.r#test.TempDir.with_prefix("film-on-top")?
+        defer room.close() ?? ()
+        let dir = a_take(room.path())?
+        let film = "app/sample.take/recording.mov"
+        assert commanded("add", [dir.clone(), film, "--at", "0", "--size", "0.2", "--volume", "0"]).is_empty()
+        let o = opened(dir)?
+        let p = o.edit.overlays[0].clone()
+        assert p.kind is .Video && p.level == 0.0 && std.f64.abs(p.long - o.track.seconds) < 0.5
+        assert p.start == 0.0 && std.f64.abs(p.end - std.f64.min(p.long, o.time.seconds)) < 0.1
+        // Starting late, it is over when the video is.
+        assert commanded("move", [dir.clone(), "overlay", "1", "--at", "50"]).is_empty()
+        o = opened(dir)?
+        let s = rolling.arrange.place(o.edit, o.time, .Overlay, 0) ?? rolling.track.Span { from: -1.0, to: -1.0 }
+        assert std.f64.abs(s.from - 50.0) < 0.001 && s.to <= o.time.seconds + 0.001
+        assert all_json(o).contains("\"what\":\"video\"") && all_json(o).contains("\"volume\":0.0")
+    }
+}
+
+test "nothing is copied into a recording when what was asked for is wrong" {
+    provide { std.sys.Host, rolling.mac.C, rolling.control.Signals, rolling.follow.Pixels, std.Unsafe } {
+        let room = std.r#test.TempDir.with_prefix("refused")?
+        defer room.close() ?? ()
+        let dir = a_take(room.path())?
+        for x in [
+            ("$LOGO --at 1 --place 1.5,0.5", "--place is where its middle goes")
+            ("$LOGO --at 1 --place 5", "A place is written like"), ("$LOGO --at 1 --size 3", "--size")
+            ("$LOGO --at 1 --size 0.2 --volume 9", "--volume"), ("$LOGO --at 1 --size 0.2 --colour red", "--colour")
+            ("$LOGO --size 0.2", "Say when it starts"), ("$LOGO --at 900 --size 0.2", "--at")
+            ("$LOGO --from 5 --to 4 --size 0.2", "The end has to come after the start.")
+            ("$LOGO --place 0.5,0.5 --over 4-7", "--over is for a clip in its own right")
+            ("$LOGO --at 1 --size 0.3 --fill on", "--fill is for a clip"), (
+                "$LOGO --at 1 --size 0.3 --join burn", "--join is for a clip"
+            ), ("$LOGO --at 1 --size 0.3 --join-time 1", "--join-time is for a clip")
+            ("card --at 1 --size 0.3", "A plain card can't be laid on top"), (
+                "app/sample.take/say-1.caf --at 1 --size 0.3", "That is a sound file"
+            ), ("app/none.png --at 1 --size 0.3", "There's no file or recording called")
+            ("src/clock.txt --at 1 --size 0.3", "There's no file or recording called")
+            ("app/Info.plist --at 1 --size 0.3", "can't use Info.plist")
+            ("$LOGO $LOGO --at 1 --size 0.3", "add")
+        ] {
+            let args: Vec<str> = [dir.clone()]
+            for a in x.0.split(" ") { args.push(a.clone()) }
+            let said = commanded("add", args)
+            if !said.contains(x.1) { assert "${x.0}: $said" == x.1 }
+            assert brought_in(dir)?.is_empty() && opened(dir)?.edit.overlays.is_empty()
+        }
+    }
+}
+
+test "the timeline and JSON tell of labels and of what is on top" {
+    let note = rolling.edit.Note {
+        start: 2.0, end: 5.0, text: "Say \"hi\"\nnow", x: 100.0, y: 50.0, w: 40.0, h: 20.0, on: "Share", path: 1
+        mark: .Circle, dim: 0.5, at_x: 0.8, at_y: 0.25
+    }
+    let other = rolling.edit.Note { start: 3.0, end: 6.0, x: 9.0, y: 9.0 }
+    let logo = rolling.edit.Overlay { start: 1.0, end: 9.0, file: "in-1.png", name: "logo.png", x: 0.8, y: 0.2 }
+    let film = rolling.edit.Overlay {
+        start: 4.0, end: 8.0, kind: .Video, file: "in-2.mp4", name: "b.mp4", take: "B.take", long: 4.0
+    }
+    let o = bench(rolling.edit.Edit {
+        titles: [titled(1.0, 4.0, "Title")], notes: [note.clone(), other.clone()], overlays: [logo.clone(), film]
+    })
+    let said = all_json(o)
+    for x in [
+        "\"notes\":[{\"note\":1", "\"text\":\"Say \\\"hi\\\"\\nnow\",\"on\":\"Share\",\"box\":[80.0,40.0,40.0,20.0],\"moves\":true"
+        "\"mark\":\"circle\",\"dim\":0.5,\"color\":\"#D92638\"", "\"place\":[0.8,0.25]", "\"place\":\"auto\""
+        "\"overlays\":[{\"overlay\":1", "\"what\":\"picture\",\"name\":\"logo.png\",\"file\":\"in-1.png\"", "\"overlay\":2"
+        "\"recording\":\"B.take\"", "\"seconds\":4.0,\"volume\":1.0"
+    ] {
+        if !said.contains(x) { assert said == x }
+    }
+    // Every row is told of, and those up at the same time are under each other.
+    let drawn = std.text.join(o.drawn(), "\n")
+    for x in ["on top", "logo.png", "b.mp4", "titles", "note 1 ", "note 2 "] {
+        if !drawn.contains(x) { assert drawn == x }
+    }
+    assert !row(o, "on top").contains("nothing") && !row(o, "titles").contains("nothing")
+    let bare = bench(rolling.edit.Edit {})
+    assert row(bare, "on top").contains("add TAKE FILE") && row(bare, "titles").contains("note")
+    assert all_json(bare).contains("\"notes\":[]") && all_json(bare).contains("\"overlays\":[]")
+}
+
+test "each label keeps its name while others come and go" {
+    let one = rolling.edit.Note { start: 1.0, end: 2.0, text: "a", x: 5.0 }
+    let two = rolling.edit.Note { start: 3.0, end: 4.0, text: "b" }
+    let o = bench(rolling.edit.Edit {
+        notes: [one.clone(), two.clone()], overlays: [rolling.edit.Overlay { start: 1.0, end: 2.0, file: "in-1.png" }]
+    })
+    o.name_all()
+    let b = "@${o.ids[seat(.Note)][1]}"
+    let top = "@${o.ids[seat(.Overlay)][0]}"
+    let was = o.edit.clone()
+    o.edit.notes = [two.clone()]
+    o.edit.overlays[0].x = 0.1
+    o.recount(was)
+    assert o.picks(.Note, b)? == [0] && o.picks(.Overlay, top)? == [0]
+    assert kind_of("notes")? is .Note && kind_of("Overlay")? is .Overlay
+    let now = rolling.edit.Edit { notes: [one] }
+    assert between(now, rolling.edit.Edit {}) == "note 1 is gone"
+}
+
+/// Runs a script on a recording that is open. What is wrong with it, or nothing.
+fn scripted(
+    mut o: Open, text: str
+) -> str needs {
+    std.sys.Clock
+    std.sys.Process
+    rolling.mac.C
+    rolling.control.Signals
+    rolling.follow.Pixels
+    std.sys.Env
+    std.sys.Fs
+    std.sys.Stdio
+    std.Unsafe
+} {
+    try {
+        programmed(mut o, rolling.program.Given { text: text.clone(), edits: true })?
+        ""
+    } catch { Spoiled { why } => why }
+}
+
+test "a script puts labels and pictures on top, and goes on changing them" {
+    provide { std.sys.Host, rolling.mac.C, rolling.control.Signals, rolling.follow.Pixels, std.Unsafe } {
+        let room = std.r#test.TempDir.with_prefix("script")?
+        defer room.close() ?? ()
+        let dir = a_take(room.path())?
+        let o = opened(dir)?
+        let text = "const n = note('Here', { on: [200, 100, 120, 40], at: 2, for: 1 })\nconst gone = note('Not here', { on: '300,200,50,50', at: 1, for: 1 })\nn.change('There', { dim: 0.5, place: [0.2, 0.9] })\nconst p = add('$LOGO', { place: [0.8, 0.2], at: 3, for: 2 })\nconst q = add('$LOGO', { size: 0.2, at: 1 })\np.change({ size: 0.15 })\np.move(6)\nq.remove()\ngone.remove()\nconst v = video()\nif (v.notes.length !== 1 || v.overlays.length !== 1) throw new Error('there are ' + v.notes.length + ' and ' + v.overlays.length)\nv.notes[0].change({ mark: 'circle' })\nv.overlays[0].copy(10)"
+        let why = scripted(mut o, text)
+        assert why == ""
+        assert o.edit.notes.len() == 1 && o.edit.overlays.len() == 2
+        let n = o.edit.notes[0].clone()
+        assert n.text == "There" && n.dim == 0.5 && n.at_x == 0.2 && n.at_y == 0.9 && n.mark is .Circle
+        let p = o.edit.overlays[0].clone()
+        assert p.x == 0.8 && p.size == 0.15 && p.start == 6.0 && std.f64.abs(p.end - 8.0) < 0.001
+        assert o.edit.overlays[1].start == 10.0 && o.edit.overlays[1].file == p.file
+        // What is wrong is told with its line.
+        assert scripted(mut o, "note('Hi', { at: 1 })").starts_with("Line 1: Say what it is on")
+        assert scripted(mut o, "\nadd('$LOGO', { at: 1, place: [3, 3] })").starts_with("Line 2: --place")
+    }
+}
+
+test "a label finds its thing by what that says" {
+    provide { std.sys.Host, rolling.mac.C, rolling.control.Signals, rolling.follow.Pixels, std.Unsafe } {
+        let room = std.r#test.TempDir.with_prefix("by-name")?
+        defer room.close() ?? ()
+        let dir = a_take(room.path())?
+        // It was clicked at 9.8 seconds, and is called this.
+        assert commanded("note", [dir.clone(), "Here", "--on", "Sunday hills", "--at", "9", "--for", "1"]).is_empty()
+        let n = opened(dir)?.edit.notes[0].clone()
+        // Read off the picture, and not only known from the click.
+        assert n.on.contains("Sunday hills") && n.w > 20.0 && n.h > 8.0
+        let why = commanded("note", [dir.clone(), "Here", "--on", "Qwertyuiop", "--at", "9"])
+        assert why.starts_with("Nothing says \"Qwertyuiop\" at 9") && why.contains(" seconds. What does: \"")
+        assert why.ends_with("A place works too: --on X,Y.")
+        assert opened(dir)?.edit.notes.len() == 1
+    }
+}
+
+test "a place is the thing whose words are there, or a dot, or something to go round" {
+    provide { std.sys.Host, rolling.mac.C, rolling.control.Signals, rolling.follow.Pixels, std.Unsafe } {
+        let room = std.r#test.TempDir.with_prefix("by-place")?
+        defer room.close() ?? ()
+        let dir = a_take(room.path())?
+        assert commanded("note", [dir.clone(), "a", "--on", "Sunday hills", "--at", "9", "--for", "1"]).is_empty()
+        let a = opened(dir)?.edit.notes[0].clone()
+        let there = "${a.x.to_i64()},${a.y.to_i64()}"
+        assert commanded("note", [dir.clone(), "b", "--on", there, "--at", "9", "--for", "1"]).is_empty()
+        let b = opened(dir)?.edit.notes[1].clone()
+        assert b.text == "b" && b.on.contains("Sunday hills") && std.f64.hypot(b.x - a.x, b.y - a.y) < 4.0
+        // The very corner of the window says nothing.
+        assert commanded("note", [dir.clone(), "c", "--on", "1118,718", "--at", "11", "--for", "1"]).is_empty()
+        assert commanded("note", [dir.clone(), "d", "--on", "1118,718", "--at", "12", "--dim", "0.4"]).is_empty()
+        let all = opened(dir)?.edit.notes
+        assert all[2].on.is_empty() && all[2].w == 0.0 && all[2].h == 0.0 && all[2].x == 1118.0
+        assert all[3].w == ICON && all[3].h == ICON && all[3].mark is .Circle
+        // Moved to where that isn't, it still goes there.
+        assert commanded("move", [dir.clone(), "note", "1", "--at", "40"]).is_empty()
+        assert opened(dir)?.edit.notes.len() == 4 && opened(dir)?.edit.notes[3].start == 40.0
+    }
+}

@@ -1,0 +1,196 @@
+/// Tests of labels and of what is laid on top, as they are kept, changed from two places and moved about.
+namespace rolling.edit
+
+fn labelled(start: f64, end: f64, text: str) -> Note { Note { start, end, text: text.clone() } }
+fn laid_on(start: f64, end: f64, file: str) -> Overlay {
+    Overlay { start, end, file: file.clone(), name: "of $file" }
+}
+fn wide_track(seconds: f64) -> rolling.track.Track {
+    rolling.track.Track { app: "A", width: 800.0, height: 600.0, seconds, samples: [], captions: [] }
+}
+fn is_near(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 0.001 }
+
+test "labels and pictures on top put in from two places are all there" {
+    let base = Edit { notes: [labelled(1.0, 2.0, "a")], overlays: [laid_on(1.0, 2.0, "in-1.png")] }
+    let ours = base.clone()
+    ours.notes.push(labelled(5.0, 6.0, "ours"))
+    ours.overlays[0].x = 0.2
+    let theirs = base.clone()
+    theirs.notes[0].text = "theirs"
+    theirs.overlays.push(laid_on(7.0, 8.0, "in-2.png"))
+    let e = ours.merged(base, theirs)
+    assert [n.text.clone() for n in e.notes] == ["theirs", "ours"]
+    assert e.overlays.len() == 2 && e.overlays.contains(ours.overlays[0]) && e.overlays.contains(theirs.overlays[1])
+    // It comes to the same things from the other side.
+    let f = theirs.merged(base, ours)
+    assert f.notes.len() == 2 && f.overlays.len() == 2
+    for n in e.notes { assert f.notes.contains(n) }
+    for o in e.overlays { assert f.overlays.contains(o) }
+}
+
+test "a label or a picture on top that either side took out is gone" {
+    let base = Edit {
+        notes: [labelled(1.0, 2.0, "a"), labelled(3.0, 4.0, "b")]
+        overlays: [laid_on(1.0, 2.0, "in-1.png"), laid_on(3.0, 4.0, "in-2.png")]
+    }
+    let ours = base.clone()
+    ours.notes = [base.notes[1].clone()]
+    let theirs = base.clone()
+    theirs.overlays = []
+    let e = ours.merged(base, theirs)
+    assert e.notes == [base.notes[1].clone()] && e.overlays.is_empty()
+    // Where both changed the very same one, ours stays.
+    let here = base.clone()
+    here.notes[0].dim = 0.4
+    let there = base.clone()
+    there.notes[0].dim = 0.8
+    assert here.merged(base, there).notes.contains(here.notes[0])
+}
+
+test "a picture on top is only ever a file of the recording's own" {
+    let names = ["in-1.png", "", "../in-1.png", "/etc/hosts", "..", "a/b.png", "in 2.png"]
+    let e = Edit { overlays: [laid_on(1.0, 2.0, n) for n in names] }
+    e.folded(20.0)
+    assert [o.file.clone() for o in e.overlays] == ["in-1.png", "in 2.png"]
+}
+
+test "numbers that can't be drawn are put right" {
+    for bad in [std.f64.NAN, std.f64.INFINITY, 0.0 - std.f64.INFINITY, 1.0e300, -1.0e300] {
+        let e = Edit {
+            notes: [
+                Note {
+                    start: 1.0, end: 2.0, x: bad, y: bad, w: bad, h: bad, dim: bad, size: bad, at_x: bad, at_y: bad
+                }
+            ]
+            overlays: [
+                Overlay {
+                    start: 1.0, end: 2.0, kind: .Card, file: "in-1.png", x: bad, y: bad, size: bad, long: bad
+                    level: bad
+                }
+            ]
+        }
+        e.folded(20.0)
+        assert e.notes.len() == 1 && e.overlays.len() == 1
+        let n = e.notes[0].clone()
+        assert std.f64.abs(n.x) <= SPACE && std.f64.abs(n.y) <= SPACE
+        assert n.w >= 0.0 && n.w <= SPACE && n.h >= 0.0 && n.h <= SPACE
+        assert n.dim >= 0.0 && n.dim <= 1.0 && n.size >= 0.005 && n.size <= 0.5
+        assert n.at_x >= -1.0 && n.at_x <= 1.0 && n.at_y >= -1.0 && n.at_y <= 1.0
+        let o = e.overlays[0].clone()
+        assert o.kind is .Picture && o.x >= -1.0 && o.x <= 2.0 && o.y >= -1.0 && o.y <= 2.0
+        assert o.size >= 0.01 && o.size <= 4.0 && o.long >= 0.0 && o.long <= SPACE && o.level >= 0.0 && o.level <= 4.0
+    }
+    // What is fine stays just as it was.
+    let fine = Edit {
+        notes: [Note { start: 1.0, end: 2.0, x: 40.0, y: 30.0, w: 90.0, h: 20.0, dim: 0.5, at_x: 0.2, at_y: 0.9 }]
+        overlays: [Overlay { start: 1.0, end: 2.0, kind: .Video, file: "in-1.mp4", long: 4.0, level: 0.3 }]
+    }
+    let same = fine.clone()
+    same.folded(20.0)
+    assert same == fine
+}
+
+test "a stretch that a label or a picture on top is in isn't given to something new" {
+    let far = SPACE * 3.0 + 5.0
+    assert Edit {}.fresh() == SPACE
+    assert Edit { notes: [labelled(far, far + 1.0, "a")] }.fresh() == SPACE * 4.0
+    assert Edit { overlays: [laid_on(far, far + 1.0, "in-1.png")] }.fresh() == SPACE * 4.0
+}
+
+test "one video laid on top twice has a reader for each" {
+    let all = [laid_on(1.0, 2.0, x) for x in ["in-1.mp4", "in-2.mp4", "in-1.mp4", "in-11.mp4", "in-1.mp4"]]
+    assert readers(all) == ["in-1.mp4#0", "in-2.mp4#0", "in-1.mp4#1", "in-11.mp4#0", "in-1.mp4#2"]
+    assert readers([]).is_empty()
+}
+
+test "changes kept before there were labels are read as they were" {
+    let old = std.json.decode<Edit>(
+        "{\"titles\":[{\"start\":1,\"end\":2,\"text\":\"Hi\"}],\"clips\":[{\"from\":0,\"to\":4}]}"
+    )?
+    assert old.notes.is_empty() && old.overlays.is_empty() && old.titles.len() == 1 && old.clips.len() == 1
+    // One with only what it can't be without.
+    let some = std.json.decode<Edit>(
+        "{\"notes\":[{\"start\":1,\"end\":2}],\"overlays\":[{\"start\":3,\"end\":4,\"file\":\"in-1.png\"}]}"
+    )?
+    assert some.notes[0] == Note { start: 1.0, end: 2.0 } && !some.notes[0].is_placed()
+    assert some.overlays[0].kind is .Picture && some.overlays[0].x == 0.5 && some.overlays[0].level == 1.0
+    let whole = Edit {
+        notes: [
+            Note { start: 1.0, end: 2.0, text: "a \"b\"\nc", on: "Save…", path: 2, mark: .Circle, at_x: 0.0, at_y: 0.0 }
+        ]
+        overlays: [Overlay { start: 1.0, end: 2.0, kind: .Video, file: "in-1.mp4", take: "One.take", long: 3.5 }]
+    }
+    assert std.json.decode<Edit>(std.json.encode(whole))? == whole && whole.notes[0].is_placed()
+}
+
+test "a label is known by its words, or by what it is on" {
+    let n = labelled(1.0, 2.0, "Press\nhere")
+    n.on = "Share"
+    assert said_by(n) == "Press here"
+    n.text = ""
+    assert said_by(n) == "Share"
+    n.on = ""
+    assert said_by(n) == "outline"
+}
+
+test "labels and pictures on top are placed, moved, copied and put in order" {
+    let track = wide_track(20.0)
+    let look = rolling.look.Look {}
+    let e = Edit {
+        notes: [labelled(6.0, 8.0, "late"), labelled(3.0, 4.0, "early")]
+        overlays: [laid_on(9.0, 12.0, "in-2.png"), laid_on(2.0, 3.0, "in-1.png")]
+    }
+    assert rolling.clock.cut_out(mut e, 0.0, 1.0, track, look)
+    let time = rolling.clock.of(track, e, look)
+    let none = rolling.track.Span { from: -1.0, to: -1.0 }
+    for x in [
+        (rolling.arrange.What.Note, 5.0f64, 7.0f64), (rolling.arrange.What.Overlay, 8.0f64, 11.0f64)
+    ] {
+        let s = rolling.arrange.place(e, time, x.0, 0) ?? none
+        assert is_near(s.from, x.1) && is_near(s.to, x.2)
+        assert is_near(rolling.arrange.after(e, time, x.0, 0), x.2)
+    }
+    rolling.arrange.move_to(mut e, time, .Note, 0, 10.0)
+    rolling.arrange.move_to(mut e, time, .Overlay, 0, 0.0)
+    assert is_near(e.notes[0].start, 11.0) && is_near(e.notes[0].end, 13.0) && e.notes[1].start == 3.0
+    assert is_near(e.overlays[0].start, 1.0) && is_near(e.overlays[0].end, 4.0)
+    assert rolling.arrange.copy(mut e, time, .Note, 1, 15.0) == 2
+        && e.notes[2].text == "early"
+        && is_near(e.notes[2].start, 16.0)
+        && is_near(e.notes[2].end, 17.0)
+    assert rolling.arrange.copy(mut e, time, .Overlay, 1, 5.0) == 2
+        && e.overlays[2].file == "in-1.png"
+        && is_near(e.overlays[2].start, 6.0)
+    rolling.arrange.sort(mut e)
+    assert [n.text.clone() for n in e.notes] == ["early", "late", "early"]
+    assert [o.file.clone() for o in e.overlays] == ["in-2.png", "in-1.png", "in-1.png"]
+}
+
+test "a label on what was cut has no place, and one parted by a cut is one" {
+    let track = wide_track(20.0)
+    let look = rolling.look.Look {}
+    let e = Edit {
+        notes: [labelled(5.0, 6.0, "gone"), labelled(3.0, 9.0, "over it")]
+        overlays: [laid_on(5.0, 6.0, "in-1.png")]
+    }
+    assert rolling.clock.cut_out(mut e, 4.0, 7.0, track, look)
+    let time = rolling.clock.of(track, e, look)
+    assert rolling.arrange.place(e, time, .Note, 0).is_none() && rolling.arrange.place(e, time, .Overlay, 0).is_none()
+    // Nothing to copy, so nothing is.
+    assert rolling.arrange.copy(mut e, time, .Note, 0, 1.0) == 0 && e.notes.len() == 2
+    let s = rolling.arrange.place(e, time, .Note, 1) ?? rolling.track.Span { from: -1.0, to: -1.0 }
+    assert is_near(s.from, 3.0) && is_near(s.to, 6.0)
+    // Moved back from nowhere, it is as long as it was.
+    rolling.arrange.move_to(mut e, time, .Note, 0, 10.0)
+    let back = rolling.arrange.place(e, time, .Note, 0) ?? rolling.track.Span { from: -1.0, to: -1.0 }
+    assert is_near(back.from, 10.0) && is_near(back.to, 11.0)
+}
+
+test "labels up at the same time take rows of their own" {
+    let track = wide_track(20.0)
+    let e = Edit { notes: [labelled(1.0, 4.0, "a"), labelled(2.0, 5.0, "b"), labelled(4.0, 6.0, "c")] }
+    let time = rolling.clock.of(track, e, rolling.look.Look {})
+    let spans: Vec<rolling.track.Span> = []
+    for i in 0..3u64 { if rolling.arrange.place(e, time, .Note, i) is .Some(s) { spans.push(s) } }
+    assert rolling.arrange.rows(spans) == [0, 1, 0]
+}

@@ -272,7 +272,7 @@ pub struct Note {
     pub dim: f64 = 0.0
     pub color: u64 = 0xD92638
     /// How tall its type is, as a share of the video's height.
-    pub size: f64 = 0.032
+    pub size: f64 = 0.028
     /// Where the middle of the label goes, as shares of the frame. Below 0 it goes wherever there is room.
     pub at_x: f64 = -1.0
     pub at_y: f64 = -1.0

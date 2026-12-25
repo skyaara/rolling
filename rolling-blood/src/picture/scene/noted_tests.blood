@@ -1,0 +1,129 @@
+/// Tests of where labels and what is laid on top are, and when.
+namespace rolling.scene
+
+fn a_path(all: Vec<(f64, f64, f64)>) -> rolling.track.Path {
+    rolling.track.Path { samples: [rolling.track.Sample { t: p.0, x: p.1, y: p.2, down: false } for p in all] }
+}
+fn near_to(a: (f64, f64), x: f64, y: f64) -> bool { std.f64.abs(a.0 - x) < 0.001 && std.f64.abs(a.1 - y) < 0.001 }
+
+test "a label goes along with what it is on, and stays at either end of the way" {
+    let ways: Vec<rolling.track.Path> = [a_path([(2.0, 10.0, 20.0), (3.0, 20.0, 40.0), (5.0, 60.0, 0.0)]), a_path([])]
+    let n = rolling.edit.Note { start: 2.0, end: 5.0, x: 7.0, y: 8.0, path: 1 }
+    for x in [
+        (0.0f64, 10.0f64, 20.0f64), (2.0, 10.0, 20.0), (2.5, 15.0, 30.0), (3.0, 20.0, 40.0), (4.0, 40.0, 20.0)
+        (5.0, 60.0, 0.0), (99.0, 60.0, 0.0)
+    ] {
+        assert near_to(note_at(n, ways, x.0), x.1, x.2)
+    }
+    // Without a way, with one that isn't there and with one that has nothing in it, it stays where it was put.
+    for k in [0u64, 2, 3, 1_000_000] {
+        n.path = k
+        assert near_to(note_at(n, ways, 3.0), 7.0, 8.0)
+    }
+}
+
+test "every moment of a long way is found" {
+    let all: Vec<(f64, f64, f64)> = [(i.to_f64() * 0.1, i.to_f64(), 0.0 - i.to_f64()) for i in 0..101u64]
+    let ways: Vec<rolling.track.Path> = [a_path(all)]
+    let n = rolling.edit.Note { start: 0.0, end: 10.0, path: 1 }
+    for i in 0..400u64 {
+        let t = i.to_f64() * 0.025
+        assert near_to(note_at(n, ways, t), t * 10.0, 0.0 - t * 10.0)
+    }
+    // Two samples of the same moment are no trouble.
+    let twice: Vec<rolling.track.Path> = [a_path([(1.0, 0.0, 0.0), (1.0, 5.0, 5.0), (2.0, 10.0, 10.0)])]
+    let at = note_at(n, twice, 1.5)
+    assert near_to(at, 7.5, 7.5)
+}
+
+test "an oval round a wide thing is wide, and round a square one is a circle" {
+    let (w, h) = circled(40.0, 40.0)
+    assert w == h && w > 40.0
+    let (a, b) = circled(200.0, 40.0)
+    assert a > 200.0 && b > 40.0 && a > b
+    // The other way round it is tall.
+    let (c, d) = circled(40.0, 200.0)
+    assert c > 40.0 && d > 200.0 && d > c
+    // The corners of the box are never far out of it.
+    for x in [(40.0f64, 40.0f64), (200.0, 40.0), (68.0, 40.0), (67.9, 40.0), (40.0, 90.0), (500.0, 20.0)] {
+        let (p, q) = circled(x.0, x.1)
+        assert std.f64.hypot(x.0 / p, x.1 / q) < 1.1
+    }
+}
+
+test "the line to a thing leaves a label at its edge" {
+    assert near_to(met(100.0, 100.0, 40.0, 20.0, 200.0, 100.0), 120.0, 100.0)
+    assert near_to(met(100.0, 100.0, 40.0, 20.0, 0.0, 100.0), 80.0, 100.0)
+    assert near_to(met(100.0, 100.0, 40.0, 20.0, 100.0, 300.0), 100.0, 110.0)
+    // Through a corner, and to something under the label itself.
+    assert near_to(met(100.0, 100.0, 40.0, 20.0, 140.0, 120.0), 120.0, 110.0)
+    assert near_to(met(100.0, 100.0, 40.0, 20.0, 105.0, 102.0), 100.0, 100.0)
+    assert near_to(met(100.0, 100.0, 40.0, 20.0, 100.0, 100.0), 100.0, 100.0)
+}
+
+test "how much two boxes share" {
+    assert shared(50.0, 50.0, 20.0, 20.0, 0.0, 0.0, 100.0, 100.0) == 1.0
+    assert shared(50.0, 50.0, 20.0, 20.0, 50.0, 0.0, 100.0, 100.0) == 0.5
+    assert shared(50.0, 50.0, 20.0, 20.0, 50.0, 50.0, 100.0, 100.0) == 0.25
+    // Side by side they share nothing.
+    assert shared(50.0, 50.0, 20.0, 20.0, 60.0, 0.0, 100.0, 100.0) == 0.0
+    assert shared(50.0, 50.0, 20.0, 20.0, 200.0, 200.0, 300.0, 300.0) == 0.0
+}
+
+/// How a 20 second recording plays with some of it cut.
+fn cut_clock(cuts: Vec<(f64, f64)>) -> rolling.clock.Clock {
+    let track = rolling.track.Track {
+        app: "A", width: 800.0, height: 600.0, seconds: 20.0, samples: [], captions: []
+    }
+    let look = rolling.look.Look {}
+    let e = rolling.edit.Edit {}
+    for c in cuts { assert rolling.clock.cut_out(mut e, c.0, c.1, track, look) }
+    rolling.clock.of(track, e, look)
+}
+
+test "a label is up from its start until just before its end" {
+    let time = cut_clock([])
+    assert up(time, 4.0, 6.0, 3.99).is_none() && up(time, 4.0, 6.0, 6.0).is_none()
+    let (age, left) = up(time, 4.0, 6.0, 4.0) ?? (-1.0, -1.0)
+    assert age == 0.0 && left == 2.0
+    let (old, rest) = up(time, 4.0, 6.0, 5.5) ?? (-1.0, -1.0)
+    assert old == 1.5 && rest == 0.5
+    // On what was cut it never is.
+    let shorter = cut_clock([(3.0, 7.0)])
+    for i in 0..160u64 { assert up(shorter, 4.0, 6.0, i.to_f64() * 0.1).is_none() }
+}
+
+test "a video on top goes on where it was over a cut" {
+    let o = rolling.edit.Overlay { start: 4.0, end: 12.0, kind: .Video, file: "in-1.mp4", long: 8.0 }
+    let whole = cut_clock([])
+    assert over_at(whole, o, 3.9).is_none() && over_at(whole, o, 12.0).is_none()
+    let (into, age, left) = over_at(whole, o, 7.0) ?? (-1.0, -1.0, -1.0)
+    assert into == 3.0 && age == 3.0 && left == 5.0
+    // Two seconds of what is under it are gone: it plays on, and ends two seconds sooner.
+    let time = cut_clock([(6.0, 8.0)])
+    let last: f64 = -1.0
+    for i in 0..60u64 {
+        let t = 4.0 + i.to_f64() * 0.1
+        let (now, _, _) = over_at(time, o, t) ?? (-1.0, -1.0, -1.0)
+        assert std.f64.abs(now - (t - 4.0)) < 0.001 && now > last
+        last = now
+    }
+    assert over_at(time, o, 10.0).is_none()
+}
+
+test "something put in the middle parts what is on top, and a video goes on after it" {
+    let track = rolling.track.Track {
+        app: "A", width: 800.0, height: 600.0, seconds: 20.0, samples: [], captions: []
+    }
+    let look = rolling.look.Look {}
+    let e = rolling.edit.Edit {}
+    let card = rolling.edit.Clip { from: e.fresh(), to: e.fresh() + 3.0, kind: .Card }
+    let _ = rolling.clock.put_in(mut e, card, 6.0, track, look)
+    let time = rolling.clock.of(track, e, look)
+    let o = rolling.edit.Overlay { start: 4.0, end: 8.0, kind: .Video, file: "in-1.mp4", long: 4.0 }
+    let (first, _, left) = over_at(time, o, 5.5) ?? (-1.0, -1.0, -1.0)
+    assert std.f64.abs(first - 1.5) < 0.001 && std.f64.abs(left - 0.5) < 0.001
+    assert over_at(time, o, 7.0).is_none() && up(time, 4.0, 8.0, 7.0).is_none()
+    let (into, age, rest) = over_at(time, o, 10.0) ?? (-1.0, -1.0, -1.0)
+    assert std.f64.abs(into - 3.0) < 0.001 && std.f64.abs(age - 1.0) < 0.001 && std.f64.abs(rest - 1.0) < 0.001
+}

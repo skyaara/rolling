@@ -26,6 +26,9 @@ fn note(
     let n = if at is .Some(i) { o.edit.notes[i].clone() } else { rolling.edit.Note { start: 0.0, end: 0.0 } }
     if !rest(w).is_empty() { n.text = rest(w) }
     let on = w.take("on")
+    if on is .Some(what) && what.trim().is_empty() {
+        fail Usage { why: "--on takes the words on it, \"Share\", or a place, 240,300." }
+    }
     if at.is_none() && on.is_none() {
         w.slip()?
         fail Usage {
@@ -76,6 +79,12 @@ fn note(
     if n.text.is_empty() && n.mark is .None && n.dim <= 0.0 {
         fail Usage { why: "Without words, an outline or --dim there would be nothing to see." }
     }
+    let hidden = rolling.scene.unseen(o.track, o.edit, o.look, n)
+    if hidden is .Some((from, to)) {
+        o.told(
+            "The camera is in close from ${round2(from)} to ${round2(to)} seconds, and what the label is on is outside the picture, so it can't be seen then.",
+        )
+    }
     if at is .Some(i) { o.edit.notes[i] = n } else { o.edit.notes.push(n) }
     o.edit.notes.sort_by { a, b => earlier(a.start, b.start) }
     o.moved()
@@ -107,7 +116,7 @@ fn Open.attach(
     n.h = found.h
     n.on = found.text.clone()
     n.path = 0
-    if !(v.clip.kind is .Picture) && !v.turned { o.pursue(mut n, v, mut shelf, context)? }
+    if !(v.clip.kind is .Picture) && !v.turned { o.pursue(mut n, v, mut shelf)? }
 }
 
 /// The picture of what plays at a moment.
@@ -156,7 +165,8 @@ fn Open.meant_by(
         }
         return rolling.reading.Seen { text: "", x, y, w: 0.0, h: 0.0 }
     }
-    let found = [in_points(s, v.scale) for s in rolling.reading.find(v.image, what)]
+    let read = rolling.reading.find(v.image, what)
+    let found = [rolling.reading.Seen { text: what.trim(), ..in_points(s, v.scale) } for s in read]
     if found.len() == 1 {
         return in_points(rolling.reading.button(context, v.image, by(found[0], v.scale)), v.scale)
     }
@@ -169,7 +179,9 @@ fn Open.meant_by(
                 }
             }
         }
-        let places = ["${(s.x + s.w / 2.0).to_i64()},${(s.y + s.h / 2.0).to_i64()}" for s in found]
+        let places = [
+            "${(found[i].x + found[i].w / 2.0).to_i64()},${(found[i].y + found[i].h / 2.0).to_i64()} (${read[i].text})" for i in 0..found.len()
+        ]
         fail Oops {
             why: "\"$what\" is there ${found.len()} times. Say which: --on ${std.text.join(places, ", or --on ")}."
         }
@@ -200,21 +212,15 @@ fn by(s: rolling.reading.Seen, k: f64) -> rolling.reading.Seen { in_points(s, 1.
 
 /// Goes along with what a note is on while that moves. Where it goes out of sight the note ends.
 fn Open.pursue(
-    mut o: Open, mut n: rolling.edit.Note, v: View, mut shelf: rolling.reel.Shelf, context: rolling.mac.Obj
+    mut o: Open, mut n: rolling.edit.Note, v: View, mut shelf: rolling.reel.Shelf
 ) needs {
     rolling.mac.C, rolling.follow.Pixels, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
 } fails { Oops } {
     let film = v.clip.kind is .Film
-    let base = n.start - rolling.edit.into(n.start)
-    let movie = if film { rolling.take.movie(o.dir) } else { std.path.join(o.dir, v.clip.file) }
-    // About as large as the thing, and no larger than what is likely to move with it.
-    let box = std.f64.clamp(std.f64.max(n.h * 1.6, n.w * 0.7), 28.0, 170.0) * if film { 1.0 } else { v.w / 1000.0 }
-    let path = rolling.follow.path(movie, v.w, n.x, n.y, box, n.start - base, n.end - base) catch {
-        rolling.reel.Unreadable { why } => fail Oops { why }
-    }
+    let unit = if film { 1.0 } else { v.w / 1000.0 }
+    let path = if n.on.is_empty() { o.by_looks(n, v, unit)? } else { o.by_words(n, mut shelf, unit)? }
     if path.len() < 2 { return }
-    for p in mut path { p.t += base }
-    // Followed from a little off its middle, it still moves as the thing does.
+    // Found a little off its middle, it still moves as the thing does.
     let (dx, dy) = (n.x - path[0].x, n.y - path[0].y)
     let far: f64 = 0.0
     for p in mut path {
@@ -222,30 +228,115 @@ fn Open.pursue(
         p.y += dy
         far = std.f64.max(far, std.f64.hypot(p.x - n.x, p.y - n.y))
     }
-    let last = path[path.len() - 1]
-    if last.t < n.end - 0.25 {
-        // A button that lights up is still there, and a page that went away isn't.
-        if !n.on.is_empty() {
-            let pool = rolling.mac.C.pool_push()
-            defer rolling.mac.C.pool_pop(pool)
-            let later = o.showing(mut shelf, n.end - 0.05)?
-            let there = false
-            for s in rolling.reading.find(later.image, n.on) {
-                let p = in_points(s, later.scale)
-                if std.f64.hypot(p.x + p.w / 2.0 - last.x, p.y + p.h / 2.0 - last.y) < std.f64.max(14.0, n.w / 2.0) {
-                    there = true
-                }
-            }
-            if !there && last.t - n.start > 0.4 {
-                n.end = last.t
-                o.told("It goes out of sight at ${round2(o.time.video(last.t))} seconds, so the label ends there.")
-            }
-        } else if far > 4.0 { n.end = std.f64.max(n.start + 0.4, last.t) }
+    let moves = far >= 3.0 * unit
+    let last = path[path.len() - 1].t
+    // By its looks alone a button that lights up can't be told from one that went away, unless it was going.
+    if last < n.end - 0.25 && (moves || !n.on.is_empty()) {
+        n.end = std.f64.min(n.end, std.f64.max(n.start + 0.3, last))
+        o.told("It goes out of sight at ${round2(o.time.video(last))} seconds, so the label ends there.")
     }
-    if far < 3.0 * if film { 1.0 } else { v.w / 1000.0 } { return }
+    if !moves { return }
     o.track.paths.push(rolling.track.Path { samples: path })
     o.traced = true
     n.path = o.track.paths.len()
+}
+
+/// Where something without words goes, by what it looks like.
+fn Open.by_looks(
+    o: Open, n: rolling.edit.Note, v: View, unit: f64
+) -> Vec<rolling.track.Sample> needs { rolling.mac.C, rolling.follow.Pixels, std.Unsafe } fails { Oops } {
+    let base = n.start - rolling.edit.into(n.start)
+    let movie = if v.clip.kind is .Film { rolling.take.movie(o.dir) } else { std.path.join(o.dir, v.clip.file) }
+    // About as large as the thing, and no larger than what is likely to move with it.
+    let box = std.f64.clamp(std.f64.max(n.h * 1.6, n.w * 0.7), 28.0 * unit, 170.0 * unit)
+    let path = rolling.follow.path(movie, v.w, n.x, n.y, box, n.start - base, n.end - base) catch {
+        rolling.reel.Unreadable { why } => fail Oops { why }
+    }
+    for p in mut path { p.t += base }
+    path
+}
+
+/// How far apart what is there is read at first, and how near where it moves.
+const GLANCE: f64 = 0.5
+const CLOSER: f64 = 0.06
+
+/// Where the words a note is on go, by reading them again and again, and more often where they move.
+fn Open.by_words(
+    o: Open, n: rolling.edit.Note, mut shelf: rolling.reel.Shelf, unit: f64
+) -> Vec<rolling.track.Sample> needs { rolling.mac.C, std.Unsafe } fails { Oops } {
+    shelf.hop(true)
+    let end = n.end - 0.02
+    let out: Vec<rolling.track.Sample> = []
+    let first = o.reads(n.on, n.start, (n.x, n.y), mut shelf)?
+    if first is .Some(p) { out.push(p) } else { return out }
+    // What is there again a moment later was only covered, as by the pointer.
+    let missed: Vec<f64> = []
+    let t = n.start
+    while t < end - 0.001 {
+        t = std.f64.min(end, t + GLANCE)
+        let was = out[out.len() - 1]
+        let now = o.reads(n.on, t, (was.x, was.y), mut shelf)?
+        if now is .Some(p) {
+            missed = []
+            o.between(n.on, was, p, unit, mut shelf, mut out)?
+            out.push(p)
+        } else { missed.push(t) }
+    }
+    if missed.is_empty() { return out }
+    // It went away somewhere before the first time it wasn't there.
+    let (low, high) = (out[out.len() - 1], missed[0])
+    while high - low.t > CLOSER {
+        let mid = (low.t + high) / 2.0
+        if o.reads(n.on, mid, (low.x, low.y), mut shelf)? is .Some(p) {
+            o.between(n.on, low, p, unit, mut shelf, mut out)?
+            out.push(p)
+            low = p
+        } else { high = mid }
+    }
+    // Seen for the last time a hair before the end, it was there to the end.
+    out
+}
+
+/// Adds where it was between two moments, when it moved from one to the other.
+fn Open.between(
+    o: Open
+    words: str
+    a: rolling.track.Sample
+    b: rolling.track.Sample
+    unit: f64
+    mut shelf: rolling.reel.Shelf
+    mut out: Vec<rolling.track.Sample>
+) needs { rolling.mac.C, std.Unsafe } fails { Oops } {
+    if b.t - a.t <= CLOSER * 1.5 || std.f64.hypot(b.x - a.x, b.y - a.y) < 2.0 * unit { return }
+    let at = ((a.x + b.x) / 2.0, (a.y + b.y) / 2.0)
+    let .Some(mid) = o.reads(words, (a.t + b.t) / 2.0, at, mut shelf)? else { return }
+    o.between(words, a, mid, unit, mut shelf, mut out)?
+    out.push(mid)
+    o.between(words, mid, b, unit, mut shelf, mut out)?
+}
+
+/// Where some words are at a moment, the nearest to a place when they are there more than once.
+fn Open.reads(
+    o: Open, words: str, t: f64, near: (f64, f64), mut shelf: rolling.reel.Shelf
+) -> Option<rolling.track.Sample> needs { rolling.mac.C, std.Unsafe } fails { Oops } {
+    let pool = rolling.mac.C.pool_push()
+    defer {
+        let lent = shelf.lending()
+        if lent.raw != 0 { rolling.mac.C.release(lent) }
+        rolling.mac.C.pool_pop(pool)
+    }
+    let v = o.showing(mut shelf, t)?
+    let out: Option<rolling.track.Sample> = .None
+    let least = std.f64.INFINITY
+    for s in rolling.reading.find(v.image, words) {
+        let p = in_points(s, v.scale)
+        let (x, y) = (p.x + p.w / 2.0, p.y + p.h / 2.0)
+        let far = std.f64.hypot(x - near.0, y - near.1)
+        if far >= least { continue }
+        least = far
+        out = .Some(rolling.track.Sample { t, x, y, down: false })
+    }
+    out
 }
 
 /// Has a label that was put at another time find its thing again, where that is still there.
@@ -253,13 +344,22 @@ fn Open.reattach(
     mut o: Open, i: u64
 ) needs { rolling.mac.C, rolling.follow.Pixels, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } {
     let n = o.edit.notes[i].clone()
-    if n.on.is_empty() { return }
-    let what = n.on.clone()
+    let what = if !n.on.is_empty() { n.on.clone() } else if n.w > 0.0 {
+        "${n.x - n.w / 2.0},${n.y - n.h / 2.0},${n.w},${n.h}"
+    } else { "${n.x},${n.y}" }
+    let said = ""
     try {
         o.attach(mut n, what)?
         o.edit.notes[i] = n
+        return
     } catch {
-        Usage { .. } => ()
-        Oops { .. } => ()
+        Usage { why } => said = why
+        Oops { why } => said = why
     }
+    // How it moved at the other time says nothing about this one.
+    o.edit.notes[i].path = 0
+    // What it could be on instead is a long list, and more than was asked for.
+    let end = said.find(" What does:") ?? said.len()
+    let short = said[0..end].clone()
+    o.told("$short The label stays where it was. `rolling change TAKE note ${i + 1} --on` puts it on something else.")
 }
