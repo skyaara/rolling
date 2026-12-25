@@ -1,6 +1,6 @@
 // Runs the page without a browser, over many windows and ways of getting there, and says how the bulbs went.
 import { readFileSync } from 'node:fs'
-const bytes = readFileSync(process.argv[2]), TOLD = 1048, B = 528
+const bytes = readFileSync(process.argv[2]), TOLD = 1052, B = 528
 const stub = new Proxy({}, { get: () => new Proxy({}, { get: () => () => 0 }) })
 const mod = await WebAssembly.compile(bytes)
 const imports = {}; for (const i of WebAssembly.Module.imports(mod)) (imports[i.module] ??= {})[i.name] = () => 0

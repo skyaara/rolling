@@ -91,7 +91,8 @@ export async function poured(blood, behind, shine, cardsIn) {
 const upright = code => code.replaceAll('gl_FragCoord', 'upright_()').replace('void main()', 'uniform float high_;\nvec4 upright_() { return vec4(gl_FragCoord.x, high_ - gl_FragCoord.y, gl_FragCoord.zw); }\nvoid main()')
 
 function context(canvas, alpha) {
-  const gl = canvas.getContext('webgl2', { alpha, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance' })
+  // Not one that is worked out without a graphics card, which would take the page with it: flat is better then.
+  const gl = canvas.getContext('webgl2', { failIfMajorPerformanceCaveat: true, alpha, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance' })
   if (!gl) throw Error('no WebGL here')
   const late = gl.getExtension('KHR_parallel_shader_compile'), told = gl.createBuffer()
   gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, told)

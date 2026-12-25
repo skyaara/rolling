@@ -285,7 +285,8 @@ async function run() {
     // one while it is only the lights and the metal that do.
     if (now === scrolled && !due && t - drawn < 12) return
     // Where the metal lies still there is nothing to judge.
-    if (paces && e.page_paced(handle, t - drawn, metal?.took ?? 0, sharp, scale)) sharpen()
+    // A canvas that was given another size is empty, so it is drawn on again even where all of it stands still.
+    if (paces && e.page_paced(handle, t - drawn, metal?.took ?? 0, sharp, scale)) { sharpen(); scrolled = -1 }
     paces = false
     drawn = t
     if (metal?.lost) { metal = null; repour().catch(fail) }

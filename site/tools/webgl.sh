@@ -3,7 +3,7 @@
 # needs Rust, for naga, and is only run when the shader has changed: build.sh says when that is.
 set -eu
 cd "$(dirname "$0")/.."
+mkdir -p ../.build web/webgl
 node tools/shader.mjs site/surface.wasm > ../.build/shader.wgsl
-mkdir -p web/webgl
 CARGO_TARGET_DIR="$PWD/../.build/webgl" cargo run --quiet --release --manifest-path tools/webgl/Cargo.toml -- ../.build/shader.wgsl web/webgl
 shasum < ../.build/shader.wgsl | cut -c1-10 > web/webgl/of
