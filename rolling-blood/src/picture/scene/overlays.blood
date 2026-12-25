@@ -6,7 +6,25 @@ namespace rolling.scene
 const GLOW_SECONDS: f64 = 0.45
 const GLOW: motion.Spring = motion.Spring { duration: 0.32, bounce: 0.0 }
 
-struct Hand { tips: Vec<rolling.motion.Tip>, clicks: Vec<rolling.track.Click>, arrow: rolling.image.Sprite }
+/// `drawn` is what it looks like over each kind of thing it comes to, the arrow first.
+struct Hand {
+    tips: Vec<rolling.motion.Tip>
+    clicks: Vec<rolling.track.Click>
+    drawn: Vec<(rolling.track.Shape, rolling.image.Sprite)>
+}
+
+/// The pictures pointer `hand` needs.
+fn drawn_for(
+    over: Vec<rolling.track.Over>, size: f64, hand: u64
+) -> Vec<(rolling.track.Shape, rolling.image.Sprite)> needs { rolling.mac.C } {
+    let out: Vec<(rolling.track.Shape, rolling.image.Sprite)> = []
+    for shape in rolling.track.SHAPES {
+        let used = shape == .Arrow
+        for o in over { if o.shape == shape { used = true } }
+        if used { out.push((shape, rolling.image.pointer(shape, size, hand))) }
+    }
+    out
+}
 
 /// Every pointer there is, the main one first, drawn `size` pixels tall.
 fn pointers_of(
@@ -18,15 +36,19 @@ fn pointers_of(
 ) -> Vec<Hand> needs { rolling.mac.C } {
     let hands: Vec<Hand> = []
     if look.pointer > 0.0 {
+        let over = rolling.motion.steady(track.over)
         hands.push(Hand {
-            tips: rolling.motion.pointer(track.samples, clicks, time, look), clicks, arrow: rolling.image.arrow(size, 0)
+            tips: rolling.motion.pointer(
+                track.samples, clicks, over, time, look
+            ), clicks, drawn: drawn_for(over, size, 0)
         })
         for i in 0..track.others.len() {
             let own = rolling.track.presses(track, track.others[i].samples)
+            let under = rolling.motion.steady(track.others[i].over)
             hands.push(Hand {
-                tips: rolling.motion.pointer(track.others[i].samples, own, time, look)
+                tips: rolling.motion.pointer(track.others[i].samples, own, under, time, look)
                 clicks: own
-                arrow: rolling.image.arrow(size, i + 1)
+                drawn: drawn_for(under, size, i + 1)
             })
         }
     }
@@ -160,13 +182,15 @@ fn pointers(
         }
         if i >= hand.tips.len() || hand.tips[i].shown <= 0.01 { continue }
         let p = hand.tips[i]
-        let size = p.press * relative(s, hand.arrow.w, hand.arrow.w / hand.arrow.h * 26.0 * s.look.pointer, k)
+        let one = hand.drawn[0].1
+        for d in hand.drawn { if d.0 == p.shape { one = d.1 } }
+        let size = p.press * relative(s, one.w, one.w / one.h * 26.0 * s.look.pointer, k)
         let (px, py) = s.stage.at(p.x, p.y)
         let tip = rolling.image.place(
-            hand.arrow.image,
+            one.image,
             size,
-            (px - view.x) * k - hand.arrow.ax * size,
-            s.h - (py - view.y) * k - hand.arrow.ay * size,
+            (px - view.x) * k - one.ax * size,
+            s.h - (py - view.y) * k - one.ay * size,
         )
         if p.shown < 0.99 { tip = rolling.image.fade(tip, p.shown) }
         drawn = rolling.image.over(tip, drawn)

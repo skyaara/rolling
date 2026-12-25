@@ -1,0 +1,78 @@
+/// Tests of finding out what a pointer is over, without another app to ask.
+namespace rolling.asking
+
+test "links get a hand, text a bar, and edges between two sides arrows" {
+    assert shape_for(["AXStaticText", "AXLink"], false) == .Hand
+    assert shape_for(["AXStaticText", "AXGroup", "AXTextField"], false) == .Text
+        && shape_for(["AXTextArea"], false) == .Text
+    assert shape_for(["AXSplitter"], true) == .Across && shape_for(["AXSplitter"], false) == .Along
+    // As on a Mac, buttons and plain words keep the arrow, and so does a scroll bar in a field.
+    assert shape_for(["AXButton", "AXGroup"], false) == .Arrow
+        && shape_for(["AXStaticText", "AXGroup"], false) == .Arrow
+    assert shape_for(["AXScrollBar", "AXTextArea"], false) == .Arrow
+    assert shape_for([], false) == .Arrow
+}
+
+test "a pointer is asked about twenty times a second at most, and far less while it rests" {
+    let last: Vec<Put> = [Put { lane: 0, t: 1.0, x: 10.0, y: 10.0 }]
+    assert !is_due(last, 0, 50.0, 10.0, 1.04) && is_due(last, 0, 50.0, 10.0, 1.06)
+    assert !is_due(last, 0, 10.0, 10.0, 1.3) && is_due(last, 0, 10.0, 10.0, 1.5)
+    assert is_due(last, 1, 10.0, 10.0, 1.0)
+}
+
+/// An asker with a question open that nobody is answering.
+fn left_waiting() -> Asker needs { rolling.mac.C, std.Unsafe } {
+    let a = silent()
+    a.at = rolling.mac.C.calloc(1, BYTES)
+    rolling.mac.poke<rolling.mac.Obj>(a.at + FLAG, rolling.mac.C.sem_new(0))
+    a.open = .Some(Put { lane: 1, t: 2.0, x: 5.0, y: 5.0 })
+    a
+}
+
+test "filming goes on while an app doesn't answer, and leaves a slow one alone for a while" {
+    provide { rolling.mac.C, std.Unsafe } {
+        let a = left_waiting()
+        let began = rolling.mac.C.now()
+        for i in 0..10_000u64 {
+            assert a.answer(2.1).is_none()
+            // Nor is another question put after it.
+            a.ask(0, 1, i.to_f64(), 0.0, 2.1)
+        }
+        assert rolling.mac.C.now() - began < 1.0
+        assert a.last.is_empty()
+        rolling.mac.poke<u64>(a.at + ANSWER, rolling.track.Shape.Text.number())
+        let _ = rolling.mac.C.sem_signal(rolling.mac.peek<rolling.mac.Obj>(a.at + FLAG))
+        assert a.answer(2.5) == .Some((1, 2.0, .Text))
+        assert a.open.is_none() && a.quiet_until == 4.5
+        // One that didn't say is an arrow, and one in good time isn't slow.
+        a.open = .Some(Put { lane: 0, t: 5.0, x: 5.0, y: 5.0 })
+        a.quiet_until = 0.0
+        rolling.mac.poke<u64>(a.at + ANSWER, NOTHING)
+        let _ = rolling.mac.C.sem_signal(rolling.mac.peek<rolling.mac.Obj>(a.at + FLAG))
+        assert a.answer(5.02) == .Some((0, 5.0, .Arrow)) && a.quiet_until == 0.0
+    }
+}
+
+test "a question goes out on its own queue and its answer comes back" {
+    provide { rolling.mac.C, rolling.capture.Callbacks, std.Unsafe } {
+        // Nothing runs under this number, so there is nobody to say anything.
+        let nobody: i32 = 2_000_000_000
+        let a = ready([nobody, nobody], rolling.capture.Callbacks.on_ask_fn().raw())
+        assert a.apps.len() == 1
+        for round in 0..3u64 {
+            let t = round.to_f64()
+            a.ask(0, nobody, 10.0 * t, 5.0, t)
+            assert a.open.is_some()
+            let got: Option<(u64, f64, rolling.track.Shape)> = .None
+            let until = rolling.mac.C.now() + 20.0
+            while got.is_none() && rolling.mac.C.now() < until {
+                got = a.answer(t)
+                let _ = rolling.mac.C.usleep(1000)
+            }
+            assert got == .Some((0, t, .Arrow))
+        }
+        // An app that isn't filmed isn't asked.
+        a.ask(0, 1, 500.0, 5.0, 9.0)
+        assert a.open.is_none()
+    }
+}

@@ -24,6 +24,8 @@ const STATE_BYTES: u64 = 96
 const SILENCE: f64 = 3.0
 
 pub extern service Callbacks {
+    /// In `asking.blood`.
+    @c_symbol("rolling_ask") fn on_ask_fn() -> std.ffi.CFn<fn(u64) -> ()>
     @c_symbol("rolling_on_frame") fn on_frame_fn() -> std.ffi.CFn<fn(
         rolling.mac.Obj, rolling.mac.Sel, rolling.mac.Obj, rolling.mac.Obj, i64
     ) -> ()>

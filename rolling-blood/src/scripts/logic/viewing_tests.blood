@@ -113,7 +113,7 @@ fn presses(up: f64) -> Vec<f64> {
     let look = rolling.look.Look { fps: 60 }
     let track = tap(up)
     let time = rolling.clock.of(track, rolling.edit.from(track), look)
-    [p.press for p in rolling.motion.pointer(track.samples, rolling.track.clicks(track), time, look)]
+    [p.press for p in rolling.motion.pointer(track.samples, rolling.track.clicks(track), track.over, time, look)]
 }
 
 test "a click squeezes the pointer as it lands, however quick, then springs back past full size" {
@@ -126,6 +126,26 @@ test "a click squeezes the pointer as it lands, however quick, then springs back
         assert most > 1.01 && most < 1.08
         assert std.f64.abs(all[119] - 1.0) < 0.01
     }
+}
+
+test "the pointer turns into what it is over, and not into what it only passes" {
+    let over: Vec<rolling.track.Over> = [
+        rolling.track.Over { t: 1.0, shape: .Hand }, rolling.track.Over { t: 1.04, shape: .Arrow }
+        rolling.track.Over { t: 2.0, shape: .Text }, rolling.track.Over { t: 3.0, shape: .Arrow }
+    ]
+    let kept = rolling.motion.steady(over)
+    assert kept == [rolling.track.Over { t: 2.0, shape: .Text }, rolling.track.Over { t: 3.0, shape: .Arrow }]
+    assert rolling.motion.worn(kept, 0.5) == (.Arrow, 1.0) && rolling.motion.worn(kept, 2.5) == (.Text, 1.0)
+    // Smallest as it turns, on both sides of it alike.
+    let (before, small) = rolling.motion.worn(kept, 1.999)
+    let (after, too) = rolling.motion.worn(kept, 2.001)
+    assert before == .Arrow && after == .Text && small < 0.7 && std.f64.abs(small - too) < 0.02
+    assert rolling.motion.worn([], 1.0) == (.Arrow, 1.0)
+    let track = tap(1.4)
+    let look = rolling.look.Look { fps: 60 }
+    let time = rolling.clock.of(track, rolling.edit.from(track), look)
+    let tips = rolling.motion.pointer(track.samples, [], [rolling.track.Over { t: 1.0, shape: .Hand }], time, look)
+    assert tips[30].shape == .Arrow && tips[90].shape == .Hand && tips[60].press < tips[30].press
 }
 
 test "the pointer stays pressed until the button is let go" {

@@ -106,6 +106,22 @@ pub fn window_at(windows: Vec<Window>, corners: Vec<rolling.mac.Point>, p: rolli
     .None
 }
 
+/// Finds out what pointer `lane` is over, at a place on the screen, in the app `pid`. It never waits: what was asked
+/// earlier is noted if the answer has come. While the button is down it stays as it was, as on a Mac.
+pub fn Recorder.wonder(
+    mut r: Recorder, lane: u64, pid: i32, x: f64, y: f64, down: bool
+) needs { rolling.mac.C, std.Unsafe } {
+    let t = r.clock()
+    if r.asker.answer(t) is .Some(got) {
+        if got.0 == 0 {
+            rolling.track.note_over(mut r.track.over, got.1, got.2)
+        } else if got.0 <= r.track.others.len() {
+            rolling.track.note_over(mut r.track.others[got.0 - 1].over, got.1, got.2)
+        }
+    }
+    if !down { r.asker.ask(lane, pid, x, y, t) }
+}
+
 /// Notes where the pointer is, and any shortcut being pressed. Of typing only the moment is
 /// kept, never the letter.
 pub fn Recorder.tick(mut r: Recorder) needs { rolling.mac.C, std.Unsafe } {
@@ -122,6 +138,7 @@ pub fn Recorder.tick(mut r: Recorder) needs { rolling.mac.C, std.Unsafe } {
         r.track.presses.push(rolling.track.Press { t, app })
     }
     r.track.samples.push(rolling.track.Sample { t, x: p.x - r.origin.x, y: p.y - r.origin.y, down })
+    if window_at(r.windows, r.corners, p) is .Some(i) { r.wonder(0, r.windows[i].pid, p.x, p.y, down) }
     if r.listens {
         let now: Vec<u16> = []
         for code in 0..127u16 {

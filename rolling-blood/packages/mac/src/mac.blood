@@ -135,6 +135,7 @@ pub extern service C {
     fn sem_wait(s: Obj, until: u64) -> i64 = "dispatch_semaphore_wait"
     fn sem_signal(s: Obj) -> i64 = "dispatch_semaphore_signal"
     fn after(from: u64, ns: i64) -> u64 = "dispatch_time"
+    fn async(queue: Obj, context: u64, work: u64) = "dispatch_async_f"
     fn queue_new(name: std.ffi.CStr, attr: u64) -> Obj = "dispatch_queue_create"
 
     fn cf_data(alloc: u64, bytes: [u8], n: i64) -> Obj = "CFDataCreate"

@@ -28,12 +28,45 @@ fn sprung(mut v: motion.Value, to: f64, s: motion.Spring, dt: f64) -> f64 {
 
 /// A pointer on one frame, in window points.
 @derive(Copy, Show)
-pub struct Tip { pub x: f64, pub y: f64, pub press: f64, pub shown: f64 }
+pub struct Tip { pub x: f64, pub y: f64, pub press: f64, pub shown: f64, pub shape: rolling.track.Shape }
+
+/// Seconds a pointer takes to become another, during which it draws in a little, and how far.
+const TURNING: f64 = 0.12
+const DRAWN_IN: f64 = 0.35
+/// What a pointer only passes over in less than this isn't shown.
+const PASSING: f64 = 0.08
+
+/// What a pointer is over, without what it only passes.
+pub fn steady(over: Vec<rolling.track.Over>) -> Vec<rolling.track.Over> {
+    let out: Vec<rolling.track.Over> = []
+    for i in 0..over.len() {
+        if i + 1 < over.len() && over[i + 1].t - over[i].t < PASSING { continue }
+        rolling.track.note_over(mut out, over[i].t, over[i].shape)
+    }
+    out
+}
+
+/// What a pointer looks like at a moment, and how much of its size it has: less while it turns into another.
+pub fn worn(over: Vec<rolling.track.Over>, t: f64) -> (rolling.track.Shape, f64) {
+    // How many there are up to then.
+    let low: u64 = 0
+    let high = over.len()
+    while low < high {
+        let mid = (low + high) / 2
+        if over[mid].t <= t { low = mid + 1 } else { high = mid }
+    }
+    let far = TURNING
+    if low > 0 { far = std.f64.min(far, t - over[low - 1].t) }
+    if low < over.len() { far = std.f64.min(far, over[low].t - t) }
+    let size = 1.0 - DRAWN_IN * std.f64.max(0.0, 1.0 - far / (TURNING / 2.0))
+    (if low > 0 { over[low - 1].shape } else { .Arrow }, size)
+}
 
 /// Every frame of one pointer. Empty when it never appears.
 pub fn pointer(
     samples: Vec<rolling.track.Sample>,
     clicks: Vec<rolling.track.Click>,
+    over: Vec<rolling.track.Over>,
     time: rolling.clock.Clock,
     look: rolling.look.Look,
 ) -> Vec<Tip> {
@@ -70,10 +103,14 @@ pub fn pointer(
         }
         // One that comes later isn't there when the video opens, not even for a moment.
         if n == 0 && !up { shown = motion.rest(0.0) }
+        let (shape, size) = worn(over, t)
         out.push(Tip {
             x: if look.smoothing <= 0.0 { s.x } else { sprung(mut x, s.x, follow, dt) }
             y: if look.smoothing <= 0.0 { s.y } else { sprung(mut y, s.y, follow, dt) }
-            press: sprung(mut press, if down { PRESSED.to_f64() } else { 1.0 }, if down { PRESS } else { RELEASE }, dt)
+            press: size * sprung(
+                mut press, if down { PRESSED.to_f64() } else { 1.0 }, if down { PRESS } else { RELEASE }, dt
+            )
+            shape
             shown: std.f64.clamp(sprung(mut shown, if up { 1.0 } else { 0.0 }, FADE, dt), 0.0, 1.0)
         })
     }

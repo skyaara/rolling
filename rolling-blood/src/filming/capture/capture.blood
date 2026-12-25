@@ -74,6 +74,7 @@ pub struct Recorder {
     /// Whether what you do is noted. A script notes its own.
     pub listens: bool
     pub chases: Vec<Chase>
+    asker: rolling.asking.Asker
     pub asked: Vec<Asked>
 }
 
@@ -143,6 +144,7 @@ pub fn start(plan: Plan, dir: str) -> Recorder needs { rolling.mac.C, Callbacks,
     if rolling.mac.peek<u64>(state + FRAMES) == 0 {
         fail Failed { why: "The window sent no picture. Is it minimised?" }
     }
+    let asker = rolling.asking.start([w.pid for w in windows], Callbacks.on_ask_fn().raw())
     Recorder {
         windows, corners, track, wide: w, tall: h, fps: plan.fps, stream, listener, config: cfg, follows: screen.raw != 0 && !whole && targets.len() == 1
         away: 0.0, until: 0.0, corner, desk: if screen.raw == 0 {
@@ -151,7 +153,7 @@ pub fn start(plan: Plan, dir: str) -> Recorder needs { rolling.mac.C, Callbacks,
             rolling.mac.C.get_rect(screen, rolling.mac.C.sel(c"frame"))
         }, odd_for: 0, odd: "", board: [], writer, input, sound, delegate, state
         origin: rolling.mac.Point { x: place.x, y: place.y }
-        origin_at: -1.0, held: [], listens: false, chases: [], asked: []
+        origin_at: -1.0, held: [], listens: false, chases: [], asker, asked: []
     }
 }
 

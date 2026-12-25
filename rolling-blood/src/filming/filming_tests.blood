@@ -20,7 +20,7 @@ fn pretend(state: u64) -> Recorder {
         follows: false, away: 0.0, until: 0.0, corner: rolling.mac.Point { x: 0.0, y: 0.0 }
         desk: box(0.0, 0.0, 0.0, 0.0), odd_for: 0, odd: "", board: [], writer: none, input: none, sound: none
         delegate: none, state, origin: rolling.mac.Point { x: 0.0, y: 0.0 }, origin_at: -1.0, held: []
-        listens: false, chases: [], asked: []
+        listens: false, chases: [], asker: rolling.asking.silent(), asked: []
     }
 }
 
