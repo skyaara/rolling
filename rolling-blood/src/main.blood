@@ -89,7 +89,7 @@ pub fn main() -> u8 {
             rolling.export.Failed { why: said } => why = said
             rolling.shade.Broken { why: said } => why = said
             rolling.script.Bad { line, why: said } => {
-                why = if line > 0 { "Line $line: $said." } else { "$said." }
+                why = rolling.script.sentence(line, said)
                 code = 2
             }
             std.Malformed { .. } => {

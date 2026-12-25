@@ -67,8 +67,18 @@ fn step_in(given: std.json.Cursor, n: u64) -> Step fails { std.json.Bad, Wrong }
         }
         told(mut s, f.value)?
     }
+    by_distance(mut s)
     whole(s)?
     s
+}
+
+/// A drag that ends only so far away ends that far from where it starts, whatever that is.
+fn by_distance(mut s: Step) {
+    if !(s.does is .Drag) || !s.to.is_empty() || s.to.dx == 0.0 && s.to.dy == 0.0 { return }
+    let far = s.to.clone()
+    s.to = s.at.clone()
+    s.to.dx += far.dx
+    s.to.dy += far.dy
 }
 
 /// The lists of steps that go on together.

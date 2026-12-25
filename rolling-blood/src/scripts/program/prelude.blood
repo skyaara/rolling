@@ -108,6 +108,15 @@ const at = (t, what) => {
   if (is(t)) return t
   throw new Error(what + ' needs something to point at: a name, [x, y] or { text, role, id }')
 }
+// Where a drag ends. How long it takes and its curve may be written in with a distance: { dx: 330, duration: 2 }.
+const dragged = (from, to, o) => {
+  if (!is(to) || to.found) return { drag: { from: at(from, 'drag'), to: at(to, 'drag') }, ...o }
+  const { duration, curve, ...end } = to
+  const how = {}
+  if (duration !== undefined) how.duration = duration
+  if (curve !== undefined) how.curve = curve
+  return { drag: { from: at(from, 'drag'), to: end }, ...how, ...o }
+}
 const step = s => {
   if (app !== last) { s.in = app || first; last = app }
   where(s)
@@ -147,7 +156,7 @@ give({
   press: (keys, o) => step(put({ press: text(keys, 'press') }, o)),
   hold: (keys, seconds, o) => step({ hold: text(keys, 'hold'), duration: seconds === undefined ? 1 : seconds, ...o }),
   scroll: (dy, o) => step({ scroll: spot({ dy, ...o }) }),
-  drag: (from, to, o) => step({ drag: { from: at(from, 'drag'), to: at(to, 'drag') }, ...o }),
+  drag: (from, to, o) => step(dragged(from, to, o)),
   pause: s => step({ pause: s === undefined ? 1 : s }),
   wait: (t, o) => typeof t === 'number' ? step({ pause: t }) : step({ wait: at(t, 'wait'), ...o }),
   waitGone: (t, o) => step({ wait: at(t, 'waitGone'), gone: true, ...o }),

@@ -90,7 +90,7 @@ fn described(script: rolling.script.Script) -> str {
         if s.does is .Pause { least += s.seconds / script.setup.speed }
     }
     let n = script.steps.len()
-    "$n ${if n == 1 { "step" } else { "steps" }} in ${std.text.join([a.called() for a in script.setup.apps], ", ")}${if lines > 0 { ", $lines spoken" } else { "" }}, ${rolling.look.short(std.f64.round(least * 10.0) / 10.0)} seconds of it pauses. Nothing wrong found."
+    "$n ${if n == 1 { "step" } else { "steps" }} in ${std.text.join([a.called() for a in script.setup.apps], ", ")}${if lines > 0 { ", $lines spoken" } else { "" }}, ${rolling.look.short(std.f64.round(least * 10.0) / 10.0)} seconds of it pauses."
 }
 
 /// Whose voice a step is said in: its own, or the script's, or else the usual one.
@@ -256,7 +256,7 @@ fn perform_script(
         ""
     } catch {
         rolling.actor.Stuck { why } => why
-        rolling.script.Bad { line, why } => if line > 0 { "Line $line: $why." } else { "$why." }
+        rolling.script.Bad { line, why } => rolling.script.sentence(line, why)
         rolling.voice.Mute { why } => why
         Oops { why } => why
     }
@@ -312,9 +312,7 @@ pub fn run(
     // A voice that isn't there is found out now.
     for s in script.steps { if s.does is .Say { let _ = voice_of(s, setup, limits.voice)? } }
     if only_check {
-        out(
-            "${described(script)}${if ran.asks.is_empty() { "" } else { " It then reads the app, so what comes after can only be checked by filming." }}",
-        )
+        out(rehearsed(script, setup, !ran.asks.is_empty())?)
         return ""
     }
     can_begin(spot, limits.keep_free)?
