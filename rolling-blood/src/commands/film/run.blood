@@ -256,7 +256,7 @@ fn perform_script(
         ""
     } catch {
         rolling.actor.Stuck { why } => why
-        rolling.script.Bad { line, why } => if line > 0 { "Line $line: $why." } else { "$why." }
+        rolling.script.Bad { line, why } => rolling.script.sentence(line, why)
         rolling.voice.Mute { why } => why
         Oops { why } => why
     }

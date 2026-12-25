@@ -119,7 +119,7 @@ test "scripts share functions and lists" {
 
 test "what is wrong with a program, and where" {
     provide { std.sys.MemFs, std.sys.Clock.Fixed } {
-        assert told("app('A')\n\nclik('x')") == "3! Unknown identifier 'clik'"
+        assert told("app('A')\n\nclik('x')") == "3! there's no step called clik. Did you mean click?"
         assert told("app('A')\nlet b = = 3").starts_with("2! ")
         assert told("app('A')\nclick('x')\nset({ fps: 30 })").starts_with(
             "3! how it is filmed is set before the first step"
@@ -129,6 +129,39 @@ test "what is wrong with a program, and where" {
         assert told("app('A')\nfor (;;) pause(1)").contains("a loop may never end")
         assert told("throw new Error('Not today.')") == "1! Not today"
         assert told("Date.now()").contains("no clock")
+    }
+}
+
+test "a name that stands for nothing is told as what it was meant to be" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        assert told("app('A')\nzoomout()") == "2! there's no step called zoomout. Did you mean zoomOut?"
+        assert told("app('A')\nnavigate('x')") == "2! there's no step called navigate. `rolling help script` lists them"
+        // Something that isn't called is no step.
+        assert told("app('A')\ntype(clik)") == "2! there's nothing called clik"
+        assert told("app('A')\nx.clik(clik)").starts_with("2! there's nothing called x")
+        assert try {
+            let _ = rolling.program.run(rolling.program.Given { text: "cut(0, 1)\ntitel('Hi')", edits: true })?
+            ""
+        } catch {
+            rolling.script.Bad { line, why } => rolling.script.sentence(line, why)
+        } == "Line 2: there's no change called titel. Did you mean title?"
+        std.sys.Fs.make_dir_all("/s")?
+        std.sys.write_text("/s/more.js", "export const go = () => clik('x')")?
+        assert told(
+            "import { go } from './more.js'\napp('A')\ngo()"
+        ) == "0! more.js, line 1: there's no step called clik. Did you mean click?"
+        assert rolling.script.sentence(3, "it needs some text") == "Line 3: it needs some text."
+    }
+}
+
+test "what a misspelt name is held against is all there" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        for n in rolling.program.FILMS { assert told("if (typeof $n !== 'function') throw new Error('$n')") == "" }
+        for n in rolling.program.EDITS {
+            let _ = rolling.program.run(rolling.program.Given {
+                text: "if (typeof $n !== 'function') throw new Error('$n')", edits: true
+            })?
+        }
     }
 }
 

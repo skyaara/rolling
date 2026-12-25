@@ -273,9 +273,7 @@ fn programmed(
             }
         } catch {
             Spoiled { why } => fail Spoiled { why }
-            rolling.script.Bad { line, why } => fail Spoiled {
-                why: if line > 0 { "Line $line: $why." } else { "$why." }
-            }
+            rolling.script.Bad { line, why } => fail Spoiled { why: rolling.script.sentence(line, why) }
         }
     }
 }

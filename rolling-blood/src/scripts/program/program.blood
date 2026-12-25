@@ -87,12 +87,47 @@ fn ran(g: Given) -> Ran needs { Page, ps.Host, ps.Secrets, std.sys.Clock } fails
     })
     let out = Page.ran()
     out.said = o.logs.clone()
-    if out.asks.is_empty() { if o.result is ps.RunResult.Failed { error } { fail wrong(error, name) } }
+    if out.asks.is_empty() { if o.result is ps.RunResult.Failed { error } { fail wrong(error, name, g) } }
     out
 }
 
-/// What went wrong and where, in the words a `.roll` script's mistakes are told in.
-fn wrong(e: ps.RunError, main: str) -> rolling.script.Bad {
+/// What a script that films can call, and one that changes a recording: what `prelude.blood` gives them.
+const FILMS: [str; 30] = [
+    "app", "apps", "set", "render", "click", "doubleClick", "rightClick", "move", "type", "press", "hold", "scroll"
+    "drag", "pause", "wait", "waitGone", "zoom", "zoomOut", "camera", "cameraOut", "say", "caption", "marker", "inApp"
+    "together", "find", "findAll", "has", "read", "print"
+]
+const EDITS: [str; 19] = [
+    "cut", "split", "merge", "add", "zoom", "track", "camera", "title", "caption", "music", "beat", "say", "look"
+    "change", "move", "copy", "remove", "video", "print"
+]
+
+/// Whether a line of code calls something by this name.
+fn calls(code: str, name: str) -> bool {
+    let from: u64 = 0
+    loop {
+        let at: u64 = code.find_from("$name(", from) ?? code.len()
+        if at >= code.len() { return false }
+        // Not the end of a longer name, nor something that belongs to something else.
+        let b: u8 = if at == 0 { ' ' } else { code.byte(at - 1) }
+        let letter = b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9'
+        if !letter && b != '_' && b != '$' && b != '.' { return true }
+        from = at + 1
+    }
+}
+
+/// What to say of a name that stands for nothing. `code` is the line it is on, or empty when that isn't known.
+fn nameless(name: str, code: str, edits: bool) -> str {
+    if !code.is_empty() && !calls(code, name) { return "there's nothing called $name" }
+    let close = rolling.cli.nearly(
+        name, if edits { [n.clone() for n in EDITS] } else { [n.clone() for n in FILMS] }, ""
+    )
+    let kind = if edits { "change" } else { "step" }
+    "there's no $kind called $name.${if close.is_empty() { " `rolling help ${if edits { "edit" } else { "script" }}` lists them" } else { close }}"
+}
+
+/// What went wrong and where, in the words a script's mistakes are told in.
+fn wrong(e: ps.RunError, main: str, g: Given) -> rolling.script.Bad {
     let lines = e.message.lines()
     let why = if lines.is_empty() { e.kind.clone() } else { lines[0].clone() }
     // "TypeError: x is not a function." says as much without its first word.
@@ -102,6 +137,8 @@ fn wrong(e: ps.RunError, main: str) -> rolling.script.Bad {
     if why.contains("timed out") || e.kind.contains("Timeout") {
         why = "it ran for too long without getting anywhere, so a loop may never end"
     }
+    let start = "Unknown identifier '"
+    let name = if why.starts_with(start) && why.ends_with("'") { why[start.len()..why.len() - 1].clone() } else { "" }
     let line = e.line.to_u64()
     for l in lines {
         let at = l.trim()
@@ -115,8 +152,15 @@ fn wrong(e: ps.RunError, main: str) -> rolling.script.Bad {
         if parts.len() < 3 { continue }
         line = std.num.parse_u64(parts[parts.len() - 2]) ?? line
         let file = parts[0].clone()
-        if file != main { return rolling.script.Bad { line: 0, why: "$file, line $line: $why" } }
+        if file != main {
+            if !name.is_empty() { why = nameless(name, "", g.edits) }
+            return rolling.script.Bad { line: 0, why: "$file, line $line: $why" }
+        }
         break
+    }
+    if !name.is_empty() {
+        let code = g.text.split("\n")
+        why = nameless(name, if line > 0 && line <= code.len() { code[line - 1] } else { "" }, g.edits)
     }
     rolling.script.Bad { line, why }
 }
