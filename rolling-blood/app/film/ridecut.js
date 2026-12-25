@@ -24,8 +24,9 @@ title('One ride in Longway', { ...small, at: 1.1, for: start - 1.2 })
 title('Made with\nRolling', { ...big, at: done + 0.8, for: end - 0.8, size: 0.2, leave: 'still' })
 title('Filmed, spoken and cut from two scripts', { ...small, at: done + 1.6, for: end - 1.6, leave: 'still' })
 
-// In on the runner while it goes along the river, and round the finished card at the end.
-zoom({ from: drag - 0.3, to: drag + 4.6, scale: 1.35, x: 700, y: 330, time: 1.1 })
-camera({ from: keys + 1.9, to: done - 0.1, path: '0 front, 1.4 turn=-26 tilt=9 size=0.95, 3.4 turn=24 tilt=13 size=0.95, 4.9 front', through: 'flow' })
+// The whole window while the handle is dragged, so that the words stand below it and hide neither it nor the map.
+zoom({ from: drag - 0.6, to: drag + 4.4, scale: 1 })
+// Round the finished card at the end.
+camera({ from: keys + 1.9, to: done - 0.1, path: 'front, turn=-26 tilt=9 size=0.95, turn=24 tilt=13 size=0.95, front', through: 'flow' })
 
 if (args.music) music(args.music, { at: 0, volume: 0.5, fade: 'off' })

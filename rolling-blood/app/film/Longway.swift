@@ -1215,7 +1215,7 @@ final class Longway {
         desk.box(CGRect(x: c.minX, y: c.maxY - 0.5, width: c.width, height: 1), 0, hue(0xE3D9DA, 0x3B404B))
         swap(0) { a in
             let tiny = Face(size: 11, even: true), km = a.km, by = km > 9 ? 2.0 : 1; var d = 0.0; while d < km - by * 0.35 { let x = c.minX + c.width * d / km; desk.box(CGRect(x: x - 0.5, y: c.maxY, width: 1, height: 4), 0, hue(0xD5D3D0, 0x454B57)); desk.text(d == 0 ? "0 km" : String(format: "%.0f", d), tiny, d == 0 ? x : x, c.maxY + 16, soft, side: d == 0 ? 0 : 0.5); d += by }
-            let h = a.heights, lo = h.min()!, hi = h.max()!, span = max(hi, lo + 28) - lo; desk.text(String(format: "%.0f m", hi), tiny, c.maxX + 10, top + tall * (1 - (hi - lo) / span) + 4, soft); desk.text(String(format: "%.0f m", lo), tiny, c.maxX + 10, top + tall + 4, soft) }
+            let h = a.heights, lo = h.min()!, hi = h.max()!, span = max(hi, lo + 28) - lo; desk.text(String(format: "%.0f m", hi), tiny, c.maxX + 10, top + min(tall * (1 - (hi - lo) / span), tall - 14) + 4, soft); desk.text(String(format: "%.0f m", lo), tiny, c.maxX + 10, top + tall + 4, soft) }
         let g = glow["chart"] ?? 0; desk.box(CGRect(x: hx - 0.75, y: hy, width: 1.5, height: c.maxY - hy), 0, red); desk.disc(P(hx, hy + 1.5), 10 + g, F4(0, 0, 0, 0.10)); desk.disc(P(hx, hy + 0.6), 9.4 + g, F4(0, 0, 0, 0.12)); desk.disc(P(hx, hy), 9 + g, red); desk.disc(P(hx, hy), 6 + g * 0.6, rgb(0xFFFFFF))
     }
 
