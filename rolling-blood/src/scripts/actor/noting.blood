@@ -1,0 +1,74 @@
+/// What steps leave in the recording's notes for later: zooms, captions and narration.
+namespace rolling.actor
+
+/// Zooms in. With no end it stays in until `zoom out`, another zoom or the end of the take.
+fn zoom(mut s: Stage, mut a: Act, t: f64) needs { rolling.mac.C } {
+    zoomed_out(mut s, t)
+    let q = a.step
+    let z = rolling.track.Zoom {
+        start: t
+        end: if q.seconds > 0.0 { t + q.seconds } else { rolling.path.OPEN }
+        scale: if q.scale > 0.0 { q.scale } else { 1.8 }
+        aim: .Pointer
+        time: q.time
+        curve: rolling.look.curve_number(q.curve)
+    }
+    if !q.at.is_empty() && !q.follow {
+        z.aim = .Spot
+        z.x = a.to.x
+        z.y = a.to.y
+        if q.track && a.found.len() > 0 {
+            z.aim = .Thing
+            z.path = s.r.track.paths.len()
+            s.r.track.paths.push(rolling.track.Path {
+                samples: [rolling.track.Sample { t, x: a.to.x, y: a.to.y, down: false }]
+            })
+            s.following.push(Following {
+                path: z.path, element: rolling.mac.C.retain(a.found[0].element), until: z.end, looked: t
+            })
+        } else if q.track {
+            // A bare place has no element to ask, so the movie is searched for it afterwards.
+            z.aim = .Thing
+            z.path = s.r.chase(t, a.to.x, a.to.y, q.box * s.setup.dense)
+        }
+    }
+    s.r.track.zooms.push(z)
+}
+
+fn zoomed_out(mut s: Stage, t: f64) {
+    let n = s.r.track.zooms.len()
+    if n > 0 && s.r.track.zooms[n - 1].end > t { s.r.track.zooms[n - 1].end = t }
+}
+
+/// Puts a caption over the video.
+fn caption(mut s: Stage, a: Act, t: f64) {
+    let n = s.r.track.captions.len()
+    if n > 0 && s.r.track.captions[n - 1].end > t { s.r.track.captions[n - 1].end = t }
+    // Long enough to read: a beat, plus a share per letter.
+    let long = if a.step.seconds > 0.0 { a.step.seconds } else { 1.4 + a.step.text.len().to_f64() * 0.055 }
+    s.r.track.captions.push(rolling.track.Caption {
+        start: t, end: t + long, text: a.step.text.clone(), place: a.step.place.clone()
+    })
+}
+
+/// Has the next line of narration said, and waits for it to end unless the steps go on meanwhile.
+fn speak(mut s: Stage, mut a: Act, t: f64, fresh: bool) -> bool {
+    // One voice at a time.
+    if a.long >= 0.0 && fresh { a.long = -1.0 }
+    if a.long < 0.0 {
+        if t < s.quiet_at { return false }
+        if s.said >= s.ready.len() { return true }
+        let r = s.ready[s.said].clone()
+        s.said += 1
+        s.r.track.lines.push(rolling.track.Line {
+            t, text: r.text.clone(), voice: r.voice.clone(), file: r.file.clone(), seconds: r.spoken.seconds
+        })
+        for c in rolling.voice.captions(r.text, r.spoken, t, a.step.place) {
+            s.r.track.captions.push(c.clone())
+        }
+        s.quiet_at = t + r.spoken.seconds + 0.15
+        if a.step.overlap { return true }
+        a.long = t + r.spoken.seconds + s.setup.tail
+    }
+    t >= a.long
+}

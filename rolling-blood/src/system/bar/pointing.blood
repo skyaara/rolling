@@ -1,0 +1,146 @@
+/// The mouse over the window: files dropped on it, right clicks, and the pointer's shape. Files that Finder has the
+/// app open arrive the same way as dropped ones.
+namespace rolling.bar
+
+fn give_paths(urls: rolling.mac.Obj, verb: str) needs { rolling.mac.C, Native, std.Unsafe } {
+    for i in 0..rolling.mac.count(urls) {
+        let url = rolling.mac.item(urls, i)
+        if !rolling.mac.C.get_bool(url, rolling.mac.C.sel(c"isFileURL")) { continue }
+        let path = rolling.mac.text(rolling.mac.C.get(url, rolling.mac.C.sel(c"path")))
+        if !path.is_empty() { give(rolling.mac.string("$verb $path")) }
+    }
+}
+
+/// Finder, or `open`, asked the app to open something.
+@c_fn("rolling_bar_files")
+pub fn on_files(this: rolling.mac.Obj, cmd: rolling.mac.Sel, app: rolling.mac.Obj, urls: rolling.mac.Obj) {
+    provide { std.Unsafe, rolling.mac.C, Native } { give_paths(urls, "open") }
+}
+
+/// Says once that files are being held over the window, and once that they no longer are.
+fn hold(on: bool) needs { rolling.mac.C, Native, std.Unsafe } {
+    let at = state()
+    if at == 0 || (rolling.mac.peek<u64>(at + HELD) != 0) == on { return }
+    rolling.mac.poke<u64>(at + HELD, if on { 1 } else { 0 })
+    give(rolling.mac.string(if on { "drag on" } else { "drag off" }))
+}
+
+@c_fn("rolling_bar_enter")
+pub fn on_enter(this: rolling.mac.Obj, cmd: rolling.mac.Sel, drag: rolling.mac.Obj) -> u64 {
+    provide { std.Unsafe, rolling.mac.C, Native } { hold(true) }
+    // NSDragOperationCopy: the pointer gets a plus, and the file stays where it is.
+    1
+}
+
+@c_fn("rolling_bar_leave")
+pub fn on_leave(this: rolling.mac.Obj, cmd: rolling.mac.Sel, drag: rolling.mac.Obj) {
+    provide { std.Unsafe, rolling.mac.C, Native } { hold(false) }
+}
+
+@c_fn("rolling_bar_drop")
+pub fn on_drop(this: rolling.mac.Obj, cmd: rolling.mac.Sel, drag: rolling.mac.Obj) -> bool {
+    provide { std.Unsafe, rolling.mac.C, Native } {
+        hold(false)
+        let board = rolling.mac.C.get(drag, rolling.mac.C.sel(c"draggingPasteboard"))
+        // Where it lands says what it is for.
+        let p = Native.point_from(
+            part(state(), VIEW),
+            rolling.mac.C.sel(c"convertPoint:fromView:"),
+            Native.get_point(drag, rolling.mac.C.sel(c"draggingLocation")),
+            rolling.mac.NIL,
+        )
+        give(rolling.mac.string("dropped ${p.y.to_i64()}"))
+        let kinds = rolling.mac.C.with(
+            rolling.mac.C.class(c"NSArray"), rolling.mac.C.sel(c"arrayWithObject:"), rolling.mac.C.class(c"NSURL")
+        )
+        give_paths(
+            rolling.mac.C.with2(board, rolling.mac.C.sel(c"readObjectsForClasses:options:"), kinds, rolling.mac.NIL),
+            "drop",
+        )
+    }
+    true
+}
+
+/// Sees mouse presses in this app before the window does. Answering nil keeps one from it.
+@c_fn("rolling_bar_mouse")
+pub fn on_mouse(block: std.ffi.Ptr<u8>, event: rolling.mac.Obj) -> rolling.mac.Obj {
+    provide { std.Unsafe, rolling.mac.C, Native } {
+        let at = state()
+        if rolling.mac.C.get(event, rolling.mac.C.sel(c"window")).raw != part(at, WINDOW).raw { return event }
+        let kind = rolling.mac.C.get_u64(event, rolling.mac.C.sel(c"type"))
+        // 6 is a drag. macOS leaves the pointer's shape alone during one, except when it doesn't.
+        if kind == 6 {
+            if part(at, CURSOR).raw != 0 { let _ = rolling.mac.C.get(part(at, CURSOR), rolling.mac.C.sel(c"set")) }
+            return event
+        }
+        if kind == 1 { gripped(at, event) }
+        // 1 is a left press, which means a right one while control is down.
+        if kind == 1 && rolling.mac.C.get_u64(event, rolling.mac.C.sel(c"modifierFlags")) & CTRL == 0 { return event }
+        let view = part(at, VIEW)
+        let p = Native.point_from(
+            view,
+            rolling.mac.C.sel(c"convertPoint:fromView:"),
+            Native.get_point(event, rolling.mac.C.sel(c"locationInWindow")),
+            rolling.mac.NIL,
+        )
+        let size = rolling.mac.C.get_rect(view, rolling.mac.C.sel(c"bounds"))
+        if p.x < 0.0 || p.y < 0.0 || p.x >= size.w || p.y >= size.h { return event }
+        give(rolling.mac.string("right ${std.f64.round(p.x).to_i64()} ${std.f64.round(p.y).to_i64()}"))
+        if kind == 1 { rolling.mac.NIL } else { event }
+    }
+}
+
+/// AppKit asks the view which pointer belongs where. The host's answer stands unless a shape is set.
+@c_fn("rolling_bar_rects")
+pub fn on_rects(this: rolling.mac.Obj, cmd: rolling.mac.Sel) {
+    provide { std.Unsafe, rolling.mac.C, Native } {
+        let shape = part(state(), CURSOR)
+        if shape.raw == 0 {
+            let _ = rolling.mac.C.get(this, rolling.mac.C.sel(c"rollingResetCursorRects"))
+            return
+        }
+        Native.put_cursor(
+            this,
+            rolling.mac.C.sel(c"addCursorRect:cursor:"),
+            rolling.mac.C.get_rect(this, rolling.mac.C.sel(c"bounds")),
+            shape,
+        )
+    }
+}
+
+@c_fn("rolling_bar_pointer")
+pub fn on_pointer(this: rolling.mac.Obj, cmd: rolling.mac.Sel, event: rolling.mac.Obj) {
+    provide { std.Unsafe, rolling.mac.C } {
+        let shape = part(state(), CURSOR)
+        if shape.raw == 0 {
+            let _ = rolling.mac.C.with(this, rolling.mac.C.sel(c"rollingCursorUpdate:"), event)
+            return
+        }
+        let _ = rolling.mac.C.get(shape, rolling.mac.C.sel(c"set"))
+    }
+}
+
+/// The two pointer shapes `ui.Window.set_cursor` lacks: "grabbing", for moving something, and "cross",
+/// for picking a spot. Either one covers the whole window until it is set to anything else, such as
+/// "", which gives the pointer back to the host.
+pub fn cursor(name: str) needs { rolling.mac.C, std.Unsafe } {
+    let at = state()
+    if at == 0 { return }
+    let shape: u64 = if name == "grabbing" { 1 } else if name == "cross" { 2 } else { 0 }
+    if rolling.mac.peek<u64>(at + SHAPE) == shape { return }
+    rolling.mac.poke<u64>(at + SHAPE, shape)
+    let wanted = if shape == 1 {
+        rolling.mac.C.sel(c"closedHandCursor")
+    } else if shape == 2 {
+        rolling.mac.C.sel(c"crosshairCursor")
+    } else {
+        rolling.mac.C.sel(c"arrowCursor")
+    }
+    // macOS keeps these for good, so holding on to one costs nothing.
+    let made = rolling.mac.C.get(rolling.mac.C.class(c"NSCursor"), wanted)
+    rolling.mac.poke<rolling.mac.Obj>(at + CURSOR, if shape == 0 { rolling.mac.NIL } else { made })
+    let window = part(at, WINDOW)
+    if window.raw == 0 { return }
+    let _ = rolling.mac.C.get(made, rolling.mac.C.sel(c"set"))
+    let _ = rolling.mac.C.with(window, rolling.mac.C.sel(c"invalidateCursorRectsForView:"), part(at, VIEW))
+}

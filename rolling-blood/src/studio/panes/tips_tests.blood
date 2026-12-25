@@ -1,0 +1,169 @@
+/// What is said about whatever the pointer or the keyboard is on.
+namespace rolling.studio
+
+fn pointed(s: State, x: f32, y: f32) -> ui.Scene<Msg> {
+    let w = drawn(s)
+    let p = s.clone()
+    w.input_with(mut p, ui.Input.Move { x, y }, { p, mut v => draw(p, mut v) }, { mut _p, move _m, move c => move c })
+    w
+}
+
+/// Where the middle of the button called `name` is.
+fn middle(w: ui.Scene<Msg>, name: str) -> (f32, f32) {
+    let d = w.slab.v.decl
+    for i in 0..d.len() {
+        if d.kind[i] is .Button && says(d, i) == name {
+            let r = w.slab.shown.presented[i]
+            return (r.x + r.w / 2.0, r.y + r.h / 2.0)
+        }
+    }
+    assert false
+    (0.0, 0.0)
+}
+fn over(s: State, name: str) -> kit.Under {
+    let at = middle(drawn(s), name)
+    kit.under(pointed(s, at.0, at.1))
+}
+
+test "a symbol says what it does under the pointer, and one that can't be pressed does too" {
+    let s = busy(1410.0, 860.0)
+    for name in [
+        "Open recordings folder", "Hide recordings", "Settings", "Play", "Volume", "Camera", "Add a zoom here"
+        "Hide settings"
+    ] {
+        let u = over(s, name)
+        assert u.tip.said == name && u.tip.room == 0.0 && u.on is .Button
+    }
+    for name in ["Undo", "Redo", "Show the whole video", "Previous cut"] {
+        let u = over(s, name)
+        assert u.tip.said == name && u.tip.room == 0.0 && u.on is .Nothing
+    }
+    // The words of these are on them already, or beside them.
+    for name in ["Add", "Background", "Render video"] {
+        let u = over(s, name)
+        assert u.tip.room > 0.0 && u.on is .Button
+    }
+    assert over(s, "Timeline scale").tip.said.is_empty()
+    assert over(s, "Resize the list").on is .Nothing
+    s.settings.folds.push("Background")
+    let u = over(s, "Sea")
+    assert u.tip.said == "Sea" && u.tip.room == 0.0
+}
+
+test "nothing behind a card is told of, and what is on the card is" {
+    let s = busy(1410.0, 860.0)
+    let at = middle(drawn(s), "Play")
+    s.sheet = .Settings
+    let u = kit.under(pointed(s, at.0, at.1))
+    assert u.tip.said.is_empty() && u.on is .Nothing
+    assert over(s, "Close settings").tip.said == "Close settings"
+}
+
+test "a name that was cut short is told in full, and one that wasn't isn't told again" {
+    let s = busy(1410.0, 860.0)
+    let d = drawn(s)
+    let long = "Another one whose name goes on for a good while longer"
+    let at = middle(d, long)
+    let t = kit.under(pointed(s, at.0, at.1)).tip
+    assert t.said == long && t.room > 0.0 && d.slab.v.measure_text(t.said, t.font) > t.room
+    let own = middle(d, "Render video")
+    let r = kit.under(pointed(s, own.0, own.1)).tip
+    assert d.slab.v.measure_text(r.said, r.font) <= r.room
+}
+
+fn rest(mut s: State, name: str, id: u64, pressed: bool) -> bool {
+    let tip = if name.is_empty() {
+        kit.Tip {}
+    } else {
+        kit.Tip { about: ui.Id { bits: id }, said: name.clone(), at: ui.Rect.new(400.0, 10.0, 26.0, 26.0) }
+    }
+    let _ = rest_on(
+        mut s,
+        kit.Under { on: if name.is_empty() { .Nothing } else { .Button }, tip, x: id.to_f32(), y: 1.0, pressed },
+        kit.Tip {},
+    )
+    s.hint.on
+}
+
+test "a label waits for the pointer to rest, moves on at once, and goes when it is pressed" {
+    let s = busy(1410.0, 860.0)
+    s.now = 100.0
+    assert !rest(mut s, "Undo", 1, false) && is_resting(s)
+    s.now = 100.3
+    assert !rest(mut s, "Undo", 1, false)
+    s.now = 100.5
+    assert rest(mut s, "Undo", 1, false)
+    s.now = 100.6
+    assert rest(mut s, "Redo", 2, false) && s.hint.tip.said == "Redo"
+    // Across the gap to the next.
+    assert !rest(mut s, "", 0, false)
+    s.now = 100.7
+    assert rest(mut s, "Settings", 3, false)
+    assert !rest(mut s, "Settings", 3, true)
+    s.now = 110.0
+    assert !rest(mut s, "Settings", 3, false) && !is_resting(s)
+    assert !rest(mut s, "Undo", 1, false) && is_resting(s)
+    assert shape(s) == 1
+    s.cursor = 3
+    assert shape(s) == 3
+}
+
+test "a label stays inside the window, and never lies on what it is about" {
+    for size in [(720.0f32, 520.0f32), (1410.0, 860.0)] {
+        for at in [
+            ui.Rect.new(0.0, 0.0, 26.0, 26.0), ui.Rect.new(size.0 - 26.0, 6.0, 26.0, 26.0)
+            ui.Rect.new(300.0, size.1 - 26.0, 26.0, 26.0)
+        ] {
+            for said in [
+                "Undo"
+                "A name that goes on for so long that it can't be told on one line whatever anyone does about it, not even in a wide window"
+            ] {
+                let s = busy(size.0, size.1)
+                s.hint = Hint { tip: kit.Tip { said: said.clone(), at }, on: true }
+                let w = drawn(s)
+                let d = w.slab.v.decl
+                let r = ui.Rect.zero()
+                for i in 0..d.len() {
+                    if d.kind[i] is .Text && says(d, i) == said { r = w.slab.shown.presented[d.parent[i].to_u64()] }
+                }
+                assert r.w > 0.0 && r.x >= 0.0 && r.y >= 0.0 && r.right() <= size.0 && r.bottom() <= size.1
+                assert r.y >= at.y + at.h || r.bottom() <= at.y
+            }
+        }
+    }
+}
+
+test "everything that can be pressed has a name, on every page, and menus and sliders say what they stand at" {
+    for page in 0..6u64 {
+        let s = busy(1410.0, 860.0)
+        if page < 4 {
+            s.tab = [Tab.Scene, Tab.Camera, Tab.Motion, Tab.Words][page]
+            for x in [
+                "Background", "Frame", "Window", "Effects", "Pointer", "Zoom", "Time", "Captions", "Caption style"
+                "Export"
+            ] {
+                s.settings.folds.push(x.clone())
+            }
+        }
+        if page == 4 { s.sheet = .Settings }
+        if page == 5 { s.screen = .Choosing }
+        let w = drawn(s)
+        let d = w.slab.v.decl
+        for i in 0..d.len() {
+            if !(d.kind[i] is .Button) || w.slab.shown.alpha[i] < 0.5 { continue }
+            assert !says(d, i).trim().is_empty() && says(d, i) != "×"
+        }
+        if page == 0 {
+            assert w.a11y.speak(id_of(w, "Undo")).contains("dimmed")
+            assert w.a11y.speak(id_of(w, "Angle")).contains("135")
+            assert w.a11y.speak(id_of(w, "Type")).contains("Gradient")
+            assert w.a11y.speak(id_of(w, "1080p")).contains("Size")
+            assert w.a11y.speak(id_of(w, "Clip 2")).contains("0:05.0 to 0:14.0")
+        }
+    }
+}
+fn id_of(w: ui.Scene<Msg>, name: str) -> ui.Id {
+    let d = w.slab.v.decl
+    for i in 0..d.len() { if d.kind[i] is .Button && says(d, i) == name { return d.id[i] } }
+    ui.Id.none()
+}

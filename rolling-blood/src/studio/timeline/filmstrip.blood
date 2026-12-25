@@ -1,0 +1,232 @@
+/// The clips on the timeline, with small pictures of what is in them.
+namespace rolling.studio
+
+fn film_lane(s: State, mut v: ui.View<Msg>, w: f32) {
+    let across = kit.crisp(
+        row_h(s, .Film) * std.f64.clamp(s.window_w / s.window_h, 0.6, 2.6).to_f32(), s.settings.zoom.to_f32()
+    )
+    let carried = s.grab is .Whole && s.carry != 0.0
+    // The one being carried goes over the others.
+    for turn in 0..2u64 {
+        for i in 0..s.spans.len() {
+            let on = s.pick == Pick.Clip(i)
+            if (on && carried) != (turn == 1) || i >= s.clips.len() { continue }
+            let c = s.clips[i].clone()
+            let by = if on && carried { s.carry } else { 0.0 }
+            let from = sharp(s, place(s, s.spans[i].from, w)) + by + if i > 0 { 1.0 } else { 0.0 }
+            let to = sharp(s, place(s, s.spans[i].to, w)) + by - if i + 1 < s.spans.len() { 1.0 } else { 0.0 }
+            let x0 = std.f32.max(0.0, from)
+            let x1 = std.f32.min(w, to)
+            if x1 - x0 < 1.0 { continue }
+            clip_box(s, mut v, i, c, x0, x1, from, to, across, w, on, on && carried)
+        }
+    }
+    if carried {
+        if s.pick is .Clip(i) {
+            // Where it will go.
+            let k = if s.drop_at >= i { s.drop_at + 1 } else { s.drop_at }
+            let x = if k >= s.spans.len() { place(s, s.seconds, w) } else { place(s, s.spans[k].from, w) }
+            if s.drop_at != i {
+                kit.put_at(
+                    mut v,
+                    "drop here",
+                    std.f32.clamp(x - 1.5, 0.0, w - 3.0),
+                    RULER - 2.0,
+                    3.0,
+                    row_h(s, .Film) + 4.0,
+                    ui.Style { corners: .Capsule, bg: .Some(kit.ink(s.settings.accent)) },
+                ) { mut _v => }
+            }
+        }
+    }
+}
+
+fn clip_box(
+    s: State,
+    mut v: ui.View<Msg>,
+    i: u64,
+    c: rolling.edit.Clip,
+    x0: f32,
+    x1: f32,
+    from: f32,
+    to: f32,
+    across: f32,
+    w: f32,
+    on: bool,
+    up: bool,
+) {
+    let wide = x1 - x0
+    let film = row_h(s, .Film)
+    let k = ui.clamp01(v.spring("clip $i on", if on { 1.0 } else { 0.0 }, kit.touch()))
+    let near = ui.clamp01(v.spring("clip $i near", if s.near == Pick.Clip(i) { 1.0 } else { 0.0 }, kit.touch()))
+    kit.put_at(mut v, "clip $i", x0, RULER, wide, film, ui.Style {
+        radius: kit.ROUND
+        bg: .Some(kit.ink(kit.FILL))
+        clip_children: true
+        opacity: if up { 0.85 } else { 1.0 }
+        shadow_blur: if up { 14.0 } else { 0.0 }
+        shadow_alpha: if up { 0.5 } else { 0.0 }
+    }) { mut v =>
+        v.stack("inside", ui.Box { w: .Fixed(wide), h: .Fixed(film) }) { mut v =>
+            // What it is, for whoever can't see its pictures. The pointer is heard by the whole track.
+            kit.press(
+                mut v,
+                "press",
+                "${match c.kind { .Card => "Card", .Picture => "Picture", .Video => "Video", .Film => "Clip" }} ${i + 1}",
+                kit.ROUND,
+                .Take(.Clip(i)),
+            )
+            v.describe(
+                if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE },
+                "${timer(s.spans[i].from)} to ${timer(s.spans[i].to)}",
+            )
+            v.stack("drawn", ui.Box { h: .Fill }) { mut v =>
+                v.decorative()
+                if !(c.kind is .Card) { clip_pictures(s, mut v, c, x0, x1, from, to, across) }
+                clip_tag(mut v, c, wide, film, k)
+                if !(c.join is .Cut) && i > 0 && from >= 0.0 && i < s.spans.len() {
+                    // As much of the clip as its coming in takes.
+                    let long = std.f64.min(c.join_time, s.spans[i].to - s.spans[i].from)
+                    let jw = (long / s.view_long).to_f32() * w
+                    v.rect("coming in", ui.Box {
+                        w: .Fixed(std.f32.max(4.0, jw))
+                        h: .Fill
+                        style: v.style(ui.Style {
+                            gradient: .Some(ui.Gradient { from: kit.veil(kit.PIT, 0.85), to: kit.veil(kit.PIT, 0.0) })
+                        })
+                    })
+                }
+                clip_edge(mut v, wide, film, k, near, from >= 0.0, to <= w + 1.0)
+            }
+        }
+    }
+}
+
+/// Small pictures from all along a clip.
+fn clip_pictures(
+    s: State, mut v: ui.View<Msg>, c: rolling.edit.Clip, x0: f32, x1: f32, from: f32, to: f32, across: f32
+) {
+    let wide = x1 - x0
+    let film = row_h(s, .Film)
+    // They belong to the clip, so they go along with it. The first may be part gone.
+    let gone = (x0 - from) / across
+    let first = std.f32.floor(gone)
+    let part = across * (1.0 - (gone - first))
+    let n = 1 + std.f32.ceil(std.f32.max(0.0, wide - part) / across).to_u64()
+    v.row("pictures", ui.Box { h: .Fill }) { mut v =>
+        for j in 0..n {
+            let mid = std.f32.min(
+                (first + j.to_f32() + 0.5) * across / std.f32.max(1.0, to - from), 1.0
+            ).to_f64()
+            let p = face_of(s, c, c.from + (c.to - c.from) * mid)
+            if j == 0 && part < across - 0.5 {
+                v.col("p0", ui.Box {
+                    w: .Fixed(part)
+                    h: .Fill
+                    align: .End
+                    style: v.style(ui.Style { clip_children: true })
+                }) { mut v => if p.raw != 0 { v.image("cut", ui.Size { w: across, h: film }, p) } }
+            } else if p.raw != 0 {
+                v.image("p$j", ui.Size { w: across, h: film }, p)
+            } else {
+                v.spacer("p$j", .Fixed(across), .Fill)
+            }
+        }
+    }
+}
+
+/// What a clip says of itself in its corner.
+fn clip_tag(mut v: ui.View<Msg>, c: rolling.edit.Clip, wide: f32, film: f32, k: f32) {
+    // Another recording goes by its name.
+    let said = match c.kind {
+        .Card => "Card"
+        .Film => ""
+        .Picture => ""
+        .Video => if c.take.is_empty() { "" } else { plain_name(c.take) }
+    }
+    if c.speed != 1.0 {
+        said = if said.is_empty() {
+            "${rolling.look.short(std.f64.round(c.speed * 100.0) / 100.0)}×"
+        } else {
+            said
+        }
+    }
+    said = short_of(mut v, said, wide - 16.0, kit.CAPTION)
+    if !said.is_empty() && wide > 28.0 {
+        kit.put_at(
+            mut v,
+            "tag",
+            kit.NEAR + k * 5.0,
+            film - 22.0,
+            v.measure_text(said, ui.Font.sized(kit.CAPTION, ui.FACE_MEDIUM)) + 10.0,
+            16.0,
+            ui.Style {
+                radius: kit.INNER, bg: .Some(kit.veil(kit.PIT, 0.92)), pad: ui.Insets.xy(kit.TIGHT, 0.0)
+            },
+        ) { mut v => kit.words(mut v, "say", said, kit.CAPTION, ui.FACE_MEDIUM, kit.INK) }
+    }
+}
+
+/// The line round a clip, and once it is chosen its ends, as far as they are on show.
+fn clip_edge(mut v: ui.View<Msg>, wide: f32, film: f32, k: f32, near: f32, front: bool, back: bool) {
+    // A hairline round each, so that a dark clip ends where it ends.
+    if k < 0.99 {
+        v.rect("rim", ui.Box {
+            h: .Fill
+            style: v.style(ui.Style {
+                radius: kit.ROUND, border_w: 1.0, border: .Some(kit.veil(kit.WHITE, 0.12 + 0.38 * near))
+            })
+        })
+    }
+    if k > 0.01 {
+        v.rect("ring", ui.Box {
+            h: .Fill
+            style: v.style(ui.Style {
+                radius: kit.ROUND, border_w: 2.0, border: .Some(kit.veil(kit.WHITE, k))
+            })
+        })
+        // The ends, which drag to trim.
+        for side in [("front", 0.0f32, front), ("back", wide - 9.0, back)] {
+            if !side.2 || wide < 30.0 { continue }
+            kit.put_at(mut v, side.0, side.1, 0.0, 9.0, film, ui.Style {
+                bg: .Some(kit.veil(kit.WHITE, k)), pad: ui.Insets.xy(3.5, 0.0)
+            }) { mut v =>
+                v.rect("notch", ui.Box {
+                    w: .Fixed(2.0)
+                    h: .Fixed(14.0)
+                    style: v.style(ui.Style { corners: .Capsule, bg: .Some(kit.veil(kit.BLACK, 0.5)) })
+                })
+            }
+        }
+    }
+}
+
+/// The small picture for a moment of a clip.
+fn face_of(s: State, c: rolling.edit.Clip, t: f64) -> ui.ImageId {
+    if c.kind is .Film {
+        let k = std.num.min(STRIP - 1, (std.f64.max(0.0, t) / s.length * STRIP.to_f64()).to_u64())
+        return if k < s.strip_done { s.strip[k] } else { ui.ImageId.none() }
+    }
+    let file = std.path.join(s.chosen, c.file)
+    let name = face_name(file, c, t)
+    let near = ui.ImageId.none()
+    for f in s.faces {
+        if f.0 == name { return f.1 }
+        // Until its own is there, another from the same file.
+        if near.raw == 0 && f.0.starts_with(file) { near = f.1 }
+    }
+    near
+}
+
+/// How many small pictures there are of a video that was put in.
+const PEEKS: u64 = 12
+fn face_at(c: rolling.edit.Clip, t: f64) -> u64 {
+    if c.long <= 0.0 {
+        0
+    } else {
+        std.num.min(PEEKS - 1, (std.f64.max(0.0, rolling.edit.into(t)) / c.long * PEEKS.to_f64()).to_u64())
+    }
+}
+fn face_name(file: str, c: rolling.edit.Clip, t: f64) -> str {
+    if c.kind is .Video { "$file#${face_at(c, t)}" } else { file.clone() }
+}

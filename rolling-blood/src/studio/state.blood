@@ -1,0 +1,447 @@
+/// What the window knows, and everything that can be asked of it.
+namespace rolling.studio
+
+@derive(Copy, Eq)
+enum Screen { Studio, Choosing, Filming, Hello }
+
+/// The card over the window, if any.
+@derive(Copy, Eq)
+enum Sheet { Nothing, Naming, Settings, Update, Access }
+
+/// What the updater is doing: nothing, looking because a day went by or because it was asked to, or
+/// putting a version in.
+@derive(Copy, Eq)
+enum Updating { Nothing, Looking, Asked, Installing }
+
+@derive(Copy, Eq)
+enum Menu { Presets, Voices, Fonts, TitleFonts }
+
+@derive(Copy, Eq)
+enum Tab { Scene, Camera, Motion, Words }
+
+/// What is being typed. Keys belong to the field until it's done.
+@derive(Copy, Eq)
+enum Typing { Nothing, Take, Preset, Note, Fresh, Line(u64), Caption(u64), Title(u64), Hex }
+
+/// What a press on the video took hold of.
+@derive(Copy, Eq)
+enum Staged { Nothing, Spot, Title(u64), Camera }
+
+enum Msg {
+    Tick
+    Open(u64), Folder, Rename, Trash, Reveal
+    New, Leave, Choose(u32), Film, Stop, Hearing
+    Play, Step(f64), Leap(f64), Stage(f32, f32, u32), StageDone, StagePull(f32)
+    Render, Cancel
+    Put(str, str), Num(str, f64)
+    Well(str), NoMiddle, Mix(u64, f64), Square(f64, f64), Colour(u64), Dropper
+    Browse, Shade(str), Lay(str), BrowseShade, BrowseScript, Dial(u64, f64)
+    Show(Tab), Unroll(Menu, ui.Rect), Drop(kit.Hung<Msg>), Steer(kit.Steer), NamePreset
+    Preset(u64), NoPreset, NotePreset, ResetPreset, KeepPreset, Noted(ui.FieldChange)
+    Type(Typing), Typed(ui.FieldChange), Accept, Dismiss
+    Undo, Redo
+    Press(f32, f32, u32, f32), Slip(f32, f32, f32), Let_go, Away
+    Swipe(f32, f32, f32, f32, bool), Closer(f64)
+    /// To the cut before this moment or the one after it, whether things snap, and the bar that goes
+    /// along the timeline: how far along, and whether it was just taken hold of.
+    Hop(bool), Snap, Along(f64, bool)
+    Split, Merge, Refresh, Copy, Tidy(bool), SweepNow, AddMenu
+    AddZoom, AddCam, AddTitle, AddLine, Remove, Take(Pick), Auto
+    Tune(str, f64), TitleFont(str), BrowseFont
+    FollowPath(u64), AddStop, DropStop(u64), GoStop(u64), Way(u64)
+    Angle(u64), Stand(u64, f64), Orbit(f32, f32, bool), Shifting(bool)
+    ZoomBy(f64), ZoomAim(u64), LinePlace(u64)
+    Voice(str), Pace(f64), Revoice, Silence
+    /// Captions from the recording's sound, ElevenLabs' voices, and its key: put in, or taken out.
+    Hear, TheirVoices, Key(bool)
+    /// Opens a row of choices, or a group of settings, and closes it again.
+    Crease(str), Exporting, More
+    Fold(bool), Pull(f32, bool), PullTo(f32, bool), Haul(f32, bool), HaulTo(f32, bool)
+    Lift(u64, f32, bool), Settle_back(u64), Point(u32), Accent(u64), Curious(u64)
+    Open_sheet(Sheet), Limit(str, str), PickFolder, KeepLook, ForgetLook, Allow(u64)
+    Hush, Follow
+    LookForUpdate, Update, SkipUpdate, StopUpdate, Often(bool), Border(bool), Asks(bool), Sized(f64)
+    Over(u64), Order(str), Layout(u64)
+    /// Something in the welcome.
+    Hi(Hi)
+    /// Opens a page on the web, given without its https.
+    Link(str)
+    /// Opens the volume card, and sets one of what is on it: the player, the app, the narration, then
+    /// each piece of music.
+    Mixing, Loud(u64, f64)
+    Sample
+    /// Takes away a picture or a shader, a font or a preset that was added, and turns the settings to a page.
+    Forget(str), DropFont(str), DropSaved(str), Page(u64)
+}
+
+const NOBODY: u64 = 999999
+/// The ways to set out several windows: what they are called here, and by `rolling record`.
+const LAYOUTS: [(str, str); 4] = [("Row", "row"), ("Column", "column"), ("Grid", "grid"), ("As they are", "free")]
+const SIDES: [(str, u64); 4] = [("720p", 720), ("1080p", 1080), ("1440p", 1440), ("4K", 2160)]
+const RATES: [(str, u64); 3] = [("24", 24), ("30", 30), ("60", 60)]
+/// How many small pictures a recording's film strip has.
+const STRIP: u64 = 20
+const STRIP_H: u64 = 224
+
+/// What undo goes back to.
+struct Moment { look: rolling.look.Look, edit: rolling.edit.Edit }
+
+/// A message along the bottom of the stage.
+struct Note { text: str = "", bad: bool = false, action: str = "", until: f64 = 0.0 }
+
+struct State {
+    screen: Screen = .Studio
+    hello: Hello = Hello {}
+    settings: rolling.settings.Settings = rolling.settings.Settings {}
+    folder: str = ""
+    takes: Vec<rolling.library.Entry> = []
+    /// Whether the folder has been looked into yet, and whether macOS keeps Rolling out of it.
+    looked: bool = false
+    shut_out: bool = false
+    /// A small picture of each recording, by its folder.
+    posters: Vec<(str, ui.ImageId)> = []
+    /// The open recording's folder, or empty.
+    chosen: str = ""
+
+    look: rolling.look.Look = rolling.look.Look {}
+    edit: rolling.edit.Edit = rolling.edit.Edit {}
+    kept_look: rolling.look.Look = rolling.look.Look {}
+    kept_edit: rolling.edit.Edit = rolling.edit.Edit {}
+    /// The look on its way to `look`: numbers and colours glide there rather than jump.
+    shown: rolling.look.Look = rolling.look.Look {}
+    shown_w: f64 = 1920.0
+    shown_h: f64 = 1080.0
+    changed: f64 = 0.0
+    past: Vec<Moment> = []
+    future: Vec<Moment> = []
+    /// What was last changed, so that one drag undoes in one go.
+    last: str = ""
+
+    /// The open recording's player, or nothing.
+    player: Vec<rolling.player.Player> = []
+    at: f64 = 0.0
+    playing: bool = false
+    /// How long the video is, and the recording.
+    seconds: f64 = 0.0
+    length: f64 = 1.0
+    clicks: Vec<f64> = []
+    /// Stretches the camera zooms in on clicks by itself.
+    autos: Vec<rolling.track.Zoom> = []
+    window_w: f64 = 16.0
+    window_h: f64 = 10.0
+    /// What is on the timeline: its clips and when they play, and everything on the lanes.
+    clips: Vec<rolling.edit.Clip> = []
+    spans: Vec<rolling.track.Span> = []
+    blocks: Vec<Block> = []
+    /// The part of the video the timeline shows: from when and how long, how many times closer than
+    /// all of it, and where it is gliding to.
+    view_from: f64 = 0.0
+    view_long: f64 = 1.0
+    view_to: f64 = 0.0
+    close: f64 = 1.0
+    /// How tall the timeline is, on its way to what it needs.
+    low: f32 = 148.0
+    /// How much of the bar under it with the button to render is up.
+    foot: f32 = 0.0
+    /// How far the lanes are scrolled up.
+    down: f32 = 0.0
+    strip: Vec<ui.ImageId> = []
+    /// Small pictures of what was put in, by their files.
+    faces: Vec<(str, ui.ImageId)> = []
+    strip_done: u64 = 0
+    /// Who is making small pictures, and what is still to come: its file, its size, and where it goes.
+    cutter: Option<rolling.helper.Job> = .None
+    awaited: Vec<(str, u64, u64, Face)> = []
+    cuts: u64 = 0
+    faces_at: f64 = 0.0
+    /// Draws the small pictures.
+    context: rolling.mac.Obj = rolling.mac.Obj { raw: 0 }
+
+    /// Where frames are drawn, and the one on the stage.
+    wall: rolling.wall.Wall = rolling.wall.Wall {}
+    picture: ui.ImageId = ui.ImageId { raw: 0 }
+    /// The last frame of how it looked before, fading away under the new one.
+    under: ui.ImageId = ui.ImageId { raw: 0 }
+    /// How many times wider than tall that frame is, and the one on show.
+    under_shape: f32 = 0.0
+    picture_shape: f32 = 0.0
+    fades: u64 = 0
+    fade: bool = false
+    busy: bool = false
+    w: f32 = 1280.0
+    h: f32 = 860.0
+    scale: f32 = 2.0
+    /// Whether the window is to get larger, now that the welcome is over, and how far it is.
+    roomier: bool = false
+    growth: Option<Growth> = .None
+
+    left: bool = false
+    /// Whether the volume card is open.
+    mixing: bool = false
+    right: bool = true
+    /// Whether an agent was handed the first request, and what was open then. Its recording is opened
+    /// when it is there, unless something else has been opened since.
+    awaiting: bool = false
+    awaited_over: str = ""
+    /// When the newest recording there was then was filmed. The agent's is a later one.
+    awaited_since: i64 = 0
+    /// The recording that plays by itself, once the pictures around it are there.
+    soon: str = ""
+    /// The icons of the agents' apps.
+    badges: Vec<(str, ui.ImageId)> = []
+    /// Which of the two was put away because the window is too narrow for both, to come back later.
+    tucked_left: bool = false
+    tucked_right: bool = false
+    left_w: f32 = 248.0
+    right_w: f32 = 336.0
+    /// How wide they were dragged, or 0 while they follow the window.
+    left_own: f32 = 0.0
+    right_own: f32 = 0.0
+    /// The same for how tall the timeline and its rows are, the film's row first.
+    low_own: f32 = 0.0
+    tall_own: Vec<f32> = []
+    /// How much taller than usual the other rows are for it.
+    grown: f32 = 0.0
+    /// One of those edges is being dragged: which, from where, and how tall they were then.
+    lifting: bool = false
+    lift_which: u64 = 0
+    lift_y: f32 = -1.0
+    lift_low: f32 = 0.0
+    lift_row: f32 = 0.0
+    /// Music was asked for on its lane, and is chosen once the pointer lets go.
+    asked_music: bool = false
+    /// Whether there is an ElevenLabs key, and whether its voices are in the list.
+    eleven: bool = false
+    theirs: bool = false
+    /// Something chosen on the timeline whose settings gave way to a page.
+    aside: Pick = .Nothing
+    /// The settings' edge is being dragged.
+    hauling: bool = false
+    /// Where an edge was taken hold of.
+    held_at: f32 = -1.0
+    pulling: bool = false
+    /// Whether the pointer is held down on the video.
+    staging: bool = false
+    staged: Staged = .Nothing
+    /// Where that press was, what it holds as it was then, and whether it has moved.
+    stage_x: f64 = 0.0
+    stage_y: f64 = 0.0
+    stage_was: rolling.mac.Point = rolling.mac.Point { x: 0.0, y: 0.0 }
+    stage_moved: bool = false
+    /// Where the camera stood when a drag began, and whether dragging moves the window or turns it.
+    orbit: Option<rolling.space.Pose> = .None
+    orbit_id: f64 = 0.0
+    shifting: bool = false
+    /// Where files were dropped.
+    drop_y: f32 = 0.0
+    /// The look and edit files as last read or written, to notice when something else changes them.
+    file_look: str = ""
+    file_edit: str = ""
+    checked_files: f64 = 0.0
+    /// A title's words before it was typed in.
+    was_said: str = ""
+
+    tab: Tab = .Scene
+    /// The menu that is open, or was last.
+    hung: kit.Hung<Msg> = kit.Hung {}
+    /// Whether a name for a preset is being asked for.
+    saving: bool = false
+    presets: Vec<rolling.look.Preset> = []
+    /// The note that is being written about one, and which one if it is there already.
+    about: ui.TextField = ui.TextField {}
+    noting: str = ""
+    well: str = ""
+    /// What was chosen when its colour was last read into the mixer.
+    mixed_of: Pick = .Nothing
+    hue: f64 = 0.0
+    saturation: f64 = 0.0
+    brightness: f64 = 0.0
+    /// What the shader `known` lets you change, and small pictures of the shaders to pick from.
+    known: str = ""
+    /// The background shader's settings, then from `laid_from` those of the one over the picture.
+    dials: Vec<rolling.shade.Dial> = []
+    laid_from: u64 = 0
+    /// From here on they are those of the shader the chosen clip comes in with, and whether that has a colour.
+    cut_from: u64 = 0
+    cut_colour: bool = false
+    /// Small pictures of shaders, by name.
+    samples: Vec<(str, ui.ImageId)> = []
+    /// Shader files of your own, and whether each goes over the picture.
+    own: Vec<(str, rolling.shade.Part)> = []
+    /// The pictures that were added, and fonts of your own.
+    pictures: Vec<str> = []
+    own_fonts: Vec<str> = []
+    /// Which page the settings are on.
+    page: u64 = 0
+    /// When the shader files in use were last changed.
+    stamps: str = ""
+    curves: Vec<Vec<f64>> = []
+    curious: u64 = 99
+    voices: Vec<rolling.voice.Voice> = []
+    fonts: Vec<str> = []
+
+    sheet: Sheet = .Nothing
+    typing: Typing = .Nothing
+    field: ui.TextField = ui.TextField {}
+    /// Ask for the keyboard once the field is there.
+    focus: bool = false
+
+    pick: Pick = .Nothing
+    grab: Grab = .Nothing
+    /// Where a drag began, and what it moves as it was then.
+    grab_x: f32 = 0.0
+    grab_t: f64 = 0.0
+    /// Where the needle was, and the end of a clip that is dragged, when the drag began.
+    grab_at: f64 = 0.0
+    grab_end: f64 = 0.0
+    /// What on the timeline the pointer is over, and where the bar along it was taken hold of.
+    near: Pick = .Nothing
+    along_by: f64 = 0.0
+    grab_view: f64 = 0.0
+    before: rolling.edit.Edit = rolling.edit.Edit {}
+    /// How far a clip has been carried, and the place it would take.
+    carry: f32 = 0.0
+    drop_at: u64 = 0
+    over: f64 = -1.0
+    cursor: u32 = 0
+    cursor_is: u32 = 0
+    /// What the pointer is on, and the label that says so.
+    on: kit.On = .Nothing
+    hint: Hint = Hint {}
+    /// Whether the window fills the screen, where it has no buttons to leave room for.
+    full: bool = false
+    /// Whose menu was asked for: 1 a recording's, 2 a part of the timeline's, 3 what can be added, 4 the
+    /// recordings that can be.
+    asking: u64 = 0
+    /// The recording in the list that the pointer is on.
+    over_take: u64 = NOBODY
+    /// Turns waited to give a field the keyboard.
+    patience: u64 = 0
+    /// A file is held over the window.
+    dropping: bool = false
+
+    windows: Vec<rolling.capture.Window> = []
+    glimpses: Vec<(u32, ui.ImageId)> = []
+    /// Who is taking them, where they are put, and which were asked for.
+    looker: Option<rolling.helper.Job> = .None
+    peeks: str = ""
+    asked: Vec<u32> = []
+    /// The windows chosen to be filmed, in the order they were chosen, or `WHOLE` alone.
+    picked: Vec<u32> = []
+    /// How several windows are set out, by its place in `LAYOUTS`.
+    layout: u64 = 0
+    hearing: bool = true
+    app: str = ""
+    may_film: bool = true
+
+    job: Option<rolling.helper.Job> = .None
+    /// The recording being filmed or rendered.
+    work: str = ""
+    /// Whether a script is doing what is filmed.
+    scripted: bool = false
+    /// A command that is changing the open recording, and what to say once it has.
+    changer: Option<rolling.helper.Job> = .None
+    changing: str = ""
+    /// The script it came from, when there is one.
+    changes_from: str = ""
+    changes_in: str = ""
+    rendering: bool = false
+    percent: u64 = 0
+    rolling: bool = false
+    began: f64 = 0.0
+    /// The helper speaking a line, and what it is for.
+    talk: Option<rolling.helper.Job> = .None
+    talking: str = ""
+    /// The recording it is for, and how its edit was when it was asked.
+    talk_dir: str = ""
+    /// Words that were to be spoken and weren't, so they needn't be typed again.
+    unsaid: str = ""
+    /// The clips while something else is changing them, and a newer Rolling that is ready to be opened.
+    held: Vec<rolling.edit.Clip> = []
+    held_in: str = ""
+    updated: str = ""
+    /// Whether filming was told to stop, and is being saved.
+    stopping: bool = false
+    talk_from: rolling.edit.Edit = rolling.edit.Edit {}
+    /// The settings as they were last read or saved.
+    set_from: rolling.settings.Settings = rolling.settings.Settings {}
+    /// When saving next, after it didn't work.
+    save_again: f64 = 0.0
+    /// Whether nothing of the window can be seen, so nothing needs drawing.
+    covered: bool = false
+    /// Whether the window has come up.
+    seen: bool = false
+    /// When the window was last drawn without anybody touching it.
+    drawn: f64 = 0.0
+    /// Whether an edge of the window is being dragged.
+    sizing: bool = false
+
+    /// Whether this copy can be updated, and the version waiting to be.
+    can_update: bool = false
+    /// The `rolling` command, which goes in by itself.
+    command: Setup = .Not
+    updater: Option<rolling.helper.Job> = .None
+    updating: Updating = .Nothing
+    news: Option<rolling.update.Release> = .None
+    /// When updates were last looked for, since 1970, and when to try again if that didn't work.
+    checked: i64 = 0
+    today: i64 = 0
+    retry: f64 = 0.0
+    update_percent: u64 = 0
+    /// Set to the app's path once a new version is in place, to close and open it again.
+    reopen: str = ""
+
+    now: f64 = 0.0
+    was: f64 = 0.0
+    listed: f64 = 0.0
+    note: Note = Note {}
+}
+
+pub fn clock(seconds: f64) -> str {
+    let s = std.f64.max(0.0, seconds).to_u64()
+    let tail = s % 60
+    if tail < 10 { "${s / 60}:0$tail" } else { "${s / 60}:$tail" }
+}
+
+fn is_open(s: State) -> bool { !s.chosen.is_empty() }
+
+/// Puts away whatever hangs from a button.
+fn shut(mut s: State) {
+    s.hung.state.close()
+    s.saving = false
+    s.mixing = false
+}
+
+fn has_panel(s: State) -> bool { s.screen is .Studio && is_open(s) && s.right }
+
+/// Says something along the bottom of the stage for a while.
+fn tell(mut s: State, text: str, action: str) {
+    s.note = Note { text: text.clone(), action: action.clone(), until: s.now + 5.0 }
+}
+
+/// Says what went wrong, and in which script when it names a line.
+fn blame(mut s: State, why: str, script: str) {
+    if !script.is_empty() && why.starts_with("Line ") {
+        warn(mut s, "$script, line ${why[5..why.len()]}")
+    } else {
+        warn(mut s, why)
+    }
+}
+
+/// Says what went wrong, until something else happens or it is put away.
+fn warn(mut s: State, why: str) { s.note = Note { text: why.clone(), bad: true, until: s.now + 12.0 } }
+
+/// Opens a group of a page's settings, if it is closed.
+fn unfold(mut s: State, name: str) { if !s.settings.folds.contains(name) { s.settings.folds.push(name.clone()) } }
+
+/// Closes a group of a page's settings, or opens it.
+fn crease(mut s: State, move name: str) needs { std.sys.Env, std.sys.Fs } {
+    if s.settings.folds.contains(name) {
+        s.settings.folds = s.settings.folds.filter { f => f != name }
+    } else {
+        s.settings.folds.push(move name)
+    }
+    keep_settings(mut s)
+}
+
+fn plain_name(dir: str) -> str { rolling.library.file_name(dir).replace(".take", "") }

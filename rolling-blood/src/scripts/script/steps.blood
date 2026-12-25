@@ -1,0 +1,230 @@
+/// Reads what a program did, which comes as JSON.
+namespace rolling.script
+
+/// A number, a switch or a text as text, and a pair as `a,b`.
+fn flat(given: std.json.Cursor) -> str fails { std.json.Bad } {
+    let c = given
+    match c.kind()? {
+        .Str => c.as_str()?
+        .Array => {
+            let out = ""
+            loop {
+                let .Some(e) = c.next_elem()? else { break }
+                if !out.is_empty() { out.push(",") }
+                out.push(flat(e)?)
+            }
+            out
+        }
+        _ => std.text.from_utf8_slice(c.raw()?) ?? ""
+    }
+}
+
+/// A target written as `"Save"`, `{"text": "Save", "role": "button"}` or `[240, 300]`.
+fn target_from(given: std.json.Cursor) -> Target fails { std.json.Bad, Wrong } {
+    let c = given
+    match c.kind()? {
+        .Object => {
+            let t = Target {}
+            loop {
+                let .Some(f) = c.next_field()? else { break }
+                let name = f.key_str()?
+                if !aim(mut t, plain(name), flat(f.value)?)? { fail Wrong { why: "a target has nothing called $name" } }
+            }
+            t
+        }
+        _ => target(flat(c)?)
+    }
+}
+
+fn step_from(c: std.json.Cursor, n: u64) -> Step fails { Wrong } {
+    try {
+        step_in(c, n)?
+    } catch {
+        std.json.Bad { .. } => fail Wrong { why: "it isn't written as JSON should be" }
+        Wrong { why } => fail Wrong { why }
+    }
+}
+
+fn step_in(given: std.json.Cursor, n: u64) -> Step fails { std.json.Bad, Wrong } {
+    let c = given
+    if !(c.kind()? is .Object) { fail Wrong { why: "a step is written in braces" } }
+    if c.get_field("together")? is .Some(held) { return joint(n, lists_in(held, n)?)? }
+    // The verb first, wherever it is written, since the options depend on it.
+    let (s, does) = verb_in(c)?
+    s.line = n
+    loop {
+        let .Some(f) = c.next_field()? else { break }
+        let name = f.key_str()?
+        // Where a program says this, for telling what is wrong with it.
+        if name == "line" {
+            s.line = f.value.as_u64()?
+            continue
+        }
+        if name == "file" { continue }
+        if name != does {
+            option(mut s, name, flat(f.value)?)?
+            continue
+        }
+        told(mut s, f.value)?
+    }
+    whole(s)?
+    s
+}
+
+/// The lists of steps that go on together.
+fn lists_in(given: std.json.Cursor, n: u64) -> Vec<Vec<Step>> fails { std.json.Bad, Wrong } {
+    let all = given
+    let lists: Vec<Vec<Step>> = []
+    loop {
+        let .Some(next) = all.next_elem()? else { break }
+        let l = next
+        let steps: Vec<Step> = []
+        loop {
+            let .Some(e) = l.next_elem()? else { break }
+            steps.push(step_in(e, n)?)
+        }
+        lists.push(steps)
+    }
+    lists
+}
+
+/// The step a verb begins, and the verb as it was written.
+fn verb_in(given: std.json.Cursor) -> (Step, str) fails { std.json.Bad, Wrong } {
+    let c = given
+    let s = Step {}
+    let does = ""
+    loop {
+        let .Some(f) = c.next_field()? else { break }
+        let name = f.key_str()?
+        if does.is_empty() {
+            if verb(name) is .Some(v) {
+                s = v.clone()
+                does = name
+            }
+        }
+    }
+    if does.is_empty() { fail Wrong { why: "it doesn't say what to do" } }
+    (s, does)
+}
+
+/// Takes what is written after the verb.
+fn told(mut s: Step, given: std.json.Cursor) fails { std.json.Bad, Wrong } {
+    match s.does {
+        .Pause => s.seconds = between(flat(given)?, "a pause", 0.0, 3600.0)?
+        .Wait | .Click | .Move => s.at = target_from(given)?
+        .Scroll | .Zoom | .Drag => {
+            if !(given.kind()? is .Object) {
+                if s.does is .Scroll {
+                    s.dy = number(flat(given)?, "scroll")?
+                } else {
+                    s.scale = between(flat(given)?, "zoom", 1.0, 8.0)?
+                }
+                return
+            }
+            let inner = given
+            loop {
+                let .Some(g) = inner.next_field()? else { break }
+                let part = g.key_str()?
+                if part == "at" || part == "from" {
+                    s.at = target_from(g.value)?
+                } else if part == "to" {
+                    s.to = target_from(g.value)?
+                } else {
+                    option(mut s, part, flat(g.value)?)?
+                }
+            }
+        }
+        .ZoomOut | .Together => {}
+        .Camera => {
+            if !(given.kind()? is .Object) {
+                s.words.push(rolling.path.Said { value: flat(given)? })
+                return
+            }
+            let inner = given
+            loop {
+                let .Some(g) = inner.next_field()? else { break }
+                s.words.push(rolling.path.Said { name: g.key_str()?, value: flat(g.value)? })
+            }
+        }
+        _ => s.text = flat(given)?
+    }
+}
+
+/// A step, which knows the line it is on.
+fn programmed(e: std.json.Cursor) -> Step fails { std.json.Bad, Bad } {
+    let line = e.field("line")?.as_u64()?
+    let file = if e.get_field("file")? is .Some(f) { f.as_str()? } else { "" }
+    let s = step_from(e, line) catch {
+        Wrong { why } => fail Bad {
+            line: if file.is_empty() { line } else { 0 }
+            why: if file.is_empty() { why } else { "$file, line $line: $why" }
+        }
+    }
+    s.line = if file.is_empty() { line } else { 0 }
+    s
+}
+
+/// An app written as `"Notes"` or `{"app": "Notes", "size": "1200x800"}`.
+fn app_from(given: std.json.Cursor) -> App fails { std.json.Bad, Wrong } {
+    let e = given
+    if !(e.kind()? is .Object) { return App { app: flat(e)? } }
+    let a = App { app: e.field("app")?.as_str()? }
+    loop {
+        let .Some(p) = e.next_field()? else { break }
+        if !p.key_eq("app") { about(mut a, plain(p.key_str()?), flat(p.value)?)? }
+    }
+    a
+}
+
+pub fn from_json(text: str) -> Script fails { Bad } {
+    let setup = Setup {}
+    let steps: Vec<Step> = []
+    let n: u64 = 0
+    try {
+        let c = std.json.Cursor.new(std.bytes.of_str(text))
+        loop {
+            let .Some(f) = c.next_field()? else { break }
+            let name = f.key_str()?
+            let key = plain(name)
+            if key == "steps" {
+                let all = f.value
+                loop {
+                    let .Some(e) = all.next_elem()? else { break }
+                    n += 1
+                    steps.push(programmed(e)?)
+                }
+                n = 0
+            } else if key == "render" {
+                let all = f.value
+                loop {
+                    let .Some(r) = all.next_field()? else { break }
+                    setup.render.push((dashed(r.key_str()?), flat(r.value)?))
+                }
+            } else if key == "apps" {
+                let all = f.value
+                loop {
+                    let .Some(e) = all.next_elem()? else { break }
+                    setup.apps.push(app_from(e)?)
+                }
+            } else if !(key == "window" || key == "position") { set_up(mut setup, name, flat(f.value)?)? }
+        }
+        // These belong to the app, which may be written after them.
+        for key in ["window", "position"] {
+            if std.json.Cursor.new(std.bytes.of_str(text)).get_field(key)? is .Some(v) {
+                set_up(mut setup, key, flat(v)?)?
+            }
+        }
+    } catch {
+        Bad { line, why } => fail Bad { line, why }
+        Wrong { why } => fail Bad { line: 0, why: if n > 0 { "Step $n: $why" } else { why } }
+        std.json.Bad { .. } => fail Bad {
+            line: 0
+            why: if n > 0 {
+                "Step $n isn't written as JSON should be"
+            } else {
+                "The script isn't written as JSON should be"
+            }
+        }
+    }
+    Script { setup, steps }
+}

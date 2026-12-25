@@ -1,0 +1,46 @@
+/// Looks saved under a name, and which of them a look came from.
+namespace rolling.look
+
+/// A preset, once it is read, with what its maker noted about it.
+pub struct Preset { pub name: str, pub note: str, pub look: Look }
+
+/// Takes in a preset's text under the name it has now.
+pub fn preset_of(name: str, text: str) -> Preset {
+    let look = read(text, Look {})
+    look.base = name.clone()
+    let note = ""
+    for line in text.lines() { if line.starts_with(NOTE) { note = line[NOTE.len()..line.len()].trim().clone() } }
+    Preset { name: name.clone(), note, look }
+}
+
+/// What the line with a preset's note starts with. A look has no setting called that.
+pub const NOTE: str = "note "
+
+/// Which preset a look was made from, and whether it has been changed since. None when that preset
+/// is gone and no other is the same.
+pub fn Look.origin(l: Look, all: Vec<Preset>) -> Option<(u64, bool)> {
+    let own: Option<u64> = .None
+    let same: Option<u64> = .None
+    for i in 0..all.len() {
+        let like = l.is_like(all[i].look)
+        if all[i].name == l.base {
+            if like { return .Some((i, false)) }
+            own = .Some(i)
+        } else if like && same.is_none() {
+            same = .Some(i)
+        }
+    }
+    if same is .Some(i) { return .Some((i, false)) }
+    if own is .Some(i) { return .Some((i, true)) }
+    .None
+}
+
+/// Whether two looks make the same picture, whatever they were made from.
+pub fn Look.is_like(l: Look, other: Look) -> bool {
+    if l.side != other.side || l.shape != other.shape || l.padding != other.padding || l.zoom != other.zoom {
+        return false
+    }
+    let b = other.clone()
+    b.base = l.base.clone()
+    l == b
+}

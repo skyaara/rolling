@@ -1,0 +1,205 @@
+/// Scripts written as programs, in Psychoscript, for when one needs variables, loops
+/// and functions. Psychoscript runs them, shut off from everything but what is passed in here.
+///
+/// A program is run through before anything is filmed, and leaves a list of steps, the same as a
+/// person following it would. When it reads something from the app it can only be run up to there: those
+/// steps are done, the answer is looked up, and the program is run again from its start with the
+/// answer known. A program has no clock or chance of its own, so it goes the same way every time.
+namespace rolling.program
+
+/// What a program is given.
+pub struct Given {
+    pub text: str
+    /// Its file, or empty when it was piped in.
+    pub path: str = ""
+    /// Whether it changes a recording. It films otherwise.
+    pub edits: bool = false
+    /// What `--set NAME=VALUE` gave, as a JSON object.
+    pub args: str = "{}"
+    /// What it was told so far, as JSON, in the order it asked.
+    pub answers: Vec<str> = []
+}
+
+/// Something a program did, as JSON, and where it says so.
+@derive(Eq)
+pub struct Did { pub kind: str, pub json: str }
+
+pub struct Ran {
+    pub did: Vec<Did>
+    /// What it has been told, in the order it asked.
+    pub told: Vec<str> = []
+    /// What it wants to know before it can go on, as JSON, or empty when it got to its end.
+    pub asks: str
+    /// What it printed.
+    pub said: Vec<str>
+}
+
+/// Whether a file is a script, by its name.
+pub fn is_script(path: str) -> bool {
+    let p = std.text.ascii_lower_str(path)
+    p.ends_with(".js") || p.ends_with(".mjs") || p.ends_with(".ts")
+}
+
+/// Whether a script films something, which it does if it says which app. Otherwise it
+/// changes a recording.
+pub fn films(text: str) -> bool {
+    for l in text.lines() {
+        let t = l.trim()
+        if t.starts_with("//") { continue }
+        for name in ["app(", "apps(", "inApp("] {
+            let at: u64 = t.find(name) ?? t.len()
+            if at == t.len() { continue }
+            // Not the end of a longer name.
+            if at == 0 { return true }
+            let b = t.byte(at - 1)
+            if b == ' ' || b == ';' || b == '(' || b == '{' || b == '\t' { return true }
+        }
+    }
+    false
+}
+
+/// Runs a program as far as it can go.
+pub fn run(g: Given) -> Ran needs { std.sys.Clock, std.sys.Fs } fails { rolling.script.Bad } {
+    provide { Live.Off } { live(g)? }
+}
+
+/// The same with something there to answer it as it goes.
+pub fn live(g: Given) -> Ran needs { Live, std.sys.Clock, std.sys.Fs } fails { rolling.script.Bad } {
+    let folder = if g.path.is_empty() { "" } else { std.path.parent(g.path) ?? "" }
+    let answers = g.answers.clone()
+    let edits = g.edits
+    provide { Page.Memory(move answers), Desk(move folder, move edits), ps.InternalSecrets } { ran(g)? }
+}
+
+fn ran(g: Given) -> Ran needs { Page, ps.Host, ps.Secrets, std.sys.Clock } fails { rolling.script.Bad } {
+    let name = if g.path.is_empty() { "script.js" } else { std.path.relative(std.path.parent(g.path) ?? "", g.path) }
+    let spec = ps.run_spec_default()
+    spec.globals = [
+        ps.Global.HostFn { name: "__do" }, ps.Global.HostFn { name: "__ask" }
+        ps.Global.Value { name: "__args", value: ps.str(g.args) }
+        ps.Global.Value { name: "__main", value: ps.str(name) }
+    ]
+    spec.limits.timeout_ms = .Some(if g.edits { 20_000 } else { 5_000 })
+    spec.limits.max_heap_bytes = .Some(256_000_000)
+    spec.typescript = g.path.ends_with(".ts")
+    let o = ps.run_pure(spec, ps.Script {
+        name: name.clone(), code: "__ps_module('rolling'); ${ready(g.text, g.path, "")}"
+    })
+    let out = Page.ran()
+    out.said = o.logs.clone()
+    if out.asks.is_empty() { if o.result is ps.RunResult.Failed { error } { fail wrong(error, name) } }
+    out
+}
+
+/// What went wrong and where, in the words a `.roll` script's mistakes are told in.
+fn wrong(e: ps.RunError, main: str) -> rolling.script.Bad {
+    let lines = e.message.lines()
+    let why = if lines.is_empty() { e.kind.clone() } else { lines[0].clone() }
+    // "TypeError: x is not a function." says as much without its first word.
+    let cut: u64 = why.find(": ") ?? 0
+    if cut > 0 && why[0..cut].ends_with("Error") { why = why[cut + 2..why.len()].clone() }
+    while why.ends_with(".") { why = why[0..why.len() - 1].clone() }
+    if why.contains("timed out") || e.kind.contains("Timeout") {
+        why = "it ran for too long without getting anywhere, so a loop may never end"
+    }
+    let line = e.line.to_u64()
+    for l in lines {
+        let at = l.trim()
+        if !at.starts_with("at ") || at.contains(OURS) { continue }
+        let place = if at.contains("(") {
+            at[(at.find("(") ?? 0) + 1..at.len()].clone()
+        } else {
+            at[3..at.len()].clone()
+        }
+        let parts = place.split(":")
+        if parts.len() < 3 { continue }
+        line = std.num.parse_u64(parts[parts.len() - 2]) ?? line
+        let file = parts[0].clone()
+        if file != main { return rolling.script.Bad { line: 0, why: "$file, line $line: $why" } }
+        break
+    }
+    rolling.script.Bad { line, why }
+}
+
+/// Runs it again with what it asked for, and makes sure it went the same way as before.
+pub fn go_on(
+    mut g: Given, before: Ran, answer: str
+) -> Ran needs { std.sys.Clock, std.sys.Fs } fails { rolling.script.Bad } {
+    provide { Live.Off } { live_on(mut g, before, answer)? }
+}
+
+pub fn live_on(
+    mut g: Given, before: Ran, answer: str
+) -> Ran needs { Live, std.sys.Clock, std.sys.Fs } fails { rolling.script.Bad } {
+    g.answers = before.told.clone()
+    g.answers.push(answer.clone())
+    let now = live(g)?
+    for i in 0..before.did.len() {
+        if i >= now.did.len() || now.did[i] != before.did[i] {
+            fail rolling.script.Bad {
+                line: 0, why: "The script didn't do the same steps when it was run again, so it can't go on"
+            }
+        }
+    }
+    now
+}
+
+/// What it has done as a script. `from` is how many of its steps are done with.
+pub fn script(r: Ran) -> rolling.script.Script fails { rolling.script.Bad } {
+    let set: Vec<str> = []
+    let steps: Vec<str> = []
+    for d in r.did {
+        if d.kind == "step" { steps.push(d.json.clone()) } else { set.push(d.json[1..d.json.len() - 1].clone()) }
+    }
+    set.push("\"steps\":[${std.text.join(steps, ",")}]")
+    rolling.script.from_json("{${std.text.join(set, ",")}}")?
+}
+
+fn is_number(v: str) -> bool {
+    try {
+        let _ = std.json.decode<f64>(v)?
+        true
+    } catch {
+        std.json.Bad { .. } => false
+    }
+}
+
+/// `--set` as it was typed, as a JSON object. A number is a number.
+pub fn args(all: Vec<str>) -> Option<str> {
+    let out: Vec<str> = []
+    for a in all {
+        let cut: u64 = a.find("=") ?? 0
+        if cut == 0 { return .None }
+        let v = a[cut + 1..a.len()].clone()
+        let bare = v == "true" || v == "false" || is_number(v)
+        out.push("${std.json.encode(a[0..cut].clone())}:${if bare { v } else { std.json.encode(v) }}")
+    }
+    .Some("{${std.text.join(out, ",")}}")
+}
+
+/// Lines of narration that are written out in the program, so they can be spoken before filming
+/// even when the program can't be run to its end yet.
+pub fn lines(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    loop {
+        let at: u64 = text.find_from("say(", from) ?? text.len()
+        if at >= text.len() { break }
+        from = at + 4
+        if from >= text.len() { break }
+        let quote = text.byte(from)
+        if quote != '"' && quote != '\'' && quote != '`' { continue }
+        let end = from + 1
+        while end < text.len() && text.byte(end) != quote && text.byte(end) != '\\' && text.byte(end) != '\n' {
+            end += 1
+        }
+        if end < text.len() && text.byte(end) == quote {
+            let line = text[from + 1..end].clone()
+            if !line.trim().is_empty() && !(quote == '`' && line.contains("$$")) && !out.contains(line) {
+                out.push(line)
+            }
+        }
+        from = end
+    }
+    out
+}

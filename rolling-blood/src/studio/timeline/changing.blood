@@ -1,0 +1,204 @@
+/// Putting things on the timeline, taking them off, and parting and joining clips.
+namespace rolling.studio
+
+/// The clip on the stage.
+fn clip_here(s: State) -> u64 { if s.player.is_empty() { 0 } else { s.player[0].time.clip_at(s.at) } }
+
+fn split_here(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if s.player.is_empty() { return }
+    let i = clip_here(s)
+    let at = s.at
+    let e = s.edit.clone()
+    if !e.split(i, here(s), s.length) { return }
+    remember(mut s, "split ${s.now}")
+    s.edit = e
+    s.pick = .Clip(i + 1)
+    settle(mut s)
+    go(mut s, at)
+}
+
+/// What on the timeline is chosen, as what can be done to anything goes by.
+fn thing(p: Pick) -> Option<(rolling.arrange.What, u64)> {
+    match p {
+        .Clip(i) => .Some((.Clip, i))
+        .Zoom(i) => .Some((.Zoom, i))
+        .Cam(i) => .Some((.Camera, i))
+        .Title(i) => .Some((.Title, i))
+        .Music(i) => .Some((.Music, i))
+        .Caption(i) => .Some((.Caption, i))
+        _ => .None
+    }
+}
+
+/// Puts another one like what is chosen right after it.
+fn duplicate(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let .Some(t) = thing(s.pick) else { return }
+    if s.player.is_empty() { return }
+    remember(mut s, "copy ${s.now}")
+    let time = s.player[0].time
+    let at = rolling.arrange.after(s.edit, time, t.0, t.1)
+    let i = rolling.arrange.copy(mut s.edit, time, t.0, t.1, at)
+    choose_new(
+        mut s,
+        match t.0 {
+            .Clip => .Clip(i)
+            .Zoom => .Zoom(i)
+            .Camera => .Cam(i)
+            .Title => .Title(i)
+            .Music => .Music(i)
+            _ => .Caption(i)
+        },
+    )
+    if t.0 is .Clip { go(mut s, s.spans[i].from) }
+}
+
+/// Whether the chosen clip and the next were parted and nothing was left out between them.
+fn can_merge(s: State) -> bool { match s.pick { .Clip(i) => rolling.arrange.meets(s.clips, i), _ => false } }
+
+fn merge(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let .Clip(i) = s.pick else { return }
+    let e = s.edit.clone()
+    if !rolling.arrange.merge(mut e, i, s.length) { return }
+    remember(mut s, "merge ${s.now}")
+    s.edit = e
+    settle(mut s)
+}
+
+fn add_zoom(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if s.player.is_empty() { return }
+    remember(mut s, "zoom ${s.now}")
+    let (a, b) = s.player[0].time.fit(s.at, 2.5)
+    s.edit.zooms.push(rolling.track.Zoom { start: a, end: b })
+    choose_new(mut s, .Zoom(s.edit.zooms.len() - 1))
+}
+
+/// What a new camera move starts as, to be seen for what it is.
+fn usual_pose() -> rolling.space.Pose { rolling.space.angle("Left") ?? rolling.space.Pose {} }
+
+fn add_cam(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if s.player.is_empty() { return }
+    remember(mut s, "camera ${s.now}")
+    let (a, b) = s.player[0].time.fit(s.at, 3.0)
+    s.edit.cams.push(rolling.edit.Cam { start: a, end: b, pose: usual_pose() })
+    choose_new(mut s, .Cam(s.edit.cams.len() - 1))
+}
+
+fn add_title(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if s.player.is_empty() { return }
+    remember(mut s, "title ${s.now}")
+    let (a, b) = s.player[0].time.fit(s.at, 3.0)
+    s.edit.titles.push(rolling.edit.Title { start: a, end: b, text: "Title" })
+    let i = s.edit.titles.len() - 1
+    choose_new(mut s, .Title(i))
+    go_moment(mut s, a)
+    // Far enough in for it to be there while it is written.
+    go(mut s, s.at + 0.6)
+    type_in(mut s, .Title(i))
+}
+
+fn add_caption(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if s.player.is_empty() { return }
+    remember(mut s, "caption ${s.now}")
+    let (a, b) = s.player[0].time.fit(s.at, 3.0)
+    s.edit.captions.push(rolling.track.Caption { start: a, end: b, text: "Caption" })
+    let i = s.edit.captions.len() - 1
+    choose_new(mut s, .Caption(i))
+    type_in(mut s, .Caption(i))
+}
+
+fn choose_new(mut s: State, p: Pick) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    s.pick = p
+    s.aside = .Nothing
+    s.right = true
+    look_to(mut s, p)
+    settle(mut s)
+    reach(mut s)
+}
+
+/// Puts a clip in where the video is, and shows it.
+fn put_clip(mut s: State, c: rolling.edit.Clip) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    remember(mut s, "add ${s.now}")
+    let i = rolling.clock.put_in(mut s.edit, c, s.at, s.player[0].track, s.look)
+    choose_new(mut s, .Clip(i))
+    if i < s.spans.len() { go(mut s, s.spans[i].from + 0.001) }
+}
+
+fn add_card(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if s.player.is_empty() { return }
+    let from = s.edit.fresh()
+    put_clip(mut s, rolling.edit.Clip { from, to: from + 3.0, kind: .Card })
+}
+
+/// Puts a picture, a video or a sound file in the video, at the needle.
+fn add_file(mut s: State, path: str) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if s.player.is_empty() { return }
+    let b = rolling.take.bring(s.chosen, path) catch {
+        rolling.take.Unreadable { why } => {
+            warn(mut s, why)
+            return
+        }
+    }
+    if b.kind is .Sound {
+        remember(mut s, "music ${s.now}")
+        s.edit.music.push(rolling.edit.Music {
+            file: b.file.clone()
+            name: b.name.clone()
+            at: if s.at > s.seconds - 0.5 { 0.0 } else { s.at }
+            seconds: b.seconds
+            long: b.seconds
+        })
+        let b2 = rolling.beat.find(rolling.beat.samples(std.path.join(s.chosen, b.file)))
+        let last = s.edit.music.len() - 1
+        s.edit.music[last].beats = b2.at.clone()
+        s.edit.music[last].bar = b2.bar
+        choose_new(mut s, .Music(s.edit.music.len() - 1))
+        return
+    }
+    let from = s.edit.fresh()
+    let video = b.kind is .Video
+    put_clip(mut s, rolling.edit.Clip {
+        from
+        to: from + if video { b.seconds } else { 3.0 }
+        kind: if video { .Video } else { .Picture }
+        file: b.file.clone()
+        long: b.seconds
+    })
+}
+
+/// Takes out whatever is chosen on the timeline.
+fn remove(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if s.pick is .Nothing { return }
+    if s.pick is .Clip(i) {
+        let e = s.edit.clone()
+        if !e.drop(i, s.length) {
+            warn(mut s, "This is the only clip in the video.")
+            return
+        }
+        remember(mut s, "remove ${s.now}")
+        let from = if i < s.spans.len() { s.spans[i].from } else { 0.0 }
+        s.edit = e
+        s.pick = .Nothing
+        settle(mut s)
+        go(mut s, from)
+        return
+    }
+    remember(mut s, "remove ${s.now}")
+    match s.pick {
+        .Zoom(i) => s.edit.zooms = without(s.edit.zooms, i)
+        .Cam(i) => s.edit.cams = without(s.edit.cams, i)
+        .Title(i) => s.edit.titles = without(s.edit.titles, i)
+        .Music(i) => s.edit.music = without(s.edit.music, i)
+        .Caption(i) => s.edit.captions = without(s.edit.captions, i)
+        .Line(i) => if i < s.edit.lines.len() { rolling.words.drop(mut s.edit, i) }
+        _ => {}
+    }
+    s.pick = .Nothing
+    s.typing = .Nothing
+    settle(mut s)
+}
+
+fn without<T: std.Clone>(all: Vec<T>, i: u64) -> Vec<T> {
+    let out: Vec<T> = []
+    for k in 0..all.len() { if k != i { out.push(all[k].clone()) } }
+    out
+}

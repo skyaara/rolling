@@ -1,0 +1,306 @@
+/// Making the video or pictures of a recording, and listening whether a video keeps time.
+namespace rolling.cli
+
+/// What should be heard in a video and can't be, because its file is missing or damaged.
+fn unheard(
+    dir: str, edit: rolling.edit.Edit, time: rolling.clock.Clock, look: rolling.look.Look
+) -> Vec<str> needs { rolling.mac.C, std.Unsafe } {
+    let out: Vec<str> = []
+    if look.voice {
+        for h in rolling.words.heard(edit, time) {
+            let l = edit.lines[h.0].clone()
+            if !rolling.sound.holds(std.path.join(dir, l.file)).1 {
+                out.push(
+                    "\"${l.text}\" isn't heard: its sound, ${l.file}, is missing or damaged. `rolling change TAKE say ${h.0 + 1} \"${l.text}\"` says it again.",
+                )
+            }
+        }
+    }
+    for m in edit.music {
+        if !rolling.sound.holds(std.path.join(dir, m.file)).1 {
+            out.push(
+                "The music ${if m.name.is_empty() { m.file } else { m.name }} isn't heard: its file is missing or damaged. Add it again with `rolling music`.",
+            )
+        }
+    }
+    out
+}
+
+/// Makes a take's video. `filming` says whether this is the end of a recording, whose progress
+/// `rolling status` shows.
+fn rendered(
+    dir: str, look: rolling.look.Look, to: str, filming: bool, status: str, ears: rolling.control.Ears
+) needs { rolling.mac.C, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails {
+    Oops, rolling.export.Failed, std.sys.IoError
+} {
+    let track = loaded(dir)?
+    let edit = rolling.take.edit(dir, track)
+    let missing = rolling.caption.missing(edit, look)
+    if !missing.is_empty() { say(missing) }
+    let time = rolling.clock.of(track, edit, look)
+    let over: f64 = 0.0
+    if look.voice {
+        for h in rolling.words.heard(edit, time) {
+            over = std.f64.max(over, h.1 + edit.lines[h.0].seconds - time.seconds)
+        }
+    }
+    if over > 0.1 {
+        say(
+            "The narration goes on for ${rolling.look.short(std.f64.round(over * 10.0) / 10.0)} seconds after the end of the video, so that much of it isn't heard.",
+        )
+    }
+    for f in unheard(dir, edit, time, look) { say(f) }
+    let place = if to.is_empty() { rolling.library.video_as(dir, look) } else { to.clone() }
+    let live = std.sys.Stdio.is_tty(2) && status.is_empty()
+    let shown: u64 = 101
+    let soft = rolling.export.run(dir, track, edit, look, place) { share =>
+        let now = (share * 100.0).to_u64()
+        if now != shown {
+            shown = now
+            rolling.control.report(status, "$now")
+            if filming { rolling.control.reached("rendering", now) }
+            if live { std.sys.Stdio.write_err_bytes(std.bytes.of_str("\rMaking the video: $now%")) ?? () }
+        }
+        ears.asked() == .Nothing
+    } catch { rolling.export.Failed { why } =>
+        {
+            if live { std.sys.Stdio.write_err_bytes(std.bytes.of_str("\n")) ?? () }
+            fail rolling.export.Failed { why: if filming { "$why The recording is saved in $dir." } else { why } }
+        }
+    }
+    if live { std.sys.Stdio.write_err_bytes(std.bytes.of_str("\r                         \r")) ?? () }
+    if !soft.is_empty() { say(soft) }
+    rolling.words.save(place, track, edit, look)?
+    // Subtitles from the last time would no longer match. Beside a video put elsewhere they may be someone's own.
+    if to.is_empty() && rolling.words.cues(track, edit, look).is_empty() { rolling.words.clear_away(place) }
+    if to.is_empty() && rolling.settings.load().tidy { let _ = rolling.clean.sweep(dir) }
+    rolling.control.report(status, if soft.is_empty() { "done $place" } else { "~$soft" })
+    out(place)
+}
+
+/// The pictures asked for of a video, instead of the video: one moment in full, frames from all through
+/// it or a part of it on one sheet, or both.
+struct Shots { at: str, to: str, sheet: str, count: u64, from: f64, until: f64 }
+
+fn Shots.any(s: Shots) -> bool { !s.at.is_empty() || !s.sheet.is_empty() }
+
+/// Takes out the options that ask for pictures. `to` is where one moment goes.
+fn Words.shots(mut w: Words, to: str) -> Shots needs { std.sys.Env } fails { Usage } {
+    let at = w.take("frame") ?? ""
+    let sheet = full(w.take("sheet") ?? "")
+    let count = w.number("frames", 12.0, 1.0, 60.0)?.to_u64()
+    let from = w.number("from", 0.0, 0.0, 86400.0)?
+    let until = w.number("to", 86400.0, 0.0, 86400.0)?
+    if sheet.is_empty() && (from > 0.0 || until < 86400.0) {
+        fail Usage {
+            why: "--from and --to say which part of it a --sheet shows. `rolling cut` makes the video shorter."
+        }
+    }
+    if until <= from { fail Usage { why: "The end has to come after the start." } }
+    // One that was left out would take the next option for its name, and `--try` for one would then not be seen.
+    for x in [("sheet", sheet.clone()), ("output", to.clone())] {
+        if x.1.starts_with("--") { fail Usage { why: "--${x.0} needs the name of a picture, not ${x.1}." } }
+    }
+    Shots { at, to: to.clone(), sheet, count, from, until }
+}
+
+/// Makes the pictures of a take that is edited like this, saved or not, and returns where they are.
+fn Shots.shoot(
+    s: Shots, dir: str, track: rolling.track.Track, edit: rolling.edit.Edit, look: rolling.look.Look
+) -> Vec<str> needs {
+    rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
+} fails { Usage, rolling.export.Failed } {
+    let long = rolling.clock.of(track, edit, look).seconds
+    let made: Vec<str> = []
+    let moment = if s.at.is_empty() { 0.0 } else { ranged(s.at, "--frame", 0.0, long)? }
+    if s.from >= long {
+        fail Usage {
+            why: "The video is only ${round2(long)} seconds long, so there is nothing from ${round2(s.from)} on."
+        }
+    }
+    let missing = rolling.caption.missing(edit, look)
+    if !missing.is_empty() { say(missing) }
+    if !s.sheet.is_empty() {
+        rolling.export.sheet(dir, track, edit, look, s.count, (s.from, s.until), s.sheet)?
+        made.push(s.sheet.clone())
+    }
+    if !s.at.is_empty() {
+        // Beside the recording, named after the moment.
+        let png = if s.to.is_empty() {
+            rolling.library.video(dir).replace(".mp4", " at ${rolling.look.short(moment)}s.png")
+        } else {
+            s.to.clone()
+        }
+        rolling.export.still(dir, track, edit, look, moment, png)?
+        made.push(png)
+    }
+    made
+}
+
+pub fn render(
+    mut w: Words, status: str
+) needs { rolling.mac.C, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails {
+    Usage, Oops, rolling.export.Failed, std.sys.IoError
+} {
+    let dir = take(if w.values.is_empty() { "last" } else { w.values[0].clone() })?
+    most(w, 2, "render TAKE [VIDEO]")?
+    intact(dir)?
+    let force = w.has("force")
+    let to = full(w.take("output") ?? if w.values.len() > 1 { w.values[1].clone() } else { "" })
+    let shots = w.shots(to)?
+    let look = w.look(rolling.take.look(dir))?
+    if shots.any() {
+        let track = loaded(dir)?
+        for made in shots.shoot(dir, track, rolling.take.edit(dir, track), look)? { out(made) }
+        return
+    }
+    // A video asked for by name never replaces one unasked; the take's own is made again.
+    if !to.is_empty() && !force { is_clear(to)? }
+    rendered(dir, look, to, false, status, rolling.control.ears(!status.is_empty()))?
+}
+
+/// How far a line may be from where it belongs: less than a frame at 60 a second.
+const IN_TIME: f64 = 0.012
+
+/// Listens for each line where it should be, and tells how it was. Returns how many there are, and how many of them
+/// aren't there in time.
+fn lines_in_time(
+    dir: str, edit: rolling.edit.Edit, time: rolling.clock.Clock, whole: Vec<f32>
+) -> (u64, u64) needs { rolling.mac.C, std.sys.Stdio, std.Unsafe } {
+    let bad: u64 = 0
+    let n: u64 = 0
+    for h in rolling.words.heard(edit, time) {
+        let l = edit.lines[h.0].clone()
+        let at = h.1
+        if at >= time.seconds - 0.05 {
+            out("after the end\t${l.text}")
+            continue
+        }
+        n += 1
+        let (off, like) = rolling.sound.lag(whole, rolling.sound.wave(std.path.join(dir, l.file), 0), at)
+        let ms = std.f64.round(off * 1000.0).to_i64()
+        let good = like > 0.5 && std.f64.abs(off) <= IN_TIME
+        if !good { bad += 1 }
+        out(
+            "${rolling.studio.clock(at)}\t${if like <= 0.5 { "not heard" } else if ms == 0 { "in time" } else if ms > 0 { "$ms ms late" } else { "${0 - ms} ms early" }}\t${l.text}",
+        )
+    }
+    (n, bad)
+}
+
+/// Checks a video's narration and subtitles against where they should be, by listening to it. With
+/// --preview, checks what the Studio plays instead: its sound, and each word lighting as it's heard.
+pub fn sync(
+    mut w: Words
+) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Usage, Oops } {
+    need(w, 1, "sync TAKE [VIDEO], or sync TAKE --preview [--stills FOLDER]")?
+    let dir = take(w.values[0])?
+    most(w, 2, "sync TAKE [VIDEO]")?
+    intact(dir)?
+    let stills = w.take("stills") ?? ""
+    let preview = w.has("preview") || !stills.is_empty()
+    if preview && w.values.len() > 1 {
+        fail Usage { why: "--preview checks what the Studio plays, so it takes no video." }
+    }
+    let video = if preview { "" } else if w.values.len() > 1 { full(w.values[1]) } else { rolling.library.made(dir) }
+    let look = w.look(rolling.take.look(dir))?
+    if !preview && (video.is_empty() || !(std.sys.Fs.exists(video) ?? false)) {
+        fail Oops { why: "There's no video to check yet. `rolling render ${w.values[0]}` makes it." }
+    }
+    let track = loaded(dir)?
+    let edit = rolling.take.edit(dir, track)
+    let time = rolling.clock.of(track, edit, look)
+    let whole: Vec<f32> = []
+    if preview {
+        let m = rolling.sound.arrange(dir, time, edit, look)
+        whole = m.wave()
+        rolling.mac.C.release(m.whole)
+    } else { whole = rolling.sound.wave(video, 0) }
+    let (n, bad) = if look.voice { lines_in_time(dir, edit, time, whole) } else { (0u64, 0u64) }
+    let cues = rolling.words.cues(track, edit, look)
+    if preview {
+        let words = lit(dir, look, stills, cues)?
+        bad += words
+    } else if cues.len() > 0 {
+        let beside = std.sys.Fs.read_text("${video[0..video.len() - 4]}.srt") ?? ""
+        let match_up = beside == rolling.words.srt(cues)
+        if !match_up { bad += 1 }
+        out(
+            "Subtitles\t${if match_up { "in time" } else if beside.is_empty() { "missing" } else { "from another version" }}",
+        )
+    }
+    if n == 0 && cues.is_empty() {
+        out("Nothing is said in it.")
+        return
+    }
+    if bad > 0 {
+        fail Oops {
+            why: if preview {
+                "What the Studio plays doesn't keep time with the recording."
+            } else {
+                "The video doesn't match the recording as it is now. `rolling render ${w.values[0]}` makes it again."
+            }
+        }
+    }
+}
+
+/// Goes through the captions as the Studio shows them. Returns how many words light at the wrong
+/// moment, and saves the middle of each caption as a picture when `stills` names a folder.
+fn lit(
+    dir: str, look: rolling.look.Look, stills: str, cues: Vec<(f64, f64, str)>
+) -> u64 needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Oops } {
+    let p = rolling.player.open(dir) catch {
+        rolling.take.Unreadable { .. } => fail Oops { why: "That recording can't be read." }
+        rolling.reel.Unreadable { why } => fail Oops { why }
+    }
+    defer p.close()
+    let (wide, tall) = look.size(p.track.width, p.track.height)
+    p.dress(look, wide, tall)
+    let words: u64 = 0
+    let bad: u64 = 0
+    let all = rolling.words.shown(p.edit, p.time)
+    for c in 0..all.len() {
+        let cap = all[c].clone()
+        for k in 0..cap.beats.len() {
+            // One whose sound was cut out, or comes after the end, isn't heard.
+            if cap.start + cap.beats[k] >= cap.end
+                    || k + 1 < cap.beats.len() && cap.beats[k + 1] - cap.beats[k] < 0.0005 {
+                continue
+            }
+            words += 1
+            let how = p.lights(all, c, k)
+            if how is .Right { continue }
+            bad += 1
+            out(
+                "${rolling.studio.clock(cap.start + cap.beats[k])}\tword ${k + 1} ${match how { .Dark => "isn't on screen when it is said", .Early => "lights too early", .Late => "lights too late", .Right => "" }}\t${cap.text}",
+            )
+        }
+    }
+    out(
+        if !look.captions {
+            "Captions\toff"
+        } else if bad == 0 {
+            "Captions\t$words ${if words == 1 { "word lights as it is" } else { "words light as they are" }} heard"
+        } else {
+            "Captions\t$bad of $words words out of time"
+        },
+    )
+    if stills.is_empty() { return if look.captions { bad } else { 0 } }
+    let folder = full(stills)
+    std.sys.Fs.make_dir_all(folder) catch {
+        std.sys.IoError { .. } => fail Oops { why: "Couldn't make the folder $folder." }
+    }
+    for i in 0..cues.len() {
+        let t = (cues[i].0 + cues[i].1) / 2.0
+        p.seek(t)
+        let _ = p.draw() catch { rolling.reel.Unreadable { why } => fail Oops { why } }
+        let ms = std.f64.round(t * 1000.0).to_u64()
+        let to = std.path.join(
+            folder,
+            "${if i < 9 { "0" } else { "" }}${i + 1} at ${ms / 1000}.${if ms % 1000 < 100 { "0" } else { "" }}${if ms % 1000 < 10 { "0" } else { "" }}${ms % 1000}.png",
+        )
+        if !p.save(to) { fail Oops { why: "Couldn't save the picture at $to." } }
+        out(to)
+    }
+    if look.captions { bad } else { 0 }
+}

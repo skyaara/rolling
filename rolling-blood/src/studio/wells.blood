@@ -1,0 +1,97 @@
+/// The colours: which one is being mixed, and mixing it.
+namespace rolling.studio
+
+/// The colour in the well being changed.
+fn well_color(s: State) -> u64 {
+    if s.well == "start" { return s.look.start }
+    if s.well == "middle" { return if s.look.middle == rolling.look.NONE { s.look.start } else { s.look.middle } }
+    if s.well == "end" { return s.look.end }
+    if s.well == "caption-color" { return s.look.caption_color }
+    if s.well == "caption-lit" { return s.look.caption_lit }
+    if s.well == "caption-plate" { return s.look.caption_plate }
+    if s.well == "title-color" {
+        if s.pick is .Title(i) { if i < s.edit.titles.len() { return s.edit.titles[i].color } }
+    }
+    if s.well == "join-color" { if s.pick is .Clip(i) { if i < s.clips.len() { return s.clips[i].join_color } } }
+    if s.well == "title-block" {
+        if s.pick is .Title(i) { if i < s.edit.titles.len() { return s.edit.titles[i].block } }
+    }
+    for i in inks(s) { if s.well == dial_well(i) { return rolling.shade.color_of(dial_text(s, i)) } }
+    0x808080
+}
+
+fn read_well(mut s: State) {
+    let (h, sat, b) = kit.to_hsb(kit.rgb(well_color(s)))
+    // A grey has no hue of its own, so the one being mixed stays.
+    if sat > 0.001 && b > 0.001 { s.hue = h }
+    s.saturation = sat
+    s.brightness = b
+}
+
+fn paint(mut s: State, c: u64) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    remember(mut s, "colour ${s.well}")
+    if s.well == "start" {
+        s.look.start = c
+    } else if s.well == "middle" {
+        s.look.middle = c
+    } else if s.well == "end" {
+        s.look.end = c
+    } else if s.well == "caption-color" {
+        s.look.caption_color = c
+    } else if s.well == "caption-lit" {
+        s.look.caption_lit = c
+    } else if s.well == "caption-plate" {
+        s.look.caption_plate = c
+    } else if s.well == "title-color" {
+        if s.pick is .Title(i) {
+            if i < s.edit.titles.len() {
+                s.edit.titles[i].color = c
+                settle(mut s)
+            }
+        }
+    } else if s.well == "join-color" {
+        if s.pick is .Clip(i) {
+            if i < s.edit.clips.len() {
+                s.edit.clips[i].join_color = c
+                settle(mut s)
+            }
+        }
+    } else if s.well == "title-block" {
+        if s.pick is .Title(i) {
+            if i < s.edit.titles.len() {
+                s.edit.titles[i].block = c
+                settle(mut s)
+            }
+        }
+    } else { for i in inks(s) { if s.well == dial_well(i) { set_dial(mut s, i, kit.hex_text(c)) } } }
+}
+
+fn paint_mixed(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let c = kit.packed(kit.from_hsb(s.hue, s.saturation, s.brightness))
+    paint(mut s, c)
+}
+
+/// Keeps a colour to use again, newest first.
+fn recall(mut s: State) needs { std.sys.Env, std.sys.Fs } {
+    if s.well.is_empty() { return }
+    let c = well_color(s)
+    let all: Vec<u64> = [c]
+    for o in s.settings.colors { if o != c && all.len() < 10 { all.push(o) } }
+    if all == s.settings.colors { return }
+    s.settings.colors = all
+    keep_settings(mut s)
+}
+
+/// Opens a colour to be mixed, or closes it. A colour in the middle that isn't there yet starts between the two others.
+fn open_well(mut s: State, w: str) needs { rolling.mac.C, std.sys.Env, std.sys.Fs } {
+    recall(mut s)
+    s.typing = .Nothing
+    s.well = if s.well == w { "" } else { w.clone() }
+    if s.well == "middle" && s.look.middle == rolling.look.NONE {
+        remember(mut s, "middle")
+        let a = kit.rgb(s.look.start)
+        let b = kit.rgb(s.look.end)
+        s.look.middle = kit.packed(kit.Rgb { r: (a.r + b.r) / 2.0, g: (a.g + b.g) / 2.0, b: (a.b + b.b) / 2.0 })
+    }
+    if !s.well.is_empty() { read_well(mut s) }
+}

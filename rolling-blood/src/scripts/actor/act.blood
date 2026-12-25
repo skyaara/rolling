@@ -1,0 +1,249 @@
+/// One list of steps, and working through the small parts each step is made of.
+namespace rolling.actor
+
+@derive(Copy)
+struct Hand { x: f64, y: f64 }
+
+/// The small parts a step is made of.
+@derive(Copy)
+enum Part {
+    Find
+    FindEnd
+    Glide
+    Carry
+    Rest(f64)
+    Down
+    Hold(f64)
+    Up
+    Front
+    Letters
+    Chord
+    Press
+    Repeat(f64)
+    Release
+    Turn
+    Await
+    Zoom
+    Out
+    Camera
+    Mark
+    Say
+    Caption
+}
+
+pub struct Act {
+    steps: Vec<rolling.script.Step>
+    next: u64
+    step: rolling.script.Step
+    parts: Vec<Part>
+    at: u64
+    /// When the current part began, or below 0 when it hasn't.
+    began: f64
+    looked: f64
+    hand: Hand
+    from: Hand
+    bend: Hand
+    to: Hand
+    end: Hand
+    long: f64
+    found: Vec<rolling.ax.Found>
+    letters: Vec<u32>
+    typed: u64
+    scrolled: Hand
+    quiet: bool
+    /// The window a click goes straight to, leaving the pointer alone.
+    straight: Option<rolling.capture.Under>
+    /// The key held down, so that it is let go however this ends.
+    holding: Option<rolling.keys.Chord>
+    presses: i64
+    down: bool
+    who: u64
+    /// Which pointer is this list's, from 0.
+    lane: u64
+    pub done: bool
+    /// The step last told to the pill, counted from 1.
+    told: u64
+}
+
+pub fn act(steps: Vec<rolling.script.Step>, lane: u64, who: u64, x: f64, y: f64) -> Act {
+    let h = Hand { x, y }
+    Act {
+        steps: steps.clone(), next: 0, step: rolling.script.Step {}, parts: [], at: 0, began: -1.0, looked: -9.0, hand: h, from: h, bend: h, to: h, end: h, long: 0.0
+        found: [], letters: [], typed: 0, scrolled: Hand {
+            x: 0.0, y: 0.0
+        }, quiet: false, straight: .None, holding: .None, presses: 0, down: false, who, lane, done: false, told: 0
+    }
+}
+
+/// The parts of a step, in order.
+fn split(s: rolling.script.Step) -> Vec<Part> {
+    match s.does {
+        .Pause => [.Rest(s.seconds)]
+        .Move => [.Find, .Glide, .Rest(0.15)]
+        .Click => if s.twice {
+            [.Find, .Glide, .Rest(0.08), .Down, .Hold(0.07), .Up, .Rest(0.09), .Down, .Hold(0.07), .Up, .Rest(0.35)]
+        } else {
+            [.Find, .Glide, .Rest(0.1), .Down, .Hold(0.08), .Up, .Rest(0.35)]
+        }
+        .Type => [.Front, .Letters, .Rest(0.3)]
+        .Key => if s.seconds > 0.0 {
+            [.Front, .Press, .Repeat(s.seconds), .Release, .Rest(0.25)]
+        } else {
+            [.Front, .Chord, .Rest(0.4)]
+        }
+        .Scroll => if s.at.is_empty() { [.Turn, .Rest(0.25)] } else { [.Find, .Glide, .Turn, .Rest(0.25)] }
+        .Drag => [.Find, .FindEnd, .Glide, .Rest(0.1), .Down, .Rest(0.12), .Carry, .Rest(0.08), .Up, .Rest(0.35)]
+        .Zoom => if s.at.is_empty() { [.Zoom] } else { [.Find, .Zoom] }
+        .ZoomOut => [.Out]
+        .Camera => [.Camera]
+        .Wait => [.Await]
+        .Mark => [.Mark]
+        .Say => [.Say]
+        .Caption => [.Caption]
+        .Together => []
+    }
+}
+
+/// Moves a list of steps on by a moment.
+fn Act.turn(
+    mut a: Act, mut s: Stage, t: f64
+) needs { rolling.mac.C, rolling.board.Native, std.Unsafe } fails { Stuck } {
+    // Several short parts can finish in one go.
+    loop {
+        if a.done { return }
+        if a.at >= a.parts.len() {
+            if a.next >= a.steps.len() {
+                a.done = true
+                return
+            }
+            a.step = a.steps[a.next].clone()
+            a.next += 1
+            a.parts = split(a.step)
+            a.at = 0
+            a.began = -1.0
+            a.presses = 0
+            for f in a.found { f.close() }
+            a.found = []
+            if !a.step.app.is_empty() { a.who = who(s, a.step.app)? }
+            continue
+        }
+        let p = a.parts[a.at]
+        let over = work(mut s, mut a, p, t) catch {
+            Stuck { why } => fail Stuck { why: if a.step.line > 0 { "Line ${a.step.line}: $why" } else { why } }
+        }
+        if !over { return }
+        a.at += 1
+        a.began = -1.0
+    }
+}
+
+/// Works on the current part. `true` when it's finished.
+fn work(
+    mut s: Stage, mut a: Act, p: Part, t: f64
+) -> bool needs { rolling.mac.C, rolling.board.Native, std.Unsafe } fails { Stuck } {
+    let fresh = a.began < 0.0
+    if fresh {
+        a.began = t
+        a.looked = -9.0
+    }
+    let age = (t - a.began) * s.setup.speed
+    match p {
+        .Rest(seconds) | .Hold(seconds) => age >= seconds
+        .Find => seek(s, mut a, true, t)?
+        .FindEnd => seek(s, mut a, false, t)?
+        .Glide => glide(mut s, mut a, false, fresh, age)
+        .Carry => glide(mut s, mut a, true, fresh, age)
+        .Down => press_down(mut s, mut a, fresh)?
+        .Up => let_go(mut s, mut a)
+        .Front => before_typing(mut s, mut a, t, fresh, age)?
+        .Letters => type_on(mut s, mut a, t, fresh, age)?
+        .Chord => strike(mut s, mut a, false, t)?
+        .Press => strike(mut s, mut a, true, t)?
+        .Repeat(seconds) => keep_down(s, mut a, seconds, t, fresh)?
+        .Release => {
+            if a.holding is .Some(c) { key_up(s.reach(a.who), c) }
+            a.holding = .None
+            give_back(mut s, a.lane)
+            true
+        }
+        .Turn => scroll(mut s, mut a, t, fresh, age)?
+        .Await => await_it(s, mut a, t)?
+        .Zoom => {
+            zoom(mut s, mut a, t)
+            true
+        }
+        .Out => {
+            zoomed_out(mut s, t)
+            true
+        }
+        .Camera => {
+            rolling.path.steer(mut s.r.track.cams, t, a.step.words) catch {
+                rolling.path.Bad { why } => fail Stuck { why }
+            }
+            true
+        }
+        .Mark => {
+            s.r.track.marks.push(rolling.track.Mark { t, name: a.step.text.clone() })
+            true
+        }
+        .Caption => {
+            caption(mut s, a, t)
+            true
+        }
+        .Say => speak(mut s, mut a, t, fresh)
+    }
+}
+
+/// Moves the pointer on towards where it goes, with the button down if it is to `carry` something.
+fn glide(mut s: Stage, mut a: Act, carry: bool, fresh: bool, age: f64) -> bool needs { rolling.mac.C } {
+    if fresh {
+        if carry { a.to = a.end }
+        a.from = a.hand
+        let far = std.f64.hypot(a.to.x - a.from.x, a.to.y - a.from.y)
+        a.long = if a.step.seconds >= 0.0 {
+            a.step.seconds
+        } else {
+            std.f64.clamp(0.22 + far / 1500.0, 0.28, 1.0)
+        }
+        if far < 1.0 && a.step.seconds < 0.0 { a.long = 0.0 }
+        // A hand moves in a slight arc.
+        let side = (s.chance() - 0.5) * std.f64.min(far * 0.16, 60.0)
+        if far > 1.0 {
+            a.bend = Hand { x: (a.from.y - a.to.y) / far * side, y: (a.to.x - a.from.x) / far * side }
+        } else {
+            a.bend = Hand { x: 0.0, y: 0.0 }
+        }
+    }
+    let u = if a.long <= 0.0 { 1.0 } else { std.f64.min(1.0, age / a.long) }
+    let e = eased(a.step.curve, u)
+    let arc = 4.0 * e * (1.0 - e)
+    a.hand = Hand {
+        x: a.from.x + (a.to.x - a.from.x) * e + a.bend.x * arc
+        y: a.from.y + (a.to.y - a.from.y) * e + a.bend.y * arc
+    }
+    if carry {
+        click(s, a, DRAGGED, 0)
+    } else if s.setup.mouse == "real" && s.cast.len() > 0 {
+        mouse(s, a.hand, MOVED, 0)
+    }
+    u >= 1.0
+}
+
+/// How far along a glide is, `u` of the way through its time.
+pub fn eased(curve: str, u: f64) -> f64 {
+    if curve == "linear" { return u }
+    if curve == "ease-in" || curve == "easein" { return u * u * u }
+    if curve == "ease-out" || curve == "easeout" || curve == "snap" { return 1.0 - (1.0 - u) * (1.0 - u) * (1.0 - u) }
+    if curve == "jump" || curve == "cut" { return 1.0 }
+    if curve == "spring" {
+        return motion.sample(motion.Spring { duration: 0.6, bounce: 0.25 }, 0.0, 0.0, 1.0, u.to_f32()).x.to_f64()
+    }
+    // The way a hand reaches: off gently, quick in the middle, and settling in.
+    u * u * u * (u * (u * 6.0 - 15.0) + 10.0)
+}
+
+/// A length in words: `1 second`, `2.5 seconds`.
+pub fn lasting(v: f64) -> str {
+    if v == 1.0 { return "1 second" }
+    if v == std.f64.round(v) { "${v.to_u64()} seconds" } else { "${rolling.look.short(v)} seconds" }
+}

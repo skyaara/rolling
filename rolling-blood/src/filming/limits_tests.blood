@@ -1,0 +1,62 @@
+/// Tests of what ends a recording, and of the shape of what is filmed.
+namespace rolling.engine_tests
+
+fn limits() -> rolling.settings.Settings {
+    rolling.settings.Settings { max_length: 600.0, idle_stop: 60.0, lock_stop: 30.0, keep_free: 1.0 }
+}
+
+test "a recording stops for each of its reasons, and for nothing else" {
+    let w = ""
+    let fine = rolling.guard.Facts { now: 101.0, wall: 1001, open: [true, true], free: 9_000_000_000.0 }
+    let g = rolling.guard.fresh(limits(), 100.0, 1000, 2, false)
+    assert g.judge(fine, mut w) == "" && w.is_empty()
+    // The wall went on by an hour while the Mac's own clock stood still.
+    g = rolling.guard.fresh(limits(), 100.0, 1000, 0, false)
+    assert g.judge(rolling.guard.Facts { now: 101.0, wall: 4600 }, mut w) == "the Mac went to sleep"
+    // Locked for a moment is fine; for longer than allowed isn't.
+    g = rolling.guard.fresh(limits(), 100.0, 1000, 0, false)
+    assert g.judge(rolling.guard.Facts { now: 120.0, wall: 1020, locked: true }, mut w) == ""
+    assert g.judge(rolling.guard.Facts { now: 131.0, wall: 1031, locked: true }, mut w) == "the screen was locked"
+    // One closed window of two ends it, though not for a blink.
+    g = rolling.guard.fresh(limits(), 100.0, 1000, 2, false)
+    assert g.judge(rolling.guard.Facts { now: 102.0, wall: 1002, open: [true, false] }, mut w) == ""
+    assert g.judge(
+        rolling.guard.Facts { now: 103.5, wall: 1003, open: [true, false] }, mut w
+    ) == "one of the windows was closed"
+    g = rolling.guard.fresh(limits(), 100.0, 1000, 1, false)
+    assert g.judge(
+        rolling.guard.Facts { now: 101.0, wall: 1001, open: [true], free: 500_000_000.0 }, mut w
+    ) == "the disk is nearly full"
+    assert g.judge(rolling.guard.Facts { now: 102.0, wall: 1002, open: [true], quit: true }, mut w) == "the app quit"
+}
+
+test "idleness is nobody touching the Mac and nothing being heard" {
+    let w = ""
+    let still = rolling.guard.Facts { now: 170.0, wall: 1070, untouched: 70.0 }
+    let g = rolling.guard.fresh(limits(), 100.0, 1000, 0, false)
+    assert g.judge(still, mut w) == "nobody touched the Mac for 1m"
+    g = rolling.guard.fresh(limits(), 100.0, 1000, 0, false)
+    assert g.judge(rolling.guard.Facts { now: 170.0, wall: 1070, untouched: 70.0, sounded: 150.0 }, mut w) == ""
+    // A script does the work itself.
+    g = rolling.guard.fresh(limits(), 100.0, 1000, 0, true)
+    assert g.judge(still, mut w) == ""
+}
+
+test "the longest a recording may be is said a minute ahead" {
+    let w = ""
+    let g = rolling.guard.fresh(limits(), 100.0, 1000, 0, true)
+    assert g.judge(rolling.guard.Facts { now: 645.0, wall: 1545 }, mut w) == ""
+        && w == "Filming stops in a minute, at 10m."
+    w = ""
+    assert g.judge(rolling.guard.Facts { now: 650.0, wall: 1550 }, mut w) == "" && w.is_empty()
+    assert g.judge(
+        rolling.guard.Facts { now: 700.0, wall: 1600 }, mut w
+    ) == "it reached 10m, the longest a recording may be"
+}
+
+test "a glass window's corners are believed when three of them agree" {
+    assert rolling.capture.agreed([10, 10, 10, 10]) == 10
+    assert rolling.capture.agreed([10, 11, 25, 10]) == 10
+    assert rolling.capture.agreed([10, 25, 0, 11]) == 0
+    assert rolling.capture.agreed([0, 0, 0, 0]) == 0
+}

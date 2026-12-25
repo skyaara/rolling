@@ -1,0 +1,191 @@
+/// The window as a whole: its panes, the edges they are dragged by, and what lies over them.
+namespace rolling.studio
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    // Asking keeps the host from stretching the last layout while there is a new one on the way.
+    if s.sizing { let _ = v.width() }
+    shortcuts(s, mut v)
+    v.stack("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(kit.ink(kit.SHELL)) }) }) { mut v =>
+        if s.screen is .Hello {
+            hello(s, mut v)
+            access(s, mut v)
+            noted(s, mut v, 0.0, 0.0)
+            labelled(s, mut v)
+            return
+        }
+        // The panes slide; what is between them takes up the room.
+        let pace = if s.pulling || s.sizing { kit.follow() } else { kit.slide() }
+        let left = v.spring("left", if s.left { s.left_w } else { 0.0 }, pace)
+        let right = v.spring(
+            "right",
+            if has_panel(s) { s.right_w } else { 0.0 },
+            if s.hauling || s.sizing { kit.follow() } else { kit.slide() },
+        )
+        v.row("panes", ui.Box { h: .Fill }) { mut v =>
+            if left > 0.5 {
+                v.row("left", ui.Box {
+                    w: .Fixed(left), h: .Fill, style: v.style(ui.Style { clip_children: true })
+                }) { mut v => sidebar(s, mut v) }
+                kit.wall(mut v, "left wall")
+            }
+            v.col("middle", ui.Box { h: .Fill }) { mut v =>
+                match s.screen {
+                    .Studio => stage(s, mut v, left, right)
+                    .Choosing => choosing(s, mut v, left)
+                    .Filming => filming(s, mut v, left)
+                    .Hello => ()
+                }
+            }
+            if right > 0.5 {
+                v.row("right", ui.Box {
+                    w: .Fixed(right), h: .Fill, style: v.style(ui.Style { clip_children: true })
+                }) { mut v =>
+                    kit.wall(mut v, "edge")
+                    if is_open(s) { panel(s, mut v) }
+                }
+            }
+        }
+        grips(s, mut v, left, right)
+        landing(s, mut v, left, right)
+        if s.sheet is .Nothing { noted(s, mut v, left, right) }
+        saving(s, mut v)
+        mixing(s, mut v)
+        naming(s, mut v)
+        settings(s, mut v)
+        updating(s, mut v)
+        access(s, mut v)
+        // What a card brings about is said over it, not behind it.
+        if !(s.sheet is .Nothing) { noted(s, mut v, 0.0, 0.0) }
+        menus_open(s, mut v)
+        labelled(s, mut v)
+    }
+}
+
+/// What the panes are dragged by. It lies over them, so that it takes no room and taking hold of it moves nothing.
+fn grips(s: State, mut v: ui.View<Msg>, left: f32, right: f32) {
+    let beside: Option<(Msg, Msg)> = .Some((.Point(3), .Point(0)))
+    let above: Option<(Msg, Msg)> = .Some((.Point(4), .Point(0)))
+    if left > 40.0 {
+        kit.put_at(mut v, "left-edge", left, 0.0, 5.0, s.h, ui.Style {}) { mut v =>
+            let keys: Option<(Msg, Msg)> = .Some((.Pull(s.left_w - STEP, true), .Pull(s.left_w + STEP, true)))
+            kit.grip(
+                mut v, "left-grip", "Resize the list", points(s.left_w), .Upright, s.pulling, keys, beside,
+                edge_back(.List)
+            ) { e => edge_to(.List, e.x, e.y, ends(e)) }
+        }
+    }
+    if right > 40.0 {
+        kit.put_at(mut v, "right-edge", s.w - right, 0.0, 5.0, s.h, ui.Style {}) { mut v =>
+            let keys: Option<(Msg, Msg)> = .Some((.Haul(s.right_w + STEP, true), .Haul(s.right_w - STEP, true)))
+            kit.grip(
+                mut v, "right-grip", "Resize the settings", points(s.right_w), .Upright, s.hauling, keys, beside,
+                edge_back(.Panel)
+            ) { e => edge_to(.Panel, e.x, e.y, ends(e)) }
+        }
+    }
+    if s.screen is .Studio && is_open(s) && left < s.w {
+        let from = past(left)
+        let wide = s.w - from - right
+        kit.put_at(
+            mut v, "timeline-edge", from + 5.0, deep(s) - s.low - BAR - 3.0, wide - 10.0, 5.0, ui.Style {}
+        ) { mut v =>
+            kit.grip(
+                mut v, "timeline-grip", "Resize the timeline", points(s.low), .Level, s.lifting && s.lift_row == 0.0,
+                .None, above, edge_back(.Row(0))
+            ) { e => edge_to(.Row(0), e.x, e.y, ends(e)) }
+        }
+        // Each lane by its top edge, beside its symbol.
+        for i in 1..LANES.len() + 2 {
+            let l = lane_of(i)
+            let y = lane_y(s, l)
+            if !(l is .Film) && y < top(s) || y > std.f32.min(s.low, shown_h(s)) - kit.TIGHT { continue }
+            kit.put_at(
+                mut v, "row-edge $i", from + EDGE, deep(s) - s.low + y - 4.0, kit.ROW, 5.0, ui.Style {}
+            ) { mut v =>
+                kit.grip(
+                    mut v, "row-grip", "Resize ${lane_key(l)}", points(row_h(s, l)), .Unseen,
+                    s.lifting && s.lift_row > 0.0 && s.lift_which == i, .None, above, edge_back(.Row(i))
+                ) { e => edge_to(.Row(i), e.x, e.y, ends(e)) }
+            }
+        }
+    }
+}
+
+/// How far an arrow key moves an edge.
+const STEP: f32 = 8.0
+
+/// A size, as it is read out.
+fn points(x: f32) -> str { "${x.to_u64()} points" }
+
+/// Whether a drag is over.
+fn ends(e: ui.DragEvent) -> bool { e.kind is .End || e.kind is .Cancel }
+
+/// The menu that is open, over everything.
+fn menus_open(s: State, mut v: ui.View<Msg>) { kit.hanging(mut v, s.hung, s.w, s.h) { how => .Steer(how) } }
+
+/// Where a file held over the window will go.
+fn landing(s: State, mut v: ui.View<Msg>, left: f32, right: f32) {
+    let k = v.spring("landing", if s.dropping { 1.0 } else { 0.0 }, kit.touch())
+    if k < 0.01 { return }
+    let near = 8.0 + 6.0 * (1.0 - ui.clamp01(k))
+    v.row("landing place", ui.Box {
+        h: .Fill
+        style: v.style(ui.Style {
+            opacity: ui.clamp01(k)
+            pad: ui.Insets { left: left + near, top: BAR + near, right: right + near, bottom: near }
+        })
+    }) { mut v =>
+        v.decorative()
+        v.col("landing card", ui.Box {
+            h: .Fill
+            align: .Center
+            justify: .Center
+            style: v.style(ui.Style {
+                radius: kit.OUTER, border_w: 2.0, border: .Some(kit.ink(kit.INK)), bg: .Some(kit.veil(kit.PIT, 0.82))
+            })
+        }) { mut v =>
+            kit.words(
+                mut v,
+                "say",
+                if is_open(s) {
+                    "Drop a picture or shader here for the background"
+                } else {
+                    "Drop a recording to open it"
+                },
+                kit.TITLE,
+                ui.FACE_MEDIUM,
+                kit.INK,
+            )
+            if is_open(s) {
+                v.spacer("between", .Fill, .Fixed(kit.CLEAR))
+                kit.words(
+                    mut v,
+                    "more",
+                    "Videos and music go into the video. So do pictures dropped on the timeline",
+                    kit.TEXT,
+                    ui.FACE_REGULAR,
+                    kit.SOFT,
+                )
+            }
+        }
+    }
+}
+
+/// How much of the window the list takes, with the line after it, while it is this wide.
+fn past(left: f32) -> f32 { if left > 0.5 { left + SEAM } else { 0.0 } }
+
+/// What can be dragged to make room: the list, the settings, the timeline (0) and its rows.
+@derive(Copy)
+enum Edge { List, Panel, Row(u64) }
+fn edge_to(e: Edge, x: f32, y: f32, done: bool) -> Msg {
+    match e { .List => .PullTo(x, done), .Panel => .HaulTo(x, done), .Row(i) => .Lift(i, y, done) }
+}
+fn edge_back(e: Edge) -> Msg {
+    match e { .List => .Pull(0.0, true), .Panel => .Haul(0.0, true), .Row(i) => .Settle_back(i) }
+}
+
+/// Where a bar's contents start when the list beside it is this wide: clear of the window's own
+/// buttons once they are over it.
+fn start_of(s: State, left: f32) -> f32 { if s.full { BRIM } else { std.f32.max(BRIM, lights(s) - left) } }
+/// The room the window's three buttons need. macOS draws them, always as large, however large the rest is.
+fn lights(s: State) -> f32 { 72.0 / std.f32.max(0.1, s.settings.zoom.to_f32()) + 16.0 }

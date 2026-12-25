@@ -34,7 +34,13 @@ pub fn to_hsb(c: Rgb) -> (f64, f64, f64) {
     let low = std.f64.min(c.r, std.f64.min(c.g, c.b))
     let gap = top - low
     if gap <= 0.0 { return (0.0, 0.0, top) }
-    let h = if top == c.r { (c.g - c.b) / gap } else if top == c.g { 2.0 + (c.b - c.r) / gap } else { 4.0 + (c.r - c.g) / gap }
+    let h = if top == c.r {
+        (c.g - c.b) / gap
+    } else if top == c.g {
+        2.0 + (c.b - c.r) / gap
+    } else {
+        4.0 + (c.r - c.g) / gap
+    }
     ((if h < 0.0 { h + 6.0 } else { h }) * 60.0, gap / top, top)
 }
 
@@ -43,6 +49,10 @@ pub fn hex_text(v: u64) -> str {
     let digits = "0123456789ABCDEF"
     let out = "#"
     let place: u64 = 0x100000
-    while place > 0 { let d = v / place % 16; out.push(digits[d..d + 1]); place = place / 16 }
+    while place > 0 {
+        let d = v / place % 16
+        out.push(digits[d..d + 1])
+        place = place / 16
+    }
     out
 }

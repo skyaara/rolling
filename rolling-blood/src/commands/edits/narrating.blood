@@ -1,0 +1,158 @@
+/// Narration, and the captions nobody says.
+namespace rolling.cli
+
+/// Adds a line of narration, changes or moves one, says them all again, or takes them out.
+fn narrate(
+    mut o: Open, mut w: Words
+) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails {
+    Usage, Oops, rolling.voice.Mute, std.sys.IoError
+} {
+    let s = rolling.settings.load()
+    let named = w.take("voice")
+    let eleven = with_eleven(mut w)?
+    let voice = if eleven { rolling.eleven.find(named ?? "")?.id.clone() } else { named ?? s.voice.clone() }
+    let other = eleven || named.is_some()
+    for o in w.options { if o.0 == "pace" || o.0 == "caption" { other = true } }
+    let pace = w.number("pace", s.pace, 0.5, 2.0)?
+    let place = if w.take("caption") is .Some(p) { caption_place(p)? } else { "" }
+    let clear = w.has("clear")
+    let again = w.take("revoice")
+    let gone = numbered(mut w, "remove", o.edit.lines.len(), "line")?
+    let which = numbered(mut w, "change", o.edit.lines.len(), "line")?
+    let at = w.number("at", -1.0, 0.0, o.time.seconds)?
+    w.done()?
+    let said = rest(w)
+    if clear {
+        rolling.words.silence(mut o.edit)
+    } else if gone is .Some(i) {
+        rolling.words.drop(mut o.edit, i)
+    } else if which is .Some(i) {
+        if said.is_empty() && at < 0.0 && !other {
+            fail Usage { why: "Say what changes: new words, --at, --voice, --pace or --caption." }
+        }
+        if at >= 0.0 { rolling.words.move_to(mut o.edit, i, o.time.source(at)) }
+        if other || !said.is_empty() {
+            let l = o.edit.lines[i].clone()
+            rolling.words.reword(
+                o.dir,
+                mut o.edit,
+                i,
+                if said.is_empty() { l.text } else { said },
+                pace,
+                if eleven || named.is_some() { voice } else { l.voice },
+                place,
+            )?
+        }
+        o.edit.lines.sort_by { a, b => earlier(a.t, b.t) }
+        o.edit.captions.sort_by { a, b => earlier(a.start, b.start) }
+    } else {
+        if again is .Some(v) { rolling.words.revoice(o.dir, mut o.edit, if v == "on" { voice } else { v }, pace)? }
+        if !said.is_empty() {
+            if at < 0.0 { fail Usage { why: "Say when: --at SECONDS, up to ${round2(o.time.seconds)}." } }
+            rolling.words.add(o.dir, mut o.edit, said, o.time.source(at), voice, pace, place)?
+        } else if again.is_none() { fail Usage { why: "Say what is said: rolling say TAKE \"Text\" --at 3." } }
+    }
+    o.moved()
+    // A script is told by `video()`.
+    if !o.ids.is_empty() { return }
+    for i in 0..o.edit.lines.len() {
+        let l = o.edit.lines[i].clone()
+        out("say ${i + 1}\t${said_at(o.time, o.edit, i)}\t${l.text}")
+    }
+    if o.edit.lines.is_empty() { out("Nothing is said in it.") }
+}
+
+/// Captions nobody says. Those of narration belong to their line, which `say` changes.
+fn caption(
+    mut o: Open, mut w: Words
+) needs { rolling.mac.C, std.Unsafe, std.sys.Stdio, std.sys.Env, std.sys.Fs } fails {
+    rolling.voice.Mute, Usage, Oops, std.sys.IoError
+} {
+    let mute = silent(o.edit)
+    if w.has("from-sound") {
+        heard(mut o, mut w)?
+        return
+    }
+    if w.has("clear") {
+        let lines = o.edit.lines.clone()
+        o.edit.captions = o.edit.captions.filter { c => rolling.words.is_said(lines, c) }
+    } else if numbered(mut w, "remove", mute.len(), "caption")? is .Some(i) {
+        o.edit.captions = left_of(o.edit.captions, mute[i])
+    } else {
+        let at = numbered(mut w, "change", mute.len(), "caption")?
+        let c = if at is .Some(i) {
+            o.edit.captions[mute[i]].clone()
+        } else {
+            rolling.track.Caption { start: 0.0, end: 0.0, text: "" }
+        }
+        if !rest(w).is_empty() { c.text = rest(w) }
+        if c.text.is_empty() { fail Usage { why: "Say what the caption is: rolling caption TAKE \"Text\" --at 0." } }
+        let (a, b) = o.moments(mut w, if at.is_some() { .Some((c.start, c.end)) } else { .None }, 3.0, "it")?
+        c.start = a
+        c.end = b
+        if w.take("place") is .Some(p) { c.place = caption_place(p)? }
+        if at is .Some(i) { o.edit.captions[mute[i]] = c } else { o.edit.captions.push(c) }
+        o.edit.captions.sort_by { a, b => earlier(a.start, b.start) }
+    }
+    w.done()?
+    o.moved()
+}
+
+/// Captions for the words in a recording's own sound, or in another file's that starts at `--at`.
+fn heard(
+    mut o: Open, mut w: Words
+) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails {
+    Usage, Oops, rolling.voice.Mute, std.sys.IoError
+} {
+    let ok = with_eleven(mut w)?
+    let place = if w.take("place") is .Some(p) { caption_place(p)? } else { "" }
+    let language = std.text.ascii_lower_str(w.take("language") ?? "")
+    let at = w.number("at", 0.0, 0.0, o.time.seconds)?
+    w.done()?
+    if !ok {
+        fail Usage {
+            why: "ElevenLabs finds the words, and the sound is sent there for it. Add --with elevenlabs to say that's all right."
+        }
+    }
+    let odd = language.len() == 1 || language.len() > 3
+    for i in 0..language.len() {
+        let b = language.byte(i)
+        if b < 'a' || b > 'z' { odd = true }
+    }
+    if odd { fail Usage { why: "--language takes a code such as en or pt." } }
+    if w.values.len() > 2 {
+        fail Usage { why: "Name one sound or video file at most, or none for the recording's own sound." }
+    }
+    let other = w.values.len() > 1
+    let file = if other { full(w.values[1]) } else { rolling.take.movie(o.dir) }
+    if !(std.sys.Fs.exists(file) ?? false) { fail Oops { why: "There's no file at $file." } }
+    let all = rolling.eleven.listen(file, language)?
+    // The recording's own words are already on its clock. Another file plays along with the video.
+    let from: f64 = 0.0
+    let to = o.track.seconds + 1.0
+    if other {
+        let last = all[all.len() - 1].to
+        let kept: Vec<rolling.eleven.Word> = []
+        for x in all {
+            if at + x.from < o.time.seconds {
+                kept.push(rolling.eleven.Word {
+                    text: x.text.clone()
+                    from: o.time.source(at + x.from)
+                    to: std.f64.max(o.time.source(at + x.from), o.time.source(std.f64.min(o.time.seconds, at + x.to)))
+                    glued: x.glued
+                })
+            }
+        }
+        from = o.time.source(at)
+        to = std.f64.max(from, o.time.source(std.f64.min(o.time.seconds, at + last))) + 0.01
+        kept.sort_by { a, b => earlier(a.from, b.from) }
+        all = kept
+    } else if at > 0.0 {
+        fail Usage { why: "--at says where another file starts. The recording's own sound is in its place already." }
+    }
+    let made = rolling.eleven.captions(all, 0.0, place)
+    let n = made.len()
+    rolling.words.hear(mut o.edit, made, from, to)
+    o.moved()
+    o.told("$n ${if n == 1 { "caption" } else { "captions" }} from ${all.len()} words.")
+}

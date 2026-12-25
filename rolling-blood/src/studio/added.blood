@@ -1,0 +1,213 @@
+/// What was added to pick from: pictures, shaders and fonts of your own, and files that are dropped or opened.
+namespace rolling.studio
+
+/// Puts a picture or a shader at the head of those that were added.
+fn add_own(mut s: State, path: str) needs { std.sys.Env, std.sys.Fs } {
+    s.settings.added = [f.clone() for f in s.settings.added].filter { f => f != path }
+    s.settings.added.insert(0, path.clone()) ?? ()
+    keep_settings(mut s)
+    relist(mut s)
+}
+
+/// Once, lists what the recordings there are already use, so it can be picked again.
+fn gather(mut s: State) needs { std.sys.Env, std.sys.Fs } {
+    if s.settings.gathered || s.shut_out { return }
+    for t in s.takes {
+        s.settings.new_after = std.num.max(s.settings.new_after, t.when)
+        let l = rolling.take.look(t.dir)
+        for f in [l.picture, l.shader, l.effect] {
+            if f.starts_with("/") && !s.settings.added.contains(f) { s.settings.added.push(f.clone()) }
+        }
+    }
+    s.settings.gathered = true
+    keep_settings(mut s)
+    relist(mut s)
+}
+
+/// Takes away a picture or a shader that was added. A file in Rolling's own folder goes to the Trash.
+/// Any other is only taken off the list: it belongs to whoever put it there.
+fn forget(mut s: State, path: str) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } {
+    let name = rolling.library.file_name(path)
+    let others: u64 = 0
+    for t in s.takes {
+        if t.dir == s.chosen { continue }
+        let l = rolling.take.look(t.dir)
+        // A clip may come in with it, or a title be filled with it.
+        let used = path.ends_with(".wgsl")
+            && (std.sys.Fs.read_text(rolling.take.changes(t.dir)) ?? "").contains(std.json.encode(path))
+        if used
+                || l.ground is .Picture && l.picture == path
+                || l.ground is .Shader && l.shader == path
+                || l.effect == path {
+            others += 1
+        }
+    }
+    let ours = (std.path.parent(path) ?? "") == rolling.library.shader_folder(s.folder)
+    // An undo can bring back one whose file has already gone.
+    let there = std.sys.Fs.exists(path) ?? false
+    if ours && there && !rolling.library.discard(path) {
+        warn(mut s, "Couldn't move $name to the Trash.")
+        return
+    }
+    if is_open(s) && (s.look.picture == path || s.look.shader == path || s.look.effect == path) {
+        remember(mut s, "forget $path")
+        let plain = plain_look()
+        // Another of the same kind takes its place, when there is one.
+        if s.look.picture == path {
+            let rest = [f.clone() for f in s.pictures].filter { f => f != path }
+            s.look.picture = if rest.is_empty() { "" } else { rest[0].clone() }
+            if rest.is_empty() && s.look.ground is .Picture { s.look.ground = plain.ground }
+        }
+        if s.look.shader == path {
+            let was = s.look.ground
+            s.look.shade(plain.shader)
+            s.look.ground = was
+        }
+        if s.look.effect == path { s.look.lay("") }
+        s.fade = true
+    }
+    let crossed = false
+    for c in s.edit.clips { if c.crossed() == path { crossed = true } }
+    if is_open(s) && crossed {
+        remember(mut s, "forget $path")
+        for c in mut s.edit.clips { if c.crossed() == path { c.join = .Cut } }
+        settle(mut s)
+    }
+    s.settings.added = [f.clone() for f in s.settings.added].filter { f => f != path }
+    keep_settings(mut s)
+    relist(mut s)
+    if !there {
+        tell(mut s, "Removed $name", "")
+    } else if !ours {
+        tell(
+            mut s,
+            "Removed $name from Rolling. The file is still in ${rolling.library.file_name(std.path.parent(path) ?? "")}",
+            "",
+        )
+    } else if others == 0 {
+        tell(mut s, "Moved $name to the Trash", "")
+    } else {
+        tell(
+            mut s,
+            "Moved $name to the Trash. ${if others == 1 { "Another recording uses" } else { "$others other recordings use" }} it",
+            "",
+        )
+    }
+}
+
+fn use_file(mut s: State, path: str) needs { std.sys.Process, std.sys.Env, rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if path.ends_with(".take") {
+        s.screen = .Studio
+        // The list shows the recordings beside the one that is open.
+        let folder = std.path.parent(path) ?? s.folder
+        if folder != s.folder {
+            s.folder = folder
+            relist(mut s)
+        }
+        open_take(mut s, path)
+        return
+    }
+    if rolling.program.is_script(path) {
+        run_script(mut s, path)
+        return
+    }
+    if !is_open(s) { return }
+    if rolling.fonts.is_font(path) {
+        use_font(mut s, path)
+        return
+    }
+    // A picture on the timeline goes into the video. Anywhere else it is the background.
+    let low = s.drop_y > deep(s) - s.low - BAR
+    if !path.ends_with(".wgsl") && (low || !rolling.take.is_picture(path)) {
+        add_file(mut s, path)
+        return
+    }
+    remember(mut s, "file $path")
+    if path.ends_with(".wgsl") {
+        // Opening the same file again picks up what changed in it.
+        if s.player.len() > 0 { s.player[0].reload(path) }
+        s.known = ""
+        match rolling.shade.part(path) {
+            .Ground => s.look.shade(path)
+            .Over => s.look.lay(path)
+            .Cut => {
+                add_own(mut s, path)
+                let i: u64 = if s.pick is .Clip(k) { k } else { 0 }
+                if i == 0 || i >= s.edit.clips.len() {
+                    tell(
+                        mut s,
+                        "Added ${rolling.library.file_name(path)}. Choose a clip after the first, then pick it under Comes in",
+                        "",
+                    )
+                    return
+                }
+                s.edit.clips[i].cross(path)
+                settle(mut s)
+                see_cut(mut s, i)
+                return
+            }
+        }
+    } else {
+        s.look.picture = path.clone()
+        s.look.ground = .Picture
+    }
+    add_own(mut s, path)
+    s.fade = true
+}
+
+/// The fonts to pick from, your own first. Those of `SYSTEM_FONTS` are left out, since the menus show them above
+/// by their proper names.
+fn list_fonts(mut s: State) needs { std.sys.Process, rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } {
+    let dir = rolling.library.root()
+    rolling.fonts.ready(dir)
+    s.own_fonts = rolling.fonts.mine(dir)
+    s.fonts = s.own_fonts.clone()
+    for f in rolling.caption.families() {
+        if !s.fonts.contains(f) && !is_system_font(f) { s.fonts.push(f.clone()) }
+    }
+}
+
+/// Adds a font file and puts it to use: on the title that is chosen, or else on the captions.
+fn use_font(mut s: State, path: str) needs { std.sys.Process, rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } {
+    let family = rolling.fonts.add(rolling.library.root(), path) catch {
+        rolling.fonts.Bad { why } => {
+            warn(mut s, why)
+            return
+        }
+    }
+    list_fonts(mut s)
+    remember(mut s, "font $path")
+    if s.pick is .Title(i) {
+        if i < s.edit.titles.len() {
+            s.edit.titles[i].font = family.clone()
+            settle(mut s)
+            tell(mut s, "The title is in $family", "")
+            return
+        }
+    }
+    s.look.caption_font = family.clone()
+    tell(mut s, "Captions are in $family", "")
+}
+
+/// Sets the title that is chosen in another font.
+fn set_title_font(mut s: State, family: str) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let .Title(i) = s.pick else { return }
+    if i >= s.edit.titles.len() { return }
+    remember(mut s, "title font ${s.now}")
+    s.edit.titles[i].font = family.clone()
+    settle(mut s)
+}
+
+/// Takes away a font of your own.
+fn drop_font(mut s: State, family: str) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    if rolling.fonts.remove(rolling.library.root(), family) == 0 {
+        warn(mut s, "Couldn't move $family to the Trash.")
+        return
+    }
+    if is_open(s) && s.look.caption_font == family {
+        remember(mut s, "font")
+        s.look.caption_font = ""
+    }
+    list_fonts(mut s)
+    tell(mut s, "Moved the font $family to the Trash", "")
+}

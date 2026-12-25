@@ -1,0 +1,212 @@
+/// Where the camera looks and stands, and how the pointer moves.
+namespace rolling.logic_tests
+
+test "clicks close together share one shot, distant ones don't" {
+    let s = rolling.camera.shots([click(1.0), click(2.0), click(9.0)], 10.0, 0.7, 1.8)
+    assert s.len() == 2
+    assert near(s[0].start, 0.3, 0.0001) && near(s[0].end, 3.8, 0.0001)
+    assert s[1].end == 10.0
+}
+
+test "the camera never shows past the canvas" (seed: u64, mut random: std.Tape) {
+    let x = random.pick(4000).to_f64() - 1000.0
+    let y = random.pick(4000).to_f64() - 1000.0
+    let z = 1.0 + random.pick(400).to_f64() / 100.0
+    let v = rolling.camera.frame(x, y, z, 1920.0, 1080.0)
+    assert v.x >= 0.0 && v.y >= 0.0
+    assert v.x + v.w <= 1920.0001 && v.y + v.h <= 1080.0001
+}
+
+test "any window fits the canvas centred, with its shape kept" (seed: u64, mut random: std.Tape) {
+    let w = 200.0 + random.pick(3000).to_f64()
+    let h = 200.0 + random.pick(2000).to_f64()
+    let s = rolling.camera.stage(w, h, 1920.0, 1080.0, 0.08)
+    assert s.x >= 86.0 && s.y >= 86.0
+    assert near(s.w / s.h, w / h, 0.02 * (w / h) + 0.01)
+}
+
+test "a window that fills the video leaves no line of background" {
+    let s = rolling.camera.stage(759.0, 532.0, 1542.0, 1080.0, 0.0)
+    assert s.x == 0.0 && s.y == 0.0 && s.w == 1542.0 && s.h == 1080.0
+    assert 759.0 * s.scale > 1541.99 && 532.0 * s.scale > 1079.99
+    // A shape of another kind keeps its background.
+    assert rolling.camera.stage(759.0, 532.0, 1920.0, 1080.0, 0.0).x > 100.0
+}
+
+fn views(t: rolling.track.Track, e: rolling.edit.Edit, look: rolling.look.Look) -> Vec<rolling.camera.View> {
+    let stage = rolling.camera.stage(t.width, t.height, 1920.0, 1080.0, 0.08)
+    let shots = rolling.motion.views(e.shots(t, look), rolling.track.clicks(t), look, stage, 1920.0, 1080.0)
+    rolling.motion.plan(t, shots, rolling.clock.of(t, e, look), look, stage, 1920.0, 1080.0)
+}
+
+test "the camera is in when the click lands, and out again after it" {
+    let t = track([sample(0.0, 90.0, false), sample(5.0, 90.0, true), sample(5.1, 90.0, false)])
+    let look = rolling.look.Look { move_time: 0.6, stay: 1.0 }
+    let seen = views(t, rolling.edit.from(t), look)
+    assert seen.len() == 600
+    assert near(seen[0].w, 1920.0, 1.0)
+    assert seen[330].w < 1920.0 / 1.6
+    assert near(seen[560].w, 1920.0, 1.0)
+    look.zoom = 1.0
+    for v in views(t, rolling.edit.from(t), look) { assert v.w == 1920.0 }
+}
+
+test "every camera curve arrives, and none leaves the canvas" {
+    let t = track([sample(0.0, 90.0, false), sample(4.0, 90.0, true), sample(4.1, 90.0, false)])
+    for c in rolling.look.CURVES {
+        let seen = views(t, rolling.edit.from(t), rolling.look.Look { curve: c.1, move_time: 0.6, stay: 2.0 })
+        assert near(seen[320].w, 1920.0 / 1.7, 30.0)
+        for v in seen { assert v.x >= -0.001 && v.y >= -0.001 && v.x + v.w <= 1920.001 && v.y + v.h <= 1080.001 }
+    }
+}
+
+fn across(x: f64, t: f64) -> rolling.track.Click { rolling.track.Click { t, x, y: 300.0 } }
+
+test "clicks near each other share one view, and far ones get their own" {
+    let stage = rolling.camera.stage(1000.0, 600.0, 1920.0, 1080.0, 0.08)
+    let shot: Vec<rolling.track.Zoom> = [rolling.track.Zoom { start: 0.0, end: 9.0 }]
+    let near_by = rolling.motion.views(
+        shot, [across(400.0, 1.0), across(480.0, 2.0), across(440.0, 3.0)], rolling.look.Look {}, stage, 1920.0, 1080.0
+    )
+    assert near_by.len() == 1 && near_by[0].x == 440.0 && near(near_by[0].scale, 1.7, 0.001)
+    let apart = rolling.motion.views(
+        shot, [across(60.0, 1.0), across(940.0, 5.0)], rolling.look.Look {}, stage, 1920.0, 1080.0
+    )
+    assert apart.len() == 2 && apart[0].x == 60.0 && apart[1].x == 940.0
+    assert apart[0].end == apart[1].start && apart[1].start < 5.0
+}
+
+test "a zoom asked for wins over the one a click would make" {
+    let t = track([sample(0.0, 90.0, false), sample(5.0, 90.0, true), sample(5.1, 90.0, false)])
+    let e = rolling.edit.from(t)
+    e.zooms.push(rolling.track.Zoom { start: 4.0, end: 6.0, scale: 3.0, aim: .Spot, x: 10.0, y: 10.0 })
+    let s = e.shots(t, rolling.look.Look {})
+    assert s.len() == 1 && s[0].scale == 3.0
+    e.zooms = []
+    e.auto = false
+    assert e.shots(t, rolling.look.Look {}).is_empty()
+}
+
+fn still(t: f64, x: f64) -> rolling.track.Sample { rolling.track.Sample { t, x, y: 5.0, down: false } }
+
+test "a resting pointer leaves, and is back before it moves" {
+    // Still for ten seconds, with a one-pixel tremble, then a real move.
+    let samples: Vec<rolling.track.Sample> = [still(0.0, 10.0), still(4.0, 11.0), still(10.0, 90.0), still(10.1, 140.0)]
+    let awake = rolling.camera.awake(samples)
+    assert awake.len() == 2
+    assert rolling.camera.in_shot(awake, 1.0)
+    assert !rolling.camera.in_shot(awake, 5.0)
+    assert rolling.camera.in_shot(awake, 9.8)
+    assert near(awake[1].end, 11.6, 0.0001)
+}
+
+fn tap(up: f64) -> rolling.track.Track {
+    let samples: Vec<rolling.track.Sample> = []
+    for i in 0..200u64 {
+        let t = i.to_f64() / 100.0
+        samples.push(rolling.track.Sample { t, x: 50.0, y: 40.0, down: t >= 1.0 && t < up })
+    }
+    rolling.track.Track { app: "Notes", width: 100.0, height: 80.0, seconds: 2.0, samples, captions: [] }
+}
+
+fn presses(up: f64) -> Vec<f64> {
+    let look = rolling.look.Look { fps: 60 }
+    let track = tap(up)
+    let time = rolling.clock.of(track, rolling.edit.from(track), look)
+    [p.press for p in rolling.motion.pointer(track.samples, rolling.track.clicks(track), time, look)]
+}
+
+test "a click squeezes the pointer as it lands, however quick, then springs back past full size" {
+    for up in [1.01f64, 1.4] {
+        let all = presses(up)
+        assert all[54] == 1.0
+        assert all[61] < 0.86
+        let most = 0.0
+        for x in all { most = std.f64.max(most, x) }
+        assert most > 1.01 && most < 1.08
+        assert std.f64.abs(all[119] - 1.0) < 0.01
+    }
+}
+
+test "the pointer stays pressed until the button is let go" {
+    let clicks = rolling.track.clicks(tap(1.4))
+    assert clicks.len() == 1 && std.f64.abs(clicks[0].up - 1.4) < 0.001
+    assert rolling.motion.held(clicks, 1.35) && !rolling.motion.held(clicks, 1.45)
+}
+
+fn pose(turn: f64, tilt: f64) -> rolling.space.Pose { rolling.space.Pose { turn, tilt } }
+
+test "a camera straight in front changes nothing" {
+    let m = pose(0.0, 0.0).plane(1920.0, 1080.0, 0.0)
+    for p in [(0.0f64, 0.0f64), (1920.0, 1080.0), (300.0, 900.0)] {
+        let (x, y) = m.at(p.0, p.1)
+        assert near(x, p.0, 0.0001) && near(y, p.1, 0.0001)
+    }
+}
+
+test "going round to the right brings the right side nearer, and going above the top" {
+    let right = pose(30.0, 0.0).plane(1920.0, 1080.0, 0.0)
+    assert right.at(1500.0, 900.0).1 - right.at(1500.0, 180.0).1 > right.at(420.0, 900.0).1 - right.at(
+        420.0, 180.0
+    ).1 + 50.0
+    let above = pose(0.0, 30.0).plane(1920.0, 1080.0, 0.0)
+    assert above.at(1500.0, 900.0).0 - above.at(420.0, 900.0).0 > above.at(1500.0, 180.0).0 - above.at(
+        420.0, 180.0
+    ).0 + 50.0
+    // The middle of the picture stays in the middle.
+    assert near(right.at(960.0, 540.0).0, 960.0, 0.0001) && near(above.at(960.0, 540.0).1, 540.0, 0.0001)
+}
+
+test "a longer lens bends the picture less, and size makes all of it larger" {
+    let wide = rolling.space.Pose { turn: 30.0, lens: 20.0 }.plane(1920.0, 1080.0, 0.0)
+    let long = rolling.space.Pose { turn: 30.0, lens: 100.0 }.plane(1920.0, 1080.0, 0.0)
+    let bend = (wide.at(1500.0, 900.0).1 - 540.0) / (wide.at(420.0, 900.0).1 - 540.0)
+    assert bend > (long.at(1500.0, 900.0).1 - 540.0) / (long.at(420.0, 900.0).1 - 540.0) + 0.2
+    let big = rolling.space.Pose { size: 1.5, x: 0.1 }.plane(1000.0, 1000.0, 0.0)
+    assert near(big.at(600.0, 500.0).0, 500.0 + 100.0 + 150.0, 0.001)
+}
+
+test "a place in the frame is traced back to the point seen there" (seed: u64, mut random: std.Tape) {
+    let p = rolling.space.Pose {
+        turn: random.pick(120).to_f64() - 60.0
+        tilt: random.pick(120).to_f64() - 60.0
+        roll: random.pick(80).to_f64() - 40.0
+        x: 0.1
+        y: -0.05
+        size: 0.5 + random.pick(10).to_f64() / 10.0
+        lens: 35.0
+    }
+    let m = p.plane(1920.0, 1080.0, 0.0)
+    let (sx, sy) = m.at(1000.0, 600.0)
+    let (x, y) = m.under(sx, sy)
+    assert near(x, 1000.0, 0.001) && near(y, 600.0, 0.001)
+}
+
+test "what would be behind the camera is left out" (seed: u64, mut random: std.Tape) {
+    let p = rolling.space.Pose {
+        turn: random.pick(130).to_f64() - 65.0
+        tilt: random.pick(130).to_f64() - 65.0
+        size: 0.2 + random.pick(38).to_f64() / 10.0
+        lens: 16.0 + random.pick(100).to_f64()
+    }
+    let m = p.plane(1920.0, 1080.0, 0.0)
+    let part = m.ahead(rolling.space.Part { x0: -1920.0, y0: -1080.0, x1: 3840.0, y1: 2160.0 })
+    // Nothing kept is stretched past any size a picture can be.
+    for c in [(part.x0, part.y0), (part.x1, part.y0), (part.x0, part.y1), (part.x1, part.y1)] {
+        let (x, y) = m.at(c.0, c.1)
+        assert std.f64.abs(x) < 200000.0 && std.f64.abs(y) < 200000.0
+    }
+    assert part.x1 > part.x0 && part.y1 > part.y0
+}
+
+test "the 3D camera opens in place, goes where it is sent and comes back" {
+    let t = track([sample(0.0, 5.0, false)])
+    let look = rolling.look.Look { fps: 30, move_time: 0.5 }
+    let e = rolling.edit.Edit { cams: [rolling.edit.Cam { start: 0.0, end: 4.0, pose: pose(-30.0, 10.0) }] }
+    let all = rolling.motion.poses(e.cams, rolling.clock.of(t, e, look), look)
+    assert all.len() == 300
+    assert near(all[0].turn, -30.0, 0.01) && near(all[110].turn, -30.0, 0.01)
+    assert all[122].turn > -30.0 && all[122].turn < 0.0
+    assert all[299].is_flat()
+    assert rolling.motion.poses([], rolling.clock.of(t, e, look), look).is_empty()
+}

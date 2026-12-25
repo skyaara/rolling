@@ -1,0 +1,200 @@
+/// The welcome's last screen: what Rolling needs, beside the agents that can be asked for a video.
+namespace rolling.studio
+
+/// How round the corners of the last screen's cards are.
+const CARD_ROUND: f32 = 10.0
+const NEED_ROW: f32 = 84.0
+/// How tall the row of an agent is at least, and how wide its button.
+const AGENT_ROW: f32 = 34.0
+const AGENT_DO: f32 = 136.0
+/// How many pixels across an agent's icon is kept, and how many points across it is drawn.
+const BADGE: u64 = 72
+const BADGE_SIDE: f32 = 24.0
+
+/// The icon or logo kept under this name, if it has come in.
+fn badge_of(s: State, name: str) -> ui.ImageId {
+    let picture = ui.ImageId.none()
+    for b in s.badges { if b.0 == name { picture = b.1 } }
+    picture
+}
+
+/// The last screen: all it needs in one list, beside the agents that can be asked for a video. The
+/// command isn't here, since Rolling puts that in by itself.
+fn hello_needs(s: State, mut v: ui.View<Msg>) {
+    let (gap, each) = hello_pair(s.w)
+    let high = hello_needs_h(s.h)
+    let row = (high - 22.0) / 3.0
+    let card = ui.Style {
+        radius: CARD_ROUND, bg: .Some(kit.ink(kit.SLATE)), border: .Some(kit.ink(kit.SEAM)), border_w: 1.0
+    }
+    v.row("needs", ui.Box { h: .Fixed(high), gap, style: v.style(ui.Style { blocks_input: false }) }) { mut v =>
+        needs_list(s, mut v, each, row, card)
+        // In a narrow window the list has it to itself.
+        if gap <= 0.0 { return }
+        needs_agents(s, mut v, each, high, card)
+    }
+}
+
+/// What macOS has to allow, and the skill.
+fn needs_list(s: State, mut v: ui.View<Msg>, each: f32, row: f32, card: ui.Style) {
+    let h = s.hello
+    let left = card
+    left.pad = ui.Insets.xy(HELLO_IN, 10.0)
+    v.col("list", ui.Box { w: .Fixed(each), h: .Fill, style: v.style(left) }) { mut v =>
+        // What macOS allowed while this was open only counts once it opens again.
+        let again = h.films && !s.may_film
+        need(
+            mut v,
+            each - HELLO_IN * 2.0,
+            row,
+            "Screen Recording",
+            if again {
+                "Allowed once Rolling opens again"
+            } else if h.films {
+                "Allowed"
+            } else if h.asked_film {
+                "Turn on Rolling in the list"
+            } else {
+                "To film the windows you choose"
+            },
+            "record.circle",
+            h.films && !again,
+            if again { "Reopen" } else if h.asked_film { "Open again" } else { "Allow" },
+            false,
+            if again { .Hi(.Reopen) } else { .Hi(.Ask(0)) },
+        )
+        seam(mut v, "edge 1")
+        need(
+            mut v,
+            each - HELLO_IN * 2.0,
+            row,
+            "Accessibility",
+            if h.presses {
+                "Allowed"
+            } else if h.asked_press {
+                "Turn on Rolling in the list"
+            } else {
+                "For scripts that click and type"
+            },
+            "cursorarrow.click",
+            h.presses,
+            if h.asked_press { "Open again" } else { "Allow" },
+            false,
+            .Hi(.Ask(1)),
+        )
+        seam(mut v, "edge 2")
+        let agent = h.agent is .Done
+        let names = rolling.agents.listed([a.name.clone() for a in h.agents])
+        let whose = if names.is_empty() { "your coding agent" } else { move names }
+        need(
+            mut v,
+            each - HELLO_IN * 2.0,
+            row,
+            "Agent skill",
+            if agent {
+                "Added for $whose"
+            } else if h.agent is .Failed {
+                "Couldn't save it in your home folder"
+            } else {
+                "For $whose"
+            },
+            "book",
+            agent,
+            if h.agent is .Failed { "Try again" } else { "Add" },
+            h.agent is .Busy(_),
+            .Hi(.Teach),
+        )
+    }
+}
+
+/// The agents that can be handed the request.
+fn needs_agents(s: State, mut v: ui.View<Msg>, each: f32, high: f32, card: ui.Style) {
+    let h = s.hello
+    let right = card
+    right.pad = ui.Insets.all(HELLO_IN)
+    // The fewer there are, the more room each has.
+    let tall = std.f32.clamp(
+        std.f32.floor((high - HELLO_IN * 2.0 - 42.0) / (h.agents.len() + 1).to_f32()), AGENT_ROW, 56.0
+    )
+    v.col("agent", ui.Box { w: .Fixed(each), h: .Fill, style: v.style(right) }) { mut v =>
+        kit.words(mut v, "how", "Ask any AI agent", HELLO_BODY, MONO, kit.WHITE)
+        v.spacer("under how", .Fill, .Fixed(HELLO_BY))
+        seam(mut v, "edge")
+        v.spacer("over agents", .Fill, .Fixed(6.0))
+        for i in 0..h.agents.len() { ask(s, mut v, i, h.agents[i], tall) }
+        // Any other can be given the request as well.
+        ask(
+            s,
+            mut v,
+            h.agents.len(),
+            rolling.agents.Agent { name: if h.agents.is_empty() { "Your agent" } else { "Any other agent" } },
+            tall,
+        )
+    }
+}
+
+/// What something in a card is, and a few words about it, on two lines where one is too short.
+fn about(mut v: ui.View<Msg>, name: str, what: str, w: f32) {
+    v.col("about", ui.Box { w: .Fill, gap: kit.TIGHT }) { mut v =>
+        kit.cut(mut v, "name", name, HELLO_TEXT, MONO, kit.WHITE)
+        told(mut v, "what", what, HELLO_NOTE, w, kit.SOFT)
+    }
+}
+
+fn seam(mut v: ui.View<Msg>, key: str) {
+    v.rect(key, ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(kit.ink(kit.SEAM)) }) })
+}
+
+/// An agent that can be handed the request: its app's own icon, its name and a button.
+fn ask(s: State, mut v: ui.View<Msg>, i: u64, a: rolling.agents.Agent, tall: f32) {
+    let picture = badge_of(s, a.app)
+    v.row("agent $i", ui.Box { h: .Fixed(tall), align: .Center, gap: HELLO_BY }) { mut v =>
+        v.stack("badge", ui.Box { w: .Fixed(BADGE_SIDE), h: .Fixed(BADGE_SIDE) }) { mut v =>
+            v.decorative()
+            // One that is only a command has no icon of its own.
+            if a.app.is_empty() {
+                v.row("middle", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                    kit.mark(mut v, "mark", "terminal", kit.SYMBOL, kit.ink(kit.SOFT))
+                }
+            } else if picture.raw != 0 { v.image("icon", ui.Size { w: BADGE_SIDE, h: BADGE_SIDE }, picture) }
+        }
+        kit.words(mut v, "name", a.name, HELLO_TEXT, MONO, kit.INK)
+        v.space()
+        let copied = if s.hello.copied is .Some(c) { c == i } else { false }
+        kit.button_in(
+            mut v,
+            "ask",
+            if !a.link.is_empty() { "Open in ${a.name}" } else if copied { "Copied" } else { "Copy request" },
+            if !a.link.is_empty() { .Main(kit.ACCENT) } else { .Dried },
+            .Fixed(AGENT_DO),
+            kit.ROW,
+            MONO,
+            s.hello.handing.is_some(),
+            .Hi(.Hand(i)),
+        )
+    }
+}
+
+/// One thing it needs: what for, whether it is there, and a button that sees to it.
+fn need(
+    mut v: ui.View<Msg>,
+    wide: f32,
+    tall: f32,
+    name: str,
+    what: str,
+    symbol: str,
+    on: bool,
+    does: str,
+    busy: bool,
+    move msg: Msg,
+) {
+    v.row(name, ui.Box { h: .Fixed(tall), align: .Center, gap: HELLO_BY }) { mut v =>
+        let k = ui.clamp01(v.spring("on", if on { 1.0 } else { 0.0 }, kit.flip()))
+        kit.mark(
+            mut v, "mark", if on { "checkmark.circle.fill" } else { symbol }, kit.BOLD, kit.mix(kit.SOFT, kit.GOOD, k)
+        )
+        let button = if on { 0.0 } else { kit.button_w(mut v, does, kit.ROW, MONO) + HELLO_BY }
+        about(mut v, name, what, wide - kit.BOLD - 6.0 - HELLO_BY - button)
+        if !on { kit.button_in(mut v, "do", does, .Dried, .Hug, kit.ROW, MONO, busy, move msg) }
+    }
+}

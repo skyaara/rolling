@@ -1,0 +1,173 @@
+/// Putting something in the video: a picture, a video, a plain card or another recording.
+namespace rolling.cli
+
+/// Puts a picture, a video, another recording or a plain card in the video, or in place of part of it.
+fn add(
+    mut o: Open, mut w: Words
+) needs {
+    std.sys.Process, rolling.mac.C, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
+} fails { Usage, Oops, std.sys.IoError } {
+    let whole = o.time.seconds
+    let t = w.number("at", whole, 0.0, whole)?
+    let over: Vec<(f64, f64)> = if w.take("over") is .Some(v) { [stretch_of(v, whole)?] } else { [] }
+    let long = w.number("for", 0.0, 0.2, 3600.0)?
+    let c = rolling.edit.Clip { from: o.edit.fresh(), to: 0.0, kind: .Card }
+    let filled = w.take("fill")
+    if filled is .Some(f) { c.fill = is_on(f) }
+    let _ = joined_by(mut c, mut w)?
+    c.level = w.number("volume", c.level, 0.0, 2.0)?
+    w.done()?
+    if w.values.len() > 2 { fail Usage { why: "One at a time: \"${w.values[2]}\" is one too many." } }
+    c.to = c.from + if long > 0.0 { long } else { 3.0 }
+    if w.values[1] != "card" {
+        let other = recording(w.values[1])?
+        let b = if other.is_empty() { o.bring(w.values[1])? } else { o.filmed(other)? }
+        // It has a background of its own already.
+        if !other.is_empty() {
+            c.take = from_here(other)
+            if filled.is_none() { c.fill = true }
+        }
+        c.file = b.file.clone()
+        c.kind = match b.kind {
+            .Picture => .Picture
+            .Video => {
+                c.long = b.seconds
+                c.to = c.from + if long > 0.0 { std.f64.min(long, b.seconds) } else { b.seconds }
+                .Video
+            }
+            .Sound => {
+                let _ = std.sys.Fs.remove(std.path.join(o.dir, b.file)) ?? ()
+                fail Usage { why: "That is a sound file. `rolling music` puts it under the video." }
+            }
+        }
+    }
+    let at = t
+    for x in over {
+        if !rolling.clock.cut_out(mut o.edit, x.0, x.1, o.track, o.look) {
+            fail Oops { why: "That would leave nothing of the recording it goes in." }
+        }
+        at = std.f64.min(x.0, rolling.clock.of(o.track, o.edit, o.look).seconds)
+    }
+    let i = rolling.clock.put_in(mut o.edit, c, at, o.track, o.look)
+    o.told("It is clip ${i + 1}.")
+    o.moved()
+}
+
+/// `4-7` as two moments of the video.
+fn stretch_of(v: str, whole: f64) -> (f64, f64) fails { Usage } {
+    let cut: u64 = v.find("-") ?? 0
+    if cut == 0 || cut + 1 >= v.len() {
+        fail Usage { why: "--over takes the stretch it goes in place of, like 4-7.5." }
+    }
+    let a = ranged(v[0..cut], "--over", 0.0, whole)?
+    let b = ranged(v[cut + 1..v.len()], "--over", 0.0, whole)?
+    if b - a < 0.02 { fail Usage { why: "The end has to come after the start." } }
+    (a, b)
+}
+
+fn Open.bring(
+    o: Open, path: str
+) -> rolling.take.Brought needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } fails { Oops } {
+    rolling.take.bring(o.dir, full(path)) catch { rolling.take.Unreadable { why } => fail Oops { why } }
+}
+
+/// A recording by what was typed, when that isn't a file: its name, its folder or `last`.
+fn recording(name: str) -> str needs { std.sys.Env, std.sys.Fs } fails { Oops } {
+    let path = full(name)
+    if (std.sys.Fs.exists(path) ?? false) && !(std.sys.Fs.exists(rolling.take.notes(path)) ?? false) { return "" }
+    take(name) catch {
+        Oops { why } => fail Oops {
+            why: if why.starts_with("There's no recording") {
+                "There's no file or recording called $name."
+            } else {
+                why
+            }
+        }
+    }
+}
+
+/// Makes a video of another recording to go in this one, looking the way this one does. What goes over
+/// the whole picture is left off, as it is put on with the rest.
+fn Open.filmed(
+    o: Open, dir: str
+) -> rolling.take.Brought needs {
+    std.sys.Process, rolling.mac.C, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
+} fails { Oops } {
+    if same_place(dir, o.dir) {
+        fail Oops { why: "A recording can't be put in itself. `rolling copy` plays part of it again." }
+    }
+    // Its titles may be in a font of your own.
+    rolling.fonts.ready(home())
+    let track = loaded(dir)?
+    let look = o.look.clone()
+    let (w, h) = look.size(o.track.width, o.track.height)
+    look.width = w
+    look.height = h
+    look.quality = 3
+    look.codec = .Hevc
+    look.tone = .Plain
+    look.effect = ""
+    look.bloom = 0.0
+    look.sweep = 0.0
+    look.edge_blur = 0.0
+    look.vignette = 0.0
+    look.grain = 0.0
+    let file = rolling.take.claimed(o.dir, "in", look.ending())
+    errdefer std.sys.Fs.remove(std.path.join(o.dir, file)) ?? ()
+    let live = std.sys.Stdio.is_tty(2)
+    let shown: u64 = 101
+    let _ = rolling.export.run(dir, track, rolling.take.edit(dir, track), look, std.path.join(o.dir, file)) { share =>
+        let now = (share * 100.0).to_u64()
+        if live && now != shown {
+            shown = now
+            std.sys.Stdio.write_err_bytes(std.bytes.of_str("\rMaking a clip of it: $now%")) ?? ()
+        }
+        true
+    } catch { rolling.export.Failed { why } => fail Oops { why } }
+    if live { std.sys.Stdio.write_err_bytes(std.bytes.of_str("\r                              \r")) ?? () }
+    let name = std.path.file_name(dir) ?? dir.clone()
+    rolling.take.Brought {
+        kind: .Video, file: file.clone(), name, seconds: rolling.sound.length(std.path.join(o.dir, file))
+    }
+}
+
+/// Where a recording about to be made goes in another one, when it does.
+pub struct Into { pub take: str, pub options: Vec<(str, str)> }
+
+/// Reads that, and makes sure of it before anything is filmed.
+pub fn into(mut w: Words) -> Into needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { Usage, Oops } {
+    let .Some(name) = w.take("into") else { return Into { take: "", options: [] } }
+    let o = opened(name)?
+    let all: Vec<(str, str)> = []
+    for k in ["at", "over", "join", "join-time", "join-color"] {
+        if w.take(k) is .Some(v) { all.push((k.clone(), v.clone())) }
+    }
+    let own = w.options.filter { x => x.0.starts_with("join.") }
+    w.options = w.options.filter { x => !x.0.starts_with("join.") }
+    for x in own { all.push(x.clone()) }
+    let trial = Words { values: [], options: [x.clone() for x in all] }
+    timed(o, mut trial)?
+    let _ = trial.number("at", 0.0, 0.0, o.time.seconds)?
+    if trial.take("over") is .Some(v) { let _ = stretch_of(v, o.time.seconds)? }
+    let c = rolling.edit.Clip { from: 0.0, to: 1.0 }
+    let _ = joined_by(mut c, mut trial)?
+    // It isn't made into a video of its own.
+    w.options.push(("no-video", "on"))
+    Into { take: o.dir.clone(), options: all }
+}
+
+pub fn put_into(
+    i: Into, dir: str
+) needs {
+    std.sys.Process
+    rolling.mac.C
+    rolling.control.Signals
+    rolling.follow.Pixels
+    std.sys.Env
+    std.sys.Fs
+    std.sys.Stdio
+    std.Unsafe
+} fails { Usage, Oops, rolling.voice.Mute, std.sys.IoError } {
+    if i.take.is_empty() || dir.is_empty() { return }
+    change_one("add", mut Words { values: [i.take.clone(), dir.clone()], options: [x.clone() for x in i.options] })?
+}

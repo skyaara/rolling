@@ -1,0 +1,196 @@
+/// The Motion page: zooms, the pointer, shortcuts and time.
+namespace rolling.studio
+
+fn motion_page(s: State, mut v: ui.View<Msg>) {
+    let usual = plain_look()
+    halves(s, mut v, { mut v => zooming_settings(s, mut v) }, { mut v =>
+        pointer_settings(s, mut v)
+        fold(s, mut v, "Shortcuts", false, if s.look.keys { "Shown" } else { "Hidden" }) { mut v =>
+            switch(mut v, "Show keys as they are pressed", s.look.keys, "keys")
+            if s.look.keys {
+                knob(
+                    s,
+                    mut v,
+                    "Size",
+                    kit.share(s.look.key_size / 0.036),
+                    s.look.key_size,
+                    usual.key_size,
+                    0.015,
+                    0.09,
+                    0.001,
+                    "key-size",
+                )
+            }
+        }
+        time_settings(s, mut v)
+    }
+    )
+}
+
+fn zooming_settings(s: State, mut v: ui.View<Msg>) {
+    let usual = plain_look()
+    fold(
+        s, mut v, "Zoom", false, if s.look.zoom < 1.01 { "Off" } else if s.edit.auto { "On clicks" } else { "" }
+    ) { mut v =>
+        kit.toggle(mut v, "Zoom in on clicks", s.edit.auto, .Auto)
+        knob(
+            s,
+            mut v,
+            "Amount",
+            if s.look.zoom < 1.01 { "Off" } else { "${tenths(s.look.zoom)}×" },
+            s.look.zoom,
+            usual.zoom,
+            1.0,
+            4.0,
+            0.1,
+            "zoom",
+        )
+        knob(s, mut v, "Stay in", "${tenths(s.look.stay)} s", s.look.stay, usual.stay, 0.4, 6.0, 0.1, "stay")
+        knob(
+            s,
+            mut v,
+            "Move time",
+            "${tenths(s.look.move_time)} s",
+            s.look.move_time,
+            usual.move_time,
+            0.3,
+            3.0,
+            0.1,
+            "move-time",
+        )
+        curves(s, mut v, .None)
+        knob(s, mut v, "Motion blur", kit.share(s.look.smear), s.look.smear, usual.smear, 0.0, 1.0, 0.01, "smear")
+    }
+}
+
+fn pointer_settings(s: State, mut v: ui.View<Msg>) {
+    let usual = plain_look()
+    fold(s, mut v, "Pointer", false, if s.look.pointer < 0.05 { "Hidden" } else { "" }) { mut v =>
+        knob(
+            s,
+            mut v,
+            "Size",
+            if s.look.pointer < 0.05 { "Hidden" } else { "${tenths(s.look.pointer)}×" },
+            s.look.pointer,
+            usual.pointer,
+            0.0,
+            4.0,
+            0.1,
+            "pointer",
+        )
+        knob(
+            s,
+            mut v,
+            "Smoothing",
+            loud_as(s.look.smoothing),
+            s.look.smoothing,
+            usual.smoothing,
+            0.0,
+            1.0,
+            0.01,
+            "smoothing",
+        )
+        switch(mut v, "Light up clicks", s.look.clicks, "clicks")
+        switch(mut v, "Hide while it rests", s.look.resting, "resting")
+    }
+}
+
+/// How fast the video goes, and what becomes of its pauses.
+fn time_settings(s: State, mut v: ui.View<Msg>) {
+    let usual = plain_look()
+    fold(s, mut v, "Time", false, if s.look.speed == 1.0 { "" } else { "${tenths(s.look.speed)}×" }) { mut v =>
+        let names: Vec<str> = [p.0.clone() for p in rolling.look.PAUSES]
+        choose(
+            s, mut v, "pauses", "Pauses", names, match s.look.pauses { .Keep => 0, .Cut => 1, .Hurry => 2 }
+        ) { i =>
+            .Put("pauses", rolling.look.plain(rolling.look.PAUSES[i].0))
+        }
+        if !(s.look.pauses is .Keep) {
+            knob(
+                s,
+                mut v,
+                "Longer than",
+                "${tenths(s.look.pause_over)} s",
+                s.look.pause_over,
+                usual.pause_over,
+                0.8,
+                6.0,
+                0.1,
+                "pause-over",
+            )
+        }
+        knob(s, mut v, "Speed", "${tenths(s.look.speed)}×", s.look.speed, usual.speed, 0.5, 4.0, 0.1, "speed")
+    }
+}
+
+/// Eight tiles: how many share a row, and how wide each is.
+fn eighths(s: State) -> (u64, f32) {
+    let per = kit.across(inner(s), 8, 60.0)
+    (per, kit.each(inner(s), per))
+}
+
+/// The ways the camera can move, drawn as how far it has got over time. Under the pointer, a dot
+/// makes the move.
+/// `own` is for a camera move, which has a way of its own or 0 for the usual one.
+fn curves(s: State, mut v: ui.View<Msg>, own: Option<u64>) {
+    let chosen: u64 = 0
+    for i in 0..rolling.look.CURVES.len() { if rolling.look.CURVES[i].1 == s.look.curve { chosen = i } }
+    if own is .Some(k) { if k > 0 { chosen = k - 1 } }
+    let (per, tile) = eighths(s)
+    v.col("curves", ui.Box { gap: kit.NEAR }) { mut v =>
+        for row in 0..8 / per {
+            v.row_ix(row, ui.Box { justify: .SpaceBetween }) { mut v =>
+                for i in row * per..row * per + per {
+                    let name = rolling.look.CURVES[i].0
+                    let on = i == chosen
+                    kit.tile(
+                        mut v,
+                        name,
+                        on,
+                        tile,
+                        if own is .Some(k) {
+                            .Tune("cam curve", if k == i + 1 { 0.0 } else { (i + 1).to_f64() })
+                        } else {
+                            .Put("curve", rolling.look.plain(name))
+                        },
+                    ) { mut v, w, h =>
+                        graph(s, mut v, i, w, h, on)
+                    }
+                    v.on_input { move e =>
+                        match e.kind {
+                            .Move => if s.curious == i { .Pass } else { .Send(.Curious(i)) }
+                            .Leave => .Send(.Curious(99))
+                            _ => .Pass
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn graph(s: State, mut v: ui.View<Msg>, i: u64, w: f32, h: f32, on: bool) {
+    v.canvas("graph", ui.Size { w, h }) { mut c, _t =>
+        if i >= s.curves.len() { return }
+        let points = s.curves[i]
+        let n = points.len()
+        let pad: f32 = 10.0
+        let line = ui.canvas.StrokeStyle { width: 1.75, ink: kit.ink(if on { kit.INK } else { kit.DIM }) }
+        let across = (w - pad * 2.0) / (n - 1).to_f32()
+        let up = h - pad * 2.0 - 2.0
+        for k in 1..n {
+            c.line(
+                ui.canvas.Pt { x: pad + across * (k - 1).to_f32(), y: h - pad - points[k - 1].to_f32() * up },
+                ui.canvas.Pt { x: pad + across * k.to_f32(), y: h - pad - points[k].to_f32() * up },
+                line,
+            )
+        }
+        if s.curious == i {
+            // Once through, a rest, and again.
+            let turn = (s.now / 1.5 - std.f64.floor(s.now / 1.5)) * 1.5
+            let k = std.num.min(n - 1, (std.f64.min(1.0, turn) * (n - 1).to_f64()).to_u64())
+            let at = ui.canvas.Pt { x: pad + across * k.to_f32(), y: h - pad - points[k].to_f32() * up }
+            c.arc(at, 2.0, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 4.5, ink: kit.ink(kit.WARN) })
+        }
+    }
+}

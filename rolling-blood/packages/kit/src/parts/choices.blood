@@ -1,0 +1,244 @@
+/// Choosing one of a few that can all be seen: a rail of them, the pages of a pane or of a card. With too
+/// little room `choice` becomes a menu by itself.
+namespace kit
+
+/// Where each of these choices begins in a rail `w` wide, and at the end where the last one stops.
+fn begins<Msg>(mut v: ui.View<Msg>, names: Vec<str>, w: f32) -> Vec<f32> {
+    let n = names.len()
+    let need: Vec<f32> = []
+    let whole: f32 = 0.0
+    for name in names {
+        let one = v.measure_text(name, ui.Font.sized(LABEL, ui.FACE_MEDIUM))
+        need.push(one)
+        whole += one
+    }
+    let spare = (w - 4.0 - whole) / n.to_f32()
+    // Short choices look better alike.
+    let alike = (w - 4.0) / n.to_f32()
+    let even = true
+    for one in need { if one + 12.0 > alike { even = false } }
+    let from: Vec<f32> = []
+    let x: f32 = 2.0
+    for i in 0..n {
+        from.push(x)
+        x += if even { alike } else { need[i] + spare }
+    }
+    from.push(x)
+    from
+}
+
+/// A row of choices, one of them taken. `at` past the end shows none taken. Each is as wide as its
+/// words need, so the gaps between them are even. `what` is what is being chosen, which is read out
+/// with each.
+pub fn segments<Msg>(mut v: ui.View<Msg>, key: str, what: str, names: Vec<str>, at: u64, w: f32, pick: |u64| -> Msg) {
+    let n = names.len()
+    let from = begins(mut v, names, w)
+    v.stack(key, ui.Box {
+        w: .Fixed(w)
+        h: .Fixed(ROW)
+        style: v.style(ui.Style { radius: ROUND, bg: .Some(ink(PIT)), border_w: 1.0, border: .Some(ink(LINE)) })
+    }) { mut v =>
+        if at < n {
+            let left = v.spring("left", from[at], left_edge())
+            let right = v.spring("right", from[at + 1], right_edge())
+            v.row("rail", ui.Box {
+                h: .Fill
+                style: v.style(ui.Style {
+                    pad: ui.Insets { left: std.f32.max(2.0, left), top: 2.0, right: 0.0, bottom: 2.0 }
+                })
+            }) { mut v =>
+                v.decorative()
+                v.row("taken", ui.Box {
+                    w: .Fixed(std.f32.max(4.0, std.f32.min(w - 2.0, right) - std.f32.max(2.0, left)))
+                    h: .Fill
+                    style: v.style(ui.Style {
+                        radius: INNER
+                        bg: .Some(ink(INK))
+                        clip_children: true
+                        shadow_blur: RAISED.blur
+                        shadow_dy: RAISED.drop
+                        shadow_alpha: RAISED.dark
+                    })
+                }) { mut v => sheen(mut v, ROW - 4.0, 1.0) }
+            }
+        }
+        v.row("names", ui.Box { h: .Fill, style: v.style(ui.Style { pad: ui.Insets.xy(2.0, 0.0) }) }) { mut v =>
+            for i in 0..n {
+                let id = v.scope_id().child(names[i])
+                let glow = lit(mut v, id, "${names[i]} lit")
+                let k = ui.clamp01(v.spring("${names[i]} on", if i == at { 1.0 } else { glow * 0.7 }, touch()))
+                v.button_box(names[i], names[i], .Fixed(from[i + 1] - from[i]), .Fill, v.style(ui.Style {
+                    text_trim: .Cap, font: ui.Font.aligned(LABEL, ui.FACE_MEDIUM, .Center)
+                    bg: .Some(nothing()), hover_bg: .Some(nothing()), pressed_bg: .Some(nothing()), radius: INNER, pad: ui.Insets.zero(), focus_for: id
+                    color: .Some(if i == at { mix(SOFT, SHELL, k) } else { mix(SOFT, INK, k) }), hover_color: .Some(
+                        if i == at { mix(SOFT, SHELL, k) } else { mix(SOFT, INK, k) }
+                    )
+                }), pick(i))
+                v.describe(if i == at { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, what)
+            }
+        }
+    }
+}
+
+/// The pages of a pane, each a symbol. The one that is open has its name beside the symbol, and lies
+/// on the same metal as a button; a `tip` says the others. `at` past the end opens none.
+pub fn pages<Msg>(mut v: ui.View<Msg>, key: str, all: Vec<(str, str)>, at: u64, w: f32, pick: |u64| -> Msg) {
+    let n = all.len()
+    let font = ui.Font.sized(TEXT, ui.FACE_MEDIUM)
+    let long = if at < n { std.f32.ceil(v.measure_text(all[at].0, font)) } else { 0.0 }
+    let open = if at < n { CLEAR * 2.0 + BOX + NEAR + long } else { 0.0 }
+    let shut = if at < n { (w - open) / (n - 1).to_f32() } else { w / n.to_f32() }
+    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(ROW) }) { mut v =>
+        let k = ui.clamp01(v.spring("any", if at < n { 1.0 } else { 0.0 }, touch()))
+        let left = v.spring("left", if at < n { shut * at.to_f32() } else { 0.0 }, left_edge())
+        let right = v.spring("right", if at < n { shut * at.to_f32() + open } else { 0.0 }, right_edge())
+        if k > 0.01 {
+            v.row("rail", ui.Box {
+                h: .Fill
+                style: v.style(ui.Style {
+                    opacity: k, pad: ui.Insets { left: std.f32.max(0.0, left), top: 0.0, right: 0.0, bottom: 0.0 }
+                })
+            }) { mut v =>
+                v.decorative()
+                v.stack("open", ui.Box {
+                    w: .Fixed(std.f32.max(ROW, std.f32.min(w, right) - std.f32.max(0.0, left))), h: .Fill
+                }) { mut v => ground(mut v, face_of(.Soft, 0.0, false), ROW, ROUND) }
+            }
+        }
+        v.row("cells", ui.Box { h: .Fill }) { mut v =>
+            for i in 0..n {
+                let on = i == at
+                let name = all[i].0.clone()
+                v.stack(name, ui.Box { w: .Fixed(if on { open } else { shut }), h: .Fill }) { mut v =>
+                    let glow = lit(mut v, v.scope_id().child("press"), "lit")
+                    bare_press(mut v, "press", name, pick(i))
+                    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                    v.row("face", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: NEAR }) { mut v =>
+                        v.decorative()
+                        v.col("symbol", ui.Box {
+                            w: .Fixed(BOX), h: .Fixed(BOX), align: .Center, justify: .Center
+                        }) { mut v =>
+                            mark(mut v, "mark", all[i].1, SYMBOL, if on { ink(INK) } else { mix(SOFT, INK, glow) })
+                        }
+                        if on {
+                            v.row("name", ui.Box {
+                                w: .Fixed(long)
+                                h: .Fill
+                                align: .Center
+                                style: v.style(ui.Style { fade_enter: true, transition: appear() })
+                            }) { mut v => words(mut v, "say", name, TEXT, ui.FACE_MEDIUM, INK) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The pages of a card, one under the other with their names beside them. The metal under the open
+/// one travels between them.
+pub fn pages_down<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, all: Vec<(str, str)>, at: u64, pick: |u64| -> Msg) {
+    v.stack(key, ui.Box {}) { mut v =>
+        let y = v.spring("y", at.to_f32() * (ROW + TIGHT), slide())
+        v.col("open", ui.Box {
+            style: v.style(ui.Style { pad: ui.Insets { left: 0.0, top: std.f32.max(0.0, y), right: 0.0, bottom: 0.0 } })
+        }) { mut v =>
+            v.decorative()
+            v.stack("metal", ui.Box { h: .Fixed(ROW) }) { mut v =>
+                ground(mut v, face_of(.Soft, 0.0, false), ROW, ROUND)
+            }
+        }
+        v.col("names", ui.Box { gap: TIGHT }) { mut v =>
+            for i in 0..all.len() {
+                line(mut v, all[i].0, all[i].0, i == at, ROW, .None, pick(i)) { mut v =>
+                    mark(mut v, "mark", all[i].1, SYMBOL, ink(if i == at { INK } else { SOFT }))
+                    words(mut v, "name", all[i].0, TEXT, ui.FACE_MEDIUM, if i == at { INK } else { SOFT })
+                }
+            }
+        }
+    }
+}
+
+/// Where a row of choices goes: how wide it can be, how much of that its name takes, and whether its
+/// list is open, when it has one.
+@derive(Copy)
+pub struct Room { pub w: f32, pub name: f32 = NAME, pub open: bool = false }
+
+/// How wide a row of choices has to be for its names not to crowd each other.
+pub fn wants<Msg>(mut v: ui.View<Msg>, names: Vec<str>) -> f32 {
+    let whole: f32 = 4.0
+    let most: f32 = 0.0
+    for name in names {
+        let one = v.measure_text(name, ui.Font.sized(LABEL, ui.FACE_MEDIUM)) + WIDE
+        whole += one
+        most = std.f32.max(most, one)
+    }
+    // Three or fewer are drawn all alike, so each needs what the longest does.
+    if names.len() <= 3 { most * names.len().to_f32() + 4.0 } else { whole }
+}
+
+/// How a row of choices is drawn in the room it has.
+@derive(Copy, Eq, Show)
+pub enum Way { Beside, Under, List }
+
+/// `n` choices that want `need` between them lie in a rail while they fit it with room to spare.
+/// When they would crowd each other, or are more than anyone reads at a glance, they go into a menu.
+pub fn way(need: f32, n: u64, name: str, r: Room) -> Way {
+    if n > RAIL { return .List }
+    if name.is_empty() { return if need <= r.w { .Beside } else { .List } }
+    if need <= r.w - r.name { return .Beside }
+    if r.w - r.name < LEAST && need <= r.w { .Under } else { .List }
+}
+
+/// One of a few, by name: a rail of them all when they fit, and otherwise a button that shows the one
+/// taken and opens a menu of them. `hang` is sent that menu. An empty `name` gives the choices the
+/// whole width.
+pub fn choice<Msg: std.Clone>(
+    mut v: ui.View<Msg>,
+    key: str,
+    name: str,
+    names: Vec<str>,
+    at: u64,
+    r: Room,
+    pick: |u64| -> Msg,
+    hang: |move Hung<Msg>| -> Msg,
+) {
+    let how = way(wants(mut v, names), names.len(), name, r)
+    let above = !name.is_empty() && (how is .Under || r.w - r.name < LEAST)
+    let w = if name.is_empty() || above { r.w } else { r.w - r.name }
+    v.col("$key choice", ui.Box {}) { mut v =>
+        if above {
+            v.row("over", ui.Box { h: .Fixed(SLIM), align: .Center }) { mut v =>
+                words(mut v, "name", name, TEXT, ui.FACE_REGULAR, SOFT)
+            }
+        }
+        v.row("now", ui.Box { h: .Fixed(ROW), align: .Center }) { mut v =>
+            if !above && !name.is_empty() { column(mut v, "name", name, r.name, .Left, SOFT) }
+            if how is .List {
+                let menu: Hung<Msg> = menu_of(key, ui.Rect.zero(), names, at, pick)
+                opener_of(
+                    mut v,
+                    key,
+                    if name.is_empty() { key } else { name },
+                    if at < names.len() { names[at].clone() } else { "Choose" },
+                    w,
+                    r.open,
+                    move menu,
+                    hang,
+                )
+            } else { segments(mut v, key, if name.is_empty() { key } else { name }, names, at, w, pick) }
+        }
+    }
+}
+
+/// How many things at least `least` wide go in a row, 8 apart. When there are 8 or fewer, the rows
+/// come out even.
+pub fn across(w: f32, n: u64, least: f32) -> u64 {
+    let c = std.num.max(1u64, ((w + NEAR) / (least + NEAR)).to_u64())
+    if n == 0 || c >= n { return std.num.max(1u64, n) }
+    if n <= 8 { while n % c != 0 { c -= 1 } }
+    c
+}
+
+/// How wide each of `n` in a row is then, to the half point, so that the last ends where `w` does.
+pub fn each(w: f32, n: u64) -> f32 { std.f32.floor((w - NEAR * (n - 1).to_f32()) / n.to_f32() * 2.0) / 2.0 }

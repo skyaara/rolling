@@ -1,0 +1,357 @@
+/// Draws any frame of the finished video. The studio's stage and the export both use this, so
+/// what you see is what you get.
+namespace rolling.scene
+
+pub struct Scene {
+    look: rolling.look.Look
+    window_w: f64
+    window_h: f64
+    /// The window before filming, and where its buttons are, for hiding macOS's badge.
+    clean: rolling.mac.Obj
+    buttons: Vec<rolling.track.Pane>
+    windows: Vec<(rolling.track.Pane, f64)>
+    w: f64
+    h: f64
+    stage: rolling.camera.Stage
+    time: rolling.clock.Clock
+    views: Vec<rolling.camera.View>
+    /// Each pointer: where it is on every frame, when it clicks, and how it's drawn.
+    hands: Vec<Hand>
+    captions: Vec<rolling.track.Caption>
+    keys: Vec<rolling.track.Key>
+    context: rolling.mac.Obj
+    device: rolling.mac.Obj
+    queue: rolling.mac.Obj
+    space: rolling.mac.Obj
+    /// None or one of each.
+    mends: Vec<Mends>
+    smear: Vec<rolling.smear.Smear>
+    /// What is behind the window. While a look is being changed it is worked out with the rest of
+    /// the frame; drawn a second time, it is kept as finished pictures.
+    base: Plate
+    drawn: u64
+    /// How long what moves by itself has been going, when that isn't how far into the video it is:
+    /// a video shown over and over needn't start its background over too.
+    pub flow: Option<f64> = .None
+    /// The same for each thing put in, by its name.
+    guests: Vec<(str, Plate)>
+    /// What those are made from: the look, with what this recording changes about it.
+    worn: rolling.look.Look
+    /// Where the 3D camera is on every frame, if it is ever anywhere but straight in front.
+    poses: Vec<rolling.space.Pose>
+    /// The last frame of a clip, kept while the next one takes over from it, and which that is.
+    frozen: Vec<(u64, rolling.mac.Obj)>
+    titles: Vec<rolling.edit.Title>
+    /// The titles last drawn, by their place in `titles`.
+    signs: Vec<(u64, rolling.letters.Sign)>
+    /// What draws them, and the moving backgrounds that fill some of them, by name and settings.
+    press: Vec<rolling.letters.Press>
+    inks: Vec<(str, Vec<rolling.look.Setting>, rolling.shade.Shade)>
+    /// What carries one clip into the next, when any needs it.
+    cross: Vec<rolling.cross.Cross>
+    /// The shaders some clips come in with, each only once however many do, by name. How each of those
+    /// clips has its own look is in `dresses`, by the clip's number.
+    seams: Vec<(str, rolling.shade.Shade)>
+    dresses: Vec<(u64, rolling.shade.Dress)>
+    /// How much is left of the last beat.
+    hit: f64 = 0.0
+    /// When the music beats, in the video's time.
+    beats: Vec<f64>
+    /// The light under a click, made when one first shows.
+    glow: Vec<rolling.image.Sprite>
+    glow_size: f64
+    /// The windows in the recording, when it has several apart.
+    panes: Vec<rolling.track.Pane>
+    near: f64
+    /// How many times larger than the frame what a zoom enlarges is kept.
+    fine: f64
+    /// How many times the recording's own pixels were stretched at most, and when.
+    pub stretched: (f64, f64)
+    /// The caption and shortcut last drawn, since the next frame nearly always shows them again.
+    set: Vec<rolling.caption.Set>
+    caps: Vec<Caps>
+    /// The moving background, when there is one.
+    shade: Vec<rolling.shade.Shade>
+    /// The effects over the whole picture, and the shader over that, when there are any.
+    finish: Vec<rolling.finish.Finish>
+    veil: Vec<rolling.shade.Shade>
+    /// Why there isn't, when there should be.
+    pub trouble: str
+}
+
+/// Where the 3D camera is on a frame.
+pub fn Scene.pose(s: Scene, n: u64) -> rolling.space.Pose {
+    if s.poses.is_empty() { rolling.space.Pose {} } else { s.poses[std.num.min(n, s.poses.len() - 1)] }
+}
+
+/// Which point of the window is under a point of frame `n`, both as shares of its size for the
+/// frame, and in points for the window.
+pub fn Scene.under(s: Scene, n: u64, x: f64, y: f64) -> (f64, f64) {
+    let v = s.views[std.num.min(n, s.views.len() - 1)]
+    let (px, py) = s.pose(n).plane(s.w, s.h, 0.0).under(x * s.w, s.h - y * s.h)
+    ((v.x + px / s.w * v.w - s.stage.x) / s.stage.scale, (v.y + (1.0 - py / s.h) * v.h - s.stage.y) / s.stage.scale)
+}
+
+pub fn Scene.frames(s: Scene) -> u64 { s.views.len() }
+
+/// The moment frame `n` shows.
+fn Scene.moment(s: Scene, n: u64) -> f64 { s.time.source(n.to_f64() / s.look.fps.to_f64()) }
+
+/// Frame `n` as an image. The caller holds the pool.
+pub fn Scene.draw(
+    mut s: Scene, n: u64, mut shelf: rolling.reel.Shelf
+) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } fails { rolling.reel.Unreadable } {
+    s.drawn += 1
+    if s.drawn == 2 { s.base = s.baked(s.base) }
+    let i = std.num.min(n, s.views.len() - 1)
+    let t = i.to_f64() / s.look.fps.to_f64()
+    let at = s.moment(i)
+    if !s.beats.is_empty() {
+        let hit = rolling.beat.hit(s.beats, t)
+        s.hit = hit
+        for m in mut s.shade { m.hear(hit) }
+        for m in mut s.veil { m.hear(hit) }
+        for q in mut s.inks { q.2.hear(hit) }
+    }
+    let drawn = s.joined(i, t, mut shelf)?
+    drawn = s.finished(drawn, i, t)
+    drawn = s.titled(false, i, at, drawn)
+    let taken: f64 = 0.0
+    if rolling.track.caption_at(s.captions, t) is .Some(c) {
+        let (with, height) = words(mut s, c, t, drawn)
+        drawn = with
+        taken = height
+    }
+    shortcut(mut s, at, taken, drawn)
+}
+
+/// Frame `n` being drawn into memory of its own. The caller lets go of both.
+pub fn Scene.photo(
+    mut s: Scene, n: u64, mut shelf: rolling.reel.Shelf
+) -> (rolling.mac.Obj, Job) needs { rolling.mac.C, std.Unsafe } fails { rolling.reel.Unreadable } {
+    let drawn = s.draw(n, mut shelf)?
+    let b = new_buffer(s.w.to_u64(), s.h.to_u64())
+    (b, s.start(drawn, b, shelf.lending()))
+}
+
+/// The picture on frame `i` as both cameras see it, with the pointers and the effects, and nothing
+/// written on it.
+fn Scene.window(
+    mut s: Scene, i: u64, mut shelf: rolling.reel.Shelf
+) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } fails { rolling.reel.Unreadable } {
+    let view = s.views[i]
+    let t = i.to_f64() / s.look.fps.to_f64()
+    let at = s.moment(i)
+    let k = s.w / view.w
+    let clip = s.time.clips[s.time.pieces[s.time.piece(t)].clip].clone()
+    if clip.kind is .Card {
+        let g = s.ground(i)
+        return s.titled(true, i, at, in_view(s, view, g))
+    }
+    let sits = s.base
+    let screen = rolling.mac.NIL
+    if clip.kind is .Film {
+        let picture = shelf.frame(at)?
+        let px_per_point = rolling.mac.C.buffer_width(picture).to_f64() / s.window_w
+        let near = s.stage.scale * k * s.pose(i).plane(s.w, s.h, 0.0).nearest(s.w, s.h, rolling.space.Part {
+            x0: 0.0, y0: 0.0, x1: s.w, y1: s.h
+        }) / px_per_point
+        if near > s.stretched.0 { s.stretched = (near, t) }
+        screen = rolling.image.place(
+            tidy(mut s, picture, shelf.number(), px_per_point),
+            s.stage.scale / px_per_point,
+            s.stage.x,
+            s.h - s.stage.y - s.stage.h,
+        )
+    } else {
+        let (shown, p) = s.guest(clip, at, mut shelf)?
+        screen = shown
+        sits = p
+    }
+    let pose = s.pose(i)
+    let drawn = screen
+    if pose.is_flat() && !is_behind(s.titles, at) {
+        // The view, stretched over the whole frame.
+        drawn = smeared(
+            s, i, in_view(s, view, rolling.image.masked(sits.edged(screen), s.moving(sits.behind, i), sits.mask))
+        )
+        if clip.kind is .Film { drawn = pointers(mut s, i, at, view, drawn) }
+    } else {
+        drawn = s.titled(true, i, at, in_view(s, view, s.moving(sits.bare, i)))
+        // Where the window is in the frame before the camera turns, with room for a pointer at its edge.
+        let edge = 48.0 * s.stage.scale * k
+        let place = sits.stage
+        let part = rolling.space.Part {
+            x0: (place.x - view.x) * k - edge, x1: (place.x + place.w - view.x) * k + edge
+            y0: s.h - (place.y + place.h - view.y) * k - edge, y1: s.h - (place.y - view.y) * k + edge
+        }
+        if sits.shadow.raw != 0 {
+            // The shadow falls on something behind the window, which shows from the side.
+            let room = around(s.h)
+            let soft = s.h * s.look.softness * 3.0 * k
+            let far = pose.plane(s.w, s.h, s.h * 0.07 * pose.slant())
+            let shade = in_view(s, view, rolling.image.place(sits.shadow, 1.0, 0.0 - room, 0.0 - room))
+            drawn = rolling.image.over(rolling.image.seen(shade, far, wider(s, part, soft)), drawn)
+        }
+        let window = in_view(s, view, rolling.image.masked(sits.edged(screen), rolling.image.empty(), sits.mask))
+        if clip.kind is .Film { window = pointers(mut s, i, at, view, window) }
+        let plane = pose.plane(s.w, s.h, 0.0)
+        drawn = rolling.image.over(
+            rolling.image.seen(
+                window,
+                plane,
+                wider(s, part, 0.0),
+                std.f64.min(3.0, std.f64.ceil(plane.nearest(s.w, s.h, part) * 4.0 - 0.2) / 4.0),
+            ),
+            drawn,
+        )
+        drawn = smeared(s, i, rolling.image.crop(drawn, 0.0, 0.0, s.w, s.h))
+    }
+    drawn
+}
+
+/// The effects over the whole picture, which titles and captions are laid on after.
+fn Scene.finished(s: Scene, drawn: rolling.mac.Obj, n: u64, t: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    if s.finish.is_empty() || !rolling.finish.wanted(s.look) {
+        for m in s.veil { return m.over(s.context, s.space, drawn, n, t) }
+        return drawn
+    }
+    let done = s.finish[0].draw(s.context, s.space, drawn, s.look, n, t)
+    for m in s.veil { return m.over_texture(done, n, t) }
+    rolling.image.from_texture(done, s.h)
+}
+
+/// How soft the closest zoom drawn so far is, said plainly with what would sharpen it, or nothing
+/// when the recording has the pixels. `dense` is how many times larger the window was filmed.
+pub fn soft(stretched: (f64, f64), dense: f64) -> str {
+    if stretched.0 < 1.2 { return "" }
+    let much = rolling.look.short(std.f64.round(stretched.0 * 10.0) / 10.0)
+    let need = std.f64.ceil(dense * stretched.0 * 2.0 - 0.1) / 2.0
+    let at = rolling.look.short(std.f64.round(stretched.1 * 10.0) / 10.0)
+    let what = if need <= 4.0 {
+        "Film it with --zoomed ${rolling.look.short(need)} to keep it sharp."
+    } else {
+        "Zoom in less there."
+    }
+    "At ${at}s the picture is enlarged $much times past what was recorded, so it is a little soft. $what"
+}
+
+/// Frame `n` of a video that is only a moving background, windows seen straight on and titles, as the
+/// welcome is, drawn into a buffer in a single pass. Nothing else that a look can have is drawn.
+pub fn Scene.lay(
+    mut s: Scene, table: rolling.cards.Table, ink: u64, n: u64, mut shelf: rolling.reel.Shelf, into: rolling.mac.Obj
+) -> Job needs { rolling.mac.C, std.Unsafe } fails { rolling.reel.Unreadable } {
+    let i = std.num.min(n, s.views.len() - 1)
+    let at = s.moment(i)
+    let to = rolling.cards.target(s.device, into, s.w.to_u64(), s.h.to_u64())
+    if to.raw == 0 { return Job { task: rolling.mac.NIL, mark: rolling.mac.NIL } }
+    // Its background can't be drawn, and why is told elsewhere.
+    if s.shade.is_empty() {
+        let drawn = s.draw(n, mut shelf)?
+        return s.start(drawn, into, shelf.lending())
+    }
+    let m = s.pose(i).plane(s.w, s.h, 0.0)
+    let slots: Vec<rolling.cards.Slot> = []
+    for p in s.panes {
+        let (x, y) = s.stage.at(p.x, p.y)
+        let (left, top) = m.at(x, s.h - y)
+        let (right, low) = m.at(x + p.w * s.stage.scale, s.h - y - p.h * s.stage.scale)
+        if right <= 0.0 || left >= s.w || s.h - low <= 0.0 || s.h - top >= s.h { continue }
+        slots.push(rolling.cards.Slot {
+            x: left
+            y: s.h - top
+            w: right - left
+            h: top - low
+            u: p.x / s.window_w
+            v: p.y / s.window_h
+            uw: p.w / s.window_w
+            vh: p.h / s.window_h
+        })
+    }
+    // With none of it in view, nothing is unpacked either.
+    let film = if slots.is_empty() { rolling.mac.NIL } else { shelf.frame(at)? }
+    let flow = s.flow ?? i.to_f64() / s.look.fps.to_f64()
+    let jobs = if s.press.is_empty() { [] } else { s.jobs(false, i, at) }
+    let work = rolling.mac.C.get(s.queue, rolling.mac.C.sel(c"commandBuffer"))
+    let pen = s.shade[0].begin(work, to, flow)
+    let near = s.stage.scale * s.pose(i).size
+    let soft = s.h * s.look.softness * s.pose(i).size
+    table.lay(
+        pen,
+        slots,
+        rolling.cards.Style {
+            round: s.look.corners * near
+            line: std.f64.max(1.0, near)
+            ink
+            soft
+            drop: soft * 0.62
+            dark: s.look.shadow
+        },
+        film,
+        s.w,
+        s.h,
+    )
+    if !jobs.is_empty() { s.press[0].lay(pen, jobs, s.signs, at, flow, rolling.shade.lit(s.look, flow)) }
+    let _ = rolling.mac.C.get(pen, rolling.mac.C.sel(c"endEncoding"))
+    let _ = rolling.mac.C.get(work, rolling.mac.C.sel(c"commit"))
+    Job { task: rolling.mac.NIL, mark: rolling.mac.C.retain(work), held: shelf.lending() }
+}
+
+/// A part of the frame grown by `by` on every side, and no further out than anything could be seen.
+fn wider(s: Scene, p: rolling.space.Part, by: f64) -> rolling.space.Part {
+    rolling.space.Part {
+        x0: std.f64.max(p.x0 - by, 0.0 - s.w)
+        x1: std.f64.min(p.x1 + by, s.w * 2.0)
+        y0: std.f64.max(p.y0 - by, 0.0 - s.h)
+        y1: std.f64.min(p.y1 + by, s.h * 2.0)
+    }
+}
+
+/// What the flat camera sees of the canvas, stretched over the frame.
+fn in_view(s: Scene, view: rolling.camera.View, i: rolling.mac.Obj) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let k = s.w / view.w
+    rolling.image.place(i, k, 0.0 - view.x * k, 0.0 - (s.h - view.y - view.h) * k)
+}
+
+/// Frame `i` smeared by how far the camera has come since the last one.
+fn smeared(s: Scene, i: u64, drawn: rolling.mac.Obj) -> rolling.mac.Obj needs { rolling.mac.C } {
+    if s.look.smear <= 0.0 || i == 0 || s.look.is_clear() { return drawn }
+    if rolling.clock.is_leap(s.moment(i - 1), s.moment(i)) { return drawn }
+    let view = s.views[i]
+    let last = s.views[i - 1]
+    let k = s.w / view.w
+    let pose = s.pose(i)
+    let before = s.pose(i - 1)
+    let dx = ((last.x + last.w / 2.0 - view.x - view.w / 2.0) * k + (pose.x - before.x) * s.w) * s.look.smear
+    let dy = ((view.y + view.h / 2.0 - last.y - last.h / 2.0) * k + (pose.y - before.y) * s.h) * s.look.smear
+    // A jump is a cut, and a cut doesn't smear.
+    if std.f64.hypot(dx, dy) > s.w * 0.12 { return drawn }
+    let grow = (last.w / view.w * pose.size / before.size - 1.0) * s.look.smear
+    // Without a graphics card of its own to do it, macOS's blurs do.
+    if s.smear.is_empty() {
+        rolling.image.smeared(drawn, dx, dy, grow, s.w / 2.0, s.h / 2.0, s.w, s.h)
+    } else {
+        s.smear[0].draw(s.context, s.space, drawn, dx, dy, grow, i)
+    }
+}
+
+pub fn Scene.close(mut s: Scene) needs { rolling.mac.C } {
+    rolling.mac.C.release(s.space)
+    s.base.close()
+    for g in s.guests { g.1.close() }
+    for f in s.frozen { rolling.mac.C.cf_release(f.1) }
+    for g in s.signs { g.1.close() }
+    for p in s.press { p.close() }
+    for c in s.cross { c.close() }
+    for q in s.inks { q.2.close() }
+    for q in s.seams { q.1.close() }
+    for g in s.glow { g.close() }
+    for a in s.hands { a.arrow.close() }
+    for c in s.set { c.close() }
+    for k in s.caps { k.sprite.close() }
+    for m in s.shade { m.close() }
+    for m in s.veil { m.close() }
+    for m in s.finish { m.close() }
+    for m in s.mends { m.close() }
+    for m in s.smear { m.close() }
+}

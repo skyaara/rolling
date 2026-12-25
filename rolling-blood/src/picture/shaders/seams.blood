@@ -1,0 +1,51 @@
+/// The cuts between clips that come with Rolling and are written in WGSL. Each is handed both pictures,
+/// as `before(uv)` and `after(uv)`, and how far along it is, as `progress()`. Any of them is a start for
+/// one of your own.
+namespace rolling.seams
+
+const BURN: str = """
+struct Params {
+  // @range(1, 12) step(0.1) default(3.2)
+  grain: f32,
+  // @range(0.02, 0.2) step(0.005) default(0.08)
+  edge: f32,
+  // @range(0, 1) step(0.01) default(0.45) label("Middle")
+  middle: f32,
+  // @color default(#DC1F3A)
+  color: vec3f,
+}
+
+// The first picture burns away and leaves the next. `progress()` goes from 0 to 1, and a setting called
+// `color` is the clip's own colour, which --join-color sets.
+fn shade(uv: vec2f, px: vec2f) -> vec4f {
+  let u = progress();
+  let p = aspect_uv(px);
+  // What burns first is low: the paper's grain, and how far out it is.
+  let grain = 0.5 + 0.62 * fbm(p * params.grain + vec2f(3.7, 9.1), 5);
+  let last = mix(grain, length(p), params.middle);
+  // Most of it burns at a middling height, so that is gone over slowest.
+  let k = u * 2.0 - 1.0;
+  let front = mix(-0.2, 1.25, 0.5 + 0.5 * k * (0.45 + 0.55 * k * k));
+  let d = front - last;
+  // Nothing of it shows on the first and the last frame.
+  let lit = smoothstep(0.0, 0.08, u) * (1.0 - smoothstep(0.92, 1.0, u));
+  let was = before(uv);
+  let now = after(uv);
+  let charred = was.rgb * (1.0 - 0.88 * lit * smoothstep(-params.edge * 1.7, 0.0, d));
+  let hole = smoothstep(0.0, 0.005, d);
+  var c = mix(charred, now.rgb, hole);
+  c += params.color * 1.3 * lit * exp(-abs(d) / (params.edge * 0.24));
+  c += vec3f(1.0, 0.82, 0.55) * lit * exp(-abs(d) / (params.edge * 0.05));
+  return vec4f(clamp(c, vec3f(0.0), vec3f(1.0)), mix(was.a, now.a, hole));
+}
+"""
+
+/// Written name, then source.
+const ALL: [(str, str); 1] = [("burn", BURN)]
+
+pub fn ids() -> Vec<str> { [s.0.clone() for s in ALL] }
+
+pub fn source(id: str) -> Option<str> {
+    for s in ALL { if s.0 == id { return .Some(s.1.clone()) } }
+    .None
+}

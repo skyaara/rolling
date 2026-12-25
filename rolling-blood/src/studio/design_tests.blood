@@ -1,22 +1,38 @@
 /// What keeps the screens to the design system.
 namespace rolling.studio
 
-/// The files that draw the app. Anything they need a colour, a corner or a size of words for has a
-/// name in the kit's design.blood.
-const SCREENS: [str; 11] = [
-    "src/studio/panel.blood", "src/studio/stage.blood", "src/studio/timeline.blood", "src/studio/chosen.blood"
-    "src/studio/sheets.blood", "src/filming/pill.blood", "src/studio/hello.blood", "src/studio/welcome.blood"
-    "src/studio/kit.blood", "packages/kit/src/parts.blood", "packages/kit/src/gallery.blood"
+/// The folders whose files draw the app, besides the pill. Anything they need a colour, a corner or a size of
+/// words for has a name in the kit's design.blood.
+const SCREENS: [str; 6] = [
+    "src/studio/panes", "src/studio/settings", "src/studio/timeline", "src/studio/welcome"
+    "packages/kit/src/parts", "packages/showcase/src/pages"
 ]
+
+/// Every file that draws, by its path.
+fn drawing() -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let files = ["src/filming/pill.blood", "packages/showcase/src/showcase.blood"]
+    for d in SCREENS {
+        for e in std.sys.Fs.list(d)? {
+            if e.name.ends_with(".blood") && !e.name.ends_with("_tests.blood") { files.push("$d/${e.name}") }
+        }
+    }
+    files
+}
 
 test "the screens take their colours, corners and sizes of words from the design system" {
     provide { std.sys.Host } {
-        for f in SCREENS {
+        let files = drawing()?
+        assert files.len() > 40
+        for f in files {
             let lines = std.sys.Fs.read_text(f)?.lines()
             for i in 0..lines.len() {
                 let l = lines[i].trim()
                 if l.starts_with("//") { continue }
-                for bad in ["= 0x", "ink(0x", ", 0x", "Font.sized(1", "Font.sized(2", "Font.aligned(1", "Font.aligned(2", " radius: 1", " radius: 2", " radius: 3", " radius: 4", " radius: 5", " radius: 6", " radius: 7", " radius: 8"] {
+                for bad in [
+                    "= 0x", "ink(0x", ", 0x", "Font.sized(1", "Font.sized(2", "Font.aligned(1", "Font.aligned(2"
+                    " radius: 1", " radius: 2", " radius: 3", " radius: 4", " radius: 5", " radius: 6", " radius: 7"
+                    " radius: 8"
+                ] {
                     if l.contains(bad) { let _ = dbg("$f:${i + 1} has $bad") }
                     assert !l.contains(bad)
                 }

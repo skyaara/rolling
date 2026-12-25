@@ -1,0 +1,298 @@
+/// The timeline under the video: its clips end to end, and lanes for the cameras, titles, words and
+/// music. Everything on it is placed in the video's own time, as it plays.
+namespace rolling.studio
+
+fn timeline(s: State, mut v: ui.View<Msg>, wide: f32) {
+    let w = std.f32.max(80.0, wide - GUTTER)
+    let tall = shown_h(s)
+    v.stack("timeline", ui.Box { h: .Fixed(s.low), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.row("rows", ui.Box {
+            h: .Fill, style: v.style(ui.Style { pad: ui.Insets { left: EDGE, top: 0.0, right: EDGE, bottom: 0.0 } })
+        }) { mut v =>
+            v.stack("marks", ui.Box {
+                w: .Fixed(GUTTER), h: .Fixed(tall), style: v.style(ui.Style { clip_children: true })
+            }) { mut v =>
+                for l in LANES {
+                    let (y, h) = (lane_y(s, l), row_h(s, l))
+                    if in_sight(s, y, h) { lane_name(s, mut v, l, y, h) }
+                }
+                covered(s, mut v)
+                lane_name(s, mut v, .Film, RULER, row_h(s, .Film))
+            }
+            v.stack("track", ui.Box {
+                w: .Fixed(w), h: .Fixed(tall), style: v.style(ui.Style { clip_children: true })
+            }) { mut v => lanes_of(s, mut v, w) }
+        }
+        // What the pointer does is heard over all of it, as wide as the track.
+        kit.put_at(mut v, "over", EDGE + GUTTER, 0.0, w, tall, ui.Style {}) { mut v =>
+            v.stack("hears", ui.Box {
+                h: .Fill
+            }) { mut v =>
+                v.rect("glass", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(kit.nothing()) }) })
+                v.on_input { move e =>
+                    match e.kind {
+                        .Down { button, clicks } => if button is .Left {
+                            .Send(.Press(e.x, e.y, clicks, e.rect.w))
+                        } else {
+                            .Pass
+                        }
+                        .Move => .Send(.Slip(e.x, e.y, e.rect.w))
+                        .Up { button: _ } => .Send(.Let_go)
+                        .Cancel => .Send(.Let_go)
+                        .Leave => .Send(.Away)
+                        .Wheel { dx, dy, precise: _ } => .Send(.Swipe(dx, dy, e.x, e.rect.w, e.mods.cmd || e.mods.opt))
+                        _ => .Pass
+                    }
+                }
+            }
+        }
+        v.stack("needles", ui.Box { h: .Fill, style: v.style(ui.Style { blocks_input: false }) }) { mut v =>
+            v.decorative()
+            needles(s, mut v, w, EDGE + GUTTER)
+        }
+        going(s, mut v, w, EDGE + GUTTER, tall)
+    }
+}
+
+/// The symbol of a lane, in the lane's own colour. Under the pointer it is a plus, and puts
+/// something on the lane where the needle is.
+fn lane_name(s: State, mut v: ui.View<Msg>, l: Lane, y: f32, tall: f32) {
+    // Clear of the edge over it, which drags, and only while all of it shows.
+    let side = std.f32.min(tall, kit.ROW) - kit.TIGHT
+    let whole = l is .Film || y >= top(s) - 0.5 && y + tall <= shown_h(s) + 0.5
+    kit.put_at(mut v, lane_key(l), 0.0, y + std.f32.floor((tall - side) / 2.0), kit.ROW, side, ui.Style {}) { mut v =>
+        v.stack("both", ui.Box { h: .Fill }) { mut v =>
+            let id = v.scope_id().child("press")
+            let k = ui.clamp01(v.spring("lit", if v.is_hovered(id) { 1.0 } else { 0.0 }, kit.touch()))
+            v.rect("ground", ui.Box {
+                h: .Fill, style: v.style(ui.Style { radius: kit.ROUND, bg: .Some(kit.veil(kit.OVER, k)) })
+            })
+            for x in [("mark", lane_mark(l), 1.0 - k), ("plus", "plus", k)] {
+                if x.2 < 0.01 { continue }
+                v.col(x.0, ui.Box {
+                    h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { opacity: x.2 })
+                }) { mut v =>
+                    v.decorative()
+                    kit.mark(
+                        mut v,
+                        "symbol",
+                        x.1,
+                        kit.SMALL,
+                        if x.0 == "plus" { kit.ink(kit.INK) } else { kit.mix(lane_tint(l), kit.INK, 0.25) },
+                    )
+                }
+            }
+            let (said, order) = lane_adds(l)
+            if whole { kit.press(mut v, "press", said, kit.ROUND, .Order(order)) } else { let _ = move order }
+        }
+    }
+}
+
+/// Whether any of a row that starts at `y` shows under the film.
+fn in_sight(s: State, y: f32, tall: f32) -> bool { y + tall > top(s) && y < shown_h(s) }
+
+/// Lanes that are scrolled up go behind the times and the film, not over them.
+fn covered(s: State, mut v: ui.View<Msg>) {
+    if s.down > 0.0 {
+        v.rect("cover", ui.Box { h: .Fixed(top(s)), style: v.style(ui.Style { bg: .Some(kit.ink(kit.SHELL)) }) })
+    }
+}
+
+/// The lanes, the film and the times over them, `w` wide.
+fn lanes_of(s: State, mut v: ui.View<Msg>, w: f32) {
+    for l in LANES {
+        let tall = row_h(s, l)
+        let bare = is_bare(s, l)
+        let from = lane_y(s, l)
+        for k in 0..rows(s, l) {
+            let y = from + (tall + GAP) * k.to_f32()
+            if !in_sight(s, y, tall) { continue }
+            kit.put_at(mut v, "${lane_key(l)} $k", 0.0, y, w, tall, ui.Style {
+                radius: kit.ROUND, bg: .Some(kit.ink(kit.PIT)), pad: ui.Insets.xy(kit.NEAR, 0.0), clip_children: true
+            }) { mut v =>
+                if bare { kit.cut(mut v, "for", lane_hint(l), kit.LABEL, ui.FACE_REGULAR, kit.DIM) }
+            }
+        }
+    }
+    // Where each lane is, once for all of its blocks.
+    let at = [(lane_y(s, l), row_h(s, l)) for l in LANES]
+    let (from, to) = (top(s), shown_h(s))
+    for i in 0..s.blocks.len() {
+        let b = s.blocks[i]
+        if b.to < s.view_from || b.from > s.view_from + s.view_long { continue }
+        let (y, h) = (at[lane_no(b.lane)].0 + (at[lane_no(b.lane)].1 + GAP) * b.row.to_f32(), at[lane_no(b.lane)].1)
+        if y + h > from && y < to { block(s, mut v, i, w, y, h) }
+    }
+    covered(s, mut v)
+    ruler(s, mut v, w)
+    film_lane(s, mut v, w)
+}
+
+/// The bar along the bottom, once not all of the video is on show: which part of it is.
+const ALONG: f32 = 4.0
+fn going(s: State, mut v: ui.View<Msg>, w: f32, from: f32, tall: f32) {
+    let k = ui.clamp01(v.spring("going", if s.close > 1.001 { 1.0 } else { 0.0 }, kit.touch()))
+    if k < 0.01 { return }
+    let share = std.f64.clamp(s.view_long / std.f64.max(0.1, s.seconds), 0.0, 1.0).to_f32()
+    let long = std.f32.max(24.0, w * share)
+    let x = sharp(s, (w - long) * (s.view_from / std.f64.max(0.001, s.seconds - s.view_long)).to_f32())
+    kit.put_at(mut v, "going", from, tall, w, EDGE, ui.Style {
+        opacity: k
+    }) { mut v => v.stack("bar", ui.Box { h: .Fill }) { mut v =>
+        let id = v.scope_id().child("press")
+        let lit = ui.clamp01(v.spring("lit", if v.is_hovered(id) { 1.0 } else { 0.0 }, kit.touch()))
+        kit.put_at(mut v, "all", 0.0, (EDGE - ALONG) / 2.0, w, ALONG, ui.Style {
+            corners: .Capsule, bg: .Some(kit.ink(kit.PIT))
+        }) { mut v => v.decorative() }
+        kit.put_at(
+            mut v,
+            "shown",
+            std.f32.clamp(x, 0.0, std.f32.max(0.0, w - long)),
+            (EDGE - ALONG) / 2.0,
+            long,
+            ALONG,
+            ui.Style { corners: .Capsule, bg: .Some(kit.mix(kit.EDGE_OVER, kit.SOFT, lit)) },
+        ) { mut v => v.decorative() }
+        kit.press(mut v, "press", "Go along the timeline", 0.0, .Point(0))
+        v.on_drag { e =>
+            if e.kind is .Start | .Move {
+                .Some(.Along(ui.clamp01((e.x - e.rect.x) / std.f32.max(1.0, e.rect.w)).to_f64(), e.kind is .Start))
+            } else {
+                .None
+            }
+        }
+    } }
+}
+
+/// How far apart the times are, and how many parts the marks between them make of that.
+const STEPS: [(f64, u64); 12] = [
+    (0.1, 2), (0.2, 4), (0.5, 5), (1.0, 5), (2.0, 4), (5.0, 5), (10.0, 5), (15.0, 3), (30.0, 6), (60.0, 6), (120.0, 4)
+    (300.0, 5)
+]
+
+/// The times: a tall mark and its time, and small marks between, each on a whole pixel. They are
+/// drawn on one box, not a box each, since there can be a hundred of them and they move with the view.
+fn ruler(s: State, mut v: ui.View<Msg>, w: f32) {
+    let (step, parts): (f64, u64) = (600.0, 5)
+    for k in 0..STEPS.len() {
+        let x = STEPS[STEPS.len() - 1 - k]
+        if (x.0 / s.view_long).to_f32() * w >= 64.0 {
+            step = x.0
+            parts = x.1
+        }
+    }
+    let small = step / parts.to_f64()
+    let first = std.f64.max(0.0, std.f64.floor(s.view_from / small)).to_u64()
+    let (tall, low) = (kit.ink(kit.EDGE_OVER), kit.ink(kit.EDGE))
+    let thin = hair(s)
+    v.stack("times", ui.Box { h: .Fixed(RULER) }) { mut v =>
+        v.decorative()
+        for n in first..first + (s.view_long / small).to_u64() + 2 {
+            let t = n.to_f64() * small
+            let x = sharp(s, place(s, t, w))
+            // The first can be put a fraction of a point before the edge.
+            if x < -1.0 || x > w - 1.0 || t > s.seconds + 0.001 { continue }
+            let whole = n % parts == 0
+            let high: f32 = if whole { RULER - kit.TIGHT * 2.0 } else { kit.TIGHT }
+            let _ = v.paint_rect(ui.PaintRect {
+                at: ui.Rect.new(x, RULER - kit.TIGHT - high, thin, high), fill: if whole { tall } else { low }
+            })
+            if whole && x <= w - 36.0 {
+                let _ = v.paint_text(if step < 1.0 { timer(t) } else { clock(t) }, ui.PaintText {
+                    at: ui.Rect.new(x + kit.NEAR, kit.TIGHT - 1.0, 60.0, 10.0)
+                    color: kit.ink(kit.SOFT)
+                    font: ui.Font.sized(kit.CAPTION, ui.FACE_REGULAR)
+                    trim_cap: true
+                })
+            }
+        }
+    }
+}
+
+/// Where the video is, where the pointer is, and what a drag lands on. They lie over the timeline,
+/// whose track starts `from` along, so that a handle at either end of it is whole.
+fn needles(s: State, mut v: ui.View<Msg>, w: f32, from: f32) {
+    let tall = shown_h(s)
+    let there = place(s, s.at, w)
+    let over = ui.clamp01(v.spring("over", if s.over >= 0.0 && s.grab is .Nothing { 1.0 } else { 0.0 }, kit.touch()))
+    // How far the lanes are scrolled, when there are more than fit.
+    if most_down(s) > 0.0 {
+        let room = tall - top(s)
+        let long = std.f32.max(16.0, room * room / (lanes_h(s) - top(s)))
+        kit.put_at(
+            mut v,
+            "scrolled",
+            from + w + (EDGE - ALONG) / 2.0,
+            top(s) + (room - long) * s.down / most_down(s),
+            ALONG,
+            long,
+            ui.Style { corners: .Capsule, bg: .Some(kit.ink(kit.EDGE_OVER)) },
+        ) { mut _v => }
+    }
+    if landing_at(s) is .Some(t) {
+        kit.put_at(mut v, "guide", from + sharp(s, place(s, t, w) - 0.5), RULER, hair(s), tall - RULER, ui.Style {
+            bg: .Some(kit.ink(kit.CAPTIONS))
+        }) { mut _v => }
+    }
+    if over > 0.01 && s.over >= 0.0 && std.f32.abs(place(s, s.over, w) - there) > 5.0 {
+        let x = sharp(s, place(s, s.over, w) - 0.5)
+        kit.put_at(mut v, "ghost", from + x, RULER - kit.TIGHT, hair(s), tall - RULER + kit.TIGHT, ui.Style {
+            bg: .Some(kit.veil(kit.INK, 0.4 * over))
+        }) { mut _v => }
+        stamped(s, mut v, "pointer", timer(s.over), false, x, w, from, over)
+    }
+    needle(s, mut v, there, w, from)
+    if dragged(s) is .Some(d) { stamped(s, mut v, "dragged", d.1, true, place(s, d.0, w), w, from, 1.0) }
+}
+
+/// The needle itself and its handle, with the time over it while it is held.
+fn needle(s: State, mut v: ui.View<Msg>, there: f32, w: f32, from: f32) {
+    let tall = shown_h(s)
+    // A jump glides. While playing it is always where it should be.
+    let x = if s.playing || !(s.grab is .Nothing) || s.view_from != s.view_to {
+        there
+    } else {
+        v.spring("needle", there, kit.follow())
+    }
+    let held = ui.clamp01(v.spring("held", if s.grab is .Seek { 1.0 } else { 0.0 }, kit.touch()))
+    if x >= -1.0 && x <= w + 1.0 {
+        let at = from + sharp(s, std.f32.clamp(x - 0.5, 0.0, w - 1.0))
+        // A dark edge on each side keeps it clear of a light picture.
+        kit.put_at(mut v, "needle", at - hair(s), HEAD.1, hair(s) * 3.0, tall - HEAD.1, ui.Style {
+            bg: .Some(kit.veil(kit.PIT, 0.55)), pad: ui.Insets.xy(hair(s), 0.0)
+        }) { mut v =>
+            v.rect("line", ui.Box {
+                w: .Fixed(hair(s)), h: .Fill, style: v.style(ui.Style { bg: .Some(kit.ink(kit.WHITE)) })
+            })
+        }
+        kit.put_at(mut v, "head", at + 0.5 - HEAD.0 / 2.0, kit.TIGHT - 1.0, HEAD.0, HEAD.1, ui.Style {
+            radius: kit.INNER, bg: .Some(kit.ink(kit.WHITE)), border_w: 1.0, border: .Some(kit.ink(kit.SHELL))
+        }) { mut _v => }
+        if held > 0.01 { stamped(s, mut v, "now", timer(s.at), true, at - from, w, from, held) }
+    }
+}
+
+/// How wide and how tall the needle's handle is.
+const HEAD: (f32, f32) = (9.0, 13.0)
+
+/// A time in the ruler, in the middle over `x`, and never past the ends of the timeline.
+fn stamped(s: State, mut v: ui.View<Msg>, key: str, text: str, lit: bool, x: f32, w: f32, from: f32, seen: f32) {
+    let long = kit.stamp_w(mut v, text)
+    kit.put_at(
+        mut v,
+        key,
+        std.f32.clamp(sharp(s, x + 0.5 - long / 2.0) + from, EDGE, from + w + EDGE - long - 2.0),
+        1.0,
+        long,
+        kit.STAMP,
+        ui.Style {},
+    ) { mut v => kit.stamp(mut v, "stamp", text, lit, long, seen) }
+}
+
+/// A place along the track, on the nearest whole pixel of the window.
+fn sharp(s: State, x: f32) -> f32 {
+    let from = (if s.left { s.left_w + SEAM } else { 0.0 }) + EDGE + GUTTER
+    kit.crisp(from + x, s.settings.zoom.to_f32()) - from
+}
+/// How wide a hairline is, in whole pixels.
+fn hair(s: State) -> f32 { std.f32.max(0.5, kit.crisp(1.0, s.settings.zoom.to_f32())) }

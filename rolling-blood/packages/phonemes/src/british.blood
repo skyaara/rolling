@@ -1,0 +1,159 @@
+/// American phonemes as a British voice says them.
+namespace rolling.phonemes
+
+/// Words British people say in a way no rule here arrives at.
+const THEIRS: [(str, str); 71] = [
+    ("schedule", "ʃˈɛdjuːl"), ("tomato", "təmˈɑːtQ"), ("tomatoes", "təmˈɑːtQz"), ("vase", "vˈɑːz"), (
+        "either", "ˈIðə"
+    ), ("neither", "nˈIðə"), ("been", "bˌiːn"), ("was", "wɒz"), ("what", "wˌɒt"), ("of", "ɒv")
+    ("from", "fɹɒm"), ("because", "bɪkˈɒz"), ("route", "ɹˈuːt"), ("routes", "ɹˈuːts"), ("leisure", "lˈɛʒə"), (
+        "clerk", "klˈɑːk"
+    ), ("herb", "hˈɜːb"), ("herbs", "hˈɜːbz"), ("z", "zˈɛd"), ("process", "pɹˈQsɛs")
+    ("progress", "pɹˈQɡɹɛs"), ("project", "pɹˈɒʤɛkt"), ("privacy", "pɹˈɪvəsi"), ("vitamin", "vˈɪtəmɪn"), (
+        "garage", "ɡˈaɹɑːʒ"
+    ), ("aluminum", "ˌalʊmˈɪniəm"), ("laboratory", "ləbˈɒɹətɹi"), ("advertisement", "ədvˈɜːtɪsmənt")
+    ("mobile", "mˈQbIl"), ("missile", "mˈɪsIl"), ("fragile", "fɹˈaʤIl"), ("agile", "ˈaʤIl"), (
+        "versatile", "vˈɜːsətˌIl"
+    ), ("your", "jɔː"), ("sure", "ʃˈɔː"), ("data", "dˈAtə"), ("water", "wˈɔːtə"), ("our", "ˌWə")
+    ("shone", "ʃˈɒn"), ("ate", "ˈɛt"), ("lever", "lˈiːvə"), ("semi", "sˈɛmi"), ("anti", "ˈanti"), (
+        "glacier", "ɡlˈasiə"
+    ), ("zebra", "zˈɛbɹə"), ("tube", "tjˈuːb"), ("youtube", "jˈuːtjˌuːb"), ("figure", "fˈɪɡə")
+    ("figures", "fˈɪɡəz"), ("lieutenant", "lɛftˈɛnənt"), ("ballet", "bˈalA"), ("buffet", "bˈʊfA"), (
+        "detail", "dˈiːtAl"
+    ), ("details", "dˈiːtAlz"), ("address", "ədɹˈɛs"), ("yogurt", "jˈɒɡət"), ("shan't", "ʃˈɑːnt"), ("were", "wɜː")
+    ("taco", "tˈakQ"), ("tacos", "tˈakQz"), ("macho", "mˈaʧQ"), ("bravo", "bɹˈɑːvQ"), ("avocado", "ˌavəkˈɑːdQ"), (
+        "sonata", "sənˈɑːtə"
+    ), ("almond", "ˈɑːmənd"), ("palm", "pˈɑːm"), ("pasta", "pˈastə"), ("massage", "mˈasɑːʒ")
+    ("bury", "bˈɛɹi"), ("buried", "bˈɛɹid"), ("aluminium", "ˌalʊmˈɪniəm")
+]
+/// Words, and the starts of words, with the long a of bath.
+const BROAD: [str; 47] = [
+    "ask", "after", "bath", "path", "class", "glass", "grass", "pass", "past", "last", "fast", "cast", "broadcast", "task", "mask", "basket", "half", "laugh", "dance", "chance", "answer", "can't", "example", "plant", "branch", "staff"
+    "craft", "draft", "shaft", "france", "advance", "advantage", "command", "demand", "castle", "master", "plaster", "disaster", "rather", "graph", "sample", "aunt", "vast", "raft", "forecast", "brass", "calf"
+]
+
+fn has(w: str, any: [str]) -> bool {
+    for x in any { if w.contains(x) { return true } }
+    false
+}
+
+fn is_broad(w: str) -> bool {
+    if w.starts_with("passion")
+            || w.starts_with("passive")
+            || w.starts_with("classic")
+            || w.starts_with("classif")
+            || w.starts_with("graphic")
+            || w.starts_with("passenger")
+            || w.starts_with("massive") {
+        return false
+    }
+    for b in BROAD { if w.starts_with(b) { return true } }
+    has(w, [
+        "paragraph", "photograph", "autograph", "aircraft", "overlast", "password", "bypass", "sunglass", "hourglass"
+        "footpath", "multitask", "minecraft"
+    ])
+}
+
+const VOWELS: str = "AIOWYiuæɑɔəɛɜɪʊʌᵊᵻ"
+fn is_vowel(c: str) -> bool { !c.is_empty() && VOWELS.contains(c) }
+
+/// A vowel with an r after it. `runs` is when that r carries on into another vowel, and `was` is the
+/// sound before.
+fn before_r(w: str, c: str, runs: bool, was: str, strong: bool) -> str {
+    if c == "ɑ" { return if runs && has(w, ["orr", "ora", "ority"]) { "ɒ" } else { "ɑː" } }
+    if c == "ɔ" {
+        return if runs
+                && has(w, ["orr", "oreign", "orest", "orang", "origin", "ority", "oric", "orid", "oral", "orat"])
+                && !has(w, ["story", "decorat"]) {
+            "ɒ"
+        } else {
+            "ɔː"
+        }
+    }
+    if c == "ɜ" {
+        return if runs && has(w, ["urry", "urrent", "urric", "orry", "ourage", "orough"]) { "ʌ" } else { "ɜː" }
+    }
+    if c == "ɪ" { return if runs && has(w, ["ir", "yr"]) { "ɪ" } else { "ɪə" } }
+    if c == "ɛ" {
+        if runs && has(w, ["arr", "para", "chara", "cara", "arity", "arat", "aris"]) && !has(w, ["area", "aring"]) {
+            return "a"
+        }
+        return if runs && has(w, ["er"]) && !has(w, ["ere", "wher"]) { "ɛ" } else { "ɛː" }
+    }
+    if c == "ʊ" { return if runs || was == "j" || has(w, ["ure"]) { "ʊə" } else { "ɔː" } }
+    alone(w, c, "ɹ", strong)
+}
+
+/// Any other sound. `strong` is when it is in the part of the word that is stressed.
+fn alone(w: str, c: str, next: str, strong: bool) -> str {
+    if c == "ɑ" { return if has(w, ["o", "wa", "qua"]) { "ɒ" } else { "ɑː" } }
+    if c == "ɔ" {
+        if next == "ɪ" { return "ɔ" }
+        if !w.starts_with("almost")
+                && has(w, ["ong", "og", "off", "oss", "ost", "oft", "oth", "cough", "trough", "wash"]) {
+            return "ɒ"
+        }
+        return if has(w, ["aw", "au", "al", "ough", "oad", "wat", "war"]) || !w.contains("o") { "ɔː" } else { "ɒ" }
+    }
+    if c == "æ" { return if is_broad(w) { "ɑː" } else { "a" } }
+    if c == "O" { return "Q" }
+    if c == "ɾ" || c == "ʔ" { return "t" }
+    if c == "ᵻ" { return "ɪ" }
+    if c == "i" { return if strong { "iː" } else { "i" } }
+    if c == "ɜ" { return "ɜː" }
+    if c == "u" { return if strong { "uː" } else { "u" } }
+    c.clone()
+}
+
+/// American phonemes as a British voice says them. `spelling` settles what the sounds alone don't.
+pub fn british(spelling: str, ipa: str) -> str {
+    let w = std.text.ascii_lower_str(spelling)
+    for t in THEIRS { if t.0 == w { return t.1.clone() } }
+    let s: Vec<str> = []
+    for c in ipa.chars() { s.push(std.text.from_scalar(c)) }
+    let out = ""
+    let strong = false
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s[i].clone()
+        let next = if i + 1 < s.len() { s[i + 1].clone() } else { "" }
+        if c == "ˈ" || c == "ˌ" {
+            strong = true
+            out.push(c)
+            i += 1
+            continue
+        }
+        // An r is said only before a vowel. `runs` is when it carries on into one.
+        let after = if i + 2 < s.len() {
+            if (s[i + 2] == "ˈ" || s[i + 2] == "ˌ") && i + 3 < s.len() { s[i + 3].clone() } else { s[i + 2].clone() }
+        } else {
+            ""
+        }
+        let r = next == "ɹ" && is_vowel(c)
+        let runs = r && is_vowel(after)
+        let was = if i > 0 {
+            if (s[i - 1] == "ˈ" || s[i - 1] == "ˌ") && i > 1 { s[i - 2].clone() } else { s[i - 1].clone() }
+        } else {
+            ""
+        }
+        let said = if r { before_r(w, c, runs, was, strong) } else { alone(w, c, next, strong) }
+        // New, tune and duke have a y in them.
+        let glide = (c == "u" || c == "ʊ" && r)
+            && (was == "n" || was == "t" || was == "ɾ" || was == "d")
+            && has(w, ["new", "neu", "nu", "tu", "du", "deu", "dew", "tew"])
+            && !w.contains("oo")
+        if glide {
+            // The y goes before the mark of stress: it starts nothing of its own.
+            if out.ends_with("ˈ") || out.ends_with("ˌ") {
+                let mark = out[out.len() - 2..].clone()
+                out = "${out[..out.len() - 2]}j$mark"
+            } else {
+                out.push("j")
+            }
+        }
+        out.push(said)
+        if is_vowel(c) { strong = false }
+        i += if r && !runs { 2 } else { 1 }
+    }
+    out
+}

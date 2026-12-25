@@ -1,0 +1,328 @@
+/// The moving backgrounds that come with Rolling, written in WGSL. They sit behind a window, so
+/// they are soft, slow, and quiet in the middle. Most are a handful of sines, which keeps them quick
+/// at 4K; aurora and beams add a little noise. The two of liquid metal are in liquid.blood.
+///
+/// Colours are mixed in OKLab so that nothing goes grey on the way. The last step of each adds
+/// less than one level of patterned noise, which stops wide gradients showing as bands.
+namespace rolling.shades
+
+const TAIL: str = """
+fn finish(c: vec3f, px: vec2f) -> vec4f {
+  return vec4f(clamp(c, vec3f(0.0), vec3f(1.0)) + vec3f((ign(px) - 0.5) / 255.0), 1.0);
+}
+"""
+
+const AURA: str = """
+struct Params {
+  // @color default(#0E3A5C) label("First")
+  one: vec3f,
+  // @color default(#F2A488) label("Second")
+  two: vec3f,
+  // @color default(#F3E3CC) label("Third")
+  three: vec3f,
+  // @color default(#3E8C8C) label("Fourth")
+  four: vec3f,
+  // @range(0, 2) step(0.01) default(0.5)
+  speed: f32,
+  // @range(0, 1) step(0.01) default(0.5)
+  flow: f32,
+  // @range(0, 1) step(0.01) default(0.55)
+  softness: f32,
+}
+fn shade(uv: vec2f, px: vec2f) -> vec4f {
+  let t = frame.time * params.speed;
+  var p = aspect_uv(px);
+  p += 0.36 * params.flow * vec2f(sin(p.y * 2.3 + t * 0.7), cos(p.x * 2.1 - t * 0.6));
+  p += 0.2 * params.flow * vec2f(sin(p.y * 4.1 - t * 0.9 + 1.7), cos(p.x * 3.7 + t * 0.8 + 0.6));
+  let k = mix(9.0, 2.2, params.softness);
+  let a = p - vec2f(-0.55 + 0.14 * sin(t * 0.50), 0.34 + 0.10 * cos(t * 0.43));
+  let b = p - vec2f(0.52 + 0.12 * cos(t * 0.37), 0.30 + 0.14 * sin(t * 0.41));
+  let c = p - vec2f(0.06 + 0.22 * sin(t * 0.31 + 1.0), -0.10 + 0.10 * cos(t * 0.53));
+  let d = p - vec2f(-0.28 + 0.20 * cos(t * 0.29 + 2.0), -0.44 + 0.08 * sin(t * 0.47));
+  let w = vec4f(exp(-k * dot(a, a)), exp(-k * dot(b, b)), 0.7 * exp(-1.4 * k * dot(c, c)), exp(-k * dot(d, d))) + vec4f(0.0005);
+  let lab = srgb_to_oklab(params.one) * w.x + srgb_to_oklab(params.two) * w.y + srgb_to_oklab(params.three) * w.z + srgb_to_oklab(params.four) * w.w;
+  return finish(oklab_to_srgb(lab / (w.x + w.y + w.z + w.w)), px);
+}
+"""
+
+const SILK: str = """
+struct Params {
+  // @color default(#0B1430) label("Shadow")
+  under: vec3f,
+  // @color default(#2F56A8) label("Cloth")
+  cloth: vec3f,
+  // @color default(#DCE8FF) label("Sheen")
+  sheen: vec3f,
+  // @range(0, 2) step(0.01) default(0.45)
+  speed: f32,
+  // @range(0.6, 4) step(0.1) default(1.6)
+  scale: f32,
+  // @range(0, 1) step(0.01) default(0.6)
+  folds: f32,
+  // @range(0, 1) step(0.01) default(0.5)
+  shine: f32,
+}
+fn shade(uv: vec2f, px: vec2f) -> vec4f {
+  let t = frame.time * params.speed;
+  let p = rot2(aspect_uv(px), 0.65) * params.scale;
+  // The cloth hangs in folds that lean on one another; each wave pushes the next along.
+  let sway = params.folds * (1.5 * sin(p.y * 1.3 + t * 0.5) + 0.7 * sin(p.y * 2.9 - p.x * 0.8 - t * 0.4 + 1.0));
+  let a = p.x * 3.1 + sway;
+  let b = p.x * 5.3 - p.y * 0.9 + 1.4 * sin(a * 0.7 + 0.6) + 0.6 * sway + t * 0.25;
+  let height = 0.62 * (0.5 + 0.5 * sin(a)) + 0.38 * (0.5 + 0.5 * sin(b));
+  let slope = 0.6 * cos(a) + 0.4 * cos(b);
+  let lit = clamp(0.12 + 0.72 * height + 0.34 * slope, 0.0, 1.0);
+  let edge = clamp(0.5 + 0.5 * cos(b - 0.9), 0.0, 1.0) * clamp(0.5 + 0.5 * cos(a - 0.7), 0.0, 1.0);
+  let light = params.shine * edge * edge * edge * edge;
+  let cloth = mix(srgb_to_oklab(params.under), srgb_to_oklab(params.cloth), lit * lit * (3.0 - 2.0 * lit));
+  return finish(oklab_to_srgb(mix(cloth, srgb_to_oklab(params.sheen), light)), px);
+}
+"""
+
+const DUNES: str = """
+struct Params {
+  // @color default(#F6D9B8) label("Sky")
+  sky: vec3f,
+  // @color default(#E79A7B) label("Distance")
+  away: vec3f,
+  // @color default(#3A2A4D) label("Foreground")
+  front: vec3f,
+  // @range(0, 2) step(0.01) default(0.4)
+  speed: f32,
+  // @range(0, 1) step(0.01) default(0.5)
+  height: f32,
+  // @range(0, 1) step(0.01) default(0.5)
+  haze: f32,
+}
+fn shade(uv: vec2f, px: vec2f) -> vec4f {
+  let t = frame.time * params.speed;
+  let x = aspect_uv(px).x;
+  let sky = srgb_to_oklab(params.sky);
+  let away = srgb_to_oklab(params.away);
+  let front = srgb_to_oklab(params.front);
+  let edge = 1.2 / frame.resolution.y;
+  // Front to back, stopping once nothing further can be seen.
+  var lab = vec3f(0.0);
+  var seen = 1.0;
+  for (var i = 5; i >= 0; i--) {
+    let f = f32(i) / 5.0;
+    let u = x * mix(2.0, 1.0, f);
+    let wave = 0.6 * sin(u * 2.1 + f * 7.1 + t * (0.25 + 0.35 * f)) + 0.3 * sin(u * 4.3 - f * 3.3 + t * 0.3) + 0.1 * sin(u * 8.7 + f * 11.0 - t * 0.4);
+    let gap = uv.y - (mix(0.30, 0.93, f) - 0.17 * params.height * wave * mix(0.5, 1.0, f));
+    if (gap > -edge) {
+      let hill = mix(away, front, f * f * 0.7 + f * 0.3);
+      // Each hill is lightest along its ridge and sinks into haze lower down.
+      let lit = mix(mix(hill, sky, 0.16), mix(hill, sky, 0.45 * params.haze * (1.0 - f)), smoothstep(0.0, 0.22, gap));
+      let cover = smoothstep(-edge, edge, gap);
+      lab += lit * cover * seen;
+      seen *= 1.0 - cover;
+      if (seen < 0.002) { break; }
+    }
+  }
+  lab += seen * mix(mix(sky, away, 0.12), sky, smoothstep(0.0, 0.5, uv.y));
+  return finish(oklab_to_srgb(lab), px);
+}
+"""
+
+const AURORA: str = """
+struct Params {
+  // @color default(#060B1C) label("Night")
+  night: vec3f,
+  // @color default(#17325A) label("Horizon")
+  horizon: vec3f,
+  // @color default(#48F0B0) label("Curtain")
+  curtain: vec3f,
+  // @color default(#7A6BFF) label("Fringe")
+  fringe: vec3f,
+  // @range(0, 2) step(0.01) default(0.5)
+  speed: f32,
+  // @range(0, 2) step(0.01) default(1)
+  brightness: f32,
+  // @range(0, 1) step(0.01) default(0.5)
+  height: f32,
+}
+fn shade(uv: vec2f, px: vec2f) -> vec4f {
+  let t = frame.time * params.speed;
+  let p = aspect_uv(px);
+  var light = vec3f(0.0);
+  for (var i = 0; i < 3; i++) {
+    let f = f32(i);
+    let x = p.x * 1.2 + f * 1.7;
+    let bend = 0.15 * sin(x * 1.6 + t * 0.45 + f * 2.1) + 0.07 * sin(x * 3.7 - t * 0.6 + f * 4.0) + 0.02 * sin(x * 9.0 + t * 0.9);
+    let h = p.y + 0.20 - 0.17 * f - bend;
+    let rays = 0.45 + 0.55 * vnoise(vec2f(x * 10.0 + bend * 14.0, t * 0.5 + f * 9.0));
+    let body = smoothstep(-0.07, 0.05, h) * exp(-max(h, 0.0) * mix(8.0, 2.6, params.height)) * rays;
+    light += mix(params.curtain, params.fringe, clamp(h * 2.6, 0.0, 1.0)) * body * (1.0 - 0.24 * f);
+  }
+  let sky = mix_oklab(params.horizon, params.night, smoothstep(0.0, 0.75, 1.0 - uv.y));
+  let glow = light * params.brightness * 0.72;
+  // Light adds up like light, and never burns out.
+  return finish(vec3f(1.0) - (vec3f(1.0) - sky) * exp(-glow), px);
+}
+"""
+
+const FLUTED: str = """
+struct Params {
+  // @color default(#F4EBDD) label("Light")
+  light: vec3f,
+  // @color default(#E4674A) label("Warm")
+  warm: vec3f,
+  // @color default(#27407A) label("Cool")
+  cool: vec3f,
+  // @range(0, 2) step(0.01) default(0.45)
+  speed: f32,
+  // @range(4, 40) step(1) default(16)
+  flutes: f32,
+  // @range(0, 1) step(0.01) default(0.5)
+  depth: f32,
+  // @angle default(0.0)
+  angle: f32,
+}
+fn shade(uv: vec2f, px: vec2f) -> vec4f {
+  let t = frame.time * params.speed;
+  let q = rot2(aspect_uv(px), params.angle);
+  let cell = fract(q.x * params.flutes) - 0.5;
+  // A flute is a lens: it squeezes what is behind it, more towards its edges.
+  var p = vec2f(q.x + cell * abs(cell) * params.depth * 1.5, q.y);
+  p += 0.22 * vec2f(sin(p.y * 2.4 + t * 0.6), cos(p.x * 2.0 - t * 0.5));
+  let a = p - vec2f(0.34 * sin(t * 0.37), 0.26 * cos(t * 0.31));
+  let b = p - vec2f(-0.42 + 0.16 * cos(t * 0.41), -0.34 + 0.1 * sin(t * 0.33));
+  let warm = exp(-7.0 * dot(a, a));
+  let cool = exp(-3.0 * dot(b, b));
+  var lab = mix(srgb_to_oklab(params.light), srgb_to_oklab(params.cool), smoothstep(0.1, 0.9, cool));
+  lab = mix(lab, srgb_to_oklab(params.warm), smoothstep(0.15, 0.95, warm));
+  // The edge between two flutes catches a little light on one side and shade on the other.
+  lab.x += params.depth * 0.09 * cell * smoothstep(0.25, 0.5, abs(cell));
+  return finish(oklab_to_srgb(lab), px);
+}
+"""
+
+const CONTOURS: str = """
+struct Params {
+  // @color default(#10231F) label("Low")
+  low: vec3f,
+  // @color default(#2C5A4C) label("High")
+  high: vec3f,
+  // @color default(#CFE6C8) label("Lines")
+  line: vec3f,
+  // @range(0, 2) step(0.01) default(0.4)
+  speed: f32,
+  // @range(0.5, 4) step(0.1) default(1.4)
+  scale: f32,
+  // @range(3, 24) step(1) default(16)
+  levels: f32,
+  // @range(0, 1) step(0.01) default(0.45)
+  strength: f32,
+}
+fn shade(uv: vec2f, px: vec2f) -> vec4f {
+  let t = frame.time * params.speed;
+  let p = aspect_uv(px) * params.scale;
+  let q = p + 0.35 * vec2f(sin(p.y * 1.7 + t * 0.3), cos(p.x * 1.5 - t * 0.25));
+  // Written out, so that the slope is exact and every line comes out the same width.
+  let a = vec3f(1.9, 1.3, 0.2 + t * 0.21);
+  let b = vec3f(-1.2, 2.6, 1.7 - t * 0.17);
+  let c = vec3f(3.3, -1.1, 4.0 + t * 0.13);
+  let d = vec3f(2.2, 3.9, 2.5 - t * 0.11);
+  let w = vec4f(dot(q, a.xy) + a.z, dot(q, b.xy) + b.z, dot(q, c.xy) + c.z, dot(q, d.xy) + d.z);
+  let up = vec4f(0.34, 0.30, 0.22, 0.14);
+  let height = 0.5 + 0.5 * dot(up, sin(w));
+  let k = 0.5 * up * cos(w);
+  let flat = k.x * a.xy + k.y * b.xy + k.z * c.xy + k.w * d.xy;
+  // The warp above bends the slope too.
+  let slope = vec2f(flat.x - flat.y * 0.525 * sin(p.x * 1.5 - t * 0.25), flat.y + flat.x * 0.595 * cos(p.y * 1.7 + t * 0.3));
+  let m = min(frame.resolution.x, frame.resolution.y);
+  let step_px = max(length(slope) * params.scale * params.levels / m, 0.00001);
+  let at = height * params.levels;
+  let away = abs(fract(at) - 0.5);
+  // Where the ground is nearly level a line would spread out, so it fades instead.
+  let fade = smoothstep(0.0, 0.0025, step_px * m / 1080.0);
+  let line = (1.0 - smoothstep(0.35 * m / 1080.0, 0.35 * m / 1080.0 + 1.1, (0.5 - away) / step_px)) * fade;
+  let ground = mix(srgb_to_oklab(params.low), srgb_to_oklab(params.high), smoothstep(0.1, 0.9, (floor(at) + 0.5) / params.levels));
+  return finish(oklab_to_srgb(mix(ground, srgb_to_oklab(params.line), line * params.strength)), px);
+}
+"""
+
+const HORIZON: str = """
+struct Params {
+  // @color default(#06070D) label("Space")
+  space: vec3f,
+  // @color default(#3F6BFF) label("Glow")
+  glow: vec3f,
+  // @color default(#F3E9FF) label("Rim")
+  rim: vec3f,
+  // @range(0, 2) step(0.01) default(0.5)
+  speed: f32,
+  // @range(0, 1) step(0.01) default(0.62)
+  height: f32,
+  // @range(0, 1) step(0.01) default(0.5)
+  curve: f32,
+  // @range(0, 1) step(0.01) default(0.55)
+  spread: f32,
+}
+fn shade(uv: vec2f, px: vec2f) -> vec4f {
+  let t = frame.time * params.speed;
+  let p = aspect_uv(px);
+  // The edge of a planet, seen from far enough away to see it curve.
+  let size = mix(5.0, 0.75, sqrt(params.curve));
+  let from = p - vec2f(0.0, params.height * 0.7 - 0.1 - size);
+  let gap = length(from) - size;
+  // The sun is behind it, and drifts along the edge.
+  let sun = p.x - 0.42 * sin(t * 0.3 + 0.5);
+  let near = exp(-sun * sun * 1.7);
+  let up = max(gap, 0.0);
+  let down = min(gap, 0.0);
+  let reach = mix(12.0, 2.6, params.spread) * mix(1.7, 0.8, near);
+  let air = exp(-up * reach) * smoothstep(-0.006, 0.006, gap);
+  let ground = exp(down * 11.0) * 0.30 * (1.0 - smoothstep(-0.006, 0.006, gap));
+  let power = (0.10 + 0.90 * near) * (air + ground);
+  let hot = exp(-up * 34.0) * exp(down * 160.0) * near;
+  var lab = mix(srgb_to_oklab(params.space), srgb_to_oklab(params.glow), clamp(power, 0.0, 1.0));
+  lab = mix(lab, srgb_to_oklab(params.rim), clamp(hot * 1.05, 0.0, 1.0));
+  return finish(oklab_to_srgb(lab), px);
+}
+"""
+
+const BEAMS: str = """
+struct Params {
+  // @color default(#0F1C2E) label("Air")
+  air: vec3f,
+  // @color default(#2F5873) label("Haze")
+  mist: vec3f,
+  // @color default(#FFE3B0) label("Light")
+  light: vec3f,
+  // @xy default(0.2, 0.0) label("Source")
+  source: vec2f,
+  // @range(0, 2) step(0.01) default(0.4)
+  speed: f32,
+  // @range(2, 20) step(1) default(8)
+  beams: f32,
+  // @range(0, 1) step(0.01) default(0.55)
+  strength: f32,
+}
+fn shade(uv: vec2f, px: vec2f) -> vec4f {
+  let t = frame.time * params.speed;
+  let m = min(frame.resolution.x, frame.resolution.y);
+  let from = (vec2f(params.source.x, params.source.y - 0.18) * frame.resolution - px) / m;
+  let d = length(from);
+  let turn = atan2(from.x, -from.y);
+  let rays = 0.6 * vnoise(vec2f(turn * params.beams, t * 0.35)) + 0.4 * vnoise(vec2f(turn * params.beams * 2.3 + 9.0, 4.0 - t * 0.5));
+  let shaft = smoothstep(0.32, 0.82, rays) * exp(-d * 0.95);
+  let bloom = exp(-d * 2.4);
+  let base = mix(srgb_to_oklab(params.mist), srgb_to_oklab(params.air), smoothstep(0.0, 1.3, d));
+  return finish(oklab_to_srgb(mix(base, srgb_to_oklab(params.light), clamp(params.strength * (1.15 * shaft + 0.75 * bloom), 0.0, 1.0))), px);
+}
+"""
+
+/// Written name, then source.
+const ALL: [(str, str); 10] = [
+    ("blood", BLOOD), ("murk", MURK)
+    ("aura", AURA), ("silk", SILK), ("dunes", DUNES), ("aurora", AURORA)
+    ("fluted_glass", FLUTED), ("contours", CONTOURS), ("horizon", HORIZON), ("beams", BEAMS)
+]
+
+pub fn ids() -> Vec<str> { [s.0.clone() for s in ALL] }
+
+pub fn source(id: str) -> Option<str> {
+    for s in ALL { if s.0 == id { return .Some("${s.1}$TAIL") } }
+    .None
+}

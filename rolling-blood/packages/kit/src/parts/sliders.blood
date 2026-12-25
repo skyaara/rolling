@@ -1,0 +1,205 @@
+/// What sets one thing: a slider for a number, a switch for on or off, and how far something has got.
+namespace kit
+
+/// What a slider moves, and how its track looks.
+pub struct Slide {
+    pub value: f64
+    pub low: f64 = 0.0
+    pub high: f64 = 1.0
+    pub step: f64 = 0.0
+    pub width: f32 = 156.0
+    pub fill: u64 = SOFT
+    /// Colours along the track, for picking a colour. Replaces the fill.
+    pub shades: Vec<u64> = []
+    /// Places worth marking on the track, in the slider's own units.
+    pub marks: Vec<f64> = []
+    /// What it comes as, which clicking twice puts back.
+    pub usual: Option<f64> = Option.None
+}
+
+/// Room for the thumb, which grows a little when touched.
+const THUMB: f32 = 14.0
+
+pub fn slider<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, label: str, s: Slide, send: |f64| -> Msg) {
+    slider_said(mut v, key, label, "", s, send)
+}
+
+/// `shown` is how its value is written beside it, which is also how it is read out.
+fn slider_said<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, label: str, shown: str, s: Slide, send: |f64| -> Msg) {
+    let spec = ui.kit.SliderSpec { min: s.low.to_f32(), max: s.high.to_f32(), step: s.step.to_f32(), width: s.width }
+    let now = s.value.to_f32()
+    let travel = s.width - THUMB
+    let ratio = ui.kit.slider_ratio(now, spec)
+    v.stack(key, ui.Box { w: .Fixed(s.width), h: .Fixed(ROW) }) { mut v =>
+        let owner = v.scope_id().child("grip")
+        let glow = lit(mut v, owner, "lit")
+        // The thumb glides wherever the value goes, so a click, an undo or a preset is seen moving.
+        let at = ui.clamp01(v.spring("at", ratio, follow()))
+        bare_press(mut v, "grip", label, send(ui.kit.slider_step_by(now, 1, spec).to_f64()))
+        v.describe(0, if shown.is_empty() { "${std.f32.round(ratio * 100.0).to_u64()}%" } else { shown })
+        v.on_drag { ev =>
+            if ev.kind is .Cancel { return .None }
+            let next = ui.kit.slider_from_ratio((ev.x - ev.rect.x - THUMB / 2.0) / (ev.rect.w - THUMB), spec)
+            if next == now { .None } else { .Some(send(next.to_f64())) }
+        }
+        v.on_input { move e =>
+            if e.kind is .Down { button: _, clicks } {
+                if clicks >= 2 { if s.usual is .Some(x) { return .Send(send(x)) } }
+            }
+            .Pass
+        }
+        let less = send(ui.kit.slider_step_by(now, -1, spec).to_f64())
+        let more = send(ui.kit.slider_step_by(now, 1, spec).to_f64())
+        v.on_key(.Left, ui.Mods {}, less.clone())
+        v.on_key(.Down, ui.Mods {}, move less)
+        v.on_key(.Right, ui.Mods {}, more.clone())
+        v.on_key(.Up, ui.Mods {}, move more)
+        v.on_key(.Home, ui.Mods {}, send(s.low))
+        v.on_key(.End, ui.Mods {}, send(s.high))
+        track(mut v, s, spec, at, glow)
+        marked(mut v, s, spec)
+        let size = 12.0 + glow * 2.0
+        v.row("thumb-row", ui.Box {
+            h: .Fill
+            align: .Center
+            style: v.style(ui.Style {
+                pad: ui.Insets { left: travel * at + (THUMB - size) / 2.0, top: 0.0, right: 0.0, bottom: 0.0 }
+            })
+        }) { mut v =>
+            v.decorative()
+            v.row("thumb", ui.Box {
+                w: .Fixed(size), h: .Fixed(size), style: v.style(ui.Style {
+                    corners: .Circle, bg: .Some(
+                        mix(INK, WHITE, glow)
+                    ), clip_children: true, shadow_blur: 3.0 + glow * 3.0, shadow_dy: 1.0, shadow_alpha: 0.45, focus_for: owner
+                })
+            }) { mut v => sheen(mut v, size, 1.0) }
+        }
+    }
+}
+
+/// The rail of a slider, filled up to `at` of the way, or the colours along it.
+fn track<Msg>(mut v: ui.View<Msg>, s: Slide, spec: ui.kit.SliderSpec, at: f32, glow: f32) {
+    let travel = s.width - THUMB
+    v.row("track-row", ui.Box {
+        h: .Fill, align: .Center, style: v.style(ui.Style { pad: ui.Insets.xy(1.0, 0.0) })
+    }) { mut v =>
+        v.decorative()
+        if s.shades.len() > 1 {
+            v.row("shades", ui.Box {
+                h: .Fixed(8.0), style: v.style(ui.Style { corners: .Capsule, clip_children: true })
+            }) { mut v =>
+                for i in 1..s.shades.len() {
+                    v.col_ix(i, ui.Box {
+                        h: .Fill
+                        style: v.style(ui.Style {
+                            gradient: .Some(ui.Gradient { from: ink(s.shades[i - 1]), to: ink(s.shades[i]) })
+                        })
+                    }) { mut _v => }
+                }
+            }
+        } else {
+            v.row("track", ui.Box {
+                h: .Fixed(TIGHT)
+                style: v.style(ui.Style {
+                    corners: .Capsule, bg: .Some(mix(HELD, EDGE, glow)), clip_children: true
+                })
+            }) { mut v =>
+                // One that goes both ways fills from its middle.
+                let zero = if s.low < 0.0 { ui.kit.slider_ratio(0.0, spec) } else { 0.0 }
+                let from = if zero > 0.0 { travel * std.f32.min(zero, at) + THUMB / 2.0 } else { 0.0 }
+                let to = if at > 0.0 || zero > 0.0 { travel * std.f32.max(zero, at) + THUMB / 2.0 } else { 0.0 }
+                if from > 0.0 { v.spacer("before", .Fixed(from), .Fill) }
+                v.rect("done", ui.Box {
+                    w: .Fixed(std.f32.max(0.0, to - from))
+                    h: .Fill
+                    style: v.style(ui.Style { bg: .Some(mix(s.fill, INK, glow * 0.6)) })
+                })
+            }
+        }
+    }
+}
+
+/// The places marked on it. They sit just over the track, where the thumb never hides them.
+fn marked<Msg>(mut v: ui.View<Msg>, s: Slide, spec: ui.kit.SliderSpec) {
+    let travel = s.width - THUMB
+    for i in 0..s.marks.len() {
+        let x = travel * ui.kit.slider_ratio(s.marks[i].to_f32(), spec) + THUMB / 2.0 - 1.5
+        v.row_ix(i, ui.Box {
+            h: .Fill, style: v.style(ui.Style { pad: ui.Insets { left: x, top: TIGHT, right: 0.0, bottom: 0.0 } })
+        }) { mut v =>
+            v.decorative()
+            v.rect("mark", ui.Box {
+                w: .Fixed(3.0), h: .Fixed(3.0), style: v.style(ui.Style { corners: .Circle, bg: .Some(ink(SOFT)) })
+            })
+        }
+    }
+}
+
+/// A named slider with its value at the end of the row.
+pub fn knob<Msg: std.Clone>(mut v: ui.View<Msg>, name: str, shown: str, s: Slide, send: |f64| -> Msg) {
+    v.row(name, ui.Box { h: .Fixed(ROW), align: .Center }) { mut v =>
+        column(mut v, "name", name, NAME, .Left, SOFT)
+        slider_said(mut v, "slide", name, shown, s, send)
+        v.space()
+        column(mut v, "value", shown, VALUE - NEAR, .Right, INK)
+    }
+}
+
+pub fn toggle<Msg>(mut v: ui.View<Msg>, name: str, on: bool, move msg: Msg) {
+    v.row(name, ui.Box { h: .Fixed(ROW), align: .Center }) { mut v =>
+        words(mut v, "name", name, TEXT, ui.FACE_REGULAR, SOFT)
+        v.space()
+        flick(mut v, name, on, move msg)
+    }
+}
+
+/// The switch by itself, for a row that already says what it is for.
+pub fn flick<Msg>(mut v: ui.View<Msg>, name: str, on: bool, move msg: Msg) {
+    v.stack("switch", ui.Box { w: .Fixed(30.0), h: .Fixed(16.0) }) { mut v =>
+        let owner = v.scope_id().child("flip")
+        let glow = lit(mut v, owner, "lit")
+        // The knob's far side goes first, so it stretches across and gathers itself.
+        let left = v.spring("left", if on { 16.0 } else { 2.0 }, left_edge())
+        let right = v.spring("right", if on { 28.0 } else { 14.0 }, right_edge())
+        let k = ui.clamp01(v.spring("on", if on { 1.0 } else { 0.0 }, touch()))
+        v.row("rail", ui.Box {
+            h: .Fill
+            align: .Center
+            style: v.style(ui.Style {
+                corners: .Capsule
+                bg: .Some(blend(mix(HELD, EDGE_OVER, glow), mix(INK, WHITE, glow), k))
+                pad: ui.Insets { left: std.f32.max(1.0, left), top: 2.0, right: 0.0, bottom: 2.0 }
+                focus_for: owner
+            })
+        }) { mut v =>
+            v.decorative()
+            v.row("knob", ui.Box {
+                w: .Fixed(std.f32.clamp(right - left, 10.0, 24.0))
+                h: .Fixed(12.0)
+                style: v.style(ui.Style {
+                    corners: .Capsule
+                    clip_children: true
+                    bg: .Some(mix(INK, SHELL, k))
+                    shadow_blur: RAISED.blur
+                    shadow_dy: RAISED.drop
+                    shadow_alpha: RAISED.dark
+                })
+            }) { mut v => sheen(mut v, 12.0, 1.0) }
+        }
+        bare_press(mut v, "flip", name, move msg)
+        v.describe_switch(on)
+    }
+}
+
+/// How far something has got, from 0 to 1.
+pub fn progress<Msg>(mut v: ui.View<Msg>, key: str, w: f32, done: f32, tint: u64) {
+    let k = ui.clamp01(v.spring("$key got", done, slide()))
+    v.row(key, ui.Box {
+        w: .Fixed(w)
+        h: .Fixed(TIGHT)
+        style: v.style(ui.Style { corners: .Capsule, bg: .Some(ink(HELD)), clip_children: true })
+    }) { mut v =>
+        v.rect("done", ui.Box { w: .Fixed(w * k), h: .Fill, style: v.style(ui.Style { bg: .Some(ink(tint)) }) })
+    }
+}

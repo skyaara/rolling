@@ -1,0 +1,208 @@
+/// What a symbol does, said beside it once the pointer has rested on it or the keyboard has come to
+/// it. No control draws its own: what is under the pointer is looked up in what was last drawn, so
+/// nothing can be left without one, and it lies over everything, whatever it stands in.
+namespace kit
+
+/// What there is to say about one control, and where the control is.
+@derive(Copy)
+priv struct Seen { node: u64, on: On }
+
+/// What the pointer is on, which its shape says: something to press, somewhere to type, or neither.
+@derive(Copy, Eq, Show)
+pub enum On { Nothing, Button, Field }
+
+pub struct Tip {
+    /// The control it is about.
+    pub about: ui.Id = ui.Id.none()
+    pub said: str = ""
+    pub at: ui.Rect = ui.Rect.zero()
+    /// For words that are there but may be cut short: how much room they have, and in which letters.
+    /// With 0 they are always said.
+    pub room: f32 = 0.0
+    pub font: ui.Font = ui.Font.sized(TEXT, ui.FACE_REGULAR)
+}
+
+pub struct Under {
+    pub on: On = .Nothing
+    pub tip: Tip = Tip {}
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub pressed: bool = false
+    pub keyed: ui.Id = ui.Id.none()
+}
+
+fn holds(r: ui.Rect, x: f32, y: f32) -> bool { x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h }
+
+/// The same for what something is clipped to, which is empty when it isn't clipped.
+fn in_clip(r: ui.Rect, x: f32, y: f32) -> bool { r.w <= 0.0 && r.h <= 0.0 || holds(r, x, y) }
+
+/// The words of a node of what was drawn.
+fn said_by(d: ui.engine.Decl, i: u64) -> str {
+    let from = d.text_at[i].to_u64()
+    std.text.from_utf8_lossy(d.bytes[from..from + d.text_len[i].to_u64()])
+}
+
+/// What was last drawn under the pointer, and what the keyboard is on when it is being used.
+pub fn under<Msg>(w: ui.Scene<Msg>) -> Under {
+    let (x, y) = (w.eph.pointer_x, w.eph.pointer_y)
+    let out = Under {
+        x
+        y
+        pressed: !w.pressed().is_none() || !w.drag_id().is_none()
+        keyed: if w.focus_visible() { w.focused() } else { ui.Id.none() }
+    }
+    if !(w.eph.pointer is .Hovers) { return out }
+    if at_point(w, x, y) is .Some(s) {
+        out.on = s.on
+        out.tip = tip_of(w, s.node, x, y)
+    }
+    out
+}
+
+/// The same about the control the keyboard is on.
+pub fn about_keyed<Msg>(w: ui.Scene<Msg>) -> Tip {
+    let id = w.focused()
+    let d = w.slab.v.decl
+    if w.slab.shown.presented.len() < d.len() { return Tip {} }
+    for i in 0..d.len() { if d.id[i] == id { return tip_of(w, i, -1.0, -1.0) } }
+    Tip {}
+}
+
+/// The topmost button, box to type in, or line of words at a place. One that can't be pressed now
+/// counts too, since that is when it most needs a name.
+fn at_point<Msg>(w: ui.Scene<Msg>, x: f32, y: f32) -> Option<Seen> {
+    let d = w.slab.v.decl
+    let shown = w.slab.shown
+    let n = d.len()
+    if shown.presented.len() < n || shown.clip.len() < n || shown.alpha.len() < n { return .None }
+    let fields: Vec<u64> = [m.node.to_u64() for m in d.marks if m.field_label is .Some(_)]
+    let found: Option<Seen> = .None
+    // How far whatever lies over the window goes, and whether it hides what is under it here.
+    let (over_to, hidden): (u64, bool) = (0, false)
+    for i in 0..n {
+        let style = d.styles[d.style[i].to_u64()]
+        if style.overlay {
+            over_to = std.num.max(over_to, d.end[i].to_u64())
+            if style.blocks_input && shown.alpha[i] > 0.02 && holds(shown.presented[i], x, y) {
+                hidden = true
+                found = .None
+            }
+        }
+        if hidden && i >= over_to { continue }
+        let button = d.kind[i] is .Button
+        let field = fields.contains(i)
+        if !button && !field && !(d.kind[i] is .Text) || shown.alpha[i] < 0.5 { continue }
+        if !holds(shown.presented[i], x, y) || !in_clip(shown.clip[i], x, y) { continue }
+        if button || field {
+            found = .Some(Seen {
+                node: i
+                on: if field {
+                    .Field
+                } else if is_off(d, i) || is_edge(shown.presented[i]) {
+                    .Nothing
+                } else {
+                    .Button
+                }
+            })
+        } else if found.is_none() { found = .Some(Seen { node: i, on: .Nothing }) }
+    }
+    found
+}
+
+fn is_off(d: ui.engine.Decl, i: u64) -> bool {
+    for m in d.marks { if m.node.to_u64() == i && (m.flags & ui.DISABLED) != 0 { return true } }
+    false
+}
+/// A line that is dragged, which has a pointer of its own and nothing to say.
+fn is_edge(r: ui.Rect) -> bool { r.w <= NEAR || r.h <= NEAR }
+
+fn tip_of<Msg>(w: ui.Scene<Msg>, i: u64, x: f32, y: f32) -> Tip {
+    let d = w.slab.v.decl
+    let shown = w.slab.shown
+    let at = shown.presented[i]
+    let own = Tip {
+        about: d.id[i]
+        said: said_by(d, i)
+        at
+        room: std.f32.max(1.0, at.w - d.pad[i].left - d.pad[i].right)
+        font: d.font[i]
+    }
+    if !(d.kind[i] is .Button) {
+        return if at.h < d.font[i].size_pt * 2.0 && !own.said.is_empty() { own } else { Tip {} }
+    }
+    if own.said.is_empty() || is_edge(at) { return Tip {} }
+    if d.font[i].size_pt > 0.0 { return own }
+    // A slider or a switch has its name beside it.
+    for m in d.marks { if m.node.to_u64() == i && (m.is_switch || m.value_len > 0) { return Tip {} } }
+    // The words drawn on it, if any. They say enough, unless they were cut short.
+    let any = false
+    let up = d.parent[i].to_u64()
+    if up < d.len() {
+        for k in up..d.end[up].to_u64() {
+            if !(d.kind[k] is .Text) || d.text_len[k] == 0 || shown.alpha[k] < 0.3 { continue }
+            let r = shown.presented[k]
+            if !holds(at, r.x + r.w / 2.0, r.y + r.h / 2.0) { continue }
+            let words = said_by(d, k)
+            if words.ends_with("…") { return Tip { room: 0.0, ..own } }
+            if !any || holds(r, x, y) {
+                own.said = words
+                own.room = r.w
+                own.font = d.font[k]
+            }
+            any = true
+        }
+    }
+    if any { return own }
+    // Something large, like the pad a camera is turned on, is no symbol.
+    if at.w > LIST / 2.0 || at.h > SQUARE { return Tip {} }
+    Tip { room: 0.0, ..own }
+}
+
+/// Draws it under what it is about, or over that when there is no room under it, and always inside
+/// a window `w` by `tall`. `keys` is what does the same on the keyboard.
+pub fn tip<Msg>(mut v: ui.View<Msg>, t: Tip, keys: str, on: bool, w: f32, tall: f32) {
+    let k = ui.clamp01(v.spring("tip", if on { 1.0 } else { 0.0 }, pop()))
+    if k <= 0.01 || t.said.is_empty() { return }
+    if t.room > 0.0 && v.measure_text(t.said, t.font) <= t.room + 0.5 { return }
+    let font = ui.Font.sized(LABEL, ui.FACE_MEDIUM)
+    let most = std.f32.min(LIST, w - NEAR * 4.0)
+    let long = std.f32.ceil(v.measure_text(t.said, font)) + 1.0
+    let more = if keys.is_empty() {
+        0.0
+    } else {
+        std.f32.ceil(v.measure_text(keys, ui.Font.sized(LABEL, ui.FACE_REGULAR))) + CLEAR + 1.0
+    }
+    let wraps = long + more > most
+    let wide = (if wraps { most } else { long + more }) + NEAR * 2.0
+    // A name that goes on to more lines than one is as tall as it turns out to be.
+    let lines = if wraps { std.f32.ceil(long * 1.12 / (most - more)) } else { 1.0 }
+    let high = SLIM + (lines - 1.0) * WIDE
+    let x = std.f32.round(std.f32.clamp(t.at.x + (t.at.w - wide) / 2.0, NEAR, std.f32.max(NEAR, w - wide - NEAR)))
+    let under = t.at.y + t.at.h + TIGHT
+    let y = if under + high <= tall - NEAR { under } else { std.f32.max(NEAR, t.at.y - TIGHT - high) }
+    v.col("tip place", ui.Box {
+        h: .Fill
+        style: v.style(ui.Style {
+            overlay: true
+            blocks_input: false
+            opacity: k
+            pad: ui.Insets { left: x, top: std.f32.round(y), right: 0.0, bottom: 0.0 }
+        })
+    }) { mut v =>
+        v.decorative()
+        v.row("tip", ui.Box {
+            w: .Fixed(wide), h: .Fixed(high), align: .Center, gap: CLEAR, style: v.style(ui.Style {
+                radius: INNER, bg: .Some(
+                    ink(FLOAT)
+                ), border_w: 1.0, border: .Some(ink(EDGE)), pad: ui.Insets.xy(NEAR, 0.0), shadow_blur: HANGS.blur, shadow_dy: HANGS.drop, shadow_alpha: HANGS.dark * k
+            })
+        }) { mut v =>
+            if wraps {
+                v.text_box("say", t.said, .Fill, .Hug, v.style(ui.Style { font, color: .Some(ink(INK)) }))
+            } else {
+                words(mut v, "say", t.said, LABEL, ui.FACE_MEDIUM, INK)
+            }
+            if !keys.is_empty() { words(mut v, "keys", keys, LABEL, ui.FACE_REGULAR, SOFT) }
+        }
+    }
+}

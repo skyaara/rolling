@@ -18,7 +18,10 @@ enum Deed { Cut { from: u8, to: u8 }, Split { i: u8, at: u8 }, Drop { i: u8 }, S
 /// `long` seconds of recording, and at most `most` clips, one of them a card.
 struct Bench { long: u8, most: u64 }
 
-fn has_card(r: Reel) -> bool { for b in r.bits { if b.card { return true } }; false }
+fn has_card(r: Reel) -> bool {
+    for b in r.bits { if b.card { return true } }
+    false
+}
 
 /// What is left of a clip's seconds, as the runs that are still next to each other.
 fn runs(b: Bit, from: u8, to: u8) -> Vec<Bit> {
@@ -26,7 +29,11 @@ fn runs(b: Bit, from: u8, to: u8) -> Vec<Bit> {
     for s in b.from..b.to {
         if s >= from && s < to { continue }
         let n = out.len()
-        if n > 0 && out[n - 1].to == s { out[n - 1].to = s + 1 } else { out.push(Bit { from: s, to: s + 1, card: false }) }
+        if n > 0 && out[n - 1].to == s {
+            out[n - 1].to = s + 1
+        } else {
+            out.push(Bit { from: s, to: s + 1, card: false })
+        }
     }
     out
 }
@@ -58,7 +65,10 @@ impl verify.Model<Reel, Deed> for Bench {
             }
             .Split { i, at } => for k in 0..n {
                 let b = all[k]
-                if k != i.to_u64() || b.card || at <= b.from || at >= b.to { out.push(b); continue }
+                if k != i.to_u64() || b.card || at <= b.from || at >= b.to {
+                    out.push(b)
+                    continue
+                }
                 out.push(Bit { from: b.from, to: at, card: false })
                 out.push(Bit { from: at, to: b.to, card: false })
             }
@@ -69,11 +79,17 @@ impl verify.Model<Reel, Deed> for Bench {
                 let at = std.num.min(to.to_u64(), n - 1)
                 let rest = out.clone()
                 out = []
-                for k in 0..rest.len() { if k == at { out.push(all[i.to_u64()]) }; out.push(rest[k]) }
+                for k in 0..rest.len() {
+                    if k == at { out.push(all[i.to_u64()]) }
+                    out.push(rest[k])
+                }
                 if at >= rest.len() { out.push(all[i.to_u64()]) }
             }
             .Card { i } => {
-                for k in 0..n { if k == i.to_u64() { out.push(Bit { from: 0, to: 1, card: true }) }; out.push(all[k]) }
+                for k in 0..n {
+                    if k == i.to_u64() { out.push(Bit { from: 0, to: 1, card: true }) }
+                    out.push(all[k])
+                }
                 if i.to_u64() >= n { out.push(Bit { from: 0, to: 1, card: true }) }
             }
         }
@@ -82,19 +98,34 @@ impl verify.Model<Reel, Deed> for Bench {
 
     fn check(m: Bench, s: Reel, mut broken: Vec<verify.FailureId>) {
         if s.bits.is_empty() { broken.push(verify.FailureId.invariant("clips", .Custom("nothing is left"))) }
-        for b in s.bits { if b.from >= b.to || b.to > m.long { broken.push(verify.FailureId.invariant("clips", .Custom("a clip is empty or runs past the end"))) } }
+        for b in s.bits {
+            if b.from >= b.to || b.to > m.long {
+                broken.push(verify.FailureId.invariant("clips", .Custom("a clip is empty or runs past the end")))
+            }
+        }
     }
 }
 
 impl verify.Named<Deed> for Bench {
-    fn action_name(m: Bench, a: Deed) -> str { match a { .Cut { .. } => "cut", .Split { .. } => "split", .Drop { .. } => "drop", .Shift { .. } => "move", .Card { .. } => "card" } }
+    fn action_name(m: Bench, a: Deed) -> str {
+        match a {
+            .Cut { .. } => "cut"
+            .Split { .. } => "split"
+            .Drop { .. } => "drop"
+            .Shift { .. } => "move"
+            .Card { .. } => "card"
+        }
+    }
 }
 
 /// The real thing, seen the way the model sees it. `flaw` breaks it on purpose, to show that the
 /// proof would notice.
 struct Real { e: Edit, long: f64, most: u64, flaw: u64 }
 
-fn is_card(r: Real, i: u8) -> bool { let all = r.e.laid(r.long); i.to_u64() < all.len() && all[i.to_u64()].kind is .Card }
+fn is_card(r: Real, i: u8) -> bool {
+    let all = r.e.laid(r.long)
+    i.to_u64() < all.len() && all[i.to_u64()].kind is .Card
+}
 
 impl verify.Sut<Reel, Deed> for Real {
     fn reset(mut r: Real) { r.e = Edit {} }
@@ -110,16 +141,29 @@ impl verify.Sut<Reel, Deed> for Real {
             .Split { i, at } => if !is_card(r, i) { let _ = r.e.split(i.to_u64(), at.to_f64(), r.long) }
             .Drop { i } => { let _ = r.e.drop(i.to_u64(), r.long) }
             // 2: moving to the end stops one early.
-            .Shift { i, to } => r.e.move_clip(i.to_u64(), if r.flaw == 2 && to > 1 { to.to_u64() - 1 } else { to.to_u64() }, r.long)
+            .Shift { i, to } => r.e.move_clip(
+                i.to_u64(), if r.flaw == 2 && to > 1 { to.to_u64() - 1 } else { to.to_u64() }, r.long
+            )
             .Card { i } => r.e.insert(i.to_u64(), Clip { from: SPACE, to: SPACE + 1.0, kind: .Card }, r.long)
         }
         // 3: the last clip can go.
         if r.flaw == 3 && a is .Drop(_) && was.laid(r.long).len() == 1 { r.e.clips = [Clip { from: 0.0, to: 0.0 }] }
-        if r.e.clips.len() > r.most { r.e = was; fail verify.Refused {} }
+        if r.e.clips.len() > r.most {
+            r.e = was
+            fail verify.Refused {}
+        }
     }
     fn observe(r: Real) -> Reel {
         let bits: Vec<Bit> = []
-        for c in r.e.laid(r.long) { bits.push(if c.kind is .Card { Bit { from: 0, to: 1, card: true } } else { Bit { from: c.from.to_u8(), to: c.to.to_u8(), card: false } }) }
+        for c in r.e.laid(r.long) {
+            bits.push(
+                if c.kind is .Card {
+                    Bit { from: 0, to: 1, card: true }
+                } else {
+                    Bit { from: c.from.to_u8(), to: c.to.to_u8(), card: false }
+                },
+            )
+        }
         Reel { bits }
     }
 }

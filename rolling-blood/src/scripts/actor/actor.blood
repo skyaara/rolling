@@ -1,0 +1,135 @@
+/// The stage a script is performed on: the recorder, the apps in the picture and what is under way.
+///
+/// A named button is pressed through Accessibility, so your own pointer never moves; what can only
+/// be done with a mouse borrows it for a moment and puts it back. Each list of steps is an `Act`
+/// that moves on a little at a time, so several can go at once and filming never waits.
+namespace rolling.actor
+
+@derive(Show)
+pub struct Stuck { pub why: str }
+
+/// An app in the picture. Its window has the same place in the recorder's list.
+pub struct Player { pub name: str, pub pid: i32, pub app: rolling.mac.Obj, pub window: rolling.mac.Obj }
+
+/// A line of narration, spoken before filming starts.
+pub struct Ready { pub text: str, pub voice: str, pub file: str, pub spoken: rolling.voice.Spoken }
+
+struct Following { path: u64, element: rolling.mac.Obj, until: f64, looked: f64 }
+
+pub struct Stage {
+    pub r: rolling.capture.Recorder
+    pub cast: Vec<Player>
+    pub setup: rolling.script.Setup
+    pub ready: Vec<Ready>
+    pub guard: rolling.guard.Guard
+    /// Why filming should end early, or empty.
+    pub ended: str
+    said: u64
+    quiet_at: f64
+    seed: u64
+    /// Which list has the real mouse, counted from 1, and where the mouse was before.
+    holds: u64
+    mine: rolling.mac.Point
+    /// Whether the mouse was lent too, and not only the keyboard.
+    moved: bool
+    /// What each key makes, read when it is first needed.
+    board: Vec<rolling.board.Key>
+    following: Vec<Following>
+    checked: f64
+    folder: str
+    saved: f64
+    /// How to hear that filming should stop, and where to leave word for the app window.
+    pub ears: rolling.control.Ears
+    pub status: str
+    /// Whether whoever asked it to stop wants the whole program gone.
+    pub quit: bool
+    /// Where the first pointer rests between runs of steps, and in which app.
+    x: f64
+    y: f64
+    who: u64
+}
+
+pub fn stage(
+    move r: rolling.capture.Recorder,
+    move cast: Vec<Player>,
+    move setup: rolling.script.Setup,
+    move ready: Vec<Ready>,
+    move guard: rolling.guard.Guard,
+    folder: str,
+) -> Stage {
+    // Within what `chance` works in, whatever seed was asked for.
+    let seed = (setup.seed * 2654435761 + 12345) % 2147483648
+    Stage {
+        r
+        cast
+        setup
+        ready
+        guard
+        ended: ""
+        said: 0
+        quiet_at: 0.0
+        seed
+        holds: 0
+        mine: rolling.mac.Point { x: 0.0, y: 0.0 }
+        moved: false
+        board: []
+        following: []
+        checked: 0.0
+        folder: folder.clone()
+        saved: 0.0
+        ears: rolling.control.Ears { hush: 0, watched: false }
+        status: ""
+        quit: false
+        x: 0.0
+        y: 0.0
+        who: 0
+    }
+}
+
+fn who(s: Stage, name: str) -> u64 fails { Stuck } {
+    for i in 0..s.cast.len() { if std.text.eq_ignore_ascii_case(s.cast[i].name, name) { return i } }
+    // As the script's first lines put it, such as by its bundle id.
+    for i in 0..std.num.min(s.cast.len(), s.setup.apps.len()) {
+        if std.text.eq_ignore_ascii_case(s.setup.apps[i].app, name) { return i }
+    }
+    fail Stuck { why: "There's no app called $name in this script." }
+}
+
+/// Where the app's window is in the picture.
+fn corner(s: Stage, i: u64) -> Hand { Hand { x: s.r.corners[i].x - s.r.origin.x, y: s.r.corners[i].y - s.r.origin.y } }
+
+/// A number from 0 to 1. The same seed gives the same ones, so a script plays the same way twice.
+fn Stage.chance(mut s: Stage) -> f64 {
+    s.seed = (s.seed * 1103515245 + 12345) % 2147483648
+    s.seed.to_f64() / 2147483648.0
+}
+
+fn Stage.real_keys(s: Stage) -> bool { s.setup.keys == "real" }
+
+/// Notes where the things the camera follows have got to.
+fn Stage.follow(mut s: Stage, t: f64) needs { rolling.mac.C, std.Unsafe } {
+    for f in mut s.following {
+        if t > f.until || t - f.looked < 0.05 { continue }
+        f.looked = t
+        let b = rolling.ax.frame(f.element)
+        if b.w < 1.0 { continue }
+        s.r.track.paths[f.path].samples.push(rolling.track.Sample {
+            t, x: b.x + b.w / 2.0 - s.r.origin.x, y: b.y + b.h / 2.0 - s.r.origin.y, down: false
+        })
+    }
+}
+
+/// Tidies up after a script, however it ended.
+pub fn Stage.close(mut s: Stage) needs { rolling.mac.C, std.Unsafe } {
+    let t = s.r.clock()
+    for z in mut s.r.track.zooms { if z.end > t { z.end = t } }
+    rolling.path.stop(mut s.r.track.cams, t)
+    for f in s.following { rolling.mac.C.release(f.element) }
+    if s.holds > 0 {
+        let lane = s.holds - 1
+        give_back(mut s, lane)
+    }
+}
+
+/// Hands the recorder back so the movie can be finished.
+pub fn into_recorder(move s: Stage) -> rolling.capture.Recorder { s.r }

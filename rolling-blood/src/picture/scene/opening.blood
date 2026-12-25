@@ -1,0 +1,277 @@
+/// Gets a scene ready to draw: opening one for a take, and taking on changes without starting over.
+namespace rolling.scene
+
+/// Sets the video up at `wide` by `tall` pixels, which can be smaller than it will be exported.
+/// The card and `clean`, which `clean_of` finds, outlive the scene.
+pub fn open(
+    mut card: rolling.shade.Card,
+    clean: rolling.mac.Obj,
+    track: rolling.track.Track,
+    edit: rolling.edit.Edit,
+    look: rolling.look.Look,
+    wide: u64,
+    tall: u64,
+) -> Scene needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let context = card.context
+    let w = wide.to_f64()
+    let h = tall.to_f64()
+    // Captions beside the window get room of their own.
+    let room = if look.captions { rolling.caption.room(edit.captions, look, w, h) } else { 0.0 }
+    let stage = rolling.camera.stage(
+        track.width,
+        track.height,
+        w,
+        h,
+        look.padding,
+        if look.caption_place is .Above { room } else { 0.0 },
+        if look.caption_place is .Below { room } else { 0.0 },
+    )
+    let time = rolling.clock.of(track, edit, look)
+    let clicks = rolling.track.clicks(track)
+    let views = rolling.motion.plan(
+        track, rolling.motion.views(edit.shots(track, look), clicks, look, stage, w, h), time, look, stage, w, h
+    )
+    // Sprites are drawn at the size they reach at the closest zoom, so they are only ever scaled down.
+    let near: f64 = 1.0
+    for v in views { near = std.f64.max(near, w / v.w) }
+    // As fine as the closest zoom needs, within what the graphics card takes.
+    let fine = std.f64.max(
+        1.0, std.f64.min(std.f64.ceil(near * 4.0 - 0.01) / 4.0, std.f64.min(4.0, 7600.0 / (std.f64.max(w, h) * 1.4)))
+    )
+    let size = 20.0 * stage.scale * std.f64.max(look.pointer, 0.1) * near
+    let hands = pointers_of(track, clicks, time, look, size)
+    let space = rolling.mac.C.retain(rolling.image.space())
+    // A shader that can't be used leaves a plain background, and says why.
+    let worn = look.clone()
+    let trouble = ""
+    let shade: Vec<rolling.shade.Shade> = []
+    if look.ground is .Shader {
+        shade = made(mut trouble, try shader(mut card, look.shader, .Ground, look.tuned, wide, tall))
+        if shade.is_empty() { worn.ground = .Preset }
+    }
+    let veil: Vec<rolling.shade.Shade> = if look.effect.is_empty() { [] } else {
+        made(mut trouble, try shader(mut card, look.effect, .Over, look.effect_tuned, wide, tall))
+    }
+    let finish: Vec<rolling.finish.Finish> = if rolling.finish.wanted(look) {
+        made(mut trouble, try card.finish(wide, tall))
+    } else { [] }
+    let smear: Vec<rolling.smear.Smear> = if look.smear > 0.0 {
+        made(mut trouble, try card.smear(wide, tall))
+    } else { [] }
+    let press: Vec<rolling.letters.Press> = if edit.titles.is_empty() { [] } else {
+        made(mut trouble, try card.press(wide, tall))
+    }
+    let crosses = false
+    for c in time.clips { if rolling.cross.way(c.join).is_some() { crosses = true } }
+    let cross: Vec<rolling.cross.Cross> = if crosses { made(mut trouble, try card.cross(wide, tall)) } else { [] }
+    let seams: Vec<(str, rolling.shade.Shade)> = []
+    let dresses: Vec<(u64, rolling.shade.Dress)> = []
+    trouble = sewn(mut seams, mut dresses, mut card, time.clips, wide, tall) ?? trouble
+    let inks: Vec<(str, Vec<rolling.look.Setting>, rolling.shade.Shade)> = []
+    trouble = filled(mut inks, mut card, edit.titles, wide, tall) ?? trouble
+    let corners = if track.whole { std.f64.min(look.corners, 10.0) } else { look.corners }
+    let poses = rolling.motion.poses(edit.cams, time, look)
+    let deep = !poses.is_empty() || any_behind(edit.titles)
+    Scene {
+        look: look.clone()
+        window_w: track.width
+        window_h: track.height
+        clean
+        buttons: track.buttons.clone()
+        windows: whole_windows(track)
+        w
+        h
+        stage
+        time
+        views
+        hands
+        captions: if look.captions { rolling.words.shown(edit, time) } else { [] }
+        keys: if look.keys { track.keys.clone() } else { [] }
+        context
+        device: card.device
+        queue: card.queue
+        space
+        mends: []
+        smear
+        base: plate(worn, stage, track.panes, corners, deep, w, h)
+        drawn: 0
+        guests: []
+        worn
+        poses
+        frozen: []
+        titles: edit.titles.clone()
+        signs: []
+        press
+        inks
+        cross
+        seams
+        dresses
+        beats: rolling.beat.heard(edit.music, time.seconds)
+        glow: []
+        glow_size: 92.0 * stage.scale * near
+        panes: track.panes.clone()
+        near
+        fine
+        stretched: (0.0, 0.0)
+        set: []
+        caps: []
+        shade
+        finish
+        veil
+        trouble
+    }
+}
+
+/// What was made, or nothing when it couldn't be, with why in `trouble`.
+fn made<T>(mut trouble: str, move got: Result<T, rolling.shade.Broken>) -> Vec<T> {
+    match move got {
+        .Ok(x) => [x]
+        .Err(e) => {
+            trouble = e.why.clone()
+            []
+        }
+    }
+}
+
+/// A shader with these settings, as long as it is meant for that part of the picture.
+fn shader(
+    mut card: rolling.shade.Card, id: str, part: rolling.shade.Part, tuned: Vec<rolling.look.Setting>, w: u64, h: u64
+) -> rolling.shade.Shade needs { rolling.mac.C, std.sys.Fs, std.Unsafe } fails { rolling.shade.Broken } {
+    card.wants(id, part)?
+    card.shade(id, tuned, w, h)?
+}
+
+/// Gets the shader each clip comes in with ready, and says what went wrong with the last that can't be used.
+fn sewn(
+    mut seams: Vec<(str, rolling.shade.Shade)>,
+    mut dresses: Vec<(u64, rolling.shade.Dress)>,
+    mut card: rolling.shade.Card,
+    clips: Vec<rolling.edit.Clip>,
+    wide: u64,
+    tall: u64,
+) -> Option<str> needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let trouble: Option<str> = .None
+    for i in 1..clips.len() {
+        let c = clips[i].clone()
+        if c.crossed().is_empty() { continue }
+        // One that can't be used is a plain cut.
+        try {
+            let dress = card.dress(c.join_shader, c.join_tuned, c.join_color)?
+            if !(seams.any { q => q.0 == c.join_shader }) {
+                seams.push((c.join_shader.clone(), card.shade(c.join_shader, [], wide, tall)?))
+            }
+            dresses.push((i, dress))
+        } catch { rolling.shade.Broken { why } => { trouble = .Some(why) } }
+    }
+    trouble
+}
+
+/// The window just before filming, for hiding macOS's badge, or nothing. The caller lets it go.
+pub fn clean_of(folder: str, track: rolling.track.Track) -> rolling.mac.Obj needs { rolling.mac.C } {
+    if track.buttons.is_empty() { return rolling.mac.NIL }
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let i = rolling.image.from_file(rolling.take.still(folder))
+    if i.raw == 0 { i } else { rolling.mac.C.retain(i) }
+}
+
+/// Takes on changes that leave everything already worked out as it was: where the 3D camera goes,
+/// the titles, the effects over the picture, and the shaders' own settings. `false` when the change
+/// needs the scene made again.
+pub fn Scene.retouch(
+    mut s: Scene, mut card: rolling.shade.Card, look: rolling.look.Look, edit: rolling.edit.Edit
+) -> bool needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let poses = rolling.motion.poses(edit.cams, s.time, look)
+    if poses.is_empty() != s.poses.is_empty() { return false }
+    let (wide, tall) = (s.w.to_u64(), s.h.to_u64())
+    if s.finish.is_empty() && rolling.finish.wanted(look) {
+        s.finish = made(mut s.trouble, try card.finish(wide, tall))
+    }
+    if s.smear.is_empty() && look.smear > 0.0 {
+        s.smear = made(mut s.trouble, try card.smear(wide, tall))
+    }
+    if !s.recut(mut card, edit.clips) { return false }
+    let same = s.look == look && s.poses == poses && s.titles == edit.titles
+    s.poses = poses
+    if s.shade.len() > 0 && s.look.tuned != look.tuned {
+        s.shade[0].tune(mut card, look.tuned) catch { rolling.shade.Broken { why } => s.trouble = why }
+    }
+    if s.veil.len() > 0 && s.look.effect_tuned != look.effect_tuned {
+        s.veil[0].tune(mut card, look.effect_tuned) catch { rolling.shade.Broken { why } => s.trouble = why }
+    }
+    if s.titles != edit.titles && !s.retitle(mut card, edit.titles) { return false }
+    // The still a transition holds was drawn as things were, unless only how a clip comes in is new.
+    if !same {
+        for f in s.frozen { rolling.mac.C.cf_release(f.1) }
+        s.frozen = []
+        for c in mut s.cross { c.held = 0 }
+        for q in mut s.seams { q.1.let_go() }
+    }
+    s.look = look.clone()
+    true
+}
+
+/// Gets every moving background that titles are filled with ready to draw.
+fn filled(
+    mut inks: Vec<(str, Vec<rolling.look.Setting>, rolling.shade.Shade)>,
+    mut card: rolling.shade.Card,
+    titles: Vec<rolling.edit.Title>,
+    w: u64,
+    h: u64,
+) -> Option<str> needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    for t in titles {
+        if t.shader.is_empty() { continue }
+        let there = false
+        for k in inks { if k.0 == t.shader && k.1 == t.tuned { there = true } }
+        if there { continue }
+        try {
+            inks.push((t.shader.clone(), t.tuned.clone(), shader(mut card, t.shader, .Ground, t.tuned, w, h)?))
+        } catch { rolling.shade.Broken { why } => return .Some(why) }
+    }
+    .None
+}
+
+/// Takes on how clips come in, where only the numbers of it have changed. `false` when one can't be drawn so.
+fn Scene.recut(
+    mut s: Scene, mut card: rolling.shade.Card, clips: Vec<rolling.edit.Clip>
+) -> bool needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    for i in 1..s.time.clips.len() {
+        let c = clips.get_cloned(i) ?? s.time.clips[i].clone()
+        if c.join_color == s.time.clips[i].join_color && c.join_tuned == s.time.clips[i].join_tuned { continue }
+        if !c.crossed().is_empty() {
+            let dress = card.dress(c.join_shader, c.join_tuned, c.join_color) catch {
+                rolling.shade.Broken { .. } => return false
+            }
+            s.dresses = s.dresses.filter { d => d.0 != i }
+            s.dresses.push((i, dress))
+        }
+        s.time.clips[i].join_color = c.join_color
+        s.time.clips[i].join_tuned = c.join_tuned.clone()
+    }
+    true
+}
+
+/// Takes on other titles. `false` when they need the scene made again.
+fn Scene.retitle(
+    mut s: Scene, mut card: rolling.shade.Card, titles: Vec<rolling.edit.Title>
+) -> bool needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    // One behind the window needs its shadow apart, which only a new scene has.
+    if any_behind(titles) && s.poses.is_empty() && !any_behind(s.titles) { return false }
+    let (wide, tall) = (s.w.to_u64(), s.h.to_u64())
+    if s.press.is_empty() { s.press = made(mut s.trouble, try card.press(wide, tall)) }
+    s.trouble = filled(mut s.inks, mut card, titles, wide, tall) ?? s.trouble
+    // Only what changed about how one is drawn is drawn again.
+    let kept: Vec<(u64, rolling.letters.Sign)> = []
+    for g in s.signs {
+        if g.0 < titles.len() && s.titles[g.0].as_drawn() == titles[g.0].as_drawn() {
+            kept.push(g.clone())
+        } else {
+            g.1.close()
+        }
+    }
+    s.signs = kept
+    s.titles = titles.clone()
+    true
+}

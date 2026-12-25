@@ -1,0 +1,194 @@
+/// The page of basics: the colours, sizes, corners, shadows and symbols of the kit.
+namespace showcase.pages
+
+const GREYS: [(str, str, u64); 12] = [
+    ("Pit", "Behind the video, wells", kit.PIT), ("Shell", "Panes, bars, cards", kit.SHELL)
+    ("Fill", "Controls", kit.FILL), ("Over", "Under the pointer", kit.OVER), ("Held", "Chosen, pressed", kit.HELD)
+    ("Line", "Between groups", kit.LINE), ("Edge", "Round what floats", kit.EDGE), (
+        "Edge over", "Lines under the pointer", kit.EDGE_OVER
+    )
+    ("Faint", "Can't be used now", kit.FAINT), ("Dim", "Drawings not chosen", kit.DIM), (
+        "Soft", "Names of settings", kit.SOFT
+    ), ("Ink", "Words that matter", kit.INK)
+]
+
+const LAYERS: [(str, u64); 5] = [
+    ("Zoom", kit.ZOOMS), ("Camera", kit.CAMERAS), ("Title", kit.TITLES), ("Caption", kit.CAPTIONS), ("Music", kit.MUSIC)
+]
+
+const SIZES_OF_WORDS: [(str, f32); 5] = [
+    ("Caption", kit.CAPTION), ("Label", kit.LABEL), ("Text", kit.TEXT), ("Title", kit.TITLE), ("Display", kit.DISPLAY)
+]
+
+const STATES: [(str, str, u64); 2] = [
+    ("Warn", "What went wrong", kit.WARN), ("Good", "What is as it should be", kit.GOOD)
+]
+
+const SPACES: [(str, f32); 5] = [
+    ("Tight", kit.TIGHT), ("Near", kit.NEAR), ("Clear", kit.CLEAR), ("Apart", kit.APART), ("Wide", kit.WIDE)
+]
+
+const CORNERS: [(str, f32); 3] = [("Inner", kit.INNER), ("Round", kit.ROUND), ("Outer", kit.OUTER)]
+
+/// A colour, what it is called and what it is for.
+fn colour<M: Says + std.Clone>(mut v: ui.View<M>, name: str, job: str, c: u64, w: f32) {
+    v.row(name, ui.Box { w: .Fixed(w), h: .Fixed(kit.HIGH), align: .Center, gap: kit.CLEAR }) { mut v =>
+        v.rect("sample", ui.Box {
+            w: .Fixed(kit.HIGH)
+            h: .Fixed(kit.ROW)
+            style: v.style(ui.Style {
+                radius: kit.ROUND, bg: .Some(kit.ink(c)), border_w: 1.0, border: .Some(kit.ink(kit.EDGE))
+            })
+        })
+        kit.about(mut v, "$name  ${kit.hex_text(c)}", job)
+    }
+}
+
+fn colours<M: Says + std.Clone>(s: Show, mut v: ui.View<M>, w: f32) {
+    let one = std.f32.floor((w - kit.APART) / 2.0)
+    shown(mut v, "1  Greys") { mut v =>
+        for row in 0..6u64 {
+            v.row_ix(row, ui.Box { gap: kit.APART }) { mut v =>
+                for i in [row, row + 6] { colour(mut v, GREYS[i].0, GREYS[i].1, GREYS[i].2, one) }
+            }
+        }
+    }
+    shown(mut v, "2  Red, and the others in Settings") { mut v =>
+        kit.beside(mut v, "accents") { mut v =>
+            for a in kit.ACCENTS {
+                kit.swatch(mut v, a.0, a.1, a.1, s.accent == a.1, kit.each(w, 7), Says.said(.Accent(a.1)))
+            }
+        }
+    }
+    shown(mut v, "3  States") { mut v =>
+        v.row("states", ui.Box { gap: kit.APART }) { mut v => for x in STATES { colour(mut v, x.0, x.1, x.2, one) } }
+    }
+    shown(mut v, "4  Layers") { mut v =>
+        kit.beside(mut v, "layers") { mut v =>
+            for l in LAYERS {
+                kit.layer(
+                    mut v,
+                    l.0,
+                    l.0,
+                    l.0,
+                    l.1,
+                    is_tried(s, l.0, false),
+                    true,
+                    false,
+                    true,
+                    kit.each(w, 5),
+                    kit.SLIM,
+                    turned(s, l.0, false),
+                )
+            }
+        }
+    }
+}
+
+fn sizes<M: Says + std.Clone>(s: Show, mut v: ui.View<M>, w: f32) {
+    shown(mut v, "5  Words") { mut v =>
+        for t in SIZES_OF_WORDS {
+            let large = t.1 > 20.0
+            v.row(t.0, ui.Box { h: .Fixed(if large { 56.0 } else { kit.ROW }), align: .Center }) { mut v =>
+                kit.column(mut v, "name", "${t.0} ${t.1.to_u64()}", kit.NAME, .Left, kit.SOFT)
+                kit.words(
+                    mut v,
+                    "sample",
+                    if large { "0:42" } else { "Film a window to begin" },
+                    t.1,
+                    if large { ui.FACE_LIGHT } else if t.1 == kit.TITLE { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR },
+                    kit.INK,
+                )
+            }
+        }
+    }
+    shown(mut v, "6  Space") { mut v =>
+        v.row("spaces", ui.Box { gap: kit.APART }) { mut v =>
+            for x in SPACES {
+                v.col(x.0, ui.Box { w: .Hug, gap: kit.CLEAR }) { mut v =>
+                    v.rect("sample", ui.Box {
+                        w: .Fixed(x.1), h: .Fixed(kit.SLIM), style: v.style(ui.Style { bg: .Some(kit.ink(s.accent)) })
+                    })
+                    sized(mut v, "${x.0} ${x.1.to_u64()}")
+                }
+            }
+        }
+    }
+    corners(mut v)
+    depths(mut v, w)
+    symbols(mut v, w)
+}
+
+/// How round things are, and how tall.
+fn corners<M: Says + std.Clone>(mut v: ui.View<M>) {
+    shown(mut v, "7  Corners and heights") { mut v =>
+        v.row("both", ui.Box { gap: kit.APART }) { mut v =>
+            for x in CORNERS {
+                v.col(x.0, ui.Box { w: .Hug, gap: kit.CLEAR }) { mut v =>
+                    v.rect("sample", ui.Box {
+                        w: .Fixed(56.0)
+                        h: .Fixed(kit.HIGH)
+                        style: v.style(ui.Style {
+                            radius: x.1, bg: .Some(kit.ink(kit.FILL)), border_w: 1.0, border: .Some(kit.ink(kit.EDGE))
+                        })
+                    })
+                    sized(mut v, "${x.0} ${x.1.to_u64()}")
+                }
+            }
+            for x in [("Slim", kit.SLIM), ("Row", kit.ROW), ("High", kit.HIGH)] {
+                v.col(x.0, ui.Box { w: .Hug, gap: kit.CLEAR }) { mut v =>
+                    v.col("stand", ui.Box { w: .Fixed(56.0), h: .Fixed(kit.HIGH), justify: .End }) { mut v =>
+                        v.rect("sample", ui.Box {
+                            h: .Fixed(x.1), style: v.style(ui.Style { radius: kit.ROUND, bg: .Some(kit.ink(kit.HELD)) })
+                        })
+                    }
+                    sized(mut v, "${x.0} ${x.1.to_u64()}")
+                }
+            }
+        }
+    }
+}
+
+/// The shadow under what lies nearer.
+fn depths<M: Says + std.Clone>(mut v: ui.View<M>, w: f32) {
+    shown(mut v, "8  Shadows") { mut v =>
+        v.row("depths", ui.Box {
+            gap: kit.WIDE
+            style: v.style(ui.Style { pad: ui.Insets { left: 0.0, top: kit.NEAR, right: 0.0, bottom: kit.WIDE } })
+        }) { mut v =>
+            for x in [("Raised, buttons", kit.RAISED), ("Hangs, menus", kit.HANGS), ("Card", kit.CARD)] {
+                v.col(x.0, ui.Box {
+                    w: .Fixed(
+                        std.f32.min(140.0, (w - kit.WIDE * 2.0) / 3.0)
+                    ), h: .Fixed(64.0), align: .Center, justify: .Center, style: v.style(ui.Style {
+                        radius: kit.OUTER, bg: .Some(kit.ink(kit.FLOAT)), border_w: 1.0, border: .Some(
+                            kit.ink(kit.EDGE)
+                        ), shadow_blur: x.1.blur, shadow_dy: x.1.drop, shadow_alpha: x.1.dark
+                    })
+                }) { mut v => sized(mut v, x.0) }
+            }
+        }
+    }
+}
+
+/// A symbol in each of its sizes.
+fn symbols<M: Says + std.Clone>(mut v: ui.View<M>, w: f32) {
+    shown(mut v, "9  Symbols") { mut v =>
+        let all: [(str, f32); 5] = [
+            ("Arrow", kit.ARROW), ("Small", kit.SMALL), ("Symbol", kit.SYMBOL), ("Bold", kit.BOLD), ("Large", kit.LARGE)
+        ]
+        let n = kit.across(w, 5, 104.0)
+        for row in 0..(5 + n - 1) / n {
+            v.row_ix(row, ui.Box { h: .Fixed(kit.HIGH), gap: kit.NEAR }) { mut v =>
+                for i in row * n..std.num.min(5u64, row * n + n) {
+                    v.row(all[i].0, ui.Box {
+                        w: .Fixed(kit.each(w, n)), h: .Fill, align: .Center, gap: kit.NEAR
+                    }) { mut v =>
+                        kit.mark(mut v, "mark", "film", all[i].1, kit.ink(kit.INK))
+                        sized(mut v, "${all[i].0} ${all[i].1.to_u64()}")
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,219 @@
+/// `rolling record`: filming what you do yourself.
+namespace rolling.cli
+
+/// What to film and how its windows should be, from the options.
+fn what_to_film(
+    mut w: Words, mut limits: rolling.settings.Settings
+) -> (rolling.capture.Plan, rolling.script.Setup) needs { rolling.mac.C, std.Unsafe } fails { Usage } {
+    let setup = rolling.script.Setup {}
+    let shown = w.take("display")
+    let plan = planned(mut w, mut limits)?
+    if shown is .Some(d) {
+        plan.kind = .Screen
+        plan.display = screen(d)?
+    }
+    for n in w.values { setup.apps.push(rolling.script.App { app: n.clone() }) }
+    if w.take("2x") is .Some(v) { setup.sharp = is_on(v) }
+    setup.dense = w.number("zoomed", setup.dense, 1.0, 4.0)?
+    if w.take("app") is .Some(a) { setup.apps.push(rolling.script.App { app: a }) }
+    if w.take("apps") is .Some(a) {
+        for n in a.split(",") {
+            if !n.trim().is_empty() { setup.apps.push(rolling.script.App { app: n.trim().clone() }) }
+        }
+    }
+    if w.take("window") is .Some(t) {
+        if setup.apps.is_empty() { fail Usage { why: "--window goes with an app." } }
+        setup.apps[0].window = t
+    }
+    if w.take("size") is .Some(s) {
+        let .Some(p) = rolling.script.two(s) else { fail Usage { why: "A size is written like 1280x800." } }
+        if p.0 < 100.0 || p.1 < 60.0 { fail Usage { why: "That size is too small." } }
+        setup.w = p.0
+        setup.h = p.1
+    }
+    setup.layout = w.take("layout") ?? ""
+    if !setup.layout.is_empty() && !one_of(["row", "column", "grid", "free"], setup.layout) {
+        fail Usage { why: "A layout is row, column, grid or free." }
+    }
+    setup.gap = w.number("gap", 32.0, 0.0, 400.0)?
+    if setup.apps.is_empty() && !(plan.kind is .Screen) {
+        fail Usage {
+            why: "Say what to film: rolling record APP, or --capture display. `rolling windows` lists what's open."
+        }
+    }
+    (plan, setup)
+}
+
+/// Finds the windows to film and puts them in their places. Answers what the first is called, and the hidden display
+/// it was moved to if it was.
+fn frame_windows(
+    mut plan: rolling.capture.Plan, mut setup: rolling.script.Setup
+) -> (str, Option<rolling.display.Away>) needs {
+    rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Unsafe
+} fails { Oops, rolling.capture.Failed, rolling.direct.Lost } {
+    // Moving windows needs Accessibility; only filming one doesn't.
+    let name = "Screen"
+    let lent: Option<rolling.display.Away> = .None
+    if setup.apps.len() > 1 || setup.w > 0.0 || setup.sharp || setup.dense > 1.0 {
+        let (windows, cast) = rolling.direct.gather(setup)?
+        magnified(mut setup)
+        let was = rolling.ax.frame(cast[0].window)
+        rolling.direct.place(cast, setup)?
+        name = windows[0].app.clone()
+        for x in windows { plan.windows.push(x.id) }
+        for c in cast { let _ = rolling.ax.raise(c.window) }
+        lent = sharpened(mut plan, cast, setup, was)?
+    } else {
+        for a in setup.apps {
+            let x = rolling.direct.find(a)?
+            name = x.app.clone()
+            plan.windows.push(x.id)
+        }
+    }
+    (name, lent)
+}
+
+/// Films until it is over. Answers why it ended, which is nothing once the `seconds` asked for are up, and whether
+/// Rolling was told to quit.
+fn film_until_over(
+    mut r: rolling.capture.Recorder,
+    mut guard: rolling.guard.Guard,
+    seconds: f64,
+    ears: rolling.control.Ears,
+    dir: str,
+    status: str,
+) -> (str, bool) needs {
+    rolling.mac.C, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
+} {
+    let ended = ""
+    let quit = false
+    let checked: f64 = 0.0
+    let saved: f64 = 0.0
+    while ended.is_empty() {
+        r.tick()
+        let t = r.clock()
+        if seconds > 0.0 && t >= seconds { break }
+        let warning = ""
+        ended = guard.check(r, mut warning)
+        if !warning.is_empty() {
+            say(warning)
+            rolling.control.report(status, "~$warning")
+            rolling.control.announce(warning, false)
+        }
+        if t - checked > 0.1 {
+            checked = t
+            // macOS only says that another app came to the front when it is given a turn.
+            let _ = rolling.mac.C.turn(rolling.mac.string("kCFRunLoopDefaultMode"), 0.0, true)
+            for raw in rolling.control.taken(rolling.mac.C.my_pid().to_i64()) {
+                let o = rolling.control.read(raw)
+                if o.what == "stop" { ended = BY_YOU } else { r.obey(o, t) }
+            }
+            match ears.asked() {
+                .Nothing => {}
+                .Stop => ended = BY_YOU
+                .Quit => {
+                    ended = BY_YOU
+                    quit = true
+                }
+            }
+        }
+        if t - saved > rolling.capture.rest(saved) {
+            saved = t
+            r.so_far()
+            rolling.take.so_far(dir, r.track) catch { std.sys.IoError { .. } =>
+                {
+                    // Filming goes on; what this loses is only being able to recover from a crash.
+                    rolling.control.report(
+                        status, "~Couldn't save the notes of the recording so far. Is the disk full?"
+                    )
+                }
+            }
+        }
+        let _ = rolling.mac.C.usleep(8000)
+    }
+    (ended, quit)
+}
+
+/// Films what you do yourself, until told to stop.
+pub fn record(
+    mut w: Words, status: str
+) -> str needs {
+    rolling.mac.C
+    rolling.board.Native
+    rolling.capture.Callbacks
+    rolling.control.Signals
+    rolling.follow.Pixels
+    std.sys.Env
+    std.sys.Fs
+    std.sys.Process
+    std.sys.Stdio
+    std.Unsafe
+} fails {
+    Usage
+    Oops
+    rolling.capture.Failed
+    rolling.control.Busy
+    rolling.direct.Lost
+    rolling.export.Failed
+    std.sys.IoError
+} {
+    let watched = !status.is_empty()
+    // Everything asked for is checked before a window moves or a folder is made.
+    let limits = rolling.settings.load()
+    let usual = limits.starting_look()
+    let lasts = w.take("for") ?? ""
+    let seconds = if lasts.is_empty() {
+        0.0
+    } else {
+        rolling.settings.seconds(lasts) catch { rolling.settings.Bad { why } => fail Usage { why } }
+    }
+    // Asked to last longer than a recording usually may, it does.
+    if seconds > 0.0 { limits.max_length = 0.0 }
+    let (plan, setup) = what_to_film(mut w, mut limits)?
+    let spot = spot(mut w)?
+    let video = video_of(mut w)?
+    let look = w.look(usual)?
+    can_begin(spot, limits.keep_free)?
+
+    let ears = rolling.control.ears(watched)
+    let who = if setup.apps.is_empty() {
+        "the screen"
+    } else {
+        std.text.join([a.app.clone() for a in setup.apps], ", ")
+    }
+    let turn = rolling.control.begin(who, "", if seconds > 0.0 { seconds } else { limits.max_length })?
+    defer rolling.control.end(move turn)
+    let (name, lent) = frame_windows(mut plan, mut setup)?
+    defer if lent is .Some(a) { a.back() }
+    afloat(mut plan, false, lent.is_some(), limits.border)
+    still_wanted(ears)?
+    let (dir, new) = spot.folder(name)?
+    let kept = false
+    defer if !kept { forget(dir, new) }
+    let r = roll(plan, dir, look, setup.dense)?
+    kept = true
+    r.listens = true
+    r.board = rolling.board.read()
+    let guard = rolling.guard.over(limits, r, dir, false)
+    rolling.control.report(status, "started $dir")
+    if !watched {
+        say(
+            "Filming ${r.track.app}. Stop with control-C, or `rolling stop` from anywhere.${if seconds > 0.0 { " It stops by itself after ${rolling.settings.spoken(seconds)}." } else if limits.max_length > 0.0 { " It stops by itself after ${rolling.settings.spoken(limits.max_length)}." } else { "" }}",
+        )
+    }
+    let (ended, quit) = film_until_over(mut r, mut guard, seconds, ears, dir, status)
+    let away = r.away
+    let odd = r.odd.clone()
+    r.until = guard.lasted()
+    finish(move r, setup.dense, dir, limits.voice, limits.pace)?
+    // The window goes back as soon as it can, not once the video is made.
+    if lent is .Some(a) {
+        a.back()
+        lent = .None
+    }
+    tell_trouble(away, ended, odd, status, true)
+    out(dir)
+    // The app window shows the take instead, and makes its video when asked.
+    if video.make && !watched && !quit { rendered(dir, look, video.to, true, "", ears)? }
+    dir.clone()
+}

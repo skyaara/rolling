@@ -2,10 +2,11 @@
 
 # Rolling
 
-Films a Mac app's real window and turns it into a polished demo video. Ask your coding agent for a demo
-and it writes a short script, which Rolling plays out in the app while it films. The camera moves in on
-clicks, and titles, captions, narration, music and a 3D camera can all be changed afterwards, from the
-command line or in the Studio.
+Films real Mac app windows, one or several at once, in real time and with HiDPI support, and turns them
+into a polished video. Ask your coding agent for one and it writes a short script, which Rolling plays out
+in the app while it films. The camera moves in on clicks, and titles, captions, narration, music and a 3D
+camera can all be changed afterwards, from the command line or in the Studio. Cuts, backgrounds and effects come
+built in, or can be shaders of your own.
 
 Rolling is written in [Blood](https://github.com/anomalyco/blood).
 
@@ -45,7 +46,7 @@ say('That is a note.')
 
 ## Build
 
-With Blood 0.0.20:
+With Blood 0.0.22:
 
 ```sh
 cd rolling-blood

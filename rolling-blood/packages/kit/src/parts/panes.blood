@@ -1,0 +1,169 @@
+/// What a pane is made of: the bar along its top or foot, the edge it is dragged by, its groups and
+/// their names, and putting something at a place of its own.
+namespace kit
+
+/// A bar along the top or the foot of a pane, level with the ones beside it. What is in it lies `gap`
+/// apart, and begins and ends `from` and `to` in from its ends.
+@inline
+pub fn bar<Msg>(
+    mut v: ui.View<Msg>, key: str, gap: f32, from: f32, to: f32, body: |mut ui.View<Msg>| -> ()
+) {
+    v.row(key, ui.Box {
+        h: .Fixed(BAR)
+        gap
+        align: .Center
+        style: v.style(ui.Style { pad: ui.Insets { left: from, top: 0.0, right: to, bottom: 0.0 } })
+    }) { mut v => body(mut v) }
+}
+
+/// How the line that a `grip` lights up lies: upright beside a pane, level over one, or level where there
+/// is no line until the pointer is on it.
+@derive(Copy, Eq, Show)
+pub enum Edge { Upright, Level, Unseen }
+
+/// An edge that makes room when it is dragged, all of the box it is put in. Its line lights up under the
+/// pointer, and while it is `held`. Clicking it twice, or pressing it with the keyboard on it, sends `back`,
+/// which puts the usual size back.
+/// `label` says what it makes room for and `now` how large that is, which are read out. `keys` is what the
+/// arrow keys send: left or up, then right or down. `over` is sent as the pointer moves on it and as it
+/// leaves, for a pointer that shows which way it goes.
+pub fn grip<Msg: std.Clone>(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    now: str,
+    edge: Edge,
+    held: bool,
+    keys: Option<(Msg, Msg)>,
+    over: Option<(Msg, Msg)>,
+    move back: Msg,
+    pull: |ui.DragEvent| -> Msg,
+) {
+    v.stack(key, ui.Box { h: .Fill }) { mut v =>
+        let id = v.scope_id().child("grip")
+        let k = ui.clamp01(v.spring("lit", if held || v.is_hovered(id) { 1.0 } else { 0.0 }, touch()))
+        let ink = if edge is .Unseen { veil(EDGE_OVER, k) } else { mix(LINE, EDGE_OVER, k) }
+        if edge is .Upright {
+            v.row("line", ui.Box { h: .Fill }) { mut v =>
+                v.decorative()
+                v.rect("wall", ui.Box { w: .Fixed(1.0 + k), h: .Fill, style: v.style(ui.Style { bg: .Some(ink) }) })
+            }
+        } else {
+            v.col("line", ui.Box { h: .Fill, justify: .Center }) { mut v =>
+                v.decorative()
+                v.rect("wall", ui.Box {
+                    h: .Fixed(1.0 + k), style: v.style(ui.Style { corners: .Capsule, bg: .Some(ink) })
+                })
+            }
+        }
+        press(mut v, "grip", label, 0.0, back.clone())
+        if !now.is_empty() { v.describe(0, now) }
+        v.on_drag { e => .Some(pull(e)) }
+        v.on_input { move e =>
+            match e.kind {
+                .Down { button: _, clicks } => if clicks >= 2 { .Send(back.clone()) } else { .Pass }
+                .Move => if over is .Some(both) { .Send(both.0.clone()) } else { .Pass }
+                .Leave => if over is .Some(both) { .Send(both.1.clone()) } else { .Pass }
+                _ => .Pass
+            }
+        }
+        if keys is .Some(both) {
+            let (less, more) = if edge is .Upright {
+                (ui.KeyIn.Left, ui.KeyIn.Right)
+            } else {
+                (ui.KeyIn.Up, ui.KeyIn.Down)
+            }
+            v.on_key(less, ui.Mods {}, both.0.clone())
+            v.on_key(more, ui.Mods {}, both.1.clone())
+        }
+    }
+}
+
+/// A group of settings: its name, then the rows under it, a gap apart. `open` is whether they show.
+@inline
+pub fn group<Msg>(mut v: ui.View<Msg>, key: str, open: bool, body: |mut ui.View<Msg>| -> ()) {
+    // The line beside the pane takes the first point.
+    v.col(key, ui.Box {
+        gap: NEAR
+        style: v.style(ui.Style {
+            pad: ui.Insets { left: APART - 1.0, top: NEAR, right: APART, bottom: if open { CLEAR } else { NEAR } }
+        })
+    }) { mut v =>
+        body(mut v)
+    }
+    rule(mut v, "$key edge")
+}
+
+/// The name of a group that doesn't close, and what stands at the end of it.
+@inline
+pub fn group_name<Msg>(mut v: ui.View<Msg>, name: str, end: |mut ui.View<Msg>| -> ()) {
+    v.row("heading", ui.Box { h: .Fixed(ROW), align: .Center }) { mut v =>
+        words(mut v, "name", name, TEXT, ui.FACE_SEMIBOLD, INK)
+        v.space()
+        end(mut v)
+    }
+}
+
+/// The name of a group of settings that opens and closes. `note` says how things stand while it is closed.
+pub fn heading<Msg>(mut v: ui.View<Msg>, name: str, note: str, open: bool, move msg: Msg) {
+    heading_with(mut v, name, note, open, if open { "chevron.down" } else { "chevron.right" }, move msg)
+}
+
+/// The same with an arrow of its own, for a group that opens some other way than down.
+pub fn heading_with<Msg>(mut v: ui.View<Msg>, name: str, note: str, open: bool, arrow: str, move msg: Msg) {
+    v.stack("heading", ui.Box { h: .Fixed(ROW) }) { mut v =>
+        let id = v.scope_id().child("press")
+        let glow = lit(mut v, id, "lit")
+        // It reaches past the words on both sides, so that what lights up has room around it.
+        v.button_box("press", name, .Fill, .Fill, v.style(ui.Style {
+            text_trim: .Cap, font: ui.Font.sized(
+                TEXT, ui.FACE_SEMIBOLD
+            ), color: .Some(ink(INK)), radius: ROUND, focus_for: id, pad: ui.Insets.zero()
+            bg: .Some(nothing()), hover_bg: .Some(nothing()), pressed_bg: .Some(nothing())
+        }), move msg)
+        v.describe(if open { ui.EXPANDED } else { 0 }, note)
+        v.row("end", ui.Box { h: .Fill, align: .Center, gap: NEAR }) { mut v =>
+            v.decorative()
+            v.space()
+            if !open && !note.is_empty() { words(mut v, "note", note, TEXT, ui.FACE_REGULAR, SOFT) }
+            v.col(arrow, ui.Box {
+                w: .Fixed(BOX)
+                h: .Fixed(BOX)
+                align: .Center
+                justify: .Center
+                style: v.style(ui.Style { fade_enter: true, transition: appear() })
+            }) { mut v =>
+                mark(mut v, "mark", arrow, ARROW, mix(FAINT, INK, glow))
+            }
+        }
+    }
+}
+
+/// Lets `body`, `tall` points of it, unfold under what opened it, and fold away again.
+@inline
+pub fn unfold<Msg>(mut v: ui.View<Msg>, key: str, open: bool, tall: f32, body: |mut ui.View<Msg>| -> ()) {
+    let k = v.spring(key, if open { 1.0 } else { 0.0 }, slide())
+    if k > 0.004 {
+        v.col("$key inside", ui.Box {
+            h: .Fixed(std.f32.max(0.0, tall * k))
+            style: v.style(ui.Style { clip_children: true, opacity: ui.clamp01(k * 1.4 - 0.4) })
+        }) { mut v =>
+            v.col("whole", ui.Box { h: .Fixed(tall) }) { mut v => body(mut v) }
+        }
+    }
+}
+
+/// Puts a box where it is told to: `x` along and `y` down.
+@inline
+pub fn put_at<Msg>(
+    mut v: ui.View<Msg>, key: str, x: f32, y: f32, w: f32, h: f32, style: ui.Style, body: |mut ui.View<Msg>| -> ()
+) {
+    v.col(key, ui.Box {
+        h: .Fill
+        style: v.style(ui.Style { pad: ui.Insets { left: std.f32.max(0.0, x), top: y, right: 0.0, bottom: 0.0 } })
+    }) { mut v =>
+        v.row("box", ui.Box {
+            w: .Fixed(std.f32.max(0.0, w)), h: .Fixed(h), align: .Center, style: v.style(style)
+        }) { mut v => body(mut v) }
+    }
+}

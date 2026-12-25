@@ -1,0 +1,106 @@
+/// Going along the timeline: which moment is on the stage, and which part of the video is on show.
+namespace rolling.studio
+
+/// Where a second of the video is along the timeline, and the other way round.
+fn place(s: State, t: f64, wide: f32) -> f32 { ((t - s.view_from) / s.view_long).to_f32() * wide }
+fn time_at(s: State, x: f32, wide: f32) -> f64 {
+    std.f64.clamp(s.view_from + (x / std.f32.max(1.0, wide)).to_f64() * s.view_long, 0.0, s.seconds)
+}
+
+/// The recording's moment on the stage.
+fn here(s: State) -> f64 { moment(s, s.at) }
+fn moment(s: State, t: f64) -> f64 { if s.player.is_empty() { 0.0 } else { s.player[0].time.source(t) } }
+
+/// Shows a second of the video.
+fn go(mut s: State, t: f64) needs { rolling.mac.C } {
+    if s.player.is_empty() {
+        s.at = std.f64.clamp(t, 0.0, s.seconds)
+        return
+    }
+    s.player[0].seek(std.f64.clamp(t, 0.0, std.f64.max(0.0, s.seconds - 0.001)))
+    s.at = s.player[0].at
+}
+
+/// Shows where a moment of the recording plays.
+fn go_moment(mut s: State, t: f64) needs { rolling.mac.C } {
+    if !s.player.is_empty() { go(mut s, s.player[0].time.video(t)) }
+}
+
+/// Where the clip before or after this moment starts. Past the last one that is the end. While it
+/// plays, the cut just gone by doesn't count, so that going back twice goes back two.
+fn cut_by(s: State, on_: bool) -> f64 {
+    let gone = if s.playing { 0.6 } else { 0.02 }
+    let to = if on_ { s.seconds } else { 0.0 }
+    for x in s.spans {
+        if on_ { if x.from > s.at + 0.02 { return x.from } } else if x.from < s.at - gone { to = x.from }
+    }
+    to
+}
+fn hop(mut s: State, on_: bool) needs { rolling.mac.C } {
+    let to = cut_by(s, on_)
+    go(mut s, to)
+}
+
+/// Glides the part of the timeline on show to where it should be. `true` while it is on its way.
+fn glide(mut s: State) -> bool {
+    let k = 1.0 - std.f64.exp(-std.f64.clamp(s.now - s.was, 0.001, 0.05) * 17.0)
+    s.down = std.f32.clamp(s.down, 0.0, most_down(s))
+    let foot = foot_h(s)
+    s.foot = toward(s.foot.to_f64(), foot.to_f64(), k, 0.6).to_f32()
+    let tall = timeline_h(s)
+    // An edge that is held stays under the pointer.
+    s.low = if s.lifting { tall } else { toward(s.low.to_f64(), tall.to_f64(), k, 0.6).to_f32() }
+    // An edge stays under the pointer that holds it.
+    if s.grab is .Front || s.grab is .Back { return s.low != tall || s.foot != foot }
+    s.close = std.f64.clamp(s.close, 1.0, std.f64.max(1.0, std.f64.min(CLOSEST, s.seconds)))
+    let long = std.f64.max(0.1, s.seconds / s.close)
+    s.view_long = toward(s.view_long, long, k, long * 0.002)
+    s.view_to = std.f64.clamp(s.view_to, 0.0, std.f64.max(0.0, s.seconds - long))
+    // While playing, the next stretch comes when the needle is nearly at the end of this one.
+    if s.playing && s.close > 1.0 && (s.at > s.view_to + long * 0.94 || s.at < s.view_to) {
+        s.view_to = std.f64.clamp(s.at - long * 0.06, 0.0, std.f64.max(0.0, s.seconds - long))
+    }
+    s.view_from = toward(s.view_from, s.view_to, k, long * 0.002)
+    s.low != tall || s.foot != foot || s.view_long != long || s.view_from != s.view_to
+}
+
+/// Goes in or out on the timeline, keeping what is `share` of the way along where it is.
+fn closer(mut s: State, to: f64, share: f64) {
+    let at = s.view_to + share * s.seconds / s.close
+    s.close = std.f64.clamp(to, 1.0, std.f64.max(1.0, std.f64.min(CLOSEST, s.seconds)))
+    s.view_to = at - share * s.seconds / s.close
+}
+
+/// A swipe over the timeline goes along it, or up and down when there are more lanes than fit. With
+/// command or option held it goes in and out.
+fn swipe(mut s: State, dx: f32, dy: f32, x: f32, wide: f32, near: bool) {
+    if near {
+        closer(mut s, s.close * std.f64.exp(0.0 - dy.to_f64() * 0.01), (x / std.f32.max(1.0, wide)).to_f64())
+        return
+    }
+    if most_down(s) > 0.0 && std.f32.abs(dy) >= std.f32.abs(dx) {
+        s.down = std.f32.clamp(s.down + dy, 0.0, most_down(s))
+        return
+    }
+    let by = if std.f32.abs(dx) > std.f32.abs(dy) { dx } else { dy }
+    s.view_to += (by / std.f32.max(1.0, wide)).to_f64() * s.view_long
+    let most = std.f64.max(0.0, s.seconds - s.seconds / s.close)
+    s.view_to = std.f64.clamp(s.view_to, 0.0, most)
+    // Under the fingers it follows at once.
+    s.view_from = s.view_to
+}
+
+/// Goes along the timeline by the bar under it, which is held where it was taken hold of. Beside its
+/// handle, the handle comes to the pointer.
+fn along(mut s: State, share: f64, first: bool) {
+    let t = share * s.seconds
+    if first {
+        s.along_by = if t >= s.view_from && t <= s.view_from + s.view_long {
+            t - s.view_from
+        } else {
+            s.view_long / 2.0
+        }
+    }
+    s.view_to = std.f64.clamp(t - s.along_by, 0.0, std.f64.max(0.0, s.seconds - s.seconds / s.close))
+    s.view_from = s.view_to
+}

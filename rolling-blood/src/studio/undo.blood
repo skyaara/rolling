@@ -1,0 +1,103 @@
+/// Undo and redo, and what follows from a changed edit.
+namespace rolling.studio
+
+/// Call before changing the look or the edit. Changes of one kind in a row undo together, and so
+/// does all of one drag on the timeline, however long it is held still.
+fn remember(mut s: State, what: str) {
+    let dragging = match s.grab { .Nothing => false, .Seek => false, _ => true }
+    if s.last == what && (dragging || s.now - s.changed < 1.2) {
+        s.changed = s.now
+        return
+    }
+    s.last = what.clone()
+    s.changed = s.now
+    s.past.push(Moment { look: s.look.clone(), edit: s.edit.clone() })
+    if s.past.len() > 200 { s.past = s.past.slice(50, s.past.len()) }
+    s.future = []
+}
+
+/// Goes to the last thing remembered, or forward again to what was undone.
+fn go_back(mut s: State, forward: bool) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if !step_back(mut s, forward) { return }
+    settle(mut s)
+    read_well(mut s)
+}
+
+/// The part of it that only puts things back. `false` when there is nowhere to go.
+fn step_back(mut s: State, forward: bool) -> bool {
+    let n = if forward { s.future.len() } else { s.past.len() }
+    if n == 0 { return false }
+    let m = if forward { s.future[n - 1].clone() } else { s.past[n - 1].clone() }
+    let here = Moment { look: s.look.clone(), edit: s.edit.clone() }
+    if forward {
+        s.future = s.future.slice(0, n - 1)
+        s.past.push(here)
+    } else {
+        s.past = s.past.slice(0, n - 1)
+        s.future.push(here)
+    }
+    if has_other_ground(s.look, m.look) { s.fade = true }
+    s.look = m.look.clone()
+    s.edit = m.edit.clone()
+    s.last = ""
+    s.changed = s.now
+    s.pick = .Nothing
+    s.typing = .Nothing
+    true
+}
+
+/// Whether what is behind the video, or the colour of it all, is another, which is faded to and not jumped to.
+fn has_other_ground(a: rolling.look.Look, b: rolling.look.Look) -> bool {
+    a.ground != b.ground || a.preset != b.preset || a.shader != b.shader || a.picture != b.picture
+        || a.tone != b.tone
+}
+
+/// Hands a changed edit to the player, and works out again what follows from it.
+fn settle(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if s.player.is_empty() { return }
+    s.player[0].change(s.edit)
+    s.seconds = s.player[0].time.seconds
+    s.at = s.player[0].at
+    s.autos = s.edit.shots(s.player[0].track, s.look).filter { z => !s.edit.zooms.contains(z) }
+    lay_out(mut s)
+}
+
+/// Where `list` has what was at `i` in `old`.
+fn same_as<T: std.Clone + std.Eq>(old: Vec<T>, list: Vec<T>, i: u64) -> Option<u64> {
+    if i >= old.len() { return .None }
+    // Two can be just alike.
+    if i < list.len() { if list[i] == old[i] { return .Some(i) } }
+    for k in 0..list.len() { if list[k] == old[i] { return .Some(k) } }
+    .None
+}
+
+/// The same for a line, which is still the one it was when it says something else at the same moment.
+fn same_line(old: Vec<rolling.track.Line>, list: Vec<rolling.track.Line>, i: u64) -> Option<u64> {
+    if same_as(old, list, i) is .Some(k) { return .Some(k) }
+    if i >= old.len() || old.len() != list.len() { return .None }
+    for k in 0..list.len() { if std.f64.abs(list[k].t - old[i].t) < 0.001 { return .Some(k) } }
+    .None
+}
+
+/// Has what is chosen or being typed stay the same thing when the edit has changed under it.
+fn find_again(mut s: State, was: rolling.edit.Edit) {
+    let e = s.edit.clone()
+    s.pick = match s.pick {
+        .Nothing => .Nothing
+        .Clip(i) => if e.clips == was.clips { .Clip(i) } else { .Nothing }
+        .Zoom(i) => if same_as(was.zooms, e.zooms, i) is .Some(k) { .Zoom(k) } else { .Nothing }
+        .Auto(i) => if e.zooms == was.zooms { .Auto(i) } else { .Nothing }
+        .Cam(i) => if same_as(was.cams, e.cams, i) is .Some(k) { .Cam(k) } else { .Nothing }
+        .Title(i) => if same_as(was.titles, e.titles, i) is .Some(k) { .Title(k) } else { .Nothing }
+        .Caption(i) => if same_as(was.captions, e.captions, i) is .Some(k) { .Caption(k) } else { .Nothing }
+        .Line(i) => if same_line(was.lines, e.lines, i) is .Some(k) { .Line(k) } else { .Nothing }
+        .Music(i) => if same_as(was.music, e.music, i) is .Some(k) { .Music(k) } else { .Nothing }
+    }
+    let now: Typing = match s.typing {
+        .Line(i) => if same_line(was.lines, e.lines, i) is .Some(k) { .Line(k) } else { .Nothing }
+        .Caption(i) => if same_as(was.captions, e.captions, i) is .Some(k) { .Caption(k) } else { .Nothing }
+        .Title(i) => if same_as(was.titles, e.titles, i) is .Some(k) { .Title(k) } else { .Nothing }
+        _ => return
+    }
+    s.typing = now
+}

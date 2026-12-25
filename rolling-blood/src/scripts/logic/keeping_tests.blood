@@ -1,0 +1,107 @@
+/// Recordings on disk, settings and updates.
+namespace rolling.logic_tests
+
+test "recordings rename with their video, and never over another" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/m/Notes 1.take")?
+        std.sys.Fs.make_dir_all("/m/Taken.take")?
+        std.sys.write_text("/m/Notes 1.mp4", "v")?
+        assert rolling.library.rename("/m/Notes 1.take", " Launch/demo ")? == "/m/Launch-demo.take"
+        assert std.sys.Fs.exists("/m/Launch-demo.mp4")? && !std.sys.Fs.exists("/m/Notes 1.mp4")?
+        let refused = try {
+            let _ = rolling.library.rename("/m/Launch-demo.take", "Taken")?
+            false
+        } catch {
+            rolling.library.Refused { .. } => true
+        }
+        assert refused
+        assert rolling.library.fresh("/m", "Notes")? == "/m/Notes 1.take"
+    }
+}
+
+test "a folder made for a recording is free until something is filmed in it" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/v/Notes 1.take")?
+        assert !rolling.library.is_taken("/v/Notes 1.take")?
+        std.sys.write_text("/v/Notes 1.take/${rolling.library.STATUS}", "")?
+        assert !rolling.library.is_taken("/v/Notes 1.take")?
+        std.sys.write_text("/v/Notes 1.take/notes.txt", "mine")?
+        assert rolling.library.is_taken("/v/Notes 1.take")?
+    }
+}
+
+test "a recording can only name files of its own" {
+    assert rolling.edit.is_own("in-1.png") && rolling.edit.is_own("")
+    assert !rolling.edit.is_own("../secret.png") && !rolling.edit.is_own("/etc/x") && !rolling.edit.is_own("..")
+    let e = rolling.edit.Edit {
+        clips: [
+            rolling.edit.Clip { from: 0.0, to: 1.0, kind: .Picture, file: "../../x.png" }
+            rolling.edit.Clip { from: 1.0, to: 2.0, kind: .Picture, file: "in-1.png" }
+        ]
+    }
+    e.folded(5.0)
+    assert e.clips.len() == 1 && e.clips[0].file == "in-1.png"
+}
+
+test "times are written the way people write them" {
+    assert rolling.settings.seconds("30m")? == 1800.0
+        && rolling.settings.seconds("90")? == 90.0
+        && rolling.settings.seconds("2h")? == 7200.0
+        && rolling.settings.seconds("off")? == 0.0
+    assert rolling.settings.spoken(1800.0) == "30m"
+        && rolling.settings.spoken(90.0) == "90s"
+        && rolling.settings.spoken(0.0) == "off"
+    let s = rolling.settings.Settings {}
+    s.set("keep-free", "2 GB")?
+    assert s.keep_free == 2.0
+    s.set("border", "off")?
+    assert !s.border
+}
+
+test "the clock reads as minutes and seconds" {
+    assert rolling.studio.clock(0.4) == "0:00"
+    assert rolling.studio.clock(83.9) == "1:23"
+    assert rolling.studio.clock(-2.0) == "0:00"
+}
+
+test "a version is newer by its numbers, and nonsense never is" {
+    for p in [("2.0.1", "2.0.0"), ("2.1", "2.0.9"), ("1.10.0", "1.9.9"), ("3", "2.9.9"), ("2.0.0.1", "2.0")] {
+        assert rolling.update.is_newer(p.0, p.1) && !rolling.update.is_newer(p.1, p.0)
+    }
+    for p in [("2.0", "2.0.0"), ("2.0.0", "2.0.0"), ("", "1.0"), ("two", "1.0"), ("9.x", "1.0"), ("-3.0", "1.0")] {
+        assert !rolling.update.is_newer(p.0, p.1)
+    }
+}
+
+test "updates only come from places that can be trusted" {
+    for u in ["https://example.com/a.json", "http://127.0.0.1:80/a", "http://localhost:8737/a"] {
+        assert rolling.update.is_safe(u)
+    }
+    for u in [
+        "http://example.com/a", "file:///etc/passwd", "http://localhost:1@example.com/a"
+        "http://127.0.0.1.example.com/a", "--output=x", ""
+    ] {
+        assert !rolling.update.is_safe(u)
+    }
+}
+
+test "only a newer version that says all it should is offered" {
+    let r = rolling.update.Release {
+        version: "99.0.0"
+        url: "https://example.com/a.zip"
+        sha256: std.text.join(["a" for _i in 0..64u64], "")
+        size: 1000
+    }
+    assert rolling.update.waiting(rolling.update.Found { release: r.clone() }).is_some()
+    let old = r.clone()
+    old.version = "1.0.0"
+    let short = r.clone()
+    short.sha256 = "abc"
+    let huge = r.clone()
+    huge.size = 9_000_000_000
+    let open = r.clone()
+    open.url = "http://example.com/a.zip"
+    for bad in [old, short, huge, open, rolling.update.Release {}] {
+        assert rolling.update.waiting(rolling.update.Found { release: bad.clone() }).is_none()
+    }
+}

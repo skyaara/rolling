@@ -1,0 +1,176 @@
+/// The drawing of the window and the camera in front of it, which drags.
+namespace rolling.studio
+
+/// How the room is looked into: from a little to the left, and above.
+const AROUND: f64 = -0.62
+const OVER: f64 = 0.42
+const FLOOR: f64 = -0.62
+
+@derive(Copy)
+struct Spot { x: f64, y: f64, z: f64 }
+
+fn drawn_at(p: Spot, w: f32, h: f32) -> ui.canvas.Pt {
+    let k = h.to_f64() * 0.42
+    let (sa, ca) = (std.f64.sin(AROUND), std.f64.cos(AROUND))
+    let across = p.x * ca - p.z * sa
+    let up = p.y * std.f64.cos(OVER) - (p.x * sa + p.z * ca) * std.f64.sin(OVER)
+    ui.canvas.Pt { x: (w.to_f64() * 0.4 + across * k).to_f32(), y: (h.to_f64() * 0.42 - up * k).to_f32() }
+}
+
+/// Longer lenses and smaller windows are seen from further off.
+fn far_off(lens: f64, size: f64) -> f64 {
+    std.f64.clamp(1.25 * std.f64.pow(lens / 35.0, 0.45) * std.f64.pow(size, -0.7), 0.7, 2.3)
+}
+
+/// Where in the room a camera stands.
+fn stood(p: rolling.space.Pose) -> Spot {
+    let turn = p.turn * std.f64.PI / 180.0
+    let tilt = p.tilt * std.f64.PI / 180.0
+    let far = far_off(std.f64.max(12.0, p.lens), std.f64.max(0.1, p.size))
+    Spot {
+        x: std.f64.sin(turn) * std.f64.cos(tilt) * far
+        y: std.f64.sin(tilt) * far
+        z: std.f64.cos(turn) * std.f64.cos(tilt) * far
+    }
+}
+
+/// The window and the camera in front of it, seen from the side. Dragging takes the camera round.
+fn room(s: State, mut v: ui.View<Msg>, to: rolling.space.Pose, w: f32, h: f32) {
+    let pace = kit.follow()
+    let turn = v.spring("turn", to.turn.to_f32(), pace).to_f64() * std.f64.PI / 180.0
+    let tilt = v.spring("tilt", to.tilt.to_f32(), pace).to_f64() * std.f64.PI / 180.0
+    let roll = v.spring("roll", to.roll.to_f32(), pace).to_f64() * std.f64.PI / 180.0
+    let px = v.spring("px", to.x.to_f32(), pace).to_f64()
+    let py = v.spring("py", to.y.to_f32(), pace).to_f64()
+    let size = std.f64.max(0.1, v.spring("size", to.size.to_f32(), pace).to_f64())
+    let lens = std.f64.max(12.0, v.spring("lens", to.lens.to_f32(), pace).to_f64())
+    let accent = s.settings.accent
+    let way: Vec<rolling.path.Stop> = if cam_of(s) is .Some(i) { s.edit.cams[i].path.clone() } else { [] }
+    let through = if cam_of(s) is .Some(i) { s.edit.cams[i].through } else { rolling.path.Through.Flow }
+    let shape = std.f64.clamp(s.window_w / s.window_h, 0.6, 2.2)
+    v.stack("room", ui.Box {
+        w: .Fixed(w)
+        h: .Fixed(h)
+        style: v.style(ui.Style { radius: kit.OUTER, bg: .Some(kit.ink(kit.PIT)), clip_children: true })
+    }) { mut v =>
+        v.canvas("drawing", ui.Size { w, h }) { mut c, _t =>
+            draw_window(mut c, px, py, shape, w, h)
+            if way.len() > 1 { draw_path(mut c, way, through, w, h) }
+            draw_camera(mut c, turn, tilt, roll, size, lens, accent, w, h)
+        }
+        kit.press(mut v, "take", "Camera position", kit.OUTER, .Orbit(0.0, 0.0, true))
+        v.on_drag { e =>
+            let done = e.kind is .End || e.kind is .Cancel
+            .Some(.Orbit((e.x - e.start_x) / e.rect.w, (e.y - e.start_y) / e.rect.h, done))
+        }
+        v.on_input { move e =>
+            match e.kind {
+                .Wheel { dx: _, dy, precise: _ } => .Send(.StagePull(dy))
+                _ => .Pass
+            }
+        }
+    }
+}
+
+/// The floor, and the window on it. The window stands still, but for where it sits in the picture.
+fn draw_window(mut c: ui.canvas.Ctx, px: f64, py: f64, shape: f64, w: f32, h: f32) {
+    let faint = ui.canvas.StrokeStyle { width: 1.0, ink: kit.ink(kit.FILL) }
+    for i in 0..9u64 {
+        let x = i.to_f64() * 0.5 - 2.0
+        c.line(
+            drawn_at(Spot { x, y: FLOOR, z: -1.5 }, w, h), drawn_at(Spot { x, y: FLOOR, z: 2.5 }, w, h), faint
+        )
+        c.line(
+            drawn_at(Spot { x: -2.0, y: FLOOR, z: x + 0.5 }, w, h),
+            drawn_at(Spot { x: 2.0, y: FLOOR, z: x + 0.5 }, w, h),
+            faint,
+        )
+    }
+    let ww = if shape > 1.5 { 1.2 } else { 0.8 * shape }
+    let wh = ww / shape
+    let left = px * 1.6 - ww / 2.0
+    let low = py - wh / 2.0
+    let corners: [ui.canvas.Pt; 4] = [
+        drawn_at(Spot { x: left, y: low, z: 0.0 }, w, h), drawn_at(Spot { x: left + ww, y: low, z: 0.0 }, w, h)
+        drawn_at(Spot { x: left + ww, y: low + wh, z: 0.0 }, w, h), drawn_at(
+            Spot { x: left, y: low + wh, z: 0.0 }, w, h
+        )
+    ]
+    four(mut c, corners, kit.ink(kit.HELD), kit.ink(kit.SOFT), 1.5)
+    let bar_y = low + wh * 0.88
+    c.line(
+        drawn_at(Spot { x: left, y: bar_y, z: 0.0 }, w, h),
+        drawn_at(Spot { x: left + ww, y: bar_y, z: 0.0 }, w, h),
+        ui.canvas.StrokeStyle { width: 1.0, ink: kit.ink(kit.DIM) },
+    )
+}
+
+/// The way the camera goes, and the places it stops at.
+fn draw_path(mut c: ui.canvas.Ctx, way: Vec<rolling.path.Stop>, through: rolling.path.Through, w: f32, h: f32) {
+    let line = ui.canvas.StrokeStyle { width: 1.5, ink: kit.ink(kit.SOFT) }
+    let last = drawn_at(stood(way[0].pose), w, h)
+    for k in 1..=48u64 {
+        let next = drawn_at(stood(rolling.path.along(way, through, k.to_f64() / 48.0)), w, h)
+        c.line(last, next, line)
+        last = next
+    }
+    for x in way {
+        c.arc(drawn_at(stood(x.pose), w, h), 1.5, 0.0, 6.2832, ui.canvas.StrokeStyle {
+            width: 3.0, ink: kit.ink(kit.INK)
+        })
+    }
+}
+
+/// The camera and what it sees, turned by so many radians.
+fn draw_camera(
+    mut c: ui.canvas.Ctx, turn: f64, tilt: f64, roll: f64, size: f64, lens: f64, accent: u64, w: f32, h: f32
+) {
+    let far = far_off(lens, size)
+    let out = Spot {
+        x: std.f64.sin(turn) * std.f64.cos(tilt), y: std.f64.sin(tilt), z: std.f64.cos(turn) * std.f64.cos(tilt)
+    }
+    let eye = Spot { x: out.x * far, y: out.y * far, z: out.z * far }
+    // Its own right and up, leaned over.
+    let r0 = Spot { x: std.f64.cos(turn), y: 0.0, z: 0.0 - std.f64.sin(turn) }
+    let u0 = Spot {
+        x: 0.0 - std.f64.sin(turn) * std.f64.sin(tilt)
+        y: std.f64.cos(tilt)
+        z: 0.0 - std.f64.cos(turn) * std.f64.sin(tilt)
+    }
+    let (sr, cr) = (std.f64.sin(roll), std.f64.cos(roll))
+    let r = Spot { x: r0.x * cr + u0.x * sr, y: r0.y * cr + u0.y * sr, z: r0.z * cr + u0.z * sr }
+    let u = Spot { x: u0.x * cr - r0.x * sr, y: u0.y * cr - r0.y * sr, z: u0.z * cr - r0.z * sr }
+    let shade = ui.canvas.StrokeStyle { width: 1.0, ink: kit.ink(kit.EDGE_OVER) }
+    c.line(drawn_at(eye, w, h), drawn_at(Spot { x: eye.x, y: FLOOR, z: eye.z }, w, h), shade)
+    for step in [(far * 0.92, 0.35f32, 1.0f32), (0.34, 1.0, 1.75)] {
+        let half = step.0 * 12.0 / lens
+        let wide = half * 16.0 / 9.0
+        let mid = Spot { x: eye.x - out.x * step.0, y: eye.y - out.y * step.0, z: eye.z - out.z * step.0 }
+        let rim: Vec<ui.canvas.Pt> = []
+        for k in [(-1.0f64, -1.0f64), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+            rim.push(
+                drawn_at(
+                    Spot {
+                        x: mid.x + r.x * wide * k.0 + u.x * half * k.1
+                        y: mid.y + r.y * wide * k.0 + u.y * half * k.1
+                        z: mid.z + r.z * wide * k.0 + u.z * half * k.1
+                    },
+                    w,
+                    h,
+                ),
+            )
+        }
+        let st = ui.canvas.StrokeStyle { width: step.2, ink: kit.veil(accent, step.1) }
+        for k in 0..4u64 {
+            c.line(drawn_at(eye, w, h), rim[k], st)
+            c.line(rim[k], rim[(k + 1) % 4], st)
+        }
+    }
+    c.arc(drawn_at(eye, w, h), 2.0, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 4.0, ink: kit.ink(kit.WHITE) })
+}
+
+fn four(mut c: ui.canvas.Ctx, p: [ui.canvas.Pt; 4], fill: ui.Color, edge: ui.Color, width: f32) {
+    c.tri_solid(p[0], p[1], p[2], fill, 0)
+    c.tri_solid(p[0], p[2], p[3], fill, 0)
+    for i in 0..4u64 { c.line(p[i], p[(i + 1) % 4], ui.canvas.StrokeStyle { width, ink: edge }) }
+}

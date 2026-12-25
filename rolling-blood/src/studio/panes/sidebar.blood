@@ -1,0 +1,131 @@
+/// The list of recordings, and what stands in for it in the header while it is hidden.
+namespace rolling.studio
+
+/// A row and the 4 under it. Its picture is 8 in from every side.
+const CELL: f32 = 46.0
+
+fn sidebar(s: State, mut v: ui.View<Msg>) {
+    v.col("sidebar", ui.Box { w: .Fixed(s.left_w), h: .Fill }) { mut v =>
+        // The window's own buttons take the left of this bar, unless it fills the screen and has none.
+        kit.bar(mut v, "top", kit.TIGHT, EDGE, BRIM) { mut v =>
+            if s.full { title(mut v, "Recordings") }
+            v.space()
+            kit.icon(mut v, "folder", "Open recordings folder", "folder", .Bare, false, .Folder)
+            kit.icon(mut v, "hide", "Hide recordings", "sidebar.left", .Bare, false, .Fold(true))
+        }
+        kit.rule(mut v, "top-edge")
+        v.scroll("takes", ui.Box { h: .Fill, style: v.style(ui.Style { pad: ui.Insets.all(kit.NEAR) }) }) { mut v =>
+            if s.takes.is_empty() {
+                v.row("none", ui.Box {
+                    h: .Fixed(kit.ROW), align: .Center, style: v.style(ui.Style { pad: ui.Insets.xy(kit.NEAR, 0.0) })
+                }) { mut v =>
+                    kit.words(
+                        mut v,
+                        "say",
+                        if s.shut_out { "Not allowed in this folder" } else { "No recordings yet" },
+                        kit.TEXT,
+                        ui.FACE_REGULAR,
+                        kit.SOFT,
+                    )
+                }
+            }
+            v.stack("list", ui.Box {}) { mut v =>
+                let at: u64 = 0
+                let any = false
+                for i in 0..s.takes.len() {
+                    if s.takes[i].dir == s.chosen {
+                        at = i
+                        any = true
+                    }
+                }
+                // One highlight travels between the rows.
+                let k = ui.clamp01(v.spring("seen", if any && s.screen is .Studio { 1.0 } else { 0.0 }, kit.touch()))
+                kit.highlight(mut v, at.to_f32() * CELL, CELL - kit.TIGHT, k)
+                v.col("rows", ui.Box { gap: kit.TIGHT }) { mut v =>
+                    for i in 0..s.takes.len() { entry(s, mut v, i) }
+                }
+            }
+        }
+        if s.news is .Some(r) {
+            kit.rule(mut v, "news-edge")
+            v.row("news", ui.Box {
+                h: .Fixed(BAR), align: .Center, style: v.style(ui.Style { pad: ui.Insets.xy(EDGE, 0.0) })
+            }) { mut v =>
+                kit.button(
+                    mut v,
+                    "update",
+                    if s.updating is .Installing { "Updating ${s.update_percent}%" } else { "Update to ${r.version}" },
+                    .Soft,
+                    .Fill,
+                    false,
+                    .Open_sheet(.Update),
+                )
+            }
+        }
+        kit.rule(mut v, "foot-edge")
+        kit.bar(mut v, "foot", kit.NEAR, EDGE, BRIM) { mut v =>
+            kit.button(mut v, "new", "New recording", .Soft, .Fill, s.job.is_some() || !(s.screen is .Studio), .New)
+        }
+    }
+}
+
+fn entry(s: State, mut v: ui.View<Msg>, i: u64) {
+    let e = s.takes[i].clone()
+    let on = e.dir == s.chosen && s.screen is .Studio
+    let poster = ui.ImageId.none()
+    for p in s.posters { if p.0 == e.dir { poster = p.1 } }
+    kit.line(
+        mut v,
+        "take ${e.dir}",
+        if is_new(s, e) { "${e.name}, new" } else if e.sample { "${e.name}, sample" } else { e.name.clone() },
+        on,
+        CELL - kit.TIGHT,
+        .Some((.Over(i), .Over(NOBODY))),
+        .Open(i),
+    ) { mut v =>
+        kit.frame(mut v, "poster", 48.0, 30.0, poster, "")
+        v.col("words", ui.Box { gap: kit.NEAR }) { mut v =>
+            kit.words(mut v, "name", e.name, kit.TEXT, ui.FACE_MEDIUM, kit.INK)
+            let fresh = is_new(s, e)
+            v.row("about", ui.Box { h: .Fixed(9.0), align: .Center, gap: kit.NEAR }) { mut v =>
+                // Whether there is a video is worth the room only when there is some.
+                let say = e.rendered && (!fresh && !e.sample || s.left_w >= 270.0)
+                kit.words(
+                    mut v,
+                    "length",
+                    if say { "${clock(e.seconds)} · Rendered" } else { clock(e.seconds) },
+                    kit.LABEL,
+                    ui.FACE_REGULAR,
+                    kit.SOFT,
+                )
+                if fresh {
+                    kit.tag(mut v, "New", .Main(s.settings.accent))
+                } else if e.sample {
+                    kit.tag(mut v, "Sample", .Soft)
+                }
+            }
+        }
+    }
+}
+
+/// The room the buttons that stand in for the list take in the header while it is hidden.
+fn list_took(s: State) -> f32 {
+    if s.left { 0.0 } else { (kit.ROW + kit.TIGHT) * if s.news.is_some() { 3.0 } else { 2.0 } + kit.TIGHT }
+}
+
+/// Where the header starts. The button for the list is in it only while there is no list, which has
+/// one of its own.
+fn header_from(s: State, left: f32) -> f32 {
+    if s.left { std.f32.max(EDGE, start_of(s, left)) } else { start_of(s, left) }
+}
+fn list_back(s: State, mut v: ui.View<Msg>) {
+    if s.left { return }
+    kit.icon(mut v, "list", "Show recordings", "sidebar.left", .Bare, false, .Fold(true))
+    if s.screen is .Studio {
+        kit.icon(mut v, "new", "New recording", "record.circle", .Bare, s.job.is_some(), .New)
+        if s.news is .Some(r) {
+            kit.icon(mut v, "update", "Update to ${r.version}", "arrow.down.circle", .Bare, false, .Open_sheet(.Update))
+        }
+    }
+    v.spacer("after list", .Fixed(0.0), .Fixed(1.0))
+}

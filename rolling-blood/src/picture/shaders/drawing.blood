@@ -1,0 +1,234 @@
+/// A shader being drawn: as a background, over a picture, or from one clip to the next.
+namespace rolling.shade
+
+/// A shader ready to draw at one size. The card outlives it.
+pub struct Shade {
+    id: str
+    queue: rolling.mac.Obj
+    pipeline: rolling.mac.Obj
+    /// The pass that works out its `field`, and the grid that keeps it, or nothing.
+    field: rolling.mac.Obj
+    grid: rolling.mac.Obj
+    /// The pass that works out its `once`, and the strip that keeps what it finds, or nothing.
+    once: rolling.mac.Obj
+    strip: rolling.mac.Obj
+    /// Three to draw into by turns, so that the encoder can still be reading the last two.
+    textures: Vec<rolling.mac.Obj>
+    params: Vec<u8>
+    /// Where in those its `beat` is, for one that has one.
+    beat_at: Option<u64>
+    w: u64
+    h: u64
+    /// What the picture is drawn into for a shader that goes over it, or nothing for a background.
+    under: rolling.mac.Obj
+    /// For a cut, the picture that takes over from that one, or nothing, and which clip's was put in `under`.
+    next: rolling.mac.Obj
+    held: u64 = 0
+}
+
+pub fn Shade.close(s: Shade) needs { rolling.mac.C } {
+    for t in s.textures { if t.raw != 0 { rolling.mac.C.release(t) } }
+    if s.under.raw != 0 { rolling.mac.C.release(s.under) }
+    for o in [s.strip, s.grid, s.next] { if o.raw != 0 { rolling.mac.C.release(o) } }
+}
+
+/// Tells a shader that listens how much of the last beat is left.
+pub fn Shade.hear(mut s: Shade, hit: f64) {
+    let .Some(at) = s.beat_at else { return }
+    let bits = std.f32.to_bits(hit.to_f32())
+    for i in 0..4u64 { s.params[at + i] = (bits / (1u32 << (i * 8).to_u32()) % 256).to_u8() }
+}
+
+/// The shader draws the next cut like this.
+pub fn Shade.wear(mut s: Shade, d: Dress) {
+    s.params = d.params.clone()
+    s.beat_at = d.beat_at
+}
+
+/// The shader `t` seconds in, for frame `n`, reading `under` if it goes over a picture. All of it, or
+/// drawn `k` times as large with only the part from (`x`, `y`) on, counted from the top left. The
+/// caller holds the pool.
+fn Shade.drawn(
+    s: Shade, n: u64, t: f64, under: rolling.mac.Obj, k: f64 = 1.0, x: f64 = 0.0, y: f64 = 0.0
+) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let to = s.textures[n % 3]
+    let (frame, start) = s.told(t, k, x, y)
+    let work = rolling.mac.C.get(s.queue, rolling.mac.C.sel(c"commandBuffer"))
+    s.count(work, frame, start)
+    pass_with(
+        work,
+        s.pipeline,
+        to,
+        if s.grid.raw != 0 { [s.grid] } else if under.raw == 0 { [] } else { [under] },
+        frame,
+        s.params,
+        start,
+    )
+    rolling.mac.send(work)
+    to
+}
+
+/// What a shader is told of the frame, and where what is drawn of it starts.
+fn Shade.told(s: Shade, t: f64, k: f64, x: f64, y: f64, share: f64 = 0.5) -> (Vec<u8>, Vec<u8>) {
+    // Patterns measured in pixels are written for a full HD video, and scale with the picture.
+    let grain = (std.num.min(s.w, s.h).to_f64() / 1080.0 * k).to_f32()
+    (
+        shader.pack_frame(
+            shader.frame_values(
+                std.f64.round(s.w.to_f64() * k).to_u64(),
+                std.f64.round(s.h.to_f64() * k).to_u64(),
+                t.to_f32(),
+                grain,
+                share.to_f32(),
+                0.5,
+                1.0,
+            ),
+        ),
+        floats([x, y, s.w.to_f64(), s.h.to_f64()]),
+    )
+}
+
+/// Works out what is the same all over the picture, and what changes gently, for a shader that says
+/// what those are.
+fn Shade.count(s: Shade, work: rolling.mac.Obj, frame: Vec<u8>, start: Vec<u8>) needs { rolling.mac.C } {
+    if s.strip.raw != 0 { pass_with(work, s.once, s.strip, [], frame, s.params, []) }
+    if s.grid.raw != 0 {
+        pass_with(work, s.field, s.grid, if s.strip.raw != 0 { [s.strip] } else { [] }, frame, s.params, start)
+    }
+}
+
+/// Begins a picture with this background all over it, as it is after `t` seconds. The answer goes
+/// on drawing over that. Nothing is kept of the background by itself.
+pub fn Shade.begin(
+    s: Shade, work: rolling.mac.Obj, to: rolling.mac.Obj, t: f64
+) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let (frame, start) = s.told(t, 1.0, 0.0, 0.0)
+    s.count(work, frame, start)
+    let pen = pen_on(work, to)
+    set_out(pen, s.pipeline, if s.grid.raw != 0 { [s.grid] } else { [] }, frame, s.params, start)
+    pen
+}
+
+/// The same as something to paint with.
+pub fn Shade.fill(s: Shade, n: u64, t: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    s.drawn(n, t, rolling.mac.NIL)
+}
+
+/// A moving background.
+pub fn Shade.image(s: Shade, n: u64, t: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    rolling.image.from_texture(s.drawn(n, t, rolling.mac.NIL), s.h.to_f64())
+}
+
+/// What a camera sees of a moving background: it is drawn for what is in view, so it is as fine up
+/// close as it is from afar. The rest of the picture is there, but isn't right.
+pub fn Shade.close_up(s: Shade, n: u64, t: f64, view: rolling.camera.View) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let k = s.w.to_f64() / view.w
+    if k < 1.001 { return s.image(n, t) }
+    let i = rolling.image.from_texture(s.drawn(n, t, rolling.mac.NIL, k, view.x * k, view.y * k), s.h.to_f64())
+    rolling.image.place(
+        rolling.mac.C.get(i, rolling.mac.C.sel(c"imageByClampingToExtent")),
+        1.0 / k,
+        view.x,
+        s.h.to_f64() - view.y - view.h,
+    )
+}
+
+/// The picture with this shader over it. Everything runs on the card's one queue, in order: the
+/// picture into its texture, then the shader reading that.
+pub fn Shade.over(
+    s: Shade, context: rolling.mac.Obj, space: rolling.mac.Obj, picture: rolling.mac.Obj, n: u64, t: f64
+) -> rolling.mac.Obj needs { rolling.mac.C } {
+    if s.under.raw == 0 { return picture }
+    into_texture(context, space, picture, s.under, s.w, s.h)
+    rolling.image.from_texture(s.drawn(n, t, s.under), s.h.to_f64())
+}
+
+/// The same for a picture that is in a texture already.
+pub fn Shade.over_texture(
+    s: Shade, picture: rolling.mac.Obj, n: u64, t: f64
+) -> rolling.mac.Obj needs { rolling.mac.C } {
+    rolling.image.from_texture(s.drawn(n, t, picture), s.h.to_f64())
+}
+
+/// The picture a share of the way from `last` to `now`, `t` seconds after it began. `clip` says which
+/// cut this is, so that the picture before, which stays as it was, is only handed over once.
+pub fn Shade.between(
+    mut s: Shade,
+    context: rolling.mac.Obj,
+    space: rolling.mac.Obj,
+    last: rolling.mac.Obj,
+    now: rolling.mac.Obj,
+    clip: u64,
+    n: u64,
+    t: f64,
+    share: f64,
+) -> rolling.mac.Obj needs { rolling.mac.C } {
+    if s.next.raw == 0 { return now }
+    if s.held != clip {
+        into_texture(context, space, last, s.under, s.w, s.h)
+        s.held = clip
+    }
+    into_texture(context, space, now, s.next, s.w, s.h)
+    let (frame, start) = s.told(t, 1.0, 0.0, 0.0, share)
+    let work = rolling.mac.C.get(s.queue, rolling.mac.C.sel(c"commandBuffer"))
+    let to = s.textures[n % 3]
+    pass_with(work, s.pipeline, to, [s.under, s.next], frame, s.params, start)
+    rolling.mac.send(work)
+    rolling.image.from_texture(to, s.h.to_f64())
+}
+
+/// The picture before is handed over again the next time.
+pub fn Shade.let_go(mut s: Shade) { s.held = 0 }
+
+/// A small picture of a shader, a moment in, as red, green, blue, alpha bytes.
+pub fn Card.sample(
+    mut c: Card, id: str, w: u64, h: u64
+) -> Vec<u8> needs { rolling.mac.C, std.sys.Fs, std.Unsafe } fails { Broken } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let s = c.shade(id, [], w, h)?
+    defer s.close()
+    let out = Vec.zeroed_u8(w * h * 4)
+    let shown = if s.next.raw != 0 {
+        s.between(
+            c.context,
+            rolling.image.space(),
+            subject(w.to_f64(), h.to_f64()),
+            after(w.to_f64(), h.to_f64()),
+            1,
+            0,
+            0.25,
+            0.5,
+        )
+    } else if s.under.raw == 0 {
+        s.image(0, 4.0)
+    } else {
+        s.over(c.context, rolling.image.space(), subject(w.to_f64(), h.to_f64()), 0, 4.85)
+    }
+    rolling.scene.bytes(c.context, rolling.image.space(), shown, w.to_f64(), h.to_f64(), mut out)
+    out
+}
+
+/// Something else plain, for a cut to come out at.
+pub fn after(w: f64, h: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let c = kit.rgb(0xF4F4F2)
+    rolling.image.over(
+        rolling.image.block(w * 0.3, h * 0.42, w * 0.4, h * 0.16, std.f64.min(w, h) * 0.03, c),
+        rolling.image.plain(0x17181C, 1.0, w, h),
+    )
+}
+
+/// Something plain to show a shader over: a window on a ground.
+pub fn subject(w: f64, h: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let k = std.f64.min(w, h)
+    let all = rolling.image.plain(0x2E6FD8, 1.0, w, h)
+    let blocks: [(f64, f64, f64, f64, u64); 5] = [
+        (0.14, 0.16, 0.72, 0.68, 0xF4F4F2), (0.14, 0.72, 0.72, 0.12, 0xCFD3DA), (0.21, 0.54, 0.34, 0.09, 0x20242C)
+        (0.21, 0.4, 0.5, 0.06, 0x9AA1AD), (0.21, 0.24, 0.2, 0.09, 0xE2553D)
+    ]
+    for b in blocks {
+        let c = kit.rgb(b.4)
+        all = rolling.image.over(rolling.image.block(b.0 * w, b.1 * h, b.2 * w, b.3 * h, k * 0.03, c), all)
+    }
+    all
+}

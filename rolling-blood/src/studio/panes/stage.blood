@@ -1,0 +1,259 @@
+/// The recording that is open: its header, the video, the foot with the button that makes it, and the message
+/// that rises over them.
+namespace rolling.studio
+
+fn title(mut v: ui.View<Msg>, text: str) { kit.words(mut v, "title", text, kit.TEXT, ui.FACE_SEMIBOLD, kit.INK) }
+
+fn stage(s: State, mut v: ui.View<Msg>, left: f32, right: f32) {
+    let open = s.takes.filter { e => e.dir == s.chosen }
+    stage_head(s, mut v, open, left, right)
+    kit.rule(mut v, "header-edge")
+    if open.is_empty() {
+        stage_bare(s, mut v, left, right)
+        return
+    }
+    let board = v.style(ui.Style { bg: .Some(kit.ink(kit.PIT)), clip_children: true })
+    v.col("stage", ui.Box { h: .Fill, align: .Center, justify: .Center, style: board }) { mut v =>
+        screen(s, mut v, left, right)
+    }
+    kit.rule(mut v, "foot-edge")
+    transport(s, mut v, s.w - past(left) - right - EDGE * 2.0)
+    timeline(s, mut v, s.w - past(left) - right - EDGE * 2.0)
+    if s.foot > 0.5 {
+        v.col("foot", ui.Box { h: .Fixed(s.foot), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            render_bar(s, mut v, s.w - past(left) - right - EDGE * 2.0)
+        }
+    }
+}
+
+/// The bar over the video: the recording's name, and what can be done to it.
+fn stage_head(s: State, mut v: ui.View<Msg>, open: Vec<rolling.library.Entry>, left: f32, right: f32) {
+    let to = if has_panel(s) || open.is_empty() { EDGE } else { BRIM }
+    kit.bar(mut v, "header", kit.TIGHT, header_from(s, left), to) { mut v =>
+        list_back(s, mut v)
+        // In the middle of the video under it, whichever panes are open, unless buttons are there.
+        let name = if open.is_empty() { "Rolling" } else { open[0].name.clone() }
+        let wide = v.measure_text(name, ui.Font.sized(kit.TEXT, MONO)) + 1.0
+        let from = past(left) + header_from(s, left) + list_took(s)
+        let room = s.w - right - to - from
+        // The name matters most. In a narrow window what can be done to the recording goes into a menu.
+        let few = (kit.ROW + kit.TIGHT) * if open.is_empty() { 1.0 } else if has_panel(s) { 2.0 } else { 3.0 }
+        let most = few + if !open.is_empty() && open[0].rendered { kit.ROW + kit.TIGHT } else { 0.0 }
+        let all = room - most >= wide + kit.TIGHT * 3.0
+        let free = std.f32.max(0.0, room - (if all { most } else { few }) - kit.TIGHT * 3.0)
+        let w = std.f32.min(wide, free)
+        v.spacer(
+            "before title",
+            .Fixed(
+                std.f32.clamp(std.f32.round((past(left) + s.w - right - w) / 2.0) - from - kit.TIGHT, 0.0, free - w)
+            ),
+            .Fixed(1.0),
+        )
+        v.row("name", ui.Box { w: .Fixed(w) }) { mut v => kit.cut(mut v, "title", name, kit.TEXT, MONO, kit.INK) }
+        // Twice on its name renames it. So does the File menu.
+        v.on_input { move e =>
+            if e.kind is .Down { button, clicks } {
+                if button is .Left && clicks == 2 { .Send(.Rename) } else { .Pass }
+            } else {
+                .Pass
+            }
+        }
+        v.space()
+        if !open.is_empty() {
+            if all {
+                if open[0].rendered {
+                    kit.icon(mut v, "reveal", "Show video in Finder", "arrow.up.forward.square", .Bare, false, .Reveal)
+                }
+                kit.icon(
+                    mut v, "trash", "Move recording to Trash", "trash", .Bare, s.rendering && s.work == s.chosen, .Trash
+                )
+            } else { kit.icon(mut v, "more", "More for this recording", "ellipsis", .Bare, false, .More) }
+        }
+        kit.icon(mut v, "settings", "Settings", "gearshape", .Bare, false, .Open_sheet(.Settings))
+        if !open.is_empty() && !has_panel(s) {
+            kit.icon(mut v, "look", "Show settings", "sidebar.right", .Bare, false, .Fold(false))
+        }
+    }
+}
+
+/// What is there while no recording is open.
+fn stage_bare(s: State, mut v: ui.View<Msg>, left: f32, right: f32) {
+    let board = v.style(ui.Style { bg: .Some(kit.ink(kit.PIT)), clip_children: true })
+    if s.shut_out {
+        v.col("shut", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: kit.APART, style: board }) { mut v =>
+            v.col("say", ui.Box { align: .Center, gap: kit.CLEAR }) { mut v =>
+                kit.words(
+                    mut v, "what", "macOS keeps Rolling out of your recordings folder", kit.TEXT, ui.FACE_MEDIUM, kit.INK
+                )
+                kit.words(
+                    mut v,
+                    "how",
+                    "Allow it under Files & Folders, or choose another folder.",
+                    kit.TEXT,
+                    ui.FACE_REGULAR,
+                    kit.SOFT,
+                )
+            }
+            v.row("ways", ui.Box { gap: kit.CLEAR }) { mut v =>
+                kit.button(mut v, "elsewhere", "Choose another folder", .Soft, .Hug, false, .PickFolder)
+                kit.button(mut v, "allow", "Open System Settings", .Main(s.settings.accent), .Hug, false, .Allow(2))
+            }
+        }
+        return
+    }
+    v.col("empty", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: kit.APART, style: board }) { mut v =>
+        kit.words(
+            mut v,
+            "say",
+            if s.takes.is_empty() { "Film a window to begin" } else { "Choose a recording" },
+            kit.TEXT,
+            ui.FACE_REGULAR,
+            kit.SOFT,
+        )
+        if s.takes.is_empty() {
+            kit.button(mut v, "first", "New recording", .Main(s.settings.accent), .Hug, s.job.is_some(), .New)
+            kit.button(mut v, "sample", "Open the sample", .Soft, .Hug, false, .Sample)
+        }
+    }
+}
+
+/// What the foot of the settings has, in one line for while they are hidden: what the video comes
+/// out as, the way to change that, and the button that makes it.
+fn render_bar(s: State, mut v: ui.View<Msg>, wide: f32) {
+    kit.rule(mut v, "edge")
+    let w = v.spring("render width", if s.rendering && s.work == s.chosen { 144.0 } else { 100.0 }, kit.slide())
+    kit.bar(mut v, "render bar", kit.CLEAR, EDGE, EDGE) { mut v =>
+        if wide >= 380.0 { kit.words(mut v, "as", made_as(s), kit.TEXT, ui.FACE_REGULAR, kit.SOFT) }
+        v.space()
+        kit.button(mut v, "how", "Export settings", .Soft, .Hug, false, .Exporting)
+        render_button(s, mut v, w)
+    }
+}
+
+/// A picture `shape` times as wide as it is tall, covering `w` by `h` from the middle.
+fn filling(mut v: ui.View<Msg>, key: str, w: f32, h: f32, shape: f32, picture: ui.ImageId, seen: f32) {
+    let close = std.f32.abs(w / h - shape) < 0.01
+    let pw = if close { w } else { std.f32.max(w, h * shape) }
+    let ph = if close { h } else { std.f32.max(h, w / shape) }
+    v.col(key, ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.image_styled("picture", ui.Size { w: pw, h: ph }, picture, v.style(ui.Style { opacity: seen }))
+    }
+}
+
+/// The video. A look that can't change by degrees crosses over from the last one.
+fn screen(s: State, mut v: ui.View<Msg>, left: f32, right: f32) {
+    if s.picture.raw == 0 { return }
+    let (fw, fh) = fit(s, left, right, s.low)
+    // A new shape is grown into, with both pictures filling it, so that neither is squashed.
+    let shape = s.shown_w.to_f32() / s.shown_h.to_f32()
+    let to = v.spring("shape", shape, kit.slide())
+    let there = std.f32.abs(to - shape) < 0.002
+    let room_w = std.f32.max(80.0, s.w - left - right)
+    let room_h = std.f32.max(80.0, deep(s) - BAR * 2.0 - s.low)
+    let w = if there { fw } else { std.f32.min(room_w, room_h * to) }
+    let h = if there { fh } else { std.f32.min(room_h, room_w / to) }
+    let k = v.spring("cross", s.fades.to_f32(), ui.motion.Token {
+        enter: ui.motion.Spring { duration: 0.32, bounce: 0.0 }, exit: ui.motion.Spring { duration: 0.32, bounce: 0.0 }
+    })
+    let seen = ui.clamp01(1.0 - (s.fades.to_f32() - k))
+    v.stack("frame", ui.Box { w: .Fixed(w), h: .Fixed(h), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        if s.under.raw != 0 && seen < 0.999 {
+            filling(mut v, "before", w, h, if s.under_shape > 0.0 { s.under_shape } else { shape }, s.under, 1.0)
+        }
+        filling(mut v, "video", w, h, shape, s.picture, if s.under.raw == 0 { 1.0 } else { seen })
+        v.rect("glass", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(kit.nothing()) }) })
+        v.on_input { move e =>
+            match e.kind {
+                .Down { button, clicks } => if button is .Left {
+                    .Send(.Stage(e.x / w, e.y / h, clicks))
+                } else {
+                    .Pass
+                }
+                .Move => if s.staging { .Send(.Stage(e.x / w, e.y / h, 0)) } else { .Pass }
+                .Wheel { dx: _, dy, precise: _ } => .Send(.StagePull(dy))
+                .Up { button: _ } => .Send(.StageDone)
+                .Cancel => .Send(.StageDone)
+                _ => .Pass
+            }
+        }
+    }
+}
+
+/// The button that makes the video, and while it does, how far along that is.
+fn render_button(s: State, mut v: ui.View<Msg>, w: f32) {
+    let on = s.rendering && s.work == s.chosen
+    if on {
+        kit.making(
+            mut v,
+            "render",
+            "Rendering ${s.percent}%",
+            "Stop rendering",
+            s.percent.to_f32() / 100.0,
+            w,
+            s.settings.accent,
+            .Cancel,
+        )
+    } else { kit.button(mut v, "make", "Render video", .Main(s.settings.accent), .Fixed(w), s.job.is_some(), .Render) }
+}
+
+/// A message that rises over the bottom of the stage, and sinks when it's read.
+fn noted(s: State, mut v: ui.View<Msg>, left: f32, right: f32) {
+    let on = s.note.until > 0.0
+    let k = v.spring("noted", if on { 1.0 } else { 0.0 }, kit.arrive())
+    if k < 0.01 || s.note.text.is_empty() { return }
+    let seen = ui.clamp01(k)
+    let studio = s.screen is .Studio && is_open(s) && s.sheet is .Nothing
+    let low = if studio { s.low + BAR + 1.0 + s.foot } else { 0.0 }
+    // No wider than the stage; words that don't fit go on to a second line.
+    let least: f32 = if studio { s.w - past(left) - right - 24.0 } else { s.w - left - right - 48.0 }
+    let act = if s.note.action.is_empty() {
+        0.0
+    } else {
+        v.measure_text(s.note.action, ui.Font.sized(kit.TEXT, ui.FACE_MEDIUM)) + 36.0
+    }
+    let around = 16.0 + 6.0 + 12.0 + kit.ROW + act + if s.note.bad { 30.0 } else { 0.0 }
+    let need = v.measure_text(s.note.text, ui.Font.sized(kit.TEXT, ui.FACE_REGULAR)) + 2.0
+    let room = std.f32.max(120.0, least - around)
+    v.col("note", ui.Box {
+        h: .Fill
+        align: .Center
+        justify: .End
+        style: v.style(ui.Style {
+            overlay: true
+            blocks_input: false
+            pad: ui.Insets { left: past(left), top: 0.0, right, bottom: std.f32.max(0.0, low + 16.0 * k) }
+        })
+    }) { mut v =>
+        let card = kit.card_style(0.0, kit.HANGS, seen)
+        card.pad = ui.Insets { left: kit.APART, top: 0.0, right: 6.0, bottom: 0.0 }
+        v.row("card", ui.Box {
+            w: .Hug
+            h: .Fixed(if need > room { 48.0 } else { kit.HIGH })
+            align: .Center
+            gap: kit.CLEAR
+            style: v.style(card)
+        }) { mut v =>
+            if s.note.bad { kit.mark(mut v, "mark", "exclamationmark.triangle", kit.SMALL, kit.ink(kit.WARN)) }
+            let tint = kit.ink(if s.note.bad { kit.WARN } else { kit.INK })
+            if need > room {
+                v.text_box(
+                    "say",
+                    s.note.text,
+                    .Fixed(room),
+                    .Hug,
+                    v.style(ui.Style { font: ui.Font.sized(kit.TEXT, ui.FACE_REGULAR), color: .Some(tint) }),
+                )
+            } else {
+                v.text(
+                    "say",
+                    s.note.text,
+                    v.style(ui.Style {
+                        text_trim: .Cap, font: ui.Font.sized(kit.TEXT, ui.FACE_REGULAR), color: .Some(tint)
+                    }),
+                )
+            }
+            if !s.note.action.is_empty() { kit.button(mut v, "action", s.note.action, .Soft, .Hug, false, .Follow) }
+            kit.small_icon(mut v, "hush", "Dismiss", "xmark", .Bare, false, .Hush)
+        }
+    }
+}

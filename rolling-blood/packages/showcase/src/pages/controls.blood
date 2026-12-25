@@ -1,0 +1,193 @@
+/// The page of controls: buttons, the colour picker, and the rows of a pane.
+namespace showcase.pages
+
+/// The pages of a pane, with a symbol each, along its top and down a card's side.
+const ASIDE: [(str, str); 4] = [
+    ("Scene", "photo"), ("Camera", "rotate.3d"), ("Motion", "cursorarrow.motionlines"), ("Words", "text.bubble")
+]
+
+/// The three weights of button and one that is off, at one height.
+fn weights<M: Says + std.Clone>(s: Show, mut v: ui.View<M>, name: str, tall: f32) {
+    v.row(name, ui.Box { h: .Fixed(tall), align: .Center, gap: kit.NEAR }) { mut v =>
+        kit.column(mut v, "say", "$name ${tall.to_u64()}", 80.0, .Left, kit.SOFT)
+        for b in [("Render video", kit.Weight.Main(s.accent)), ("Add title", .Soft), ("Cancel", .Bare)] {
+            kit.button_in(mut v, b.0, b.0, b.1, .Hug, tall, ui.FACE_MEDIUM, false, Says.said(.Try("", 0.0)))
+        }
+    }
+}
+
+fn buttons<M: Says + std.Clone>(s: Show, mut v: ui.View<M>, w: f32) {
+    let red = kit.Weight.Main(s.accent)
+    shown(mut v, "10  Buttons") { mut v =>
+        weights(s, mut v, "Slim", kit.SLIM)
+        weights(s, mut v, "Row", kit.ROW)
+        weights(s, mut v, "High", kit.HIGH)
+        v.row("off", ui.Box { h: .Fixed(kit.ROW), align: .Center, gap: kit.NEAR }) { mut v =>
+            kit.column(mut v, "say", "Off", 80.0, .Left, kit.SOFT)
+            for b in [("Render video", red), ("Add title", .Soft), ("Cancel", .Bare)] {
+                kit.button(mut v, b.0, b.0, b.1, .Hug, true, Says.said(.Try("", 0.0)))
+            }
+        }
+    }
+    shown(mut v, "11  Buttons with symbols, and at work") { mut v =>
+        kit.beside(mut v, "symbols") { mut v =>
+            kit.button_with(
+                mut v, "new", "record.circle", "New recording", red, .Hug, false, false, Says.said(.Try("", 0.0))
+            )
+            kit.button_with(mut v, "add", "plus", "Add", .Soft, .Hug, false, false, Says.said(.Try("", 0.0)))
+            kit.button_with(mut v, "open", "folder", "Open", .Bare, .Hug, false, false, Says.said(.Try("", 0.0)))
+        }
+        kit.beside(mut v, "busy") { mut v =>
+            kit.button_with(
+                mut v, "speaking", "waveform", "Speaking", .Soft, .Hug, false, true, Says.said(.Try("", 0.0))
+            )
+            kit.making(
+                mut v,
+                "making",
+                "Rendering ${kit.share(tried(s, "slide", 0.4))}",
+                "Stop rendering",
+                tried(s, "slide", 0.4).to_f32(),
+                160.0,
+                s.accent,
+                Says.said(.Try("", 0.0)),
+            )
+        }
+    }
+    shown(mut v, "12  Symbol buttons, and the pages of a pane") { mut v =>
+        kit.pages(
+            mut v,
+            "pages",
+            [(x.0.clone(), x.1.clone()) for x in ASIDE],
+            tried(s, "pages", 0.0).to_u64(),
+            std.f32.min(w, 296.0),
+        ) { i => Says.said(.Try("pages", i.to_f64())) }
+        kit.beside(mut v, "icons") { mut v =>
+            kit.icon(mut v, "bare", "Rename", "pencil", .Bare, false, Says.said(.Try("", 0.0)))
+            kit.icon(mut v, "soft", "Play", "play.fill", .Soft, false, Says.said(.Try("", 0.0)))
+            kit.icon(mut v, "main", "Record", "record.circle", red, false, Says.said(.Try("", 0.0)))
+            kit.choice_icon(
+                mut v,
+                "on",
+                "Sound",
+                "speaker.wave.2",
+                .Bare,
+                false,
+                is_tried(s, "sound", true),
+                turned(s, "sound", true),
+            )
+            kit.icon(mut v, "off", "Undo", "arrow.uturn.backward", .Bare, true, Says.said(.Try("", 0.0)))
+            kit.small_icon(mut v, "small", "Close", "xmark", .Bare, false, Says.said(.Try("", 0.0)))
+        }
+    }
+    shown(mut v, "13  Colour picker") { mut v => picker(s, mut v, w) }
+}
+
+fn picker<M: Says + std.Clone>(s: Show, mut v: ui.View<M>, w: f32) {
+    let at = tried(s, "well", 0.0).to_u64()
+    let n = kit.across(w, 4, 56.0)
+    let hue = tried(s, "hue", 352.0)
+    let strong = tried(s, "strong", 0.86)
+    let light = tried(s, "light", 0.86)
+    let now = kit.packed(kit.from_hsb(hue, strong, light))
+    let four: [u64; 4] = [now, kit.ZOOMS, kit.CAPTIONS, kit.MUSIC]
+    for row in 0..(4 + n - 1) / n {
+        v.row_ix(row, ui.Box { gap: kit.NEAR }) { mut v =>
+            for i in row * n..std.num.min(4u64, row * n + n) {
+                kit.swatch(
+                    mut v,
+                    "Colour ${i + 1}",
+                    four[i],
+                    four[i],
+                    at == i,
+                    kit.each(w, n),
+                    Says.said(.Try("well", i.to_f64())),
+                )
+            }
+        }
+    }
+    v.col("picker", ui.Box {}) { mut v =>
+        kit.shades(mut v, w, hue, strong, light, now, { x, y => Says.said(.Mixed(x, y)) }, { x =>
+            Says.said(.Try("hue", x))
+        })
+        kit.beside(mut v, "under") { mut v =>
+            kit.button(mut v, "hex", kit.hex_text(now), .Soft, .Fixed(92.0), false, Says.said(.Try("", 0.0)))
+            kit.icon(
+                mut v, "dropper", "Pick a colour from the screen", "eyedropper", .Soft, false, Says.said(.Try("", 0.0))
+            )
+        }
+    }
+}
+
+/// The controls of a pane, in as much room as they are given.
+fn rows<M: Says + std.Clone>(s: Show, mut v: ui.View<M>, key: str, w: f32) {
+    let grounds: Vec<str> = ["Gradient", "Colour", "Picture"]
+    let shapes: Vec<str> = ["Window", "16:9", "4:3", "1:1", "9:16"]
+    let kinds: Vec<str> = ["None", "Fade", "Slide", "Zoom", "Spin", "Wipe", "Flip"]
+    let one = "$key ground"
+    let two = "$key shape"
+    let three = "$key join"
+    kit.choice(
+        mut v,
+        one,
+        "Kind",
+        grounds,
+        tried(s, "ground", 0.0).to_u64(),
+        kit.Room { w, open: s.open == one },
+        { i => Says.said(.Try("ground", i.to_f64())) },
+        { move menu => Says.opened(move menu) },
+    )
+    kit.choice(
+        mut v,
+        two,
+        "Shape",
+        shapes,
+        tried(s, "shape", 1.0).to_u64(),
+        kit.Room { w, open: s.open == two },
+        { i => Says.said(.Try("shape", i.to_f64())) },
+        { move menu => Says.opened(move menu) },
+    )
+    kit.choice(
+        mut v,
+        three,
+        "Join",
+        kinds,
+        tried(s, "join", 1.0).to_u64(),
+        kit.Room { w, open: s.open == three },
+        { i => Says.said(.Try("join", i.to_f64())) },
+        { move menu => Says.opened(move menu) },
+    )
+    let x = tried(s, "slide", 0.4)
+    kit.knob(mut v, "Glow", kit.share(x), kit.Slide {
+        value: x, step: 0.01, usual: .Some(0.4), width: w - kit.NAME - kit.VALUE
+    }) { to => Says.said(.Try("slide", to)) }
+    kit.toggle(mut v, "Shadow", is_tried(s, "switch", true), turned(s, "switch", true))
+}
+
+fn settings<M: Says + std.Clone>(s: Show, mut v: ui.View<M>, w: f32) {
+    shown(mut v, "14  Settings") { mut v =>
+        rows(s, mut v, "here", w)
+        let y = tried(s, "turn", -20.0)
+        kit.knob(mut v, "Turn", "${y.to_i64()}°", kit.Slide {
+            value: y
+            low: -60.0
+            high: 60.0
+            step: 1.0
+            usual: .Some(0.0)
+            marks: [0.0]
+            width: w - kit.NAME - kit.VALUE
+        }) { to => Says.said(.Try("turn", to)) }
+        kit.setting(mut v, "Name") { mut v =>
+            kit.field(mut v, "field", "Name", s.field, .Fixed(w - kit.NAME)) { move c => Says.typed(move c) }
+        }
+    }
+    for g in [("15  A group, closed", "group", false), ("16  A group, open", "group two", true)] {
+        let open = is_tried(s, g.1, g.2)
+        kit.group(mut v, g.1, open) { mut v =>
+            kit.heading(mut v, g.0, if is_tried(s, "switch", true) { "On" } else { "Off" }, open, turned(s, g.1, g.2))
+            if open { kit.toggle(mut v, "Shadow", is_tried(s, "switch", true), turned(s, "switch", true)) }
+        }
+    }
+    shown(mut v, "17  How far something has got") { mut v =>
+        kit.progress(mut v, "progress", w, tried(s, "slide", 0.4).to_f32(), s.accent)
+    }
+}

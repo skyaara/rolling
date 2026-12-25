@@ -1,0 +1,381 @@
+/// `rolling run`: filming while a script does the work, or only checking the script.
+namespace rolling.cli
+
+/// A script's text.
+pub fn script(path: str) -> str needs { std.sys.Env, std.sys.Fs } fails { Oops } {
+    // One without an ending is what a shell hands over: /dev/stdin, or <(...).
+    if !rolling.program.is_script(path)
+            && rolling.library.file_name(path).contains(".")
+            && (std.sys.Fs.exists(full(path)) ?? false) {
+        fail Oops {
+            why: "$path isn't a script. Scripts are Psychoscript, in a .js, .mjs or .ts file: `rolling help script`."
+        }
+    }
+    std.sys.Fs.read_text(full(path)) catch {
+        std.sys.IoError { .. } => fail Oops { why: "Couldn't open $path." }
+        std.Malformed { .. } => fail Oops { why: "$path isn't plain text." }
+    }
+}
+
+/// A script with every `--set NAME=VALUE` it is given.
+fn given(
+    mut w: Words, text: str, path: str, edits: bool
+) -> rolling.program.Given needs { rolling.mac.C, std.sys.Env, std.Unsafe } fails { Usage } {
+    let all: Vec<str> = []
+    for o in w.options { if o.0 == "set" { all.push(o.1.clone()) } }
+    let _ = w.take("set")
+    let .Some(args) = rolling.program.args(all) else {
+        fail Usage { why: "Pass a value to a script like this: --set name=Ana" }
+    }
+    rolling.program.Given {
+        text: text.clone(), path: if path.is_empty() || path == "-" { "" } else { from_here(full(path)) }, edits, args
+    }
+}
+
+/// What a program printed since it was last run.
+fn printed(r: rolling.program.Ran, before: u64) needs { std.sys.Stdio } {
+    for i in before..r.said.len() { say(r.said[i]) }
+}
+
+/// What is wrong with a script that reading it couldn't tell, before anything is opened.
+fn proofread(script: rolling.script.Script) fails { rolling.script.Bad } {
+    let named = [a.called() for a in script.setup.apps]
+    for a in script.setup.apps { named.push(a.app.clone()) }
+    for s in script.steps {
+        let all: Vec<rolling.script.Step> = [s.clone()]
+        for l in s.lists { for x in l { all.push(x.clone()) } }
+        for x in all {
+            if !x.app.is_empty() && !has(named, x.app) {
+                fail rolling.script.Bad { line: x.line, why: "there's no app called ${x.app} in this script" }
+            }
+        }
+    }
+}
+
+fn has(all: Vec<str>, one: str) -> bool {
+    for a in all { if std.text.eq_ignore_ascii_case(a, one) { return true } }
+    false
+}
+
+/// What a program says after reading the app isn't known yet, but the lines written out in it are. Those are spoken
+/// too, and come back along with the ones that are `ready`.
+fn speak_ahead(
+    text: str,
+    ready: Vec<rolling.actor.Ready>,
+    setup: rolling.script.Setup,
+    usual: str,
+    dir: str,
+    ears: rolling.control.Ears,
+) -> Vec<Early> needs {
+    rolling.mac.C, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
+} fails { Oops, rolling.voice.Mute } {
+    let known = [r.text.clone() for r in ready]
+    let steps = [
+        rolling.script.Step { does: .Say, text: l.clone() } for l in rolling.program.lines(text) if !known.contains(l)
+    ]
+    let early: Vec<Early> = []
+    for r in voiced(steps, setup, usual, dir, [], .Some(ears))? {
+        early.push(Early { ready: r.clone(), pace: setup.pace })
+    }
+    for r in ready { early.push(Early { ready: r.clone(), pace: setup.pace }) }
+    early
+}
+
+/// How a script reads once understood, for checking it before it's filmed.
+fn described(script: rolling.script.Script) -> str {
+    let lines: u64 = 0
+    let least = script.setup.preroll + script.setup.postroll
+    for s in script.steps {
+        if s.does is .Say { lines += 1 }
+        if s.does is .Pause { least += s.seconds / script.setup.speed }
+    }
+    let n = script.steps.len()
+    "$n ${if n == 1 { "step" } else { "steps" }} in ${std.text.join([a.called() for a in script.setup.apps], ", ")}${if lines > 0 { ", $lines spoken" } else { "" }}, ${rolling.look.short(std.f64.round(least * 10.0) / 10.0)} seconds of it pauses. Nothing wrong found."
+}
+
+/// Whose voice a step is said in: its own, or the script's, or else the usual one.
+fn voice_of(
+    s: rolling.script.Step, setup: rolling.script.Setup, usual: str
+) -> rolling.voice.Voice needs { rolling.mac.C, std.Unsafe } fails { rolling.voice.Mute } {
+    rolling.voice.find(
+        if !s.voice.is_empty() { s.voice } else if !setup.voice.is_empty() { setup.voice } else { usual }
+    )?
+}
+
+/// A line spoken before it is needed.
+struct Early { ready: rolling.actor.Ready, pace: f64 }
+
+/// The files for what some steps say, spoken now unless they already are. Before filming, `ears` can call
+/// it off between two of them.
+fn voiced(
+    steps: Vec<rolling.script.Step>,
+    setup: rolling.script.Setup,
+    usual: str,
+    dir: str,
+    early: Vec<Early>,
+    ears: Option<rolling.control.Ears>,
+) -> Vec<rolling.actor.Ready> needs {
+    rolling.mac.C, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
+} fails { Oops, rolling.voice.Mute } {
+    let out: Vec<rolling.actor.Ready> = []
+    for s in steps {
+        if !(s.does is .Say) { continue }
+        let v = voice_of(s, setup, usual)?
+        let pace = if s.pace > 0.0 { s.pace } else { setup.pace }
+        let kept: Option<rolling.actor.Ready> = .None
+        for e in early {
+            if e.ready.text == s.text && e.ready.voice == v.id && e.pace == pace { kept = .Some(e.ready.clone()) }
+        }
+        if kept is .Some(r) {
+            out.push(r.clone())
+            continue
+        }
+        let file = rolling.voice.fresh(dir)
+        errdefer std.sys.Fs.remove(std.path.join(dir, file)) ?? ()
+        let said = rolling.voice.speak(s.text, v, pace, std.path.join(dir, file))?
+        out.push(rolling.actor.Ready { text: s.text.clone(), voice: v.id.clone(), file: file.clone(), spoken: said })
+        if ears is .Some(e) { still_wanted(e)? }
+    }
+    out
+}
+
+/// What the script says about its apps and the rest, with the app and window the options name in place of its own.
+fn script_setup(
+    mut w: Words, mut script: rolling.script.Script
+) -> rolling.script.Setup fails { Usage, rolling.script.Bad } {
+    let setup = script.setup.clone()
+    if w.take("app") is .Some(a) {
+        if setup.apps.is_empty() { setup.apps.push(rolling.script.App { app: a }) } else { setup.apps[0].app = a }
+    }
+    if w.take("window") is .Some(t) { if setup.apps.len() > 0 { setup.apps[0].window = t } }
+    if setup.apps.is_empty() {
+        fail Usage { why: "The script doesn't say which app. Start it with a line like `app('Notes')`." }
+    }
+    script.setup.apps = setup.apps.clone()
+    proofread(script)?
+    setup
+}
+
+/// How the video looks by what the script says, over the `usual` look. It may also say where the video goes.
+fn script_look(
+    setup: rolling.script.Setup, mut video: Video, usual: rolling.look.Look
+) -> rolling.look.Look needs {
+    rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Process, std.Unsafe
+} fails { Usage, Oops } {
+    let look = usual.clone()
+    // A preset goes under whatever else the script says.
+    for r in setup.render { if r.0 == "preset" { look = preset(r.1)? } }
+    for r in setup.render {
+        if r.0 == "preset" { continue }
+        if r.0 == "output" {
+            if video.to.is_empty() {
+                video.to = full(r.1)
+                if video.make && !video.force { is_clear(video.to)? }
+            }
+            continue
+        }
+        dress(mut look, r.0, meaning(r.0, r.1)?)?
+    }
+    look
+}
+
+/// What to film and how, by what the script says and then the options.
+fn script_plan(
+    mut w: Words, mut limits: rolling.settings.Settings, mut setup: rolling.script.Setup
+) -> rolling.capture.Plan needs { rolling.mac.C, std.Unsafe } fails { Usage } {
+    let plan = rolling.capture.Plan {
+        fps: setup.fps, sound: setup.sound, prores: setup.codec == "prores", sound_from: setup.sound_from.clone()
+    }
+    if !setup.capture.is_empty() { plan.kind = kind(setup.capture)? }
+    if !setup.display.is_empty() {
+        plan.kind = .Screen
+        plan.display = screen(setup.display)?
+    }
+    // The command line has the last word.
+    let shown = w.take("display")
+    let set = [o.0.clone() for o in w.options]
+    let asked = planned(mut w, mut limits)?
+    if set.contains("capture") { plan.kind = asked.kind }
+    if set.contains("codec") { plan.prores = asked.prores }
+    if set.contains("fps") { plan.fps = asked.fps }
+    if set.contains("sound") { plan.sound = asked.sound }
+    if set.contains("sound-from") { plan.sound_from = asked.sound_from.clone() }
+    if shown is .Some(d) {
+        plan.kind = .Screen
+        plan.display = screen(d)?
+    }
+    if w.take("2x") is .Some(v) { setup.sharp = is_on(v) }
+    setup.dense = w.number("zoomed", setup.dense, 1.0, 4.0)?
+    plan
+}
+
+/// Has the script do its work, answering what it asks as it goes. Answers what went wrong, if anything did, and
+/// whether every step was done.
+fn perform_script(
+    mut stage: rolling.actor.Stage,
+    mut script: rolling.script.Script,
+    mut program: rolling.program.Given,
+    mut ran: rolling.program.Ran,
+    usual: str,
+    early: Vec<Early>,
+    dir: str,
+) -> (str, bool) needs {
+    std.sys.Clock
+    rolling.mac.C
+    rolling.board.Native
+    rolling.control.Signals
+    std.sys.Env
+    std.sys.Fs
+    std.sys.Stdio
+    std.Unsafe
+} {
+    let whole = false
+    let trouble = try {
+        rolling.actor.begin(mut stage)?
+        rolling.actor.perform(mut stage, script.steps)?
+        while !ran.asks.is_empty() && stage.ended.is_empty() {
+            let next = rolling.program.go_on(mut program, ran, rolling.actor.answer(stage, ran.asks)?)?
+            printed(next, ran.said.len())
+            let more = rolling.program.script(next)?
+            more.setup.apps = stage.setup.apps.clone()
+            more.steps = more.steps.slice(script.steps.len(), more.steps.len())
+            proofread(more)?
+            // It is filming by now, so what is asked of it meanwhile is done, and not thrown away.
+            for s in more.steps {
+                if !(s.does is .Say) || !stage.ended.is_empty() { continue }
+                for r in voiced([s.clone()], stage.setup, usual, dir, early, .None)? { stage.ready.push(r.clone()) }
+                rolling.actor.heed(mut stage)
+            }
+            if !stage.ended.is_empty() { break }
+            rolling.actor.perform(mut stage, more.steps)?
+            for s in more.steps { script.steps.push(s.clone()) }
+            ran = next
+        }
+        whole = stage.ended.is_empty()
+        rolling.actor.finish(mut stage)?
+        ""
+    } catch {
+        rolling.actor.Stuck { why } => why
+        rolling.script.Bad { line, why } => if line > 0 { "Line $line: $why." } else { "$why." }
+        rolling.voice.Mute { why } => why
+        Oops { why } => why
+    }
+    for e in early {
+        if !([l.file.clone() for l in stage.r.track.lines].contains(e.ready.file)) {
+            std.sys.Fs.remove(std.path.join(dir, e.ready.file)) ?? ()
+        }
+    }
+    (trouble, whole)
+}
+
+/// Films while a script does the work, then makes the video.
+pub fn run(
+    mut w: Words, text: str, path: str, status: str
+) -> str needs {
+    std.sys.Clock
+    rolling.mac.C
+    rolling.board.Native
+    rolling.capture.Callbacks
+    rolling.control.Signals
+    rolling.follow.Pixels
+    std.sys.Env
+    std.sys.Fs
+    std.sys.Process
+    std.sys.Stdio
+    std.Unsafe
+} fails {
+    Usage
+    Oops
+    rolling.capture.Failed
+    rolling.control.Busy
+    rolling.direct.Lost
+    rolling.script.Bad
+    rolling.voice.Mute
+    rolling.export.Failed
+    std.sys.IoError
+} {
+    let watched = !status.is_empty()
+    // Everything asked for is checked before a window moves or a folder is made.
+    // It is run as far as it goes, which is to its end unless it reads something from the app.
+    let program = given(mut w, text, path, false)?
+    let ran = rolling.program.run(program)?
+    printed(ran, 0)
+    let script = rolling.program.script(ran)?
+    let setup = script_setup(mut w, mut script)?
+    let limits = rolling.settings.load()
+    let video = video_of(mut w)?
+    let look = script_look(setup, mut video, limits.starting_look())?
+    let plan = script_plan(mut w, mut limits, mut setup)?
+    let only_check = w.has("check")
+    let spot = spot(mut w)?
+    look = w.look(look)?
+    // A voice that isn't there is found out now.
+    for s in script.steps { if s.does is .Say { let _ = voice_of(s, setup, limits.voice)? } }
+    if only_check {
+        out(
+            "${described(script)}${if ran.asks.is_empty() { "" } else { " It then reads the app, so what comes after can only be checked by filming." }}",
+        )
+        return ""
+    }
+    can_begin(spot, limits.keep_free)?
+
+    let ears = rolling.control.ears(watched)
+    let turn = rolling.control.begin(std.text.join([a.called() for a in setup.apps], ", "), "", limits.max_length)?
+    defer rolling.control.end(move turn)
+    let (windows, cast) = rolling.direct.gather(setup)?
+    magnified(mut setup)
+    let was = rolling.ax.frame(cast[0].window)
+    rolling.direct.place(cast, setup)?
+    for x in windows { plan.windows.push(x.id) }
+    let lent = sharpened(mut plan, cast, setup, was)?
+    defer if lent is .Some(a) { a.back() }
+    afloat(mut plan, true, lent.is_some(), limits.border)
+    still_wanted(ears)?
+    let (dir, new) = spot.folder(windows[0].app)?
+    let kept = false
+    defer if !kept { forget(dir, new) }
+    // Every line is spoken before filming, so nothing waits on it.
+    let ready = voiced(script.steps, setup, limits.voice, dir, [], .Some(ears))?
+    let early = if ran.asks.is_empty() { [] } else { speak_ahead(text, ready, setup, limits.voice, dir, ears)? }
+    if setup.mouse != "quiet" || setup.keys == "real" {
+        for i in 0..cast.len() { rolling.ax.raise(cast[cast.len() - 1 - i].window) }
+        rolling.helper.bring_forward(cast[0].pid)
+        let _ = rolling.mac.C.usleep(300_000)
+    }
+    let r = roll(plan, dir, look, setup.dense)?
+    kept = true
+    let guard = rolling.guard.over(limits, r, dir, true)
+    rolling.control.report(status, "started $dir")
+    let stage = rolling.actor.stage(move r, move cast, setup.clone(), move ready, move guard, dir)
+    stage.ears = ears
+    stage.status = status.clone()
+    // The movie is finished even if the script gets stuck, so the take can be watched.
+    let (trouble, whole) = perform_script(mut stage, mut script, mut program, mut ran, limits.voice, early, dir)
+    stage.close()
+    let away = stage.r.away
+    let odd = stage.r.odd.clone()
+    stage.r.until = stage.guard.lasted()
+    let ended = stage.ended.clone()
+    let quit = stage.quit
+    let film = rolling.actor.into_recorder(move stage)
+    finish(move film, setup.dense, dir, if setup.voice.is_empty() { limits.voice } else { setup.voice }, setup.pace)?
+    if lent is .Some(a) {
+        a.back()
+        lent = .None
+    }
+    tell_trouble(away, ended, odd, status, trouble.is_empty())
+    if !trouble.is_empty() {
+        // The pill says it without the path, which nobody could read off it.
+        rolling.control.announce("$trouble What was filmed is saved.", true)
+        fail Oops { why: "$trouble What was filmed is in $dir." }
+    }
+    // Half a script is not what was asked for, unless whoever asked stopped it. The Studio shows what there is.
+    if !whole && !watched && !ended.is_empty() && ended != BY_YOU {
+        fail Oops {
+            why: "The script didn't get to its end. What was filmed is in $dir, and `rolling render` makes a video of it."
+        }
+    }
+    out(dir)
+    if video.make && !quit && !(watched && !ended.is_empty()) { rendered(dir, look, video.to, true, status, ears)? }
+    dir.clone()
+}

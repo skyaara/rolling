@@ -1,0 +1,108 @@
+/// What ScreenCaptureKit says can be filmed: its own list of the windows, apps and screens, and finding one in it.
+namespace rolling.capture
+
+fn allowed() needs { rolling.mac.C } fails { Failed } {
+    if !rolling.mac.C.may_record() {
+        let _ = rolling.mac.C.ask_record()
+        fail Failed {
+            why: "Screen Recording is off. Turn it on in System Settings, Privacy & Security, then try again."
+        }
+    }
+}
+
+fn shareable() -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } fails { Failed } {
+    allowed()?
+    // ScreenCaptureKit needs a connection to the window server, which NSApplication opens.
+    let _ = rolling.mac.C.get(rolling.mac.C.class(c"NSApplication"), rolling.mac.C.sel(c"sharedApplication"))
+    let r = rolling.mac.Reply.value()
+    rolling.mac.C.share(
+        rolling.mac.C.class(c"SCShareableContent"),
+        rolling.mac.C.sel(c"getShareableContentExcludingDesktopWindows:onScreenWindowsOnly:completionHandler:"),
+        // The wallpaper counts too, so that it can be left out of the picture.
+        false, false, r.block)
+    if !r.wait(10) { fail Failed { why: "macOS didn't answer when asked for the open windows." } }
+    let got = r.got()
+    if got.raw == 0 { fail Failed { why: rolling.mac.why(r.error(), "macOS listed no windows.") } }
+    got
+}
+
+fn sc_windows(content: rolling.mac.Obj) -> rolling.mac.Obj needs { rolling.mac.C } {
+    rolling.mac.C.get(content, rolling.mac.C.sel(c"windows"))
+}
+
+/// What can be filmed, asked for at most every two seconds: a chooser wants many stills at once,
+/// and the asking is slower than the still. Kept with the thread, which is never shared.
+fn lately(again: bool) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } {
+    let notes = rolling.mac.C.get(
+        rolling.mac.C.get(rolling.mac.C.class(c"NSThread"), rolling.mac.C.sel(c"currentThread")),
+        rolling.mac.C.sel(c"threadDictionary"),
+    )
+    let at = field(notes, "rolling.listed.at")
+    let now = rolling.mac.C.now()
+    if !again && at.raw != 0 && now - rolling.mac.C.get_f64(at, rolling.mac.C.sel(c"doubleValue")) < 2.0 {
+        return field(notes, "rolling.listed")
+    }
+    let _ = rolling.mac.C.get(rolling.mac.C.class(c"NSApplication"), rolling.mac.C.sel(c"sharedApplication"))
+    let r = rolling.mac.Reply.value()
+    rolling.mac.C.share(
+        rolling.mac.C.class(c"SCShareableContent"),
+        rolling.mac.C.sel(c"getShareableContentExcludingDesktopWindows:onScreenWindowsOnly:completionHandler:"),
+        false,
+        true,
+        r.block,
+    )
+    if !r.wait(2) || r.got().raw == 0 { return rolling.mac.NIL }
+    rolling.mac.put(notes, "rolling.listed", r.got())
+    rolling.mac.put(notes, "rolling.listed.at", rolling.mac.real(now))
+    // The notes hold it now.
+    rolling.mac.C.release(r.got())
+    field(notes, "rolling.listed")
+}
+
+/// The one in `list` whose number, read by `name`, is `id`; nil without one.
+fn numbered(list: rolling.mac.Obj, name: rolling.mac.Sel, id: u32) -> rolling.mac.Obj needs { rolling.mac.C } {
+    for i in 0..rolling.mac.count(list) {
+        let x = rolling.mac.item(list, i)
+        if rolling.mac.C.get_u32(x, name) == id { return x }
+    }
+    rolling.mac.NIL
+}
+
+/// The display a window is wholly on, or nil.
+fn display_around(content: rolling.mac.Obj, w: rolling.mac.Rect) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let all = rolling.mac.C.get(content, rolling.mac.C.sel(c"displays"))
+    for i in 0..rolling.mac.count(all) {
+        let d = rolling.mac.item(all, i)
+        let f = rolling.mac.C.get_rect(d, rolling.mac.C.sel(c"frame"))
+        if w.x >= f.x && w.y >= f.y && w.x + w.w <= f.x + f.w && w.y + w.h <= f.y + f.h { return d }
+    }
+    rolling.mac.NIL
+}
+
+fn array(items: Vec<rolling.mac.Obj>) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let out = rolling.mac.C.get(rolling.mac.C.class(c"NSMutableArray"), rolling.mac.C.sel(c"array"))
+    for i in items { let _ = rolling.mac.C.with(out, rolling.mac.C.sel(c"addObject:"), i) }
+    out
+}
+
+fn owner(w: rolling.mac.Obj) -> rolling.mac.Obj needs { rolling.mac.C } {
+    rolling.mac.C.get(w, rolling.mac.C.sel(c"owningApplication"))
+}
+
+/// This program among the running apps, whichever way it was started, and the window that started it.
+fn ourselves(content: rolling.mac.Obj, hidden: i32) -> Vec<rolling.mac.Obj> needs { rolling.mac.C, std.Unsafe } {
+    let everyone = rolling.mac.C.get(content, rolling.mac.C.sel(c"applications"))
+    let me: Vec<rolling.mac.Obj> = []
+    for i in 0..rolling.mac.count(everyone) {
+        let a = rolling.mac.item(everyone, i)
+        let name = rolling.mac.text(rolling.mac.C.get(a, rolling.mac.C.sel(c"applicationName")))
+        let pid = rolling.mac.C.get_i32(a, rolling.mac.C.sel(c"processID"))
+        if name == "Rolling"
+                || hidden > 0 && pid == hidden
+                || pid == rolling.mac.C.my_pid()
+                || pid == rolling.mac.C.parent_pid() && name == "rolling" {
+            me.push(a)
+        }
+    }
+    me
+}

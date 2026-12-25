@@ -1,0 +1,119 @@
+/// Changing one number of what is chosen.
+namespace rolling.studio
+
+/// Sets one number of what is chosen, by its name.
+fn tune(mut s: State, name: str, x: f64) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    remember(mut s, "tune $name")
+    match s.pick {
+        .Clip(i) => {
+            tune_clip(mut s, i, name, x)
+            return
+        }
+        .Title(i) => if i < s.edit.titles.len() {
+            tune_title(mut s, i, name, x)
+            return
+        }
+        .Music(i) => if i < s.edit.music.len() {
+            if name == "level" { s.edit.music[i].level = x }
+            if name == "fade" { s.edit.music[i].fade = x > 0.5 }
+            if name == "snap" { snap_all(mut s) }
+        }
+        .Zoom(i) => if i < s.edit.zooms.len() { if name == "scale" { s.edit.zooms[i].scale = x } }
+        .Cam(i) => if i < s.edit.cams.len() {
+            if name == "drift" { s.edit.cams[i].drift = x }
+            if name == "time" { s.edit.cams[i].time = x }
+            if name == "curve" { s.edit.cams[i].curve = x.to_u64() }
+        }
+        _ => {}
+    }
+    settle(mut s)
+}
+
+fn tune_clip(mut s: State, i: u64, name: str, x: f64) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let at = s.at
+    let all = s.edit.laid(s.length)
+    if i >= all.len() { return }
+    // A clip's own speed changes how long the rest takes to come; the same moment stays on the stage.
+    if name == "speed" { all[i].speed = std.f64.clamp(x, 0.1, 16.0) }
+    if name == "level" { all[i].level = x }
+    if name == "long" { all[i].to = all[i].from + std.f64.max(0.2, x) }
+    if name == "fill" { all[i].fill = x > 0.5 }
+    if name == "join" {
+        let k = x.to_u64()
+        let own = cuts(s, all[i].crossed())
+        if k < rolling.edit.JOINS.len() {
+            all[i].join = rolling.edit.JOINS[k].1
+        } else if k - rolling.edit.JOINS.len() < own.len() {
+            all[i].cross(own[k - rolling.edit.JOINS.len()].1)
+        }
+    }
+    if name == "join time" { all[i].join_time = x }
+    s.edit.clips = all
+    settle(mut s)
+    // The way it comes in is worth seeing once it is chosen.
+    if name.starts_with("join") {
+        see_cut(mut s, i)
+    } else if name == "long" {
+        go(mut s, std.f64.min(at, s.seconds))
+    }
+}
+
+fn tune_title(mut s: State, i: u64, name: str, x: f64) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let t = s.edit.titles[i].clone()
+    let k = x.to_u64()
+    if name == "size" { t.size = x }
+    if name == "weight" { t.weight = k }
+    if name == "enter" { t.enter = rolling.edit.ENTERS[std.num.min(k, rolling.edit.ENTERS.len() - 1)].1 }
+    if name == "leave" { t.leave = rolling.edit.ENTERS[std.num.min(k, rolling.edit.ENTERS.len() - 1)].1 }
+    if name == "by" { t.by = rolling.edit.BYS[std.num.min(k, rolling.edit.BYS.len() - 1)].1 }
+    if name == "order" { t.order = rolling.edit.ORDERS[std.num.min(k, rolling.edit.ORDERS.len() - 1)].1 }
+    if name == "side" { t.side = rolling.edit.SIDES[std.num.min(k, rolling.edit.SIDES.len() - 1)].1 }
+    if name == "time" { t.time = x }
+    if name == "each" { t.each = x }
+    if name == "creep" { t.creep = x }
+    if name == "beat" { t.beat = x }
+    if name == "spacing" { t.spacing = x }
+    if name == "leading" { t.leading = x }
+    if name == "turn" { t.turn = x }
+    if name == "rough" { t.rough = x }
+    if name == "metal" { t.metal = x }
+    if name == "scatter" { t.scatter = x }
+    if name == "shadow" { t.shadow = x }
+    if name == "depth" { t.depth = x }
+    if name == "space" { t.space = x > 0.5 }
+    if name == "behind" { t.behind = x > 0.5 }
+    if name == "blocked" {
+        t.block = if x > 0.5 { kit.ACCENT } else { rolling.look.NONE }
+        if x < 0.5 && s.well == "title-block" { s.well = "" }
+    }
+    if name == "shader" {
+        let all = rolling.shade.names()
+        t.tuned = []
+        t.shader = if k == 0 || k > all.len() { "" } else { all[k - 1].1.clone() }
+    }
+    if name == "anywhere" {
+        t.seed += 1
+        t.x = 0.16 + 0.68 * rolling.letters.chance(t.seed, i, 31)
+        t.y = 0.16 + 0.68 * rolling.letters.chance(t.seed, i, 32)
+    }
+    s.edit.titles[i] = t.clone()
+    settle(mut s)
+    // The way it comes or goes is worth seeing once it is chosen.
+    let moves: Vec<str> = ["enter", "by", "order", "each", "time"]
+    if !s.playing && s.player.len() > 0 {
+        let from = s.player[0].time.video(t.start)
+        let long = t.time + if t.by is .All { 0.0 } else { t.each * 4.0 }
+        if moves.contains(name) { go(mut s, from + std.f64.min(long * 0.45, (t.end - t.start) * 0.5)) }
+        if name == "leave" { go(mut s, std.f64.max(from, from + (t.end - t.start) - long * 0.45)) }
+    }
+}
+
+/// Puts everything on the beat of the music.
+fn snap_all(mut s: State) {
+    if s.player.is_empty() { return }
+    let beats = rolling.beat.heard(s.edit.music, s.seconds)
+    if beats.len() > 1 {
+        rolling.cli.snap(mut s.edit, s.player[0].track, s.look, beats, true, true, true, true)
+        tell(mut s, "Cuts, titles, cameras and zooms are on the beat", "")
+    }
+}

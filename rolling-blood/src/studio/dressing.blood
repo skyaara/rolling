@@ -1,0 +1,136 @@
+/// The look of the open recording: putting on a preset, keeping one, and setting one thing of it.
+namespace rolling.studio
+
+/// Puts on a preset, whole.
+fn wear(mut s: State, i: u64) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if i < s.presets.len() { dress(mut s, s.presets[i].look.clone()) }
+}
+
+fn dress(mut s: State, look: rolling.look.Look) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    remember(mut s, "preset ${s.now}")
+    s.look = look.clone()
+    s.fade = true
+    s.well = ""
+    settle(mut s)
+}
+
+/// Saves the look as a preset, and has the recording be made from it.
+fn keep_preset(mut s: State, name: str, note: str) -> bool needs { std.sys.Fs } {
+    let kept = rolling.library.save_preset(s.folder, name, s.look, note) catch {
+        rolling.library.Refused { why } => {
+            warn(mut s, why)
+            return false
+        }
+    }
+    // As it was written, which is rounded, so that it is the same as the preset.
+    s.look.base = kept.clone()
+    s.look = rolling.look.read(s.look.write(), plain_look())
+    s.presets = rolling.library.presets(s.folder)
+    tell(mut s, "Saved the preset $kept", "")
+    true
+}
+
+/// Saves the look as a preset with the name that was typed. `false` when it needs another.
+fn name_preset(mut s: State, said: str) -> bool needs { std.sys.Fs } {
+    // Those there are now, by the name this one will have.
+    s.presets = rolling.library.presets(s.folder)
+    for p in s.presets {
+        if std.text.eq_ignore_ascii_case(p.name, rolling.library.tidy(said)) {
+            warn(mut s, "There's already a preset called ${p.name}.")
+            return false
+        }
+    }
+    if !keep_preset(mut s, said, s.about.value) { return false }
+    shut(mut s)
+    true
+}
+
+/// Moves a preset that was saved to the Trash.
+fn drop_saved(mut s: State, name: str) needs { rolling.mac.C, std.sys.Fs } {
+    if !rolling.library.drop_preset(s.folder, name) {
+        warn(mut s, "Couldn't move the preset $name to the Trash.")
+        return
+    }
+    shut(mut s)
+    s.presets = rolling.library.presets(s.folder)
+    tell(mut s, "Moved the preset $name to the Trash", "")
+}
+
+/// Starts typing in the note about the preset that is on.
+fn write_note(mut s: State) {
+    let .Some(p) = own_preset(s) else { return }
+    s.saving = true
+    s.noting = p.name.clone()
+    write_in(mut s, .Note, "")
+    let f = ui.TextField {}
+    f.set(p.note)
+    f.select_all()
+    s.about = move f
+}
+
+/// Saves the note about a preset. `false` when that failed.
+fn keep_note(mut s: State) -> bool needs { std.sys.Fs } {
+    // Only the note is new. What was changed in the look since stays with the recording.
+    for p in rolling.library.presets(s.folder) {
+        if p.name == s.noting {
+            let _ = rolling.library.save_preset(s.folder, p.name, p.look, s.about.value) catch {
+                rolling.library.Refused { why } => {
+                    warn(mut s, why)
+                    return false
+                }
+            }
+        }
+    }
+    s.presets = rolling.library.presets(s.folder)
+    shut(mut s)
+    true
+}
+
+fn crosses(name: str) -> bool {
+    for n in [
+        "background", "shader", "caption-place", "caption-font", "caption-weight", "captions", "keys", "clicks"
+        "resting", "tone"
+    ] {
+        if n == name { return true }
+    }
+    false
+}
+
+fn put(mut s: State, name: str, value: str) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    remember(mut s, name)
+    if name == "shape" || name == "side" {
+        s.look.width = 0
+        s.look.height = 0
+    }
+    s.look.set(name, value) catch {
+        rolling.look.Bad { why } => {
+            warn(mut s, why)
+            return
+        }
+    }
+    if crosses(name) { s.fade = true }
+    if name == "zoom" || name == "stay" || name == "move-time" { settle(mut s) }
+    if name == "background" { s.well = "" }
+}
+
+/// Sets how loud something on the volume card is. Turning up what was left out puts it back in.
+fn loudness(mut s: State, which: u64, x: f64) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let to = std.f64.clamp(std.f64.round(x * 100.0) / 100.0, 0.0, if which == 0 { 1.0 } else { 2.0 })
+    if which == 0 {
+        s.settings.volume = to
+        s.changed = s.now
+        return
+    }
+    if which >= 3 && which - 3 >= s.edit.music.len() { return }
+    remember(mut s, "loud $which")
+    if which == 1 {
+        s.look.sound_level = to
+        s.look.sound = to > 0.0
+    } else if which == 2 {
+        s.look.voice_level = to
+        s.look.voice = to > 0.0
+    } else {
+        s.edit.music[which - 3].level = to
+        settle(mut s)
+    }
+}

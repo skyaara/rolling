@@ -26,7 +26,9 @@ pub struct Wall {
 /// A picture that is ready, and its shape.
 pub struct Ready { pub image: ui.ImageId, pub shape: f32 }
 
-fn image(i: u64) -> ui.ImageId { if ui.ExternalSlot.new(FIRST + i.to_u32()) is .Some(slot) { ui.ImageId.external(slot) } else { ui.ImageId.none() } }
+fn image(i: u64) -> ui.ImageId {
+    if ui.ExternalSlot.new(FIRST + i.to_u32()) is .Some(slot) { ui.ImageId.external(slot) } else { ui.ImageId.none() }
+}
 
 pub fn Wall.is_busy(w: Wall) -> bool { !w.work.is_empty() }
 
@@ -48,7 +50,9 @@ pub fn Wall.ready(mut w: Wall) -> Option<Ready> needs { rolling.mac.C } {
 
 /// Somewhere to draw a frame of this size, leaving `kept` alone. `new` says it has yet to be shown
 /// to the window.
-pub fn Wall.free(mut w: Wall, wide: u64, tall: u64, kept: [ui.ImageId]) -> (u64, rolling.mac.Obj, bool) needs { rolling.mac.C, std.Unsafe } {
+pub fn Wall.free(
+    mut w: Wall, wide: u64, tall: u64, kept: [ui.ImageId]
+) -> (u64, rolling.mac.Obj, bool) needs { rolling.mac.C, std.Unsafe } {
     while w.faces.len() < FACES { w.faces.push(Face {}) }
     let best = FACES
     for i in 0..FACES {

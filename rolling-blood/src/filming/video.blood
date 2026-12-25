@@ -37,7 +37,12 @@ pub fn input(w: i64, h: i64, bitrate: i64, kind: str) -> rolling.mac.Obj needs {
     // ProRes decides for itself how much to keep.
     if !kind.starts_with("ap") { rolling.mac.put(settings, "AVVideoCompressionPropertiesKey", compression) }
     rolling.mac.put(settings, "AVVideoColorPropertiesKey", color)
-    rolling.mac.C.with2(rolling.mac.alloc(c"AVAssetWriterInput"), rolling.mac.C.sel(c"initWithMediaType:outputSettings:"), rolling.mac.string("vide"), settings)
+    rolling.mac.C.with2(
+        rolling.mac.alloc(c"AVAssetWriterInput"),
+        rolling.mac.C.sel(c"initWithMediaType:outputSettings:"),
+        rolling.mac.string("vide"),
+        settings,
+    )
 }
 
 /// A stereo AAC input for an asset writer.
@@ -48,7 +53,12 @@ pub fn sound_input() -> rolling.mac.Obj needs { rolling.mac.C } {
     rolling.mac.put(settings, "AVSampleRateKey", rolling.mac.int(48000))
     rolling.mac.put(settings, "AVNumberOfChannelsKey", rolling.mac.int(2))
     rolling.mac.put(settings, "AVEncoderBitRateKey", rolling.mac.int(160000))
-    rolling.mac.C.with2(rolling.mac.alloc(c"AVAssetWriterInput"), rolling.mac.C.sel(c"initWithMediaType:outputSettings:"), rolling.mac.string("soun"), settings)
+    rolling.mac.C.with2(
+        rolling.mac.alloc(c"AVAssetWriterInput"),
+        rolling.mac.C.sel(c"initWithMediaType:outputSettings:"),
+        rolling.mac.string("soun"),
+        settings,
+    )
 }
 
 @derive(Show)
@@ -61,6 +71,10 @@ pub fn finish(writer: rolling.mac.Obj) needs { rolling.mac.C, std.Unsafe } fails
     let ended = done.wait(60)
     // AVAssetWriterStatusCompleted
     if !ended || rolling.mac.C.get_i64(writer, rolling.mac.C.sel(c"status")) != 2 {
-        fail Broken { why: rolling.mac.why(rolling.mac.C.get(writer, rolling.mac.C.sel(c"error")), "The movie couldn't be finished.") }
+        fail Broken {
+            why: rolling.mac.why(
+                rolling.mac.C.get(writer, rolling.mac.C.sel(c"error")), "The movie couldn't be finished."
+            )
+        }
     }
 }

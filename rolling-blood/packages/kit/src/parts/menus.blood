@@ -1,0 +1,373 @@
+/// Menus: the buttons that open them, what they hold and how they are moved through, and how they are drawn.
+namespace kit
+
+/// A button that opens a menu, showing what is chosen. `hang` is sent where the button is, which the
+/// menu hangs from. It opens as soon as it is pressed.
+/// `name` is what it sets, which is read out before what is chosen.
+pub fn opener<Msg>(
+    mut v: ui.View<Msg>, key: str, name: str, shown: str, note: str, w: f32, open: bool, hang: |ui.Rect| -> Msg
+) {
+    opener_face(mut v, key, name, shown, note, w, open, hang(ui.Rect.zero())) { mut v =>
+        v.on_input { move e => if !open && opens(e.kind) { .Send(hang(e.rect)) } else { .Pass } }
+    }
+}
+
+/// The same with its menu ready, which is sent once it knows where to hang.
+fn opener_of<Msg: std.Clone>(
+    mut v: ui.View<Msg>,
+    key: str,
+    name: str,
+    shown: str,
+    w: f32,
+    open: bool,
+    move menu: Hung<Msg>,
+    hang: |move Hung<Msg>| -> Msg,
+) {
+    let anywhere = hang(menu.clone())
+    let ready = move menu
+    opener_face(mut v, key, name, shown, "", w, open, move anywhere) { mut v =>
+        v.on_input { move e =>
+            if open || !opens(e.kind) { return .Pass }
+            let m = ready.clone()
+            m.at = e.rect
+            .Send(hang(move m))
+        }
+    }
+}
+
+/// Whether what was done to a button opens its menu.
+fn opens(k: ui.InputKind) -> bool {
+    match k {
+        .Down { button, clicks: _ } => button is .Left
+        .Key { key, repeat: _ } => key is .Enter || key is .Space || key is .Down
+        _ => false
+    }
+}
+
+@inline
+fn opener_face<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    name: str,
+    shown: str,
+    note: str,
+    w: f32,
+    open: bool,
+    move msg: Msg,
+    listen: |mut ui.View<Msg>| -> (),
+) {
+    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(ROW) }) { mut v =>
+        let id = v.scope_id().child("press")
+        let glow = lit(mut v, id, "lit")
+        let k = ui.clamp01(v.spring("open", if open { 1.0 } else { glow }, touch()))
+        let f = face_of(.Soft, k, false)
+        // Long names stop short of what is at the end.
+        let end = ROW + if note.is_empty() {
+            0.0
+        } else {
+            v.measure_text(note, ui.Font.sized(TEXT, ui.FACE_REGULAR)) + NEAR
+        }
+        ground(mut v, f, ROW, ROUND)
+        press(mut v, "press", name, ROUND, move msg)
+        listen(mut v)
+        v.describe(if open { ui.EXPANDED } else { 0 }, if note.is_empty() { shown.clone() } else { "$shown, $note" })
+        v.row("shown", ui.Box {
+            h: .Fill
+            align: .Center
+            style: v.style(ui.Style { pad: ui.Insets { left: CLEAR, top: 0.0, right: end, bottom: 0.0 } })
+        }) { mut v =>
+            v.decorative()
+            cut(mut v, "say", shown, TEXT, ui.FACE_MEDIUM, INK)
+        }
+        v.row("end", ui.Box {
+            h: .Fill, align: .Center, gap: NEAR, style: v.style(ui.Style { pad: ui.Insets.xy(NEAR + 2.0, 0.0) })
+        }) { mut v =>
+            v.decorative()
+            v.space()
+            if !note.is_empty() { words(mut v, "note", note, TEXT, ui.FACE_REGULAR, SOFT) }
+            mark(mut v, "mark", "chevron.up.chevron.down", ARROW, mix(SOFT, INK, k))
+        }
+    }
+}
+
+/// A menu, and the button it hangs from. What it holds, and moving through it with the keys, is
+/// Blood's own menu (`ui.kit.MenuState`), drawn like everything else here.
+pub struct Hung<Msg> {
+    pub key: str = ""
+    pub at: ui.Rect = ui.Rect.zero()
+    pub entries: Vec<ui.kit.MenuEntry> = []
+    /// How far down its list is.
+    pub from: f32 = 0.0
+    /// What each entry sends, one for one. Lines between entries have one too, which is never sent.
+    pub sends: Vec<Msg> = []
+    /// What stands under the name of each, one for one, and mostly nothing.
+    pub notes: Vec<str> = []
+    /// Which one is in use, or past the end.
+    pub ticked: u64 = 0
+    pub state: ui.kit.MenuState = ui.kit.MenuState {}
+}
+
+/// What is done to a menu while it is open.
+@derive(Copy, Eq, Show)
+pub enum Steer { Point(u32), Take(u32), Next, Prev, First, Last, Enter, Away, Roll(f32) }
+
+pub fn Hung.add<Msg>(mut h: Hung<Msg>, label: str, on: bool, move msg: Msg) { h.add_noted(label, "", on, move msg) }
+
+/// One with a few words under its name about what it is.
+pub fn Hung.add_noted<Msg>(mut h: Hung<Msg>, label: str, note: str, on: bool, move msg: Msg) {
+    if on { h.ticked = h.entries.len() }
+    h.entries.push(.Action { id: "", label: label.clone() })
+    h.sends.push(move msg)
+    h.notes.push(note.clone())
+}
+
+/// One that takes something away.
+pub fn Hung.add_drop<Msg>(mut h: Hung<Msg>, label: str, move msg: Msg) {
+    h.entries.push(.Action { id: "", label: label.clone(), destructive: true })
+    h.sends.push(move msg)
+    h.notes.push("")
+}
+
+/// A line between entries. It needs something to send only to keep count.
+pub fn Hung.part<Msg>(mut h: Hung<Msg>, move msg: Msg) {
+    h.entries.push(.Separator)
+    h.sends.push(move msg)
+    h.notes.push("")
+}
+
+/// An open menu with nothing in it yet.
+pub fn menu_at<Msg>(key: str, at: ui.Rect) -> Hung<Msg> {
+    Hung { key: key.clone(), at, ticked: std.u64.MAX, state: ui.kit.MenuState { open: true } }
+}
+
+/// An open menu of names, the one at `now` in use.
+pub fn menu_of<Msg>(key: str, at: ui.Rect, names: Vec<str>, now: u64, pick: |u64| -> Msg) -> Hung<Msg> {
+    let h: Hung<Msg> = menu_at(key, at)
+    for i in 0..names.len() { h.add(names[i], i == now, pick(i)) }
+    h
+}
+
+/// Does something to it, and gives back what the entry that was taken sends.
+pub fn Hung.steer<Msg: std.Clone>(mut h: Hung<Msg>, how: Steer) -> Option<Msg> {
+    if !h.state.open { return .None }
+    // The keys start from the one in use.
+    if h.state.highlighted.is_none() && h.ticked < h.entries.len() && (how is .Next || how is .Prev) {
+        h.state.highlighted = .Some(h.ticked.to_u32())
+    }
+    let taken: Option<u32> = .None
+    match how {
+        .Point(i) => h.state.highlighted = .Some(i)
+        .Next => { let _ = h.state.move_next(h.entries) }
+        .Prev => { let _ = h.state.move_prev(h.entries) }
+        .First => { let _ = h.state.move_first(h.entries) }
+        .Last => { let _ = h.state.move_last(h.entries) }
+        .Take(i) => {
+            h.state.highlighted = .Some(i)
+            taken = h.state.select_highlighted(h.entries)
+        }
+        .Enter => taken = h.state.select_highlighted(h.entries)
+        .Away => h.state.close()
+        .Roll(_) => ()
+    }
+    let .Some(i) = taken else { return .None }
+    h.state.close()
+    .Some(h.sends[i.to_u64()].clone())
+}
+
+/// A line of a menu with a note under its name.
+const NOTED: f32 = ITEM + SLIM
+
+/// How wide a note makes its menu at most. What is longer is cut short.
+const NOTE_W: f32 = 240.0
+
+fn Hung.entry_h<Msg>(h: Hung<Msg>, i: u64) -> f32 {
+    match h.entries[i] {
+        .Separator => NEAR + 1.0
+        .SectionHeader { label: _ } => SLIM
+        _ => if h.notes[i].is_empty() { ITEM } else { NOTED }
+    }
+}
+
+/// How tall all of it is.
+fn Hung.tall<Msg>(h: Hung<Msg>) -> f32 {
+    let n = TIGHT * 2.0 + 2.0
+    for i in 0..h.entries.len() { n += h.entry_h(i) }
+    n
+}
+
+fn Hung.place<Msg>(h: Hung<Msg>, w: f32, tall: f32) -> Spot {
+    spot(h.at, std.f32.max(MENU, h.at.w), std.f32.min(LIST, h.tall()), w, tall)
+}
+
+/// How much of its list is seen at once, and how much more there is.
+fn Hung.seen<Msg>(h: Hung<Msg>, w: f32, tall: f32) -> f32 { std.f32.max(0.0, h.place(w, tall).h - TIGHT * 2.0 - 2.0) }
+
+fn Hung.most<Msg>(h: Hung<Msg>, w: f32, tall: f32) -> f32 {
+    std.f32.max(0.0, h.tall() - TIGHT * 2.0 - 2.0 - h.seen(w, tall))
+}
+
+/// Moves its list on by `by`, and never past either end.
+pub fn Hung.roll<Msg>(mut h: Hung<Msg>, by: f32, w: f32, tall: f32) {
+    h.from = std.f32.clamp(h.from + by, 0.0, h.most(w, tall))
+}
+
+/// Moves its list so that the one the keys are on, or the one in use, is seen: to the middle when
+/// it has just opened, and otherwise no further than it has to go.
+pub fn Hung.bring<Msg>(mut h: Hung<Msg>, middle: bool, w: f32, tall: f32) {
+    let i = if h.state.highlighted is .Some(x) { x.to_u64() } else { h.ticked }
+    if i >= h.entries.len() { return }
+    let y: f32 = 0.0
+    for k in 0..i { y += h.entry_h(k) }
+    let one = h.entry_h(i)
+    let seen = h.seen(w, tall)
+    let to = if middle {
+        y - (seen - one) / 2.0
+    } else {
+        std.f32.clamp(h.from, std.f32.min(y, y + one - seen), std.f32.max(y, y + one - seen))
+    }
+    h.from = std.f32.clamp(to, 0.0, h.most(w, tall))
+}
+
+/// Draws the menu that is open, or was last. `w` by `tall` is the window.
+pub fn hanging<Msg: std.Clone>(mut v: ui.View<Msg>, h: Hung<Msg>, w: f32, tall: f32, steer: |Steer| -> Msg) {
+    if h.entries.is_empty() { return }
+    // As wide as its longest name, or as the button when that is wider.
+    let wide: f32 = 0.0
+    for e in h.entries {
+        if e is .Action { id: _, label, shortcut: _, disabled: _, destructive: _ } {
+            wide = std.f32.max(wide, v.measure_text(label, ui.Font.sized(TEXT, ui.FACE_MEDIUM)))
+        }
+    }
+    for n in h.notes {
+        if !n.is_empty() {
+            wide = std.f32.max(wide, std.f32.min(NOTE_W, v.measure_text(n, ui.Font.sized(LABEL, ui.FACE_REGULAR))))
+        }
+    }
+    let at = spot(
+        h.at,
+        std.f32.max(std.f32.max(MENU, h.at.w), std.f32.ceil(wide) + CLEAR * 2.0 + TIGHT * 2.0 + 2.0),
+        std.f32.min(LIST, h.tall()),
+        w,
+        tall,
+    )
+    floating(mut v, "menu", h.state.open, at, TIGHT, steer(.Away)) { mut v =>
+        if h.state.open {
+            for k in [
+                (ui.KeyIn.Down, Steer.Next), (.Up, .Prev), (.Home, .First), (.End, .Last), (.Enter, .Enter)
+                (.Space, .Enter)
+            ] {
+                v.key(k.0, ui.Mods {}, steer(k.1))
+            }
+        }
+        let from = v.spring("from", h.from, follow())
+        v.list(
+            "list",
+            ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) },
+            ui.ListAt {
+                first: 0, end: h.entries.len(), anchor: 0, top: 0.0 - from, sticky: .None, count: h.entries.len()
+            },
+        ) { mut v => entries(mut v, h, true, steer) }
+        v.on_input { move e => if wheeled(e.kind) is .Some(by) { .Send(steer(.Roll(by))) } else { .Pass } }
+    }
+}
+
+/// How far the wheel moves a menu's list.
+fn wheeled(k: ui.InputKind) -> Option<f32> {
+    if k is .Wheel { dx: _, dy, precise } { return .Some(if precise { dy } else { dy * ITEM }) }
+    .None
+}
+
+/// The lines of a menu. `rolls` is for one that hangs, whose list the wheel moves; one that stands leaves the
+/// wheel to the page it is on.
+fn entries<Msg: std.Clone>(mut v: ui.View<Msg>, h: Hung<Msg>, rolls: bool, steer: |Steer| -> Msg) {
+    for i in 0..h.entries.len() {
+        match h.entries[i] {
+            .Separator => v.col_ix(i, ui.Box { style: v.style(ui.Style { pad: ui.Insets.xy(0.0, TIGHT) }) }) { mut v =>
+                rule(mut v, "rule")
+            }
+            .SectionHeader { label } => v.row_ix(i, ui.Box {
+                h: .Fixed(SLIM), align: .Center, style: v.style(ui.Style { pad: ui.Insets.xy(CLEAR, 0.0) })
+            }) { mut v =>
+                words(mut v, "say", label, LABEL, ui.FACE_MEDIUM, SOFT)
+            }
+            .Action { id: _, label, shortcut, disabled, destructive } => item(
+                mut v,
+                i,
+                label,
+                h.notes[i],
+                shortcut,
+                i == h.ticked,
+                h.state.highlighted == .Some(i.to_u32()),
+                disabled,
+                destructive,
+                steer(.Point(i.to_u32())),
+                steer(.Take(i.to_u32())),
+                rolls,
+            ) { by => steer(.Roll(by)) }
+        }
+    }
+}
+
+/// A line in a menu. The one in use is solid, light with dark words. The one the pointer or the keys
+/// are on is a little lighter than the menu.
+fn item<Msg>(
+    mut v: ui.View<Msg>,
+    i: u64,
+    name: str,
+    note: str,
+    keys: str,
+    chosen: bool,
+    at: bool,
+    off: bool,
+    drops: bool,
+    move point: Msg,
+    move msg: Msg,
+    rolls: bool,
+    roll: |f32| -> Msg,
+) {
+    let bare = note.is_empty()
+    v.stack_ix(i, ui.Box { h: .Fixed(if bare { ITEM } else { NOTED }) }) { mut v =>
+        let lit = ui.clamp01(v.spring("lit", if at && !off { 1.0 } else { 0.0 }, touch()))
+        let tint = if off { FAINT } else if chosen { SHELL } else if drops { WARN } else { INK }
+        let bg = if chosen { mix(INK, WHITE, lit) } else { veil(HELD, lit) }
+        v.button_box("press", name, .Fill, .Fill, v.style(ui.Style {
+            text_trim: .Cap, font: ui.Font.sized(
+                if bare { TEXT } else { 0.0 }, if chosen { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }
+            ), color: .Some(ink(tint)), radius: INNER
+            pad: ui.Insets.xy(CLEAR, 0.0), bg: .Some(bg), hover_bg: .Some(bg), pressed_bg: .Some(
+                if off { nothing() } else if chosen { ink(SOFT) } else { ink(EDGE) }
+            )
+        }), move msg)
+        v.on_input { move e =>
+            // What takes the pointer takes the wheel too, so it has to hand that on.
+            if rolls && wheeled(e.kind) is .Some(by) { return .Send(roll(by)) }
+            if e.kind is .Move && !at && !off { .Send(move point) } else { .Pass }
+        }
+        v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else if off { ui.DISABLED } else { ui.SELECTABLE }, note)
+        if !bare {
+            v.col("lines", ui.Box {
+                h: .Fill, justify: .Center, gap: NEAR, style: v.style(ui.Style { pad: ui.Insets.xy(CLEAR, 0.0) })
+            }) { mut v =>
+                v.decorative()
+                cut(mut v, "name", name, TEXT, if chosen { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, tint)
+                cut(mut v, "note", note, LABEL, ui.FACE_REGULAR, if chosen { SHELL } else { SOFT })
+            }
+        }
+        if !keys.is_empty() {
+            v.row("marks", ui.Box {
+                h: .Fill, align: .Center, style: v.style(ui.Style { pad: ui.Insets.xy(CLEAR, 0.0) })
+            }) { mut v =>
+                v.decorative()
+                v.space()
+                words(mut v, "keys", keys, LABEL, ui.FACE_REGULAR, if chosen { SHELL } else { SOFT })
+            }
+        }
+    }
+}
+
+/// A menu standing open among everything else, `w` wide, for the window that shows the kit.
+pub fn standing<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, h: Hung<Msg>, w: f32, steer: |Steer| -> Msg) {
+    v.col(key, ui.Box {
+        w: .Fixed(w), h: .Fixed(h.tall()), style: v.style(ui.Style { overlay: false, ..card_style(TIGHT, HANGS, 1.0) })
+    }) { mut v => entries(mut v, h, false, steer) }
+}

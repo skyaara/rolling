@@ -1,0 +1,433 @@
+/// Filming, as far as it goes without a screen, a permission or another app: where windows are in the picture, how
+/// pixels are laid out, what a recording is asked to do, finding things by name, and how the pill moves.
+namespace rolling.capture
+
+fn box(x: f64, y: f64, w: f64, h: f64) -> rolling.mac.Rect { rolling.mac.Rect { x, y, w, h } }
+fn a_window(app: str, at: rolling.mac.Rect) -> Window {
+    Window { id: 1, pid: 1, app: app.clone(), title: "", width: at.w, height: at.h }
+}
+fn a_track(w: f64, h: f64) -> rolling.track.Track {
+    rolling.track.Track { app: "", width: w, height: h, seconds: 0.0, samples: [], captions: [] }
+}
+
+/// A recording of one window that has only the bytes the callbacks write to, and no streams.
+fn pretend(state: u64) -> Recorder {
+    let none = rolling.mac.NIL
+    Recorder {
+        windows: [], corners: [], track: a_track(800.0, 600.0), stream: none, listener: none, config: none
+        follows: false, away: 0.0, until: 0.0, corner: rolling.mac.Point { x: 0.0, y: 0.0 }
+        desk: box(0.0, 0.0, 0.0, 0.0), odd_for: 0, odd: "", board: [], writer: none, input: none, sound: none
+        delegate: none, state, origin: rolling.mac.Point { x: 0.0, y: 0.0 }, origin_at: -1.0, held: []
+        listens: false, chases: [], asked: []
+    }
+}
+
+test "a picture has an even number of pixels, and is never more than one off" {
+    for i in 0..8000u64 {
+        let v = i.to_f64() / 2.0
+        let n = even(v)
+        assert n % 2 == 0
+        assert std.f64.abs(n.to_f64() - v) <= 1.0
+    }
+}
+
+test "several windows filmed together keep their places beside each other" {
+    let places = [box(100.0, 50.0, 800.0, 600.0), box(500.0, -20.0, 640.0, 480.0), box(120.0, 60.0, 200.0, 100.0)]
+    let names = ["Notes", "Orders", "Notes"]
+    let place = rolling.mac.around([p for p in places])
+    assert place.x == 100.0 && place.y == -20.0 && place.w == 1040.0 && place.h == 670.0
+    let t = a_track(place.w, place.h)
+    let windows: Vec<Window> = []
+    let corners: Vec<rolling.mac.Point> = []
+    for i in 0..3u64 {
+        t.takes_in(names[i], places[i], place, true)
+        windows.push(a_window(names[i], places[i]))
+        corners.push(rolling.mac.Point { x: places[i].x, y: places[i].y })
+    }
+    assert t.app == "Notes, Orders"
+    assert t.panes == [
+        rolling.track.Pane { x: 0.0, y: 70.0, w: 800.0, h: 600.0 }
+        rolling.track.Pane { x: 400.0, y: 0.0, w: 640.0, h: 480.0 }
+        rolling.track.Pane { x: 20.0, y: 80.0, w: 200.0, h: 100.0 }
+    ]
+    assert in_pixels(windows, corners, place, 2.0) == [
+        (0i64, 140i64, 1600i64, 1200i64), (800i64, 0i64, 1280i64, 960i64), (40i64, 160i64, 400i64, 200i64)
+    ]
+}
+
+test "a window filmed alone fills the picture, so its place isn't noted" {
+    let at = box(300.0, 200.0, 800.0, 600.0)
+    let t = a_track(800.0, 600.0)
+    t.takes_in("Orders", at, at, false)
+    assert t.app == "Orders" && t.panes.is_empty()
+}
+
+test "a still has its colours right, whichever of three ways macOS stores them" {
+    // 1 is see-through first, and 512 is each pixel back to front.
+    for way in [
+        (0u64, [10u8, 20, 30, 40]), (1u64, [40u8, 10, 20, 30]), (513u64, [30u8, 20, 10, 40])
+    ] {
+        let order = channels(way.0)
+        let seen: Vec<u8> = [way.1[i] for i in order]
+        assert seen == [10, 20, 30, 40]
+    }
+}
+
+test "a small still is put in the middle, with nothing around it" {
+    provide { rolling.mac.C, std.Unsafe } {
+        // Two pixels by one, on lines longer than they need to be.
+        let at = rolling.mac.C.calloc(1, 64)
+        for i in 0..32u64 { rolling.mac.poke<u8>(at + i, if i % 16 < 8 { (i + 1).to_u8() } else { 255 }) }
+        let out = centred(std.ffi.Ptr.from_raw<u8>(at), 16, 2, 2, [0, 1, 2, 3], 4, 4)
+        rolling.mac.C.free(at)
+        assert out.len() == 64
+        for i in 0..64u64 {
+            let want: u8 = if i >= 20 && i < 28 {
+                (i - 19).to_u8()
+            } else if i >= 36 && i < 44 { (i - 36 + 17).to_u8() } else { 0 }
+            assert out[i] == want
+        }
+    }
+}
+
+test "a window is only called odd when it was resized or left its screen" {
+    let desk = box(0.0, 0.0, 1470.0, 956.0)
+    let at = box(100.0, 100.0, 800.0, 600.0)
+    assert oddity(at, 800.0, 600.0, desk).is_empty()
+    // Two points either way are how macOS rounds.
+    assert oddity(at, 802.0, 598.0, desk).is_empty()
+    assert oddity(at, 790.0, 600.0, desk).contains("larger")
+    assert oddity(at, 800.0, 610.0, desk).contains("smaller")
+    // Partly off the screen is fine for as long as most of it is there.
+    assert oddity(box(1000.0, 100.0, 800.0, 600.0), 800.0, 600.0, desk).is_empty()
+    assert oddity(box(1100.0, 100.0, 800.0, 600.0), 800.0, 600.0, desk).contains("another screen")
+    assert oddity(box(100.0, -400.0, 800.0, 600.0), 800.0, 600.0, desk).contains("another screen")
+    // One filmed by itself has no screen to leave.
+    assert oddity(box(9000.0, 100.0, 800.0, 600.0), 800.0, 600.0, box(0.0, 0.0, 0.0, 0.0)).is_empty()
+}
+
+test "a recording that goes quiet, or that macOS ends, is noticed" {
+    provide { rolling.mac.C, std.Unsafe } {
+        let state = rolling.mac.C.calloc(1, STATE_BYTES)
+        let r = pretend(state)
+        let now = rolling.mac.C.now()
+        rolling.mac.poke<f64>(state + FIRST, now - 60.0)
+        rolling.mac.poke<f64>(state + HEARD, now + 60.0)
+        let fine = r.cut()
+        let clock = r.clock()
+        rolling.mac.poke<f64>(state + HEARD, now - SILENCE - 0.1)
+        let quiet = r.cut()
+        // Ended comes before quiet, which it always is by then.
+        rolling.mac.poke<u64>(state + ENDED, 1)
+        let ended = r.cut()
+        rolling.mac.C.free(state)
+        assert fine.is_empty()
+        assert clock >= 60.0 && clock < 120.0
+        assert quiet == "macOS stopped sending the picture."
+        assert ended == "macOS ended the recording."
+    }
+}
+
+test "a zoom lasts until its time is up, the next one or zoom out" {
+    provide { rolling.mac.C } {
+        let r = pretend(0)
+        r.obey(rolling.control.Order { what: "zoom", scale: 2.0, seconds: 3.0 }, 1.0)
+        assert r.track.zooms[0].start == 1.0 && r.track.zooms[0].end == 4.0
+        // One with no end, cut off by the next.
+        r.obey(rolling.control.Order { what: "zoom", scale: 3.0 }, 5.0)
+        assert r.track.zooms[1].end > 1_000_000.0
+        r.obey(rolling.control.Order { what: "zoom", scale: 4.0 }, 7.0)
+        assert r.track.zooms[1].end == 7.0
+        r.obey(rolling.control.Order { what: "out" }, 9.0)
+        assert r.track.zooms.len() == 3 && r.track.zooms[2].end == 9.0
+        // One that was over already isn't made longer.
+        assert r.track.zooms[0].end == 4.0
+    }
+}
+
+test "a place to zoom in on is where the app says, however large it was drawn" {
+    provide { rolling.mac.C } {
+        let r = pretend(0)
+        r.track.drawn = 2.0
+        let spot = rolling.control.Order { what: "zoom", scale: 2.0, spot: true, x: 100.0, y: 40.0, size: 30.0 }
+        r.obey(spot, 1.0)
+        assert r.track.zooms[0].aim is .Spot
+        assert r.track.zooms[0].x == 200.0 && r.track.zooms[0].y == 80.0
+        assert r.chases.is_empty()
+        spot.track = true
+        r.obey(spot, 2.0)
+        r.obey(spot, 3.0)
+        // Each has a path of its own, which starts where it was pointed out.
+        assert r.track.zooms[2].aim is .Thing
+        assert r.track.zooms[1].path == 0 && r.track.zooms[2].path == 1
+        assert r.chases.len() == 2 && r.chases[1].path == 1 && r.chases[1].size == 60.0
+        assert r.track.paths[1].samples[0].t == 3.0 && r.track.paths[1].samples[0].x == 200.0
+    }
+}
+
+test "marks and lines are kept with their moment, and nothing to say is nothing" {
+    provide { rolling.mac.C } {
+        let r = pretend(0)
+        r.obey(rolling.control.Order { what: "marker", text: "Here" }, 2.5)
+        r.obey(rolling.control.Order { what: "say", text: "Hello", voice: "v", pace: 1.2, place: "top" }, 3.5)
+        r.obey(rolling.control.Order { what: "say" }, 4.0)
+        r.obey(rolling.control.Order { what: "nonsense", text: "x" }, 5.0)
+        assert r.track.marks == [rolling.track.Mark { t: 2.5, name: "Here" }]
+        assert r.asked.len() == 1 && r.asked[0].t == 3.5 && r.asked[0].text == "Hello"
+        assert r.asked[0].voice == "v" && r.asked[0].pace == 1.2 && r.asked[0].place == "top"
+        assert r.track.zooms.is_empty()
+    }
+}
+
+test "a long recording is saved less often, but at least every half a minute in its first half hour" {
+    let last: f64 = 0.0
+    for m in 0..27u64 {
+        let every = rest(m.to_f64() * 60.0)
+        assert every > last && every <= 30.0
+        last = every
+    }
+    assert rest(0.0) == 4.0
+}
+
+/// Finding things by what they are called, in answers made up here the way macOS gives them.
+namespace rolling.ax
+
+/// What an element answers to `ASKED`, with nothing inside it.
+fn facts_of(all: [str; 7]) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let list = rolling.mac.C.get(rolling.mac.C.class(c"NSMutableArray"), rolling.mac.C.sel(c"array"))
+    for a in all { let _ = rolling.mac.C.with(list, rolling.mac.C.sel(c"addObject:"), rolling.mac.string(a)) }
+    let _ = rolling.mac.C.with(list, rolling.mac.C.sel(c"addObject:"), rolling.mac.string(""))
+    list
+}
+
+test "something is found by any of its names, and best by the whole of one" {
+    provide { rolling.mac.C, std.Unsafe } {
+        let pool = rolling.mac.C.pool_push()
+        defer rolling.mac.C.pool_pop(pool)
+        for place in 1..7u64 {
+            let all = ["AXButton", "", "", "", "", "", ""]
+            all[place] = " Save as "
+            let e = facts_of(all)
+            assert answers(e, "AXButton", Wanted { text: "save AS" }) == 2
+            assert answers(e, "AXButton", Wanted { text: "save" }) == 1
+            assert answers(e, "AXButton", Wanted { text: "Open" }) == 0
+        }
+        // The best of several counts.
+        let two = facts_of(["AXButton", "Save as", "Save", "", "", "", ""])
+        assert answers(two, "AXButton", Wanted { text: "save" }) == 2
+    }
+}
+
+test "something of another kind or with another id isn't found, whatever it is called" {
+    provide { rolling.mac.C, std.Unsafe } {
+        let pool = rolling.mac.C.pool_push()
+        defer rolling.mac.C.pool_pop(pool)
+        let e = facts_of(["AXButton", "Save", "", "", "", "save-1", ""])
+        assert answers(e, "AXButton", Wanted { text: "Save", role: "button" }) == 2
+        assert answers(e, "AXButton", Wanted { text: "Save", role: "field" }) == 0
+        assert answers(e, "AXButton", Wanted { text: "Save", id: "save-1" }) == 2
+        // An id is all or nothing.
+        assert answers(e, "AXButton", Wanted { text: "Save", id: "save" }) == 0
+        // Without a name, the kind or the id is enough.
+        assert answers(e, "AXButton", Wanted { id: "save-1" }) == 2
+        assert answers(e, "AXButton", Wanted { role: "button" }) == 2
+    }
+}
+
+test "a thing is listed by the first of its names that says something, and never by its id" {
+    provide { rolling.mac.C, std.Unsafe } {
+        let pool = rolling.mac.C.pool_push()
+        defer rolling.mac.C.pool_pop(pool)
+        assert first_label(facts_of(["AXButton", "  ", " Send ", "x", "", "id", "help"])) == "Send"
+        assert first_label(facts_of(["AXButton", "", "", "", "", "id", "Sends it"])) == "Sends it"
+        assert first_label(facts_of(["AXButton", "", "", "", "", "id", ""])).is_empty()
+        // A slider's value is a number.
+        let slider = facts_of(["AXSlider", "", "", "", "", "", ""])
+        let _ = rolling.mac.C.with2(
+            slider, rolling.mac.C.sel(c"setObject:atIndexedSubscript:"), rolling.mac.int(5), rolling.mac.Obj { raw: 3 }
+        )
+        assert first_label(slider) == "5"
+    }
+}
+
+test "what is inside something is looked at too, in order" {
+    provide { rolling.mac.C, std.Unsafe } {
+        let pool = rolling.mac.C.pool_push()
+        defer rolling.mac.C.pool_pop(pool)
+        let queue: Vec<rolling.mac.Obj> = []
+        let e = facts_of(["AXGroup", "", "", "", "", "", ""])
+        // Nothing inside is told with something that isn't a list.
+        add_inside(e, mut queue)
+        assert queue.is_empty()
+        let kids = facts_of(["a", "b", "", "", "", "", ""])
+        let _ = rolling.mac.C.with2(
+            e, rolling.mac.C.sel(c"setObject:atIndexedSubscript:"), kids, rolling.mac.Obj { raw: 7 }
+        )
+        add_inside(e, mut queue)
+        assert queue.len() == 8
+        assert rolling.mac.text(queue[0]) == "a" && rolling.mac.text(queue[1]) == "b"
+        for q in queue { rolling.mac.C.release(q) }
+    }
+}
+
+test "a control is known by its plain name, by macOS's own, and by nothing else" {
+    assert role_fits("AXCheckBox", "switch") && role_fits("AXCheckBox", "CheckBox")
+    assert role_fits("AXPopUpButton", "menu") && role_fits("AXMenuButton", "MENU")
+    assert !role_fits("AXMenuItem", "menu") && !role_fits("AXCheckBox", "radio") && !role_fits("AXButton", "banana")
+}
+
+/// What is kept of a recording.
+namespace rolling.track
+
+test "everything in a take is made smaller together when its window was drawn larger" {
+    let s = Sample { t: 1.0, x: 200.0, y: 100.0, down: true }
+    let p = Pane { x: 40.0, y: 60.0, w: 400.0, h: 300.0 }
+    let t = Track { app: "A", width: 800.0, height: 600.0, seconds: 3.0, samples: [s], captions: [] }
+    t.others = [Hand { samples: [s] }]
+    t.paths = [Path { samples: [s] }]
+    t.zooms = [Zoom { start: 1.0, end: 2.0, scale: 3.0, x: 200.0, y: 100.0 }]
+    t.panes = [p]
+    t.buttons = [p]
+    t.rounds = [32.0]
+    t.drawn = 2.0
+    t.denser(2.0)
+    assert t.width == 400.0 && t.height == 300.0 && t.dense == 2.0 && t.drawn == 1.0
+    for got in [t.samples[0], t.others[0].samples[0], t.paths[0].samples[0]] {
+        assert got.x == 100.0 && got.y == 50.0 && got.t == 1.0 && got.down
+    }
+    let half = Pane { x: 20.0, y: 30.0, w: 200.0, h: 150.0 }
+    assert t.panes == [half] && t.buttons == [half] && t.rounds == [16.0]
+    // How far a zoom goes in is not a place.
+    assert t.zooms[0].x == 100.0 && t.zooms[0].y == 50.0 && t.zooms[0].scale == 3.0
+    // Nonsense changes nothing.
+    t.denser(0.0)
+    t.denser(-1.0)
+    assert t.width == 400.0 && t.dense == 2.0
+}
+
+test "where the pointer was is found the same way from any hint" {
+    let samples = [Sample { t: i.to_f64(), x: 0.0, y: 0.0, down: false } for i in 0..20u64]
+    for k in 0..42u64 {
+        let t = k.to_f64() / 2.0
+        let want = std.num.min(k / 2, 19)
+        for hint in 0..25u64 { assert sample_at(samples, t, hint) == want }
+    }
+    assert sample_at(samples, -1.0, 5) == 0
+}
+
+fn at(t: f64, x: f64, down: bool) -> Sample { Sample { t, x, y: 50.0, down } }
+
+test "a click ends when the button is let go, or with the recording" {
+    let t = Track { app: "A", width: 100.0, height: 100.0, seconds: 9.0, samples: [], captions: [] }
+    // Pressed inside and let go outside; pressed outside and dragged in; held to the end.
+    t.samples = [
+        at(1.0, 50.0, true), at(2.0, 150.0, true), at(2.5, 150.0, false), at(3.0, 150.0, true), at(4.0, 50.0, true)
+        at(5.0, 50.0, false), at(8.0, 100.0, true)
+    ]
+    let c = clicks(t)
+    assert c.len() == 2
+    assert c[0].t == 1.0 && c[0].up == 2.5
+    assert c[1].t == 8.0 && c[1].up == 9.0
+}
+
+/// How the pill moves, and what it says went wrong.
+namespace rolling.pill
+
+test "the pill opens and closes all the way without going past, however long a turn takes" {
+    for step in [0.001f64, 0.008, 0.016, 0.03, 0.05] {
+        for goes in [(0.0f64, 1.0f64), (1.0, 0.0), (0.3, 1.0), (0.7, 0.0)] {
+            let open = goes.0
+            let speed: f64 = 0.0
+            let t: f64 = 0.0
+            while t < 3.0 {
+                let next = sprung(open, speed, goes.1, step)
+                // Never back the way it came.
+                assert std.f64.abs(goes.1 - next.0) <= std.f64.abs(goes.1 - open)
+                assert next.0 >= 0.0 && next.0 <= 1.0
+                open = next.0
+                speed = next.1
+                t += step
+            }
+            assert open == goes.1 && speed == 0.0
+        }
+    }
+}
+
+test "the pill opens at the pace of a spring that is just stiff enough not to bounce" {
+    for step in [0.001f64, 0.008] {
+        let open: f64 = 0.0
+        let speed: f64 = 0.0
+        for i in 0..(0.3 / step).to_u64() {
+            let next = sprung(open, speed, 1.0, step)
+            open = next.0
+            speed = next.1
+            let w = 20.5 * (i + 1).to_f64() * step
+            assert std.f64.abs(open - (1.0 - (1.0 + w) * std.f64.exp(0.0 - w))) < 0.03
+        }
+    }
+}
+
+test "what went wrong is said with the time it had got to, when it had begun" {
+    assert heading(true, "Saving", "1:12") == "Stopped at 1:12"
+    assert heading(true, "Getting ready", "") == "Couldn't film"
+    assert heading(false, "1:12", "1:11") == "1:12"
+}
+
+fn across(x: f64, w: f64) -> rolling.mac.Rect { rolling.mac.Rect { x, y: 100.0, w, h: 400.0 } }
+
+test "the pill goes to the screen that has the middle of what is filmed" {
+    let screens = [
+        rolling.mac.Rect { x: 0.0, y: 0.0, w: 1470.0, h: 956.0 }
+        rolling.mac.Rect { x: 1470.0, y: -200.0, w: 1920.0, h: 1080.0 }
+    ]
+    assert on_which(across(100.0, 800.0), [s for s in screens]) == 0
+    // Two thirds of it are on the second.
+    assert on_which(across(1200.0, 900.0), [s for s in screens]) == 1
+    // Off every screen, or nothing in particular: the main one.
+    assert on_which(across(9000.0, 800.0), [s for s in screens]) == 0
+    assert on_which(across(2000.0, 0.0), [s for s in screens]) == 0
+}
+
+/// How videos are stored.
+namespace rolling.video
+
+test "a video with see-through parts is stored in a way that keeps them" {
+    let l = rolling.look.Look {}
+    l.codec = .Hevc
+    assert kind(l) == HEVC
+    l.codec = .Prores
+    assert kind(l) == "apcn"
+    l.ground = .Nothing
+    assert kind(l) == "ap4h"
+    l.codec = .Hevc
+    assert kind(l) == HEVC_CLEAR
+}
+
+test "a better, larger or older kind of video gets more bits" {
+    let l = rolling.look.Look {}
+    let last: i64 = 0
+    for q in 1..4u64 {
+        l.quality = q
+        let now = rate(1920, 1080, l)
+        assert now > last
+        last = now
+    }
+    assert std.num.max(rate(3840, 2160, l) - last * 4, last * 4 - rate(3840, 2160, l)) <= 4
+    l.codec = .H264
+    assert std.num.max(rate(1920, 1080, l) * 2 - last * 3, last * 3 - rate(1920, 1080, l) * 2) <= 3
+}
+
+/// Whether there is room to film.
+namespace rolling.guard
+
+test "filming needs room, and a disk that can't be asked doesn't stop it" {
+    provide { rolling.mac.C, std.Unsafe } {
+        let left = free("/")
+        assert left >= 0.0
+        // More than any disk has.
+        let why = no_room("/", 9_000_000_000.0)
+        assert why.starts_with("There is ") && why.contains("GB free") && why.contains("Free some space first.")
+        assert free("/no/such/folder") < 0.0
+        assert no_room("/no/such/folder", 9_000_000_000.0).is_empty()
+    }
+}

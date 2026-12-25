@@ -1,0 +1,184 @@
+/// Finds what a script names in an app, and gets the app to the front where that is needed.
+namespace rolling.actor
+
+/// The middle of a box, or of the part inside a window when they overlap.
+pub fn middle(x: f64, y: f64, w: f64, h: f64, wx: f64, wy: f64, ww: f64, wh: f64) -> rolling.mac.Point {
+    let l = std.f64.max(x, wx)
+    let r = std.f64.min(x + w, wx + ww)
+    let t = std.f64.max(y, wy)
+    let b = std.f64.min(y + h, wy + wh)
+    if r - l < 2.0 || b - t < 2.0 { return rolling.mac.Point { x: x + w / 2.0, y: y + h / 2.0 } }
+    rolling.mac.Point { x: (l + r) / 2.0, y: (t + b) / 2.0 }
+}
+
+/// Looks in the window first, then in menus, sheets and anything else the app has open.
+fn search(s: Stage, i: u64, what: rolling.ax.Wanted) -> Option<rolling.ax.Found> needs { rolling.mac.C, std.Unsafe } {
+    let f = rolling.ax.search(s.cast[i].window, what)
+    if f.is_none() { f = rolling.ax.search(s.cast[i].app, what) }
+    f
+}
+
+/// Looks for a target once. Points need no looking.
+fn look_for(s: Stage, mut a: Act, t: rolling.script.Target) -> Option<Hand> needs { rolling.mac.C, std.Unsafe } {
+    // Points are given as the window will look, whose contents may be drawn larger than that.
+    let k = s.setup.dense
+    let nudge = Hand { x: t.dx * k, y: t.dy * k }
+    if t.pointer { return .Some(Hand { x: a.hand.x + nudge.x, y: a.hand.y + nudge.y }) }
+    if t.spot {
+        let c = corner(s, a.who)
+        return .Some(Hand { x: c.x + t.x * k + nudge.x, y: c.y + t.y * k + nudge.y })
+    }
+    let .Some(got) = search(s, a.who, t.what) else { return .None }
+    for old in a.found { old.close() }
+    a.found = [got]
+    // The middle of the part you can see: a long list reaches far below its window.
+    let c = corner(s, a.who)
+    let seen = middle(
+        got.x - s.r.origin.x,
+        got.y - s.r.origin.y,
+        got.w,
+        got.h,
+        c.x,
+        c.y,
+        s.r.windows[a.who].width,
+        s.r.windows[a.who].height,
+    )
+    .Some(Hand { x: seen.x + nudge.x, y: seen.y + nudge.y })
+}
+
+/// Looks for where a step points, or with `first` off, for where a drag ends.
+fn seek(s: Stage, mut a: Act, first: bool, t: f64) -> bool needs { rolling.mac.C, std.Unsafe } fails { Stuck } {
+    if t - a.looked < 0.15 { return false }
+    let what = if first { a.step.at.clone() } else { a.step.to.clone() }
+    if look_for(s, mut a, what) is .Some(h) {
+        if first { a.to = h } else { a.end = h }
+        return true
+    }
+    // Apps take time to show things, so it gets a few seconds.
+    a.looked = s.r.clock()
+    if a.looked - a.began > 3.0 {
+        fail Stuck { why: "Couldn't find anything ${what.name()} in ${s.cast[a.who].name}." }
+    }
+    false
+}
+
+/// Waits for something to be there, to go, or to say what it should.
+fn await_it(s: Stage, mut a: Act, t: f64) -> bool needs { rolling.mac.C, std.Unsafe } fails { Stuck } {
+    if t - a.looked < 0.15 { return false }
+    let there = look_for(s, mut a, a.step.at.clone()).is_some()
+    a.looked = s.r.clock()
+    let met = if a.step.gone {
+        !there
+    } else if a.step.value.is_empty() {
+        there
+    } else {
+        there && a.found.len() > 0 && rolling.ax.holds(a.found[0].element, a.step.value)
+    }
+    if met { return true }
+    if a.looked - a.began > a.step.timeout {
+        let name = a.step.at.name()
+        fail Stuck {
+            why: if a.step.gone {
+                "Something $name was still there after ${lasting(a.step.timeout)}."
+            } else if a.step.value.is_empty() {
+                "Nothing $name appeared within ${lasting(a.step.timeout)}."
+            } else {
+                "What is $name didn't come to say ${a.step.value} within ${lasting(a.step.timeout)}."
+            }
+        }
+    }
+    false
+}
+
+fn whole(x: f64) -> str { rolling.look.short(std.f64.round(x)) }
+
+/// Looks something up in an app for a script written as a program, and answers in JSON: a list of
+/// what fits, best first, with places counted from the window's top left.
+pub fn answer(s: Stage, asks: str) -> str needs { rolling.mac.C, std.Unsafe } fails { Stuck } {
+    let want = rolling.ax.Wanted {}
+    let app = ""
+    let all = false
+    try {
+        let c = std.json.Cursor.new(std.bytes.of_str(asks))
+        app = c.field("app")?.as_str()?
+        all = c.field("all")?.as_bool()?
+        want = rolling.ax.Wanted {
+            text: c.field("text")?.as_str()?
+            role: c.field("role")?.as_str()?
+            id: c.field("id")?.as_str()?
+            index: c.field("index")?.as_u64()?
+        }
+    } catch {
+        std.json.Bad { .. } => fail Stuck {
+            why: "What the script looks for has to be a name, or { text, role, id, index }."
+        }
+    }
+    let i = if app.is_empty() { s.who } else { who(s, app)? }
+    let found: Vec<rolling.ax.Thing> = []
+    if all {
+        for t in rolling.ax.list(s.cast[i].window) {
+            if !rolling.ax.role_fits("AX${t.role}", want.role) || !want.id.is_empty() && t.id != want.id { continue }
+            if want.text.is_empty()
+                    || rolling.ax.fits(t.label, want.text) > 0
+                    || rolling.ax.fits(t.value, want.text) > 0 {
+                found.push(t.clone())
+            }
+        }
+    } else if search(s, i, want) is .Some(got) {
+        found.push(got.thing())
+        got.close()
+    }
+    let c = s.r.corners[i]
+    // As the window will look, which is how a script gives places back.
+    let k = s.setup.dense
+    let out: Vec<str> = []
+    for t in found {
+        out.push(
+            "{\"text\":${std.json.encode(t.label)},\"value\":${std.json.encode(t.value)},\"role\":${std.json.encode(t.role)},\"id\":${std.json.encode(t.id)},\"x\":${whole((t.place.x + t.place.w / 2.0 - c.x) / k)},\"y\":${whole((t.place.y + t.place.h / 2.0 - c.y) / k)},\"width\":${whole(t.place.w / k)},\"height\":${whole(t.place.h / k)}}",
+        )
+    }
+    "[${std.text.join(out, ",")}]"
+}
+
+/// Asks the app itself, since macOS's own answer is only as new as the last turn of the run loop.
+fn in_front(p: Player) -> bool needs { rolling.mac.C, std.Unsafe } {
+    let answer = rolling.ax.attribute(p.app, "AXFrontmost")
+    if answer.raw == 0 { return false }
+    defer rolling.mac.C.cf_release(answer)
+    rolling.mac.C.get_bool(answer, rolling.mac.C.sel(c"boolValue"))
+}
+
+/// Puts an app and its window in front, unless the script asked to be quiet. Real keys go to
+/// whatever is in front, so for them there is no way around it.
+pub fn Stage.front(s: Stage, i: u64) needs { rolling.mac.C, std.Unsafe } {
+    if s.setup.mouse == "quiet" && !s.real_keys() { return }
+    let p = s.cast[i]
+    if p.window.raw != 0 { rolling.ax.raise(p.window) }
+    if in_front(p) { return }
+    let _ = rolling.mac.C.ax_set(p.app, rolling.mac.string("AXFrontmost"), rolling.mac.yes())
+    rolling.helper.bring_forward(p.pid)
+}
+
+/// Brings an app to the front before the real mouse is used on it. Never pressed on the off chance: it
+/// would land in whatever is there instead.
+fn come_forward(s: Stage, who: u64) needs { rolling.mac.C, std.Unsafe } fails { Stuck } {
+    if in_front(s.cast[who]) { return }
+    s.front(who)
+    for i in 0..150u64 {
+        if in_front(s.cast[who]) {
+            let _ = rolling.mac.C.usleep(60_000)
+            return
+        }
+        let _ = rolling.mac.C.usleep(10_000)
+    }
+    fail Stuck {
+        why: "${s.cast[who].name} wouldn't come to the front, so the mouse stopped there. Nothing was pressed."
+    }
+}
+
+/// Stops a script whose app has lost its place in front, before a real key goes somewhere else.
+fn still_front(s: Stage, who: u64) needs { rolling.mac.C, std.Unsafe } fails { Stuck } {
+    if s.real_keys() && !in_front(s.cast[who]) {
+        fail Stuck { why: "${s.cast[who].name} was no longer in front, so the keys stopped there." }
+    }
+}

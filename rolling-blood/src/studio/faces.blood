@@ -1,0 +1,281 @@
+/// The small pictures: of recordings, clips, windows, shaders and apps.
+namespace rolling.studio
+
+fn has_picture(list: Vec<(str, ui.ImageId)>, name: str) -> bool {
+    for x in list { if x.0 == name { return true } }
+    false
+}
+
+/// Loads the next small picture that is wanted, one a turn, so none of them holds the window up.
+/// `false` when there are none left to load.
+fn load_one(
+    mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>
+) -> bool needs { ui.WindowHost, rolling.mac.C, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    if s.context.raw == 0 { s.context = rolling.mac.make(c"CIContext") }
+    match s.screen {
+        .Choosing => load_glimpse(mut s, mut r)
+        .Filming => false
+        .Hello => load_badge(mut s, mut r)
+        .Studio => load_logo(mut s, mut r)
+            || load_still(mut s, mut r)
+            || load_shader(mut s, mut r)
+            || load_picture(mut s, mut r)
+    }
+}
+
+/// A window that can be filmed.
+fn load_glimpse(
+    mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>
+) -> bool needs { ui.WindowHost, std.sys.Fs } {
+    for id in s.asked {
+        let known = false
+        for g in s.glimpses { if g.0 == id { known = true } }
+        if known { continue }
+        let file = std.path.join(s.peeks, "$id")
+        let pixels = std.sys.Fs.read(file) ?? []
+        if pixels.len() != PEEK_W * PEEK_H * 4 { continue }
+        std.sys.Fs.remove(file) ?? ()
+        s.glimpses.push((id, picture_of(mut r, ui.ImageId.none(), pixels, PEEK_W, PEEK_H)))
+        return true
+    }
+    false
+}
+
+/// The icon of an agent's app, for the welcome.
+fn load_badge(
+    mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>
+) -> bool needs { ui.WindowHost, rolling.mac.C, std.Unsafe } {
+    let apps = [a.app.clone() for a in s.hello.agents]
+    for a in apps {
+        if a.is_empty() { continue }
+        if has_picture(s.badges, a) { continue }
+        s.badges.push(
+            (
+                a.clone(),
+                picture_of(mut r, ui.ImageId.none(), rolling.stills.icon(s.context, a, BADGE), BADGE, BADGE),
+            ),
+        )
+        return true
+    }
+    false
+}
+
+/// What the page about Rolling shows.
+fn load_logo(
+    mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>
+) -> bool needs { ui.WindowHost, rolling.mac.C, std.sys.Process, std.Unsafe } {
+    if !(s.sheet is .Settings) || s.page != ABOUT { return false }
+    for name in ["Rolling", "x.png", "github.png"] {
+        if has_picture(s.badges, name) { continue }
+        let app = rolling.update.home()
+        let side = if name == "Rolling" { LOGO } else { SITE }
+        let pixels = if name != "Rolling" {
+            rolling.stills.picture(s.context, supplied("logos/$name"), side, side)
+        } else if app.is_empty() {
+            rolling.stills.picture(s.context, supplied("icon.png"), side, side)
+        } else {
+            rolling.stills.icon(s.context, app, side)
+        }
+        s.badges.push((name.clone(), picture_of(mut r, ui.ImageId.none(), pixels, side, side)))
+        return true
+    }
+    false
+}
+
+/// A picture that was put in as a clip.
+fn load_still(
+    mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>
+) -> bool needs { ui.WindowHost, rolling.mac.C, std.Unsafe } {
+    if !is_open(s) { return false }
+    for c in s.clips {
+        if c.file.is_empty() || c.kind is .Video { continue }
+        let file = std.path.join(s.chosen, c.file)
+        if has_picture(s.faces, file) { continue }
+        let w = face_w(s)
+        s.faces.push(
+            (
+                file.clone(),
+                picture_of(
+                    mut r, ui.ImageId.none(), rolling.stills.picture(s.context, file, w, STRIP_H), w, STRIP_H
+                ),
+            ),
+        )
+        return true
+    }
+    false
+}
+
+/// A shader to pick from.
+fn load_shader(
+    mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>
+) -> bool needs { ui.WindowHost, rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let listed = s.sheet is .Settings && s.page == FILES
+    if s.player.is_empty() || !listed && !(s.tab is .Scene) { return false }
+    let all: Vec<(str, str)> = []
+    if listed { for o in s.own { all.push((o.0.clone(), o.0.clone())) } }
+    if s.tab is .Scene && s.settings.folds.contains(OVER_VIDEO) {
+        for x in shaders(s, true) { all.push(x.clone()) }
+    }
+    if s.tab is .Scene && s.look.ground is .Shader && s.settings.folds.contains("Background") {
+        for x in shaders(s, false) { all.push(x.clone()) }
+    }
+    for x in all {
+        if has_picture(s.samples, x.1) { continue }
+        // Sharp at the widest a tile gets.
+        let w: u64 = 176
+        let h: u64 = 112
+        let pixels = s.player[0].card.sample(x.1, w, h) catch { rolling.shade.Broken { .. } => [] }
+        s.samples.push((x.1.clone(), picture_of(mut r, ui.ImageId.none(), pixels, w, h)))
+        return true
+    }
+    false
+}
+
+/// A picture to pick from for the background.
+fn load_picture(
+    mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>
+) -> bool needs { ui.WindowHost, rolling.mac.C, std.Unsafe } {
+    let listed = s.sheet is .Settings && s.page == FILES
+    let offered = is_open(s) && s.tab is .Scene && s.look.ground is .Picture && s.settings.folds.contains("Background")
+    if !listed && !offered { return false }
+    let all = s.pictures.clone()
+    if !s.look.picture.is_empty() { all.push(s.look.picture.clone()) }
+    for f in all {
+        if has_picture(s.samples, f) { continue }
+        s.samples.push(
+            (
+                f.clone(),
+                picture_of(mut r, ui.ImageId.none(), rolling.stills.picture(s.context, f, 176, 112), 176, 112),
+            ),
+        )
+        return true
+    }
+    false
+}
+
+/// Where a small picture from a movie goes: in the row of the recording, on a clip that was put in,
+/// or beside a recording in the list.
+enum Face { Film, Clip(str), Poster(str) }
+
+fn face_w(s: State) -> u64 { (STRIP_H.to_f64() * std.f64.clamp(s.window_w / s.window_h, 0.6, 2.6) / 2.0).to_u64() * 2 }
+
+/// Has the small pictures that are missing made in the background, all of them at once.
+fn ask_faces(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    if s.cutter.is_some() || s.now - s.faces_at < 0.1 { return }
+    s.faces_at = s.now
+    let all: Vec<rolling.stills.Wanted> = []
+    let to: Vec<Face> = []
+    let w = face_w(s)
+    if is_open(s) {
+        for i in s.strip_done..STRIP {
+            to.push(.Film)
+            all.push(rolling.stills.Wanted {
+                file: ""
+                movie: rolling.take.movie(s.chosen)
+                t: (i.to_f64() + 0.5) / STRIP.to_f64() * s.length
+                w
+                h: STRIP_H
+            })
+        }
+        let named: Vec<str> = []
+        for c in s.clips {
+            if c.file.is_empty() || !(c.kind is .Video) { continue }
+            let file = std.path.join(s.chosen, c.file)
+            // The parts of it that play.
+            for k in face_at(c, c.from)..face_at(c, c.to) + 1 {
+                let name = "$file#$k"
+                if has_picture(s.faces, name) || named.contains(name) { continue }
+                named.push(name.clone())
+                to.push(.Clip(name))
+                all.push(rolling.stills.Wanted {
+                    file: ""
+                    movie: file.clone()
+                    t: if c.long > 0.0 {
+                        (k.to_f64() + 0.5) / PEEKS.to_f64() * c.long
+                    } else {
+                        rolling.edit.into(c.from) + 0.5
+                    }
+                    w
+                    h: STRIP_H
+                    above: 0.0
+                })
+            }
+        }
+    }
+    for e in s.takes {
+        if has_picture(s.posters, e.dir) { continue }
+        to.push(.Poster(e.dir.clone()))
+        all.push(rolling.stills.Wanted {
+            file: "", movie: rolling.take.movie(e.dir), t: e.seconds * 0.4, w: POSTER.0, h: POSTER.1
+        })
+    }
+    if all.is_empty() { return }
+    std.sys.Fs.make_dir_all(s.peeks) ?? ()
+    s.cuts += 1
+    s.awaited = []
+    for i in 0..all.len() {
+        all[i].file = "face-${std.sys.Process.pid()}-${s.cuts}-$i"
+        s.awaited.push((all[i].file.clone(), all[i].w, all[i].h, to[i].clone()))
+    }
+    s.cutter = rolling.helper.start(rolling.stills.order(s.peeks, all))
+    // Not again right away when it couldn't be started.
+    if s.cutter.is_none() {
+        s.awaited = []
+        s.faces_at = s.now + 5.0
+    }
+}
+
+const POSTER: (u64, u64) = (112, 72)
+
+/// Puts up the small pictures that have been made since, a few at a time.
+fn take_faces(
+    mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>
+) needs { ui.WindowHost, rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let .Some(job) = s.cutter else { return }
+    for _ in 0..4u64 {
+        if s.awaited.is_empty() { break }
+        // Asked first: what it made last is there by the time it has ended.
+        let over = !job.is_running()
+        let (name, w, h, to) = s.awaited[0].clone()
+        let file = std.path.join(s.peeks, name)
+        if !(std.sys.Fs.exists(file) ?? false) && !over { return }
+        let pixels = std.sys.Fs.read(file) ?? []
+        if !pixels.is_empty() && pixels.len() != w * h * 4 { pixels = [] }
+        std.sys.Fs.remove(file) ?? ()
+        let _ = s.awaited.remove(0) catch { NotFound { .. } => return }
+        match move to {
+            .Film => {
+                let i = s.strip_done
+                if i == s.strip.len() { s.strip.push(ui.ImageId.none()) }
+                s.strip[i] = picture_of(mut r, s.strip[i], pixels, w, h)
+                s.strip_done += 1
+            }
+            .Clip(name) => s.faces.push((move name, picture_of(mut r, ui.ImageId.none(), pixels, w, h)))
+            .Poster(dir) => s.posters.push((move dir, picture_of(mut r, ui.ImageId.none(), pixels, w, h)))
+        }
+    }
+    if s.awaited.is_empty() { s.cutter = .None }
+}
+
+/// Stops the making of small pictures, and clears away those not used.
+fn drop_faces(mut s: State) needs { rolling.mac.C, std.sys.Fs } {
+    let .Some(job) = s.cutter else { return }
+    if job.is_running() { job.kill() }
+    for _ in 0..20u64 {
+        if !job.is_running() { break }
+        let _ = rolling.mac.C.usleep(1000)
+    }
+    for a in s.awaited { std.sys.Fs.remove(std.path.join(s.peeks, a.0)) ?? () }
+    s.awaited = []
+    s.cutter = .None
+}
+
+/// Gives the window a picture, in place of `old` when there is one.
+fn picture_of(
+    mut r: ui.app.Runner<ui.app.Main, Msg>, old: ui.ImageId, pixels: Vec<u8>, w: u64, h: u64
+) -> ui.ImageId needs { ui.WindowHost } {
+    if pixels.is_empty() { return old }
+    let id = old
+    let _ = r.with_window(ui.app.MAIN) { mut x => id = x.replace_image(id, pixels, w, h) }
+    id
+}

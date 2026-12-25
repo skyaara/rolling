@@ -1,0 +1,32 @@
+/// Tests of the small pictures for lists and the timeline.
+namespace rolling.stills
+
+test "small pictures ordered from the background are the same as those made here" {
+    provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
+        let d = std.r#test.TempDir.with_prefix("faces")?
+        let folder = d.path()
+        let film = rolling.take.movie("app/sample.take")
+        let all: Vec<Wanted> = [
+            Wanted { file: "a", movie: film.clone(), t: 1.5, w: 336, h: 224 }
+            Wanted { file: "b", movie: film.clone(), t: 4.25, w: 336, h: 224, above: 0.0 }
+            Wanted { file: "c", movie: film.clone(), t: 2.0, w: 112, h: 72 }
+            Wanted { file: "none", movie: "/no such film.mov", t: 1.0, w: 112, h: 72 }
+        ]
+        let said = order(folder, all)
+        assert said[0] == "faces" && said.len() == 2 + all.len() * 6
+        save(said.slice(1, said.len()))
+        let context = rolling.mac.make(c"CIContext")
+        for x in all {
+            let made = std.sys.Fs.read(std.path.join(folder, x.file)) ?? [1]
+            assert made.len() == if x.file == "none" { 0 } else { x.w * x.h * 4 }
+            let from = maker(x.movie, std.num.max(x.w, x.h).to_f64() * 2.0)
+            assert made == cut(context, from, x.t, x.w, x.h, x.above)
+            rolling.mac.C.release(from)
+        }
+        rolling.mac.C.release(context)
+        // Half an order is left alone.
+        save([folder.clone(), "d", film])
+        assert !(std.sys.Fs.exists(std.path.join(folder, "d")) ?? true)
+        d.close()?
+    }
+}

@@ -1,0 +1,119 @@
+/// How words are said: from the dictionary that comes with the voices, or guessed at by a model.
+namespace rolling.kokoro
+
+/// The entries of the dictionary file for `wanted`, found in one pass: it is 10 MB, and a line
+/// needs a few dozen words of it.
+fn looked_up(
+    root: str, wanted: Set<str>
+) -> rolling.phonemes.Dictionary needs { rolling.mac.C, std.Unsafe } fails { rolling.voice.Mute } {
+    let (at, n) = mapped("$root/g2p/us_lexicon_cache.json")?
+    // Most words are passed over by how they start and how long they are.
+    let maybe: Vec<bool> = Vec.filled(256 * 64, false)
+    for w in wanted.items_view() { if w.len() > 0 && w.len() < 64 { maybe[w.byte(0).to_u64() * 64 + w.len()] = true } }
+    let out = rolling.phonemes.Dictionary {}
+    let cased = false
+    let quote: u8 = '"'
+    let i: u64 = 0
+    while i < n {
+        if byte(at + i) != quote {
+            i += 1
+            continue
+        }
+        let start = i + 1
+        let end = start
+        while end < n && byte(at + end) != quote { end += 1 }
+        if end + 2 >= n { break }
+        // A name is followed by its section, or by a list of sounds.
+        if byte(at + end + 2) == '{' {
+            cased = byte(at + start) == 'c'
+            i = end + 3
+            continue
+        }
+        let size = end - start
+        let hit = size > 0 && size < 64 && maybe[byte(at + start).to_u64() * 64 + size]
+        i = end + 3
+        let word = if hit { copied(at + start, size) } else { "" }
+        if !hit || !wanted.contains(word) {
+            while i < n && byte(at + i) != ']' { i += 1 }
+            continue
+        }
+        let from = i
+        while i < n && byte(at + i) != ']' { i += 1 }
+        let sounds = copied(at + from, i - from).replace("\"", "").replace(",", "")
+        if cased { let _ = out.cased.insert(word, sounds) } else { let _ = out.lower.insert(word, sounds) }
+    }
+    out
+}
+
+fn byte(at: u64) -> u8 needs { std.Unsafe } { rolling.mac.peek<u8>(at) }
+fn copied(at: u64, n: u64) -> str needs { std.Unsafe } {
+    let b = std.bytes.Bytes.with_capacity(n)
+    for i in 0..n { b.push_byte(byte(at + i)) }
+    b.to_str() ?? ""
+}
+
+/// What the guessing model reads and writes, in the order it numbers them, from 4 on.
+const LETTERS: str = "AIOWYbdfhijklmnpstuvwz'-.BCDEFGHJKLMNPQRSTUVXZacegoqrxy"
+const GUESSES: str = "AIOWYbdfhijklmnpstuvwzæðŋɑɔəɛɜɡɪɹɾʃʊʌʒʔʤʧˈˌθᵊᵻ"
+const BEGIN: i32 = 1
+const END: i32 = 2
+const UNKNOWN: i32 = 3
+
+/// How a word the dictionary doesn't have is probably said.
+fn guessed(root: str, word: str) -> str needs { rolling.mac.C, std.Unsafe } fails { rolling.voice.Mute } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let ids: Vec<i32> = [BEGIN]
+    for c in word.chars() {
+        let id: i32 = UNKNOWN
+        let k: i32 = 4
+        for l in LETTERS.chars() {
+            if l == c {
+                id = k
+                break
+            }
+            k += 1
+        }
+        if ids.len() < 63 { ids.push(id) }
+    }
+    ids.push(END)
+    let read = model(root, "g2p/G2PEncoder", CPU)?
+    let write = model(root, "g2p/G2PDecoder", CPU)?
+    let heard = answer(run(read, [("input_ids", row(ids).whole)])?, "encoder_hidden_states")?
+    let said: Vec<i32> = [BEGIN]
+    while said.len() < 64 {
+        let n = said.len()
+        let ahead = blank([1, n, n], FLOATS)
+        for i in 0..n { for j in i + 1..n { ahead.set(i * n + j, -10000.0) } }
+        // Places are counted from 2.
+        let places: Vec<i32> = []
+        for i in 0..n { places.push(i.to_i32() + 2) }
+        let out = answer(
+            run(write, [
+                ("decoder_input_ids", row(said).whole), ("encoder_hidden_states", heard.whole)
+                ("position_ids", row(places).whole), ("causal_mask", ahead.whole)
+            ])?,
+            "logits",
+        )?
+        let from = (n - 1) * out.step(1)
+        let best: i32 = 0
+        for i in 1..50i32 { if out.get(from + i.to_u64()) > out.get(from + best.to_u64()) { best = i } }
+        if best == END { break }
+        said.push(best)
+    }
+    let out = ""
+    for id in said {
+        let k: i32 = 4
+        for c in GUESSES.chars() {
+            if k == id { std.text.push_scalar(mut out, c) }
+            k += 1
+        }
+    }
+    out
+}
+
+fn row(ids: Vec<i32>) -> Grid needs { rolling.mac.C, std.Unsafe } {
+    let g = blank([1, ids.len()], INTS)
+    for i in 0..ids.len() { rolling.mac.poke<i32>(g.at + i * 4, ids[i]) }
+    g
+}

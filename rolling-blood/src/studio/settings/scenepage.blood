@@ -1,0 +1,213 @@
+/// The Scene page: what is behind the window, its frame, the window itself, and effects over it all.
+namespace rolling.studio
+
+const OVER_VIDEO: str = "Shader over the video"
+
+fn scene_page(s: State, mut v: ui.View<Msg>) {
+    let usual = plain_look()
+    halves(s, mut v, { mut v =>
+        fold(
+            s,
+            mut v,
+            "Background",
+            false,
+            if s.look.ground is .Preset {
+                rolling.look.PRESETS[s.look.preset].0.clone()
+            } else {
+                KINDS[kind_at(s)].0.clone()
+            },
+        ) { mut v =>
+            ground(s, mut v)
+            if s.look.ground is .Preset || s.look.ground is .Colors {
+                knob(
+                    s,
+                    mut v,
+                    "Angle",
+                    "${std.f64.round(s.look.angle).to_u64()}°",
+                    s.look.angle,
+                    usual.angle,
+                    0.0,
+                    360.0,
+                    5.0,
+                    "angle",
+                )
+                knob(s, mut v, "Glow", kit.share(s.look.glow), s.look.glow, usual.glow, 0.0, 1.0, 0.01, "glow")
+            } else if s.look.ground is .Picture || s.look.ground is .Wallpaper {
+                knob(s, mut v, "Blur", kit.share(s.look.blur * 10.0), s.look.blur, usual.blur, 0.0, 0.1, 0.001, "blur")
+            }
+            if !(s.look.ground is .Nothing) {
+                knob(s, mut v, "Dim", kit.share(s.look.dim), s.look.dim, usual.dim, 0.0, 0.9, 0.01, "dim")
+            }
+        }
+        frame_settings(s, mut v)
+    }, { mut v =>
+        window_settings(s, mut v)
+        effects(s, mut v)
+        fold(s, mut v, OVER_VIDEO, false, if s.look.effect.is_empty() { "None" } else { "On" }) { mut v =>
+            shader_settings(s, mut v, true)
+        }
+    }
+    )
+}
+
+fn frame_settings(s: State, mut v: ui.View<Msg>) {
+    let usual = plain_look()
+    let names: Vec<str> = [x.0.clone() for x in rolling.look.SHAPES]
+    let at = place_of(rolling.look.SHAPES, s.look.shape)
+    fold(s, mut v, "Frame", false, names[at]) { mut v =>
+        choose(s, mut v, "shape", "Shape", names, at) { i => .Put("shape", rolling.look.SHAPES[i].0.clone()) }
+        let sizes: Vec<str> = [x.0.clone() for x in SIDES]
+        choose(s, mut v, "side", "Size", sizes, index_of(SIDES, s.look.side)) { i => .Put("side", "${SIDES[i].1}") }
+        knob(
+            s,
+            mut v,
+            "Padding",
+            kit.share(s.look.padding),
+            s.look.padding,
+            usual.padding,
+            0.0,
+            0.3,
+            0.005,
+            "padding",
+        )
+    }
+}
+
+fn window_settings(s: State, mut v: ui.View<Msg>) {
+    let usual = plain_look()
+    fold(s, mut v, "Window", false, "") { mut v =>
+        knob(
+            s,
+            mut v,
+            "Corners",
+            if s.look.corners < 0.5 { "Square" } else { "${std.f64.round(s.look.corners).to_u64()}" },
+            s.look.corners,
+            usual.corners,
+            0.0,
+            40.0,
+            1.0,
+            "corners",
+        )
+        knob(s, mut v, "Shadow", kit.share(s.look.shadow), s.look.shadow, usual.shadow, 0.0, 1.0, 0.01, "shadow")
+        knob(
+            s,
+            mut v,
+            "Softness",
+            kit.share(s.look.softness / 0.08),
+            s.look.softness,
+            usual.softness,
+            0.0,
+            0.08,
+            0.001,
+            "softness",
+        )
+        if s.player.len() > 0 && !s.player[0].track.buttons.is_empty() {
+            switch(mut v, "Window buttons", s.look.window_buttons, "window-buttons")
+        }
+    }
+}
+
+const KINDS: [(str, str); 6] = [
+    ("Gradient", ""), ("Colours", "colours"), ("Shader", "shader"), ("Picture", "picture"), ("Desktop", "desktop")
+    ("None", "none")
+]
+
+fn kind_at(s: State) -> u64 {
+    match s.look.ground { .Preset => 0, .Colors => 1, .Shader => 2, .Picture => 3, .Wallpaper => 4, .Nothing => 5 }
+}
+
+fn ground(s: State, mut v: ui.View<Msg>) {
+    let at = kind_at(s)
+    let kinds: Vec<str> = [g.0.clone() for g in KINDS]
+    choose(s, mut v, "kind", "Type", kinds, at) { i =>
+        .Put("background", if i == 0 { rolling.look.PRESETS[s.look.preset].0.clone() } else { KINDS[i].1.clone() })
+    }
+    match s.look.ground {
+        .Preset => v.col("samples", ui.Box { gap: kit.NEAR, style: v.style(ui.Style { fade_enter: true }) }) { mut v =>
+            gradient_samples(s, mut v)
+        }
+        .Colors => {
+            kit.setting(mut v, "Colours") { mut v =>
+                let mid = if s.look.has_middle() { s.look.middle } else { kit.FILL }
+                v.row("wells", ui.Box { gap: kit.NEAR }) { mut v =>
+                    kit.swatch(
+                        mut v, "First colour", s.look.start, s.look.start, s.well == "start", well_w(s), .Well("start")
+                    )
+                    kit.swatch(mut v, "Middle colour", mid, mid, s.well == "middle", well_w(s), .Well("middle"))
+                    kit.swatch(mut v, "Last colour", s.look.end, s.look.end, s.well == "end", well_w(s), .Well("end"))
+                }
+            }
+            mixer(s, mut v, s.well == "start" || s.well == "middle" || s.well == "end")
+        }
+        .Shader => shader_settings(s, mut v, false)
+        .Picture => v.col("pictures", ui.Box {
+            gap: kit.NEAR, style: v.style(ui.Style { fade_enter: true })
+        }) { mut v => picture_settings(s, mut v) }
+        .Wallpaper => {}
+        .Nothing => v.row("clear", ui.Box { h: .Fixed(kit.ROW), align: .Center }) { mut v =>
+            kit.words(mut v, "say", "Saves a see-through QuickTime movie", kit.TEXT, ui.FACE_REGULAR, kit.SOFT)
+        }
+    }
+}
+
+fn gradient_samples(s: State, mut v: ui.View<Msg>) {
+    let n = kit.across(inner(s), 16, 28.0)
+    let per: u64 = if n >= 16 { 16 } else { 8 }
+    for row in 0..16 / per {
+        v.row_ix(row, ui.Box { justify: .SpaceBetween }) { mut v =>
+            for i in row * per..row * per + per {
+                let p = rolling.look.PRESETS[i]
+                kit.swatch(
+                    mut v,
+                    p.0,
+                    p.1,
+                    p.2,
+                    s.look.preset == i,
+                    kit.each(inner(s), per),
+                    .Put("background", p.0.clone()),
+                )
+            }
+        }
+    }
+}
+
+/// The pictures there are to put behind the window, and a way to add one.
+fn picture_settings(s: State, mut v: ui.View<Msg>) {
+    let all: Vec<(str, str)> = [(rolling.library.file_name(f), f.clone()) for f in s.pictures]
+    // The one in use is there even when it has been taken off the list.
+    if !s.look.picture.is_empty() && !s.pictures.contains(s.look.picture) {
+        all.insert(0, (rolling.library.file_name(s.look.picture), s.look.picture.clone())) ?? ()
+    }
+    if all.len() > 0 {
+        tiles(s, mut v, "tiles", all, s.look.picture) { move to => .Put("background", move to) }
+    }
+    v.row("chosen", ui.Box { h: .Fixed(kit.ROW), align: .Center, gap: kit.NEAR }) { mut v =>
+        picked_name(
+            mut v,
+            if s.look.picture.is_empty() { "No picture" } else { rolling.library.file_name(s.look.picture) },
+            s.look.picture.is_empty(),
+        )
+        if !s.look.picture.is_empty() {
+            kit.button(mut v, "forget", "Remove", .Bare, .Hug, false, .Forget(s.look.picture.clone()))
+        }
+        kit.button(mut v, "browse", "Add picture", .Soft, .Hug, false, .Browse)
+    }
+}
+
+/// Effects over the whole picture. All of them come switched off.
+fn effects(s: State, mut v: ui.View<Msg>) {
+    let names: Vec<str> = [t.0.clone() for t in rolling.look.TONES]
+    let at = place_of(rolling.look.TONES, s.look.tone)
+    let on: u64 = if s.look.tone is .Plain { 0 } else { 1 }
+    for x in [s.look.bloom, s.look.sweep, s.look.edge_blur, s.look.vignette, s.look.grain] { if x >= 0.005 { on += 1 } }
+    fold(s, mut v, "Effects", false, if on == 0 { "Off" } else { "$on on" }) { mut v =>
+        choose(s, mut v, "tone", "Colour", names, at) { i => .Put("tone", rolling.look.plain(rolling.look.TONES[i].0)) }
+        for e in [
+            ("Bloom", "bloom", s.look.bloom), ("Light sweep", "sweep", s.look.sweep)
+            ("Soft edges", "edge-blur", s.look.edge_blur), ("Dark corners", "vignette", s.look.vignette)
+            ("Film grain", "grain", s.look.grain)
+        ] {
+            knob(s, mut v, e.0, loud_as(e.2), e.2, 0.0, 0.0, 1.0, 0.01, e.1)
+        }
+    }
+}

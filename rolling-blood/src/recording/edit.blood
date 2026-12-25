@@ -35,8 +35,6 @@ fn both<T: std.Clone + std.Eq>(ours: Vec<T>, base: Vec<T>, theirs: Vec<T>) -> Ve
     out
 }
 
-fn sooner(a: f64, b: f64) -> std.Ordering { if a < b { .Less } else if a > b { .Greater } else { .Equal } }
-
 /// Brings together two edits that were both made from `base`. Where they changed the very same thing,
 /// ours stays, except for a line that was spoken again.
 pub fn Edit.merged(ours: Edit, base: Edit, theirs: Edit) -> Edit {
@@ -65,10 +63,10 @@ pub fn Edit.merged(ours: Edit, base: Edit, theirs: Edit) -> Edit {
     }
     e.captions = both(captions, base.captions, theirs.captions)
     e.lines = both(lines, base.lines, theirs.lines)
-    e.zooms.sort_by { a, b => sooner(a.start, b.start) }
-    e.cams.sort_by { a, b => sooner(a.start, b.start) }
-    e.captions.sort_by { a, b => sooner(a.start, b.start) }
-    e.lines.sort_by { a, b => sooner(a.t, b.t) }
+    e.zooms.sort_by { a, b => rolling.numbers.sooner(a.start, b.start) }
+    e.cams.sort_by { a, b => rolling.numbers.sooner(a.start, b.start) }
+    e.captions.sort_by { a, b => rolling.numbers.sooner(a.start, b.start) }
+    e.lines.sort_by { a, b => rolling.numbers.sooner(a.t, b.t) }
     e
 }
 
@@ -76,10 +74,13 @@ pub fn Edit.merged(ours: Edit, base: Edit, theirs: Edit) -> Edit {
 @derive(Copy, Eq, Show, std.Json)
 pub enum Kind { Film, Card, Picture, Video }
 
-/// How a clip takes over from the one before.
+/// How a clip takes over from the one before. `Own` is a shader, which the clip names.
 @derive(Copy, Eq, Show, std.Json)
-pub enum Join { Cut, Dissolve, Fade, Slide, Liquid, Dive, Whip }
-pub const JOINS: [(str, Join); 7] = [("Cut", .Cut), ("Dissolve", .Dissolve), ("Fade", .Fade), ("Slide", .Slide), ("Liquid", .Liquid), ("Dive", .Dive), ("Whip", .Whip)]
+pub enum Join { Cut, Dissolve, Fade, Slide, Liquid, Dive, Whip, Own }
+pub const JOINS: [(str, Join); 7] = [
+    ("Cut", .Cut), ("Dissolve", .Dissolve), ("Fade", .Fade), ("Slide", .Slide), ("Liquid", .Liquid), ("Dive", .Dive)
+    ("Whip", .Whip)
+]
 
 @derive(Eq, std.Json)
 pub struct Clip {
@@ -101,6 +102,25 @@ pub struct Clip {
     pub join_time: f64 = 0.5
     /// The colour of the liquid it comes in with, or of the light round a dive.
     pub join_color: u64 = 0xDC1F3A
+    /// The shader it comes in with, by its name or its file's path, and that shader's settings.
+    pub join_shader: str = ""
+    pub join_tuned: Vec<rolling.look.Setting> = []
+}
+
+/// Has it come in with a shader, whose settings start as they come when it wasn't in use.
+pub fn Clip.cross(mut c: Clip, id: str) {
+    if !(c.join is .Own) || c.join_shader != id { c.join_tuned = [] }
+    c.join = .Own
+    c.join_shader = id.clone()
+}
+
+/// The shader it comes in with, or nothing.
+pub fn Clip.crossed(c: Clip) -> str { if c.join is .Own { c.join_shader.clone() } else { "" } }
+
+/// Changes one setting of that shader.
+pub fn Clip.tune(mut c: Clip, name: str, value: str) {
+    c.join_tuned = c.join_tuned.filter { s => s.name != name }
+    c.join_tuned.push(rolling.look.Setting { name: name.clone(), value: value.clone() })
 }
 
 /// How far apart the stretches of moments are.
@@ -118,7 +138,9 @@ pub fn into(t: f64) -> f64 { t - space_of(t).to_f64() * SPACE }
 @derive(Copy, Eq, Show, std.Json)
 pub enum Enter { Rise, Fade, Grow, Still, Drop, Slide, Slam, Blur, Flip, Spin, Type, Melt, Scatter }
 pub const ENTERS: [(str, Enter); 13] = [
-    ("Rise", .Rise), ("Fade", .Fade), ("Grow", .Grow), ("Still", .Still), ("Drop", .Drop), ("Slide", .Slide), ("Slam", .Slam), ("Blur", .Blur), ("Flip", .Flip), ("Spin", .Spin)
+    ("Rise", .Rise), ("Fade", .Fade), ("Grow", .Grow), ("Still", .Still), ("Drop", .Drop), ("Slide", .Slide), (
+        "Slam", .Slam
+    ), ("Blur", .Blur), ("Flip", .Flip), ("Spin", .Spin)
     ("Type", .Type), ("Melt", .Melt), ("Scatter", .Scatter)
 ]
 
@@ -192,11 +214,28 @@ pub struct Title {
 }
 
 /// Where its middle is across the frame, as a share, when half of it is `half` wide.
-pub fn Title.middle(t: Title, half: f64) -> f64 { match t.hold { .Left => t.x + half, .Middle => t.x, .Right => t.x - half } }
+pub fn Title.middle(t: Title, half: f64) -> f64 {
+    match t.hold { .Left => t.x + half, .Middle => t.x, .Right => t.x - half }
+}
 
 /// The title with only what its letters are drawn from; the rest is about where they go.
 pub fn Title.as_drawn(t: Title) -> Title {
-    Title { start: 0.0, end: 0.0, text: t.text.clone(), size: t.size, font: t.font.clone(), weight: t.weight, color: t.color, by: t.by, side: t.side, spacing: t.spacing, leading: t.leading, space: t.space, creep: t.creep, beat: t.beat }
+    Title {
+        start: 0.0
+        end: 0.0
+        text: t.text.clone()
+        size: t.size
+        font: t.font.clone()
+        weight: t.weight
+        color: t.color
+        by: t.by
+        side: t.side
+        spacing: t.spacing
+        leading: t.leading
+        space: t.space
+        creep: t.creep
+        beat: t.beat
+    }
 }
 
 /// Music under the video. Unlike the rest it keeps to the video's own time, whatever plays there.
@@ -242,7 +281,9 @@ pub struct Cam {
 fn Cam.share(c: Cam, t: f64) -> f64 { (t - c.start) / std.f64.max(0.001, c.end - c.start) }
 
 /// Where it means the camera to stand at `t`, but for its drift.
-pub fn Cam.stands(c: Cam, t: f64) -> rolling.space.Pose { if c.path.is_empty() { c.pose } else { rolling.path.along(c.path, c.through, c.share(t)) } }
+pub fn Cam.stands(c: Cam, t: f64) -> rolling.space.Pose {
+    if c.path.is_empty() { c.pose } else { rolling.path.along(c.path, c.through, c.share(t)) }
+}
 
 /// The same with its drift.
 pub fn Cam.aims(c: Cam, t: f64) -> rolling.space.Pose {
@@ -270,14 +311,24 @@ pub fn Edit.shots(e: Edit, t: rolling.track.Track, look: rolling.look.Look) -> V
         for s in rolling.camera.shots(rolling.track.clicks(t), t.seconds, look.move_time / 2.0, look.stay) {
             // While others are at work too, going in on one would leave them out of the picture.
             let alone = true
-            for h in t.others { for p in h.samples { if p.t >= s.start && p.t <= s.end { alone = false; break } } }
+            for h in t.others {
+                for p in h.samples {
+                    if p.t >= s.start && p.t <= s.end {
+                        alone = false
+                        break
+                    }
+                }
+            }
             if !alone { continue }
             // Whatever is left of it between the zooms that were asked for, if that's worth going in for.
             let parts: Vec<rolling.track.Span> = [rolling.track.Span { from: s.start, to: s.end }]
             for z in e.zooms {
                 let left: Vec<rolling.track.Span> = []
                 for p in parts {
-                    if z.start >= p.to || z.end <= p.from { left.push(p); continue }
+                    if z.start >= p.to || z.end <= p.from {
+                        left.push(p)
+                        continue
+                    }
                     if z.start > p.from { left.push(rolling.track.Span { from: p.from, to: z.start }) }
                     if z.end < p.to { left.push(rolling.track.Span { from: z.end, to: p.to }) }
                 }
@@ -286,19 +337,24 @@ pub fn Edit.shots(e: Edit, t: rolling.track.Track, look: rolling.look.Look) -> V
             for p in parts {
                 let clicked = false
                 for c in rolling.track.clicks(t) { if c.t >= p.from && c.t <= p.to { clicked = true } }
-                if clicked && (p.to - p.from >= 1.5 || p.to - p.from >= s.end - s.start) { out.push(rolling.track.Zoom { start: p.from, end: p.to }) }
+                if clicked && (p.to - p.from >= 1.5 || p.to - p.from >= s.end - s.start) {
+                    out.push(rolling.track.Zoom { start: p.from, end: p.to })
+                }
             }
         }
     }
-    out.sort_by { a, b => if a.start < b.start { .Less } else if a.start > b.start { .Greater } else { .Equal } }
+    out.sort_by { a, b => rolling.numbers.sooner(a.start, b.start) }
     out
 }
 
 /// The clips as they play: the ones there are, or the whole recording as one.
-pub fn Edit.laid(e: Edit, seconds: f64) -> Vec<Clip> { if e.clips.is_empty() { [Clip { from: 0.0, to: seconds }] } else { e.clips.clone() } }
+pub fn Edit.laid(e: Edit, seconds: f64) -> Vec<Clip> {
+    if e.clips.is_empty() { [Clip { from: 0.0, to: seconds }] } else { e.clips.clone() }
+}
 
 /// Turns ends and cuts kept the old way into clips.
 pub fn Edit.folded(mut e: Edit, seconds: f64) {
+    e.sound_minded()
     // A recording may be someone else's, and has no business with any file but its own.
     e.clips = e.clips.filter { c => is_own(c.file) }
     e.lines = e.lines.filter { l => is_own(l.file) }
@@ -313,6 +369,28 @@ pub fn Edit.folded(mut e: Edit, seconds: f64) {
     e.cut(0.0, start, seconds)
 }
 
+/// Keeps what would never end or can't be drawn out of an edit. Neither the Studio nor a command writes
+/// any of it, but the file may have been written by something else, or be damaged.
+fn Edit.sound_minded(mut e: Edit) {
+    e.clips = e.clips.filter { c => c.from >= 0.0 && c.from < SPACE * 1_000_000.0 && c.to > c.from }
+    for c in mut e.clips {
+        c.long = within(c.long, 0.0, SPACE)
+        c.to = std.f64.min(c.to, c.from + if c.kind is .Film { SPACE } else { std.f64.max(3600.0, c.long) })
+        c.speed = within(c.speed, 0.05, 64.0)
+        c.level = within(c.level, 0.0, 4.0)
+        c.join_time = within(c.join_time, 0.02, 10.0)
+    }
+    for t in mut e.titles {
+        t.size = within(t.size, 0.002, 4.0)
+        t.spacing = within(t.spacing, -1.0, 10.0)
+        t.leading = within(t.leading, 0.1, 10.0)
+        t.creep = within(t.creep, -0.95, 10.0)
+        t.beat = within(t.beat, 0.0, 4.0)
+    }
+}
+
+fn within(x: f64, low: f64, high: f64) -> f64 { if x >= low && x <= high { x } else if x > high { high } else { low } }
+
 /// Whether a name is one of a file in the recording's folder, or none.
 pub fn is_own(file: str) -> bool { !file.contains("/") && file != ".." }
 
@@ -323,8 +401,15 @@ pub fn Edit.cut(mut e: Edit, from: f64, to: f64, seconds: f64) {
     if b - a < 0.02 { return }
     let kept: Vec<Clip> = []
     for c in e.laid(seconds) {
-        if !(c.kind is .Film) || c.to <= a || c.from >= b { kept.push(c.clone()); continue }
-        if a - c.from >= 0.05 { let left = c.clone(); left.to = a; kept.push(left) }
+        if !(c.kind is .Film) || c.to <= a || c.from >= b {
+            kept.push(c.clone())
+            continue
+        }
+        if a - c.from >= 0.05 {
+            let left = c.clone()
+            left.to = a
+            kept.push(left)
+        }
         if c.to - b >= 0.05 {
             let right = c.clone()
             right.from = b
@@ -341,7 +426,10 @@ pub fn Edit.split(mut e: Edit, i: u64, t: f64, seconds: f64) -> bool {
     if i >= all.len() || t - all[i].from < LEAST || all[i].to - t < LEAST { return false }
     let out: Vec<Clip> = []
     for k in 0..all.len() {
-        if k != i { out.push(all[k].clone()); continue }
+        if k != i {
+            out.push(all[k].clone())
+            continue
+        }
         let left = all[k].clone()
         left.to = t
         let right = all[k].clone()

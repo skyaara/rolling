@@ -9,7 +9,10 @@ fn near(a: f64, b: f64) -> bool { std.f64.abs(a - b) < NEAR }
 fn quiet_track(long: f64) -> rolling.track.Track {
     rolling.track.Track {
         app: "A", width: 800.0, height: 600.0, seconds: long, captions: []
-        samples: [rolling.track.Sample { t: 0.2, x: 10.0, y: 10.0, down: false }, rolling.track.Sample { t: 0.8, x: 90.0, y: 90.0, down: false }]
+        samples: [
+            rolling.track.Sample { t: 0.2, x: 10.0, y: 10.0, down: false }
+            rolling.track.Sample { t: 0.8, x: 90.0, y: 90.0, down: false }
+        ]
     }
 }
 
@@ -25,7 +28,10 @@ fn trouble(c: Clock, once: bool) -> str {
     }
     if !near(at, c.seconds) { return "the pieces don't add up to the video" }
     let end: f64 = 0.0
-    for s in c.spans { if !near(s.from, end) || s.to < s.from { return "the spans don't meet" }; end = s.to }
+    for s in c.spans {
+        if !near(s.from, end) || s.to < s.from { return "the spans don't meet" }
+        end = s.to
+    }
     if !near(end, c.seconds) { return "the spans don't add up to the video" }
     let steps = (c.seconds / 0.125).to_u64()
     for n in 0..steps {
@@ -43,11 +49,15 @@ fn trouble(c: Clock, once: bool) -> str {
         if t < a - NEAR || t > b + NEAR { return "the run at $t doesn't hold it" }
         for long in [0.2f64, 1.0, 30.0] {
             let (from, to) = c.fit(t, long)
-            if !(to >= from) && !rolling.clock.is_leap(from, to) { return "something put in at $t ends before it starts" }
+            if !(to >= from) && !rolling.clock.is_leap(from, to) {
+                return "something put in at $t ends before it starts"
+            }
             let shown: f64 = 0.0
             for q in c.shown(from, to) { shown += q.to - q.from }
             let most = std.f64.min(long, b - a)
-            if once && !near(shown, most) && shown < most - 0.002 { return "$long seconds put in at $t show for $shown, not $most" }
+            if once && !near(shown, most) && shown < most - 0.002 {
+                return "$long seconds put in at $t show for $shown, not $most"
+            }
         }
     }
     ""
@@ -72,7 +82,12 @@ fn edit_of(l: Laid) -> rolling.edit.Edit {
     let e = rolling.edit.Edit {}
     for c in l.cuts {
         let off = if c.card { rolling.edit.SPACE } else { 0.0 }
-        e.clips.push(rolling.edit.Clip { from: off + c.from.to_f64() / 10.0, to: off + c.to.to_f64() / 10.0, speed: SPEEDS[c.speed.to_u64()], kind: if c.card { .Card } else { .Film } })
+        e.clips.push(rolling.edit.Clip {
+            from: off + c.from.to_f64() / 10.0
+            to: off + c.to.to_f64() / 10.0
+            speed: SPEEDS[c.speed.to_u64()]
+            kind: if c.card { .Card } else { .Film }
+        })
     }
     e
 }
@@ -81,18 +96,33 @@ fn laid_of(e: rolling.edit.Edit) -> Laid {
     for c in e.clips {
         let speed: u8 = 0
         for i in 0..3u64 { if SPEEDS[i] == c.speed { speed = i.to_u8() } }
-        cuts.push(Cut { from: std.f64.round(rolling.edit.into(c.from) * 10.0).to_u16(), to: std.f64.round(rolling.edit.into(c.to) * 10.0).to_u16(), speed, card: c.kind is .Card })
+        cuts.push(Cut {
+            from: std.f64.round(rolling.edit.into(c.from) * 10.0).to_u16()
+            to: std.f64.round(rolling.edit.into(c.to) * 10.0).to_u16()
+            speed
+            card: c.kind is .Card
+        })
     }
     Laid { cuts }
 }
 
-fn Desk.clock(d: Desk, l: Laid) -> Clock { of(quiet_track(d.long.to_f64() / 10.0), edit_of(l), rolling.look.Look { pauses: d.pauses }) }
+fn Desk.clock(d: Desk, l: Laid) -> Clock {
+    of(quiet_track(d.long.to_f64() / 10.0), edit_of(l), rolling.look.Look { pauses: d.pauses })
+}
 
 impl verify.Model<Laid, Do> for Desk {
-    fn init(d: Desk, mut out: Vec<Laid>) { out.push(Laid { cuts: [Cut { from: 0, to: d.long, speed: 0, card: false }] }) }
+    fn init(d: Desk, mut out: Vec<Laid>) {
+        out.push(Laid { cuts: [Cut { from: 0, to: d.long, speed: 0, card: false }] })
+    }
     fn actions(d: Desk, s: Laid, mut out: Vec<Do>) {
-        for a in 0..d.long / 10 { for b in a + 1..d.long / 10 + 1 { out.push(.Take { from: a * 10, to: b * 10 }) }; out.push(.Part { at: a * 10 + 5 }) }
-        for i in 0..s.cuts.len() { out.push(.Swap { i: i.to_u8() }); out.push(.Hurry { i: i.to_u8() }) }
+        for a in 0..d.long / 10 {
+            for b in a + 1..d.long / 10 + 1 { out.push(.Take { from: a * 10, to: b * 10 }) }
+            out.push(.Part { at: a * 10 + 5 })
+        }
+        for i in 0..s.cuts.len() {
+            out.push(.Swap { i: i.to_u8() })
+            out.push(.Hurry { i: i.to_u8() })
+        }
         let some = false
         for c in s.cuts { if c.card { some = true } }
         if !some { out.push(.Card) }
@@ -102,10 +132,23 @@ impl verify.Model<Laid, Do> for Desk {
         let long = d.long.to_f64() / 10.0
         match a {
             .Take { from, to } => e.cut(from.to_f64() / 10.0, to.to_f64() / 10.0, long)
-            .Part { at } => { let t = at.to_f64() / 10.0; for i in 0..e.clips.len() { if t > e.clips[i].from && t < e.clips[i].to { let _ = e.split(i, t, long); break } } }
+            .Part { at } => {
+                let t = at.to_f64() / 10.0
+                for i in 0..e.clips.len() {
+                    if t > e.clips[i].from && t < e.clips[i].to {
+                        let _ = e.split(i, t, long)
+                        break
+                    }
+                }
+            }
             .Swap { i } => e.move_clip(i.to_u64(), 0, long)
-            .Hurry { i } => { let now = s.cuts[i.to_u64()].speed.to_u64(); e.clips[i.to_u64()].speed = SPEEDS[(now + 1) % 3] }
-            .Card => e.insert(1, rolling.edit.Clip { from: rolling.edit.SPACE, to: rolling.edit.SPACE + 1.0, kind: .Card }, long)
+            .Hurry { i } => {
+                let now = s.cuts[i.to_u64()].speed.to_u64()
+                e.clips[i.to_u64()].speed = SPEEDS[(now + 1) % 3]
+            }
+            .Card => e.insert(
+                1, rolling.edit.Clip { from: rolling.edit.SPACE, to: rolling.edit.SPACE + 1.0, kind: .Card }, long
+            )
         }
         if e.clips.len() > d.most { .None } else { .Some(laid_of(e)) }
     }
@@ -116,7 +159,9 @@ impl verify.Model<Laid, Do> for Desk {
 }
 
 fn agree(long: u16, most: u64, pauses: rolling.look.Pauses, name: str) needs { std.test.Asserts } {
-    let found = verify.spec<Desk, Laid, Do>(Desk { long, most, pauses }).try_explore(verify.ExploreOptions { name: name.clone() })
+    let found = verify.spec<Desk, Laid, Do>(Desk { long, most, pauses }).try_explore(verify.ExploreOptions {
+        name: name.clone()
+    })
     let _ = dbg("$name: ${found.space.states_len()} edits")
     found.verdict.assert_proved()
 }
@@ -150,18 +195,23 @@ test "taking out any stretch of any edit leaves the rest as it was" {
         at += 9
         let was = d.clock(s)
         let steps = std.f64.round(was.seconds / 0.25).to_u64()
-        for i in 0..steps { for j in i + 1..steps + 1 {
-            let (a, b) = (i.to_f64() * 0.25, j.to_f64() * 0.25)
-            let e = edit_of(s)
-            let fine = cut_out(mut e, a, b, track, look)
-            tried += 1
-            // All there is stays.
-            assert fine == (i > 0 || j < steps)
-            let now = of(track, e, look)
-            if !fine { assert near(now.seconds, was.seconds); continue }
-            assert near(now.seconds, was.seconds - (b - a))
-            assert alike(was, 0.0, now, 0.0, a) && alike(was, b, now, a, was.seconds - b)
-        } }
+        for i in 0..steps {
+            for j in i + 1..steps + 1 {
+                let (a, b) = (i.to_f64() * 0.25, j.to_f64() * 0.25)
+                let e = edit_of(s)
+                let fine = cut_out(mut e, a, b, track, look)
+                tried += 1
+                // All there is stays.
+                assert fine == (i > 0 || j < steps)
+                let now = of(track, e, look)
+                if !fine {
+                    assert near(now.seconds, was.seconds)
+                    continue
+                }
+                assert near(now.seconds, was.seconds - (b - a))
+                assert alike(was, 0.0, now, 0.0, a) && alike(was, b, now, a, was.seconds - b)
+            }
+        }
     }
     let _ = dbg("$tried cuts")
 }

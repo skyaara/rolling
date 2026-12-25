@@ -16,12 +16,19 @@ struct Story { kinds: u8, most: u64 }
 
 fn Past.now(p: Past) -> u8 { if p.loose == NONE { p.line[p.at.to_u64()] } else { p.loose } }
 /// What was undone is forgotten once something new is done.
-fn Past.then(mut p: Past, v: u8) { p.line = p.line.slice(0, p.at.to_u64() + 1); p.line.push(v); p.at += 1 }
+fn Past.then(mut p: Past, v: u8) {
+    p.line = p.line.slice(0, p.at.to_u64() + 1)
+    p.line.push(v)
+    p.at += 1
+}
 
 impl verify.Model<Past, Turn> for Story {
     fn init(m: Story, mut out: Vec<Past>) { out.push(Past { line: [0], at: 0, loose: NONE }) }
     fn actions(m: Story, s: Past, mut out: Vec<Turn>) {
-        for to in 0..m.kinds { out.push(.Command { to }); out.push(.Studio { to }) }
+        for to in 0..m.kinds {
+            out.push(.Command { to })
+            out.push(.Studio { to })
+        }
         out.push(.Undo)
         out.push(.Redo)
     }
@@ -31,23 +38,42 @@ impl verify.Model<Past, Turn> for Story {
             .Command { to } => {
                 // Nothing changed, so nothing happened.
                 if to == p.now() { return .Some(p) }
-                if p.loose != NONE { let was = p.loose; p.loose = NONE; p.then(was) }
+                if p.loose != NONE {
+                    let was = p.loose
+                    p.loose = NONE
+                    p.then(was)
+                }
                 p.then(to)
             }
             // However many changes are made in the Studio, they are one step here.
             .Studio { to } => p.loose = if to == p.line[p.at.to_u64()] { NONE } else { to }
-            .Undo => if p.loose != NONE { let was = p.loose; p.loose = NONE; p.then(was); p.at -= 1 } else if p.at == 0 { return .None } else { p.at -= 1 }
+            .Undo => if p.loose != NONE {
+                let was = p.loose
+                p.loose = NONE
+                p.then(was)
+                p.at -= 1
+            } else if p.at == 0 {
+                return .None
+            } else {
+                p.at -= 1
+            }
             .Redo => if p.loose != NONE || p.at.to_u64() + 1 >= p.line.len() { return .None } else { p.at += 1 }
         }
         if p.line.len() > m.most { .None } else { .Some(p) }
     }
     fn check(m: Story, s: Past, mut broken: Vec<verify.FailureId>) {
-        for i in 1..s.line.len() { if s.line[i] == s.line[i - 1] { broken.push(verify.FailureId.invariant("undo", .Custom("a step that changes nothing"))) } }
+        for i in 1..s.line.len() {
+            if s.line[i] == s.line[i - 1] {
+                broken.push(verify.FailureId.invariant("undo", .Custom("a step that changes nothing")))
+            }
+        }
     }
 }
 
 impl verify.Named<Turn> for Story {
-    fn action_name(m: Story, a: Turn) -> str { match a { .Command { .. } => "command", .Studio { .. } => "studio", .Undo => "undo", .Redo => "redo" } }
+    fn action_name(m: Story, a: Turn) -> str {
+        match a { .Command { .. } => "command", .Studio { .. } => "studio", .Undo => "undo", .Redo => "redo" }
+    }
 }
 
 /// The real steps, and the take they are about. `flaw` breaks them on purpose.
@@ -57,7 +83,10 @@ fn as_step(v: u8) -> Step { Step { edit: "$v", look: "" } }
 fn value(s: Step) -> u8 { (std.num.parse_u64(s.edit) ?? 99).to_u8() }
 
 impl verify.Sut<Past, Turn> for Desk {
-    fn reset(mut d: Desk) { d.all = Steps { left: [as_step(0)] }; d.now = 0 }
+    fn reset(mut d: Desk) {
+        d.all = Steps { left: [as_step(0)] }
+        d.now = 0
+    }
     fn apply(mut d: Desk, a: Turn) fails { verify.Refused } {
         let was = Steps { past: d.all.past.clone(), future: d.all.future.clone(), left: d.all.left.clone() }
         let now = d.now
@@ -80,7 +109,11 @@ impl verify.Sut<Past, Turn> for Desk {
         }
         // As far as the walk goes, not a rule of the real thing.
         let kept = d.all.past.len() + d.all.future.len() + 1
-        if kept > d.most { d.all = was; d.now = now; fail verify.Refused {} }
+        if kept > d.most {
+            d.all = was
+            d.now = now
+            fail verify.Refused {}
+        }
     }
     fn observe(d: Desk) -> Past {
         let line = [value(s) for s in d.all.past]
@@ -93,8 +126,13 @@ impl verify.Sut<Past, Turn> for Desk {
 @derive(Eq)
 struct Kept { past: Vec<Step>, future: Vec<Step>, left: Vec<Step>, now: u8 }
 impl verify.Snapshot<Kept> for Desk {
-    fn save(d: Desk) -> Kept { Kept { past: d.all.past.clone(), future: d.all.future.clone(), left: d.all.left.clone(), now: d.now } }
-    fn restore(mut d: Desk, move k: Kept) { d.all = Steps { past: k.past.clone(), future: k.future.clone(), left: k.left.clone() }; d.now = k.now }
+    fn save(d: Desk) -> Kept {
+        Kept { past: d.all.past.clone(), future: d.all.future.clone(), left: d.all.left.clone(), now: d.now }
+    }
+    fn restore(mut d: Desk, move k: Kept) {
+        d.all = Steps { past: k.past.clone(), future: k.future.clone(), left: k.left.clone() }
+        d.now = k.now
+    }
 }
 
 fn story(kinds: u8, most: u64, flaw: u64) -> verify.Proof<Turn> needs { std.test.Asserts } {
@@ -125,13 +163,34 @@ test "a take's files go back and forth with its steps" (seed: u64) {
             let what = random.pick(4)
             if what < 2 {
                 let was = step_of(dir)
-                if random.bool() { std.sys.write_text(rolling.take.changes(dir), "e${random.pick(3)}")? } else { std.sys.write_text(rolling.take.saved_look(dir), "l${random.pick(3)}")? }
-                if done(dir, was) { line = line.slice(0, at + 1); line.push(step_of(dir)); at += 1; if line.len() > 31 { line = line.slice(1, line.len()); at -= 1 } }
+                if random.bool() {
+                    std.sys.write_text(rolling.take.changes(dir), "e${random.pick(3)}")?
+                } else {
+                    std.sys.write_text(rolling.take.saved_look(dir), "l${random.pick(3)}")?
+                }
+                if done(dir, was) {
+                    line = line.slice(0, at + 1)
+                    line.push(step_of(dir))
+                    at += 1
+                    if line.len() > 31 {
+                        line = line.slice(1, line.len())
+                        at -= 1
+                    }
+                }
             } else {
                 let all = steps(dir)
                 let to = all.go(step_of(dir), what == 3)
-                if to is .Some(s) { go_to(dir, s)?; leave(dir, mut all) }
-                if what == 2 { assert to.is_some() == (at > 0); if at > 0 { at -= 1 } } else { assert to.is_some() == (at + 1 < line.len()); if at + 1 < line.len() { at += 1 } }
+                if to is .Some(s) {
+                    go_to(dir, s)?
+                    leave(dir, mut all)
+                }
+                if what == 2 {
+                    assert to.is_some() == (at > 0)
+                    if at > 0 { at -= 1 }
+                } else {
+                    assert to.is_some() == (at + 1 < line.len())
+                    if at + 1 < line.len() { at += 1 }
+                }
             }
             assert step_of(dir) == line[at]
         }

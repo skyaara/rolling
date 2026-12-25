@@ -32,7 +32,9 @@ fn said(v: rolling.mac.Obj) -> str needs { rolling.mac.C, std.Unsafe } {
     if v.raw == 0 { return "" }
     let kind = rolling.mac.C.cf_type(v)
     if kind == rolling.mac.C.cf_string_type() { return rolling.mac.text(v) }
-    if kind == rolling.mac.C.cf_number_type() { return rolling.mac.text(rolling.mac.C.get(v, rolling.mac.C.sel(c"stringValue"))) }
+    if kind == rolling.mac.C.cf_number_type() {
+        return rolling.mac.text(rolling.mac.C.get(v, rolling.mac.C.sel(c"stringValue")))
+    }
     ""
 }
 
@@ -70,13 +72,21 @@ fn put_pair(e: rolling.mac.Obj, name: str, kind: u32, x: f64, y: f64) needs { ro
     rolling.mac.C.cf_release(v)
     rolling.mac.C.free(at)
 }
-pub fn move_to(window: rolling.mac.Obj, x: f64, y: f64) needs { rolling.mac.C, std.Unsafe } { put_pair(window, "AXPosition", 1, x, y) }
-pub fn resize(window: rolling.mac.Obj, w: f64, h: f64) needs { rolling.mac.C, std.Unsafe } { put_pair(window, "AXSize", 2, w, h) }
-pub fn raise(window: rolling.mac.Obj) needs { rolling.mac.C } { let _ = rolling.mac.C.ax_do(window, rolling.mac.string("AXRaise")) }
+pub fn move_to(window: rolling.mac.Obj, x: f64, y: f64) needs { rolling.mac.C, std.Unsafe } {
+    put_pair(window, "AXPosition", 1, x, y)
+}
+pub fn resize(window: rolling.mac.Obj, w: f64, h: f64) needs { rolling.mac.C, std.Unsafe } {
+    put_pair(window, "AXSize", 2, w, h)
+}
+pub fn raise(window: rolling.mac.Obj) needs { rolling.mac.C } {
+    let _ = rolling.mac.C.ax_do(window, rolling.mac.string("AXRaise"))
+}
 
 /// Everything about an element that a search looks at, asked for in one go because every
 /// question is a trip to the other app.
-const ASKED: [str; 8] = ["AXRole", "AXTitle", "AXDescription", "AXValue", "AXPlaceholderValue", "AXIdentifier", "AXHelp", "AXChildren"]
+const ASKED: [str; 8] = [
+    "AXRole", "AXTitle", "AXDescription", "AXValue", "AXPlaceholderValue", "AXIdentifier", "AXHelp", "AXChildren"
+]
 const LABELS: [u64; 6] = [1, 2, 3, 4, 5, 6]
 
 fn questions() -> rolling.mac.Obj needs { rolling.mac.C } {
@@ -96,19 +106,25 @@ fn ask(e: rolling.mac.Obj, names: rolling.mac.Obj) -> rolling.mac.Obj needs { ro
 
 const ROLES: [(str, str); 19] = [
     ("searchfield", "AXTextField")
-    ("text", "AXStaticText"), ("label", "AXStaticText"), ("field", "AXTextField"), ("field", "AXTextArea"), ("field", "AXComboBox")
-    ("tab", "AXRadioButton"), ("tab", "AXTab"), ("radio", "AXRadioButton"), ("popup", "AXPopUpButton"), ("menu", "AXMenuButton"), ("menu", "AXPopUpButton")
-    ("checkbox", "AXCheckBox"), ("switch", "AXCheckBox"), ("menuitem", "AXMenuItem"), ("item", "AXMenuItem"), ("list", "AXOutline"), ("list", "AXTable"), ("list", "AXList")
+    ("text", "AXStaticText"), ("label", "AXStaticText"), ("field", "AXTextField"), ("field", "AXTextArea"), (
+        "field", "AXComboBox"
+    )
+    ("tab", "AXRadioButton"), ("tab", "AXTab"), ("radio", "AXRadioButton"), ("popup", "AXPopUpButton"), (
+        "menu", "AXMenuButton"
+    ), ("menu", "AXPopUpButton")
+    ("checkbox", "AXCheckBox"), ("switch", "AXCheckBox"), ("menuitem", "AXMenuItem"), ("item", "AXMenuItem"), (
+        "list", "AXOutline"
+    ), ("list", "AXTable"), ("list", "AXList")
 ]
 
 /// Whether an element's role is the one asked for, by its plain name or macOS's own.
 pub fn role_fits(role: str, wanted: str) -> bool {
-    if wanted.is_empty() || std.text.eq_ignore_ascii_case(role, wanted) || std.text.eq_ignore_ascii_case(role, "AX$wanted") { return true }
-    let named = false
-    for r in ROLES {
-        if std.text.eq_ignore_ascii_case(r.0, wanted) { named = true; if r.1 == role { return true } }
+    if wanted.is_empty()
+            || std.text.eq_ignore_ascii_case(role, wanted)
+            || std.text.eq_ignore_ascii_case(role, "AX$wanted") {
+        return true
     }
-    if named { return false }
+    for r in ROLES { if std.text.eq_ignore_ascii_case(r.0, wanted) && r.1 == role { return true } }
     false
 }
 
@@ -123,7 +139,36 @@ pub fn fits(label: str, wanted: str) -> u64 {
 /// Apps with more than this in them are looked through in part.
 const MOST: u64 = 25_000
 
-fn has_size(e: rolling.mac.Obj) -> bool needs { rolling.mac.C, std.Unsafe } { let f = frame(e); f.w >= 1.0 && f.h >= 1.0 }
+fn has_size(e: rolling.mac.Obj) -> bool needs { rolling.mac.C, std.Unsafe } {
+    let f = frame(e)
+    f.w >= 1.0 && f.h >= 1.0
+}
+
+/// How well what an element said about itself answers what was asked, as `fits` tells it.
+fn answers(facts: rolling.mac.Obj, role: str, wanted: Wanted) -> u64 needs { rolling.mac.C, std.Unsafe } {
+    if !role_fits(role, wanted.role) || !wanted.id.is_empty() && said(rolling.mac.item(facts, 5)) != wanted.id {
+        return 0
+    }
+    if wanted.text.is_empty() { return 2 }
+    let best: u64 = 0
+    for l in LABELS { best = std.num.max(best, fits(said(rolling.mac.item(facts, l)), wanted.text)) }
+    best
+}
+
+/// The first of its names that says something. An identifier isn't one.
+fn first_label(facts: rolling.mac.Obj) -> str needs { rolling.mac.C, std.Unsafe } {
+    let label = ""
+    for l in [1u64, 2, 3, 4, 6] { if label.is_empty() { label = said(rolling.mac.item(facts, l)).trim().clone() } }
+    label
+}
+
+/// Has what is inside an element looked at too, later on.
+fn add_inside(facts: rolling.mac.Obj, mut queue: Vec<rolling.mac.Obj>) needs { rolling.mac.C } {
+    let kids = rolling.mac.item(facts, 7)
+    if rolling.mac.C.cf_type(kids) == rolling.mac.C.cf_array_type() {
+        for k in 0..rolling.mac.count(kids) { queue.push(rolling.mac.C.retain(rolling.mac.item(kids, k))) }
+    }
+}
 
 /// Looks through what's inside `root`, nearest first. A name that fits exactly beats one that
 /// only contains the words, and a control beats plain text saying the same.
@@ -140,18 +185,14 @@ pub fn search(root: rolling.mac.Obj, wanted: Wanted) -> Option<Found> needs { ro
         let facts = ask(e, names)
         if facts.raw != 0 && rolling.mac.count(facts) == ASKED.len() {
             let role = said(rolling.mac.item(facts, 0))
-            if i > 0 && role_fits(role, wanted.role) && (wanted.id.is_empty() || said(rolling.mac.item(facts, 5)) == wanted.id) {
-                let best: u64 = if wanted.text.is_empty() { 2 } else { 0 }
-                if best == 0 { for l in LABELS { best = std.num.max(best, fits(said(rolling.mac.item(facts, l)), wanted.text)) } }
-                let plain = role == "AXStaticText" && wanted.role.is_empty()
-                // Something with no size can't be pointed at, such as a control in a closed pane. It
-                // mustn't stand in the way of one of the same name that can.
-                if best > 0 && has_size(e) { found[(2 - best) * 2 + if plain { 1 } else { 0 }].push(rolling.mac.C.retain(e)) }
+            let best = if i > 0 { answers(facts, role, wanted) } else { 0 }
+            let plain = role == "AXStaticText" && wanted.role.is_empty()
+            // Something with no size can't be pointed at, such as a control in a closed pane. It
+            // mustn't stand in the way of one of the same name that can.
+            if best > 0 && has_size(e) {
+                found[(2 - best) * 2 + if plain { 1 } else { 0 }].push(rolling.mac.C.retain(e))
             }
-            let kids = rolling.mac.item(facts, 7)
-            if rolling.mac.C.cf_type(kids) == rolling.mac.C.cf_array_type() {
-                for k in 0..rolling.mac.count(kids) { queue.push(rolling.mac.C.retain(rolling.mac.item(kids, k))) }
-            }
+            add_inside(facts, mut queue)
         }
         if facts.raw != 0 { rolling.mac.C.cf_release(facts) }
         rolling.mac.C.pool_pop(pool)
@@ -183,7 +224,9 @@ pub fn window(app: rolling.mac.Obj, id: u32) -> rolling.mac.Obj needs { rolling.
     let found = rolling.mac.NIL
     for i in 0..rolling.mac.count(list) {
         let w = rolling.mac.item(list, i)
-        if rolling.mac.C.ax_window(w, slot) == 0 && rolling.mac.peek<u32>(slot) == id { found = rolling.mac.C.retain(w) }
+        if rolling.mac.C.ax_window(w, slot) == 0 && rolling.mac.peek<u32>(slot) == id {
+            found = rolling.mac.C.retain(w)
+        }
     }
     rolling.mac.C.free(slot)
     rolling.mac.C.cf_release(list)
@@ -199,13 +242,7 @@ pub fn buttons(window: rolling.mac.Obj) -> rolling.mac.Rect needs { rolling.mac.
         let f = frame(b)
         rolling.mac.C.cf_release(b)
         if f.w < 1.0 { continue }
-        if all.w == 0.0 { all = f; continue }
-        let right = std.f64.max(all.x + all.w, f.x + f.w)
-        let low = std.f64.max(all.y + all.h, f.y + f.h)
-        all.x = std.f64.min(all.x, f.x)
-        all.y = std.f64.min(all.y, f.y)
-        all.w = right - all.x
-        all.h = low - all.y
+        all = if all.w == 0.0 { f } else { rolling.mac.joined(all, f) }
     }
     all
 }
@@ -216,8 +253,16 @@ pub struct Thing { pub role: str, pub label: str, pub value: str, pub id: str, p
 /// What was found, in words.
 pub fn Found.thing(f: Found) -> Thing needs { rolling.mac.C, std.Unsafe } {
     let label = ""
-    for name in ["AXTitle", "AXDescription", "AXValue", "AXPlaceholderValue", "AXHelp"] { if label.is_empty() { label = words(f.element, name).trim().clone() } }
-    Thing { role: words(f.element, "AXRole").replace("AX", ""), label, value: words(f.element, "AXValue"), id: words(f.element, "AXIdentifier"), place: rolling.mac.Rect { x: f.x, y: f.y, w: f.w, h: f.h } }
+    for name in ["AXTitle", "AXDescription", "AXValue", "AXPlaceholderValue", "AXHelp"] {
+        if label.is_empty() { label = words(f.element, name).trim().clone() }
+    }
+    Thing {
+        role: words(f.element, "AXRole").replace("AX", "")
+        label
+        value: words(f.element, "AXValue")
+        id: words(f.element, "AXIdentifier")
+        place: rolling.mac.Rect { x: f.x, y: f.y, w: f.w, h: f.h }
+    }
 }
 
 /// Everything in `root` with a name, nearest first.
@@ -233,17 +278,21 @@ pub fn list(root: rolling.mac.Obj) -> Vec<Thing> needs { rolling.mac.C, std.Unsa
         let pool = rolling.mac.C.pool_push()
         let facts = ask(e, names)
         if facts.raw != 0 && rolling.mac.count(facts) == ASKED.len() {
-            let label = ""
-            for l in [1u64, 2, 3, 4, 6] { if label.is_empty() { label = said(rolling.mac.item(facts, l)).trim().clone() } }
+            let label = first_label(facts)
             let id = said(rolling.mac.item(facts, 5))
             if i > 0 && (!label.is_empty() || !id.is_empty()) {
                 let place = frame(e)
-                if place.w >= 1.0 && place.h >= 1.0 { out.push(Thing { role: said(rolling.mac.item(facts, 0)).replace("AX", ""), label, value: said(rolling.mac.item(facts, 3)), id, place }) }
+                if place.w >= 1.0 && place.h >= 1.0 {
+                    out.push(Thing {
+                        role: said(rolling.mac.item(facts, 0)).replace("AX", "")
+                        label
+                        value: said(rolling.mac.item(facts, 3))
+                        id
+                        place
+                    })
+                }
             }
-            let kids = rolling.mac.item(facts, 7)
-            if rolling.mac.C.cf_type(kids) == rolling.mac.C.cf_array_type() {
-                for k in 0..rolling.mac.count(kids) { queue.push(rolling.mac.C.retain(rolling.mac.item(kids, k))) }
-            }
+            add_inside(facts, mut queue)
         }
         if facts.raw != 0 { rolling.mac.C.cf_release(facts) }
         rolling.mac.C.pool_pop(pool)

@@ -1,0 +1,159 @@
+/// Saves the open recording and the settings, and takes in what else has changed them meanwhile.
+namespace rolling.studio
+
+/// Saves what was changed. What something else has changed since stays changed too.
+fn keep(mut s: State, later: bool = false) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if !is_open(s) || s.look == s.kept_look && s.edit == s.kept_edit { return }
+    if is_gone(s) {
+        s.save_again = s.now + 4.0
+        warn(mut s, "${plain_name(s.chosen)} isn't in its folder any more, so your changes can't be saved.")
+        return
+    }
+    let fd = std.sys.Fs.open(s.chosen, .Read) catch {
+        std.sys.IoError { .. } => {
+            s.save_again = s.now + 4.0
+            return
+        }
+    }
+    // A command may be in the middle of changing it. There is time to wait for that, unless this is the last chance.
+    if rolling.take.has_turn(fd, if later { 1 } else { 40 }) || !later {
+        write_down(mut s)
+    } else {
+        s.save_again = s.now + 0.2
+    }
+    std.sys.Fs.close(move fd) ?? ()
+}
+
+fn write_down(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let was = s.edit.clone()
+    meet(mut s)
+    if s.edit != was {
+        find_again(mut s, was)
+        settle(mut s)
+    }
+    let failed = false
+    if s.look != s.kept_look {
+        let text = s.look.write()
+        let bad = false
+        std.sys.write_text(rolling.take.saved_look(s.chosen), text) catch { std.sys.IoError { .. } => bad = true }
+        if bad {
+            failed = true
+        } else {
+            s.kept_look = s.look.clone()
+            s.file_look = text
+        }
+    }
+    if s.edit != s.kept_edit {
+        let bad = false
+        rolling.take.save_edit(s.chosen, s.edit) catch { std.sys.IoError { .. } => bad = true }
+        if bad {
+            failed = true
+        } else {
+            s.kept_edit = s.edit.clone()
+            s.file_edit = std.json.encode(s.edit)
+        }
+    }
+    s.save_again = if failed { s.now + 4.0 } else { 0.0 }
+    if failed { warn(mut s, "Couldn't save your changes beside the recording. Check there's room on the disk.") }
+}
+
+/// Whether the open recording was moved or thrown away by something else.
+fn is_gone(s: State) -> bool needs { std.sys.Fs } { !(std.sys.Fs.exists(rolling.take.movie(s.chosen)) ?? true) }
+
+/// While something else puts a clip in, the clips stay as they are: they are only right as a whole, so
+/// one of the two changes would be lost.
+fn hold_clips(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if s.changer.is_none() || s.chosen != s.held_in || s.edit.clips == s.held { return }
+    s.edit.clips = s.held.clone()
+    settle(mut s)
+    warn(mut s, "The clips can be changed once that is done.")
+}
+
+/// Brings what the recording's files say now together with what has been changed here.
+fn meet(mut s: State) needs { std.sys.Fs } {
+    if is_gone(s) { return }
+    let look_text = std.sys.Fs.read_text(rolling.take.saved_look(s.chosen)) ?? ""
+    if look_text != s.file_look {
+        // It may be made from a preset that wasn't there before.
+        s.presets = rolling.library.presets(s.folder)
+        let theirs = rolling.look.read(look_text, plain_look())
+        s.look = s.look.merged(s.kept_look, theirs)
+        s.kept_look = theirs
+        s.file_look = look_text
+    }
+    let edit_text = std.sys.Fs.read_text(rolling.take.changes(s.chosen)) ?? ""
+    if edit_text != s.file_edit && s.player.len() > 0 {
+        // Half a file is no edit. The rest of it will be there next time.
+        let theirs = if edit_text.is_empty() {
+            rolling.edit.from(s.player[0].track)
+        } else {
+            std.json.decode<rolling.edit.Edit>(edit_text) catch { std.json.Bad { .. } => return }
+        }
+        theirs.folded(s.length)
+        // What a zoom follows is kept with the recording itself.
+        for z in theirs.zooms {
+            if z.aim is .Thing && z.path >= s.player[0].track.paths.len() {
+                s.player[0].track = rolling.take.load(s.chosen) catch { rolling.take.Unreadable { .. } => break }
+                break
+            }
+        }
+        let added = theirs.clips != s.kept_edit.clips
+        s.edit = s.edit.merged(s.kept_edit, theirs)
+        if added && s.chosen == s.held_in { s.held = s.edit.clips.clone() }
+        s.kept_edit = theirs
+        s.file_edit = edit_text
+    }
+}
+
+/// Takes in what the command line, or anything else, has changed in the open recording. It undoes
+/// like a change made here.
+fn take_in(mut s: State) needs { std.sys.Process, std.sys.Env, rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if s.player.is_empty() || !is_open(s) || s.now - s.checked_files < 0.4 { return }
+    s.checked_files = s.now
+    watch_shaders(mut s)
+    // What is being done here goes first.
+    if s.look != s.kept_look
+            || s.edit != s.kept_edit
+            || !(s.typing is .Nothing)
+            || !(s.grab is .Nothing)
+            || s.staging
+            || s.talk.is_some()
+            || s.changer.is_some() {
+        return
+    }
+    let look = s.look.clone()
+    let edit = s.edit.clone()
+    meet(mut s)
+    if look == s.look && edit == s.edit { return }
+    // It may be in a font that was only just added.
+    rolling.fonts.ready(rolling.library.root())
+    let new_look = std.mem.replace(mut s.look, look)
+    let new_edit = std.mem.replace(mut s.edit, edit)
+    remember(mut s, "from outside ${s.now}")
+    if has_other_ground(s.look, new_look) { s.fade = true }
+    s.look = new_look
+    s.edit = new_edit
+    s.pick = .Nothing
+    settle(mut s)
+    read_well(mut s)
+}
+
+fn keep_settings(mut s: State) needs { std.sys.Env, std.sys.Fs } {
+    s.settings.left = s.left_own.to_f64()
+    s.settings.right = s.right_own.to_f64()
+    s.settings.low = s.low_own.to_f64()
+    s.settings.rows = [x.to_f64() for x in s.tall_own]
+    try {
+        let turn = rolling.settings.turn()?
+        defer rolling.settings.over(move turn)
+        // Something else may have changed others since.
+        s.settings = s.settings.merged(s.set_from, rolling.settings.load())
+        s.set_from = s.settings.clone()
+        rolling.settings.save(s.settings)?
+    } catch { std.sys.IoError { .. } => warn(mut s, "Couldn't save your settings.") }
+}
+
+/// Saves the settings that are dragged, once they have been let go of.
+fn keep_dragged(mut s: State) needs { std.sys.Env, std.sys.Fs } {
+    if s.settings.pace != s.set_from.pace || s.settings.volume != s.set_from.volume { keep_settings(mut s) }
+}

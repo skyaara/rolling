@@ -20,7 +20,9 @@ pub fn launch(me: str, args: Vec<str>, hush: bool) -> Option<Job> needs { rollin
     let _ = rolling.mac.C.with(task, rolling.mac.C.sel(c"setArguments:"), list)
     let _ = rolling.mac.C.with(task, rolling.mac.C.sel(c"setStandardInput:"), pipe)
     if hush {
-        let nowhere = rolling.mac.C.get(rolling.mac.C.class(c"NSFileHandle"), rolling.mac.C.sel(c"fileHandleWithNullDevice"))
+        let nowhere = rolling.mac.C.get(
+            rolling.mac.C.class(c"NSFileHandle"), rolling.mac.C.sel(c"fileHandleWithNullDevice")
+        )
         let _ = rolling.mac.C.with(task, rolling.mac.C.sel(c"setStandardOutput:"), nowhere)
         let _ = rolling.mac.C.with(task, rolling.mac.C.sel(c"setStandardError:"), nowhere)
     }
@@ -28,23 +30,33 @@ pub fn launch(me: str, args: Vec<str>, hush: bool) -> Option<Job> needs { rollin
     .Some(Job { task, input: rolling.mac.C.get(pipe, rolling.mac.C.sel(c"fileHandleForWriting")) })
 }
 
-pub fn Job.is_running(j: Job) -> bool needs { rolling.mac.C } { rolling.mac.C.get_bool(j.task, rolling.mac.C.sel(c"isRunning")) }
-pub fn Job.pid(j: Job) -> i32 needs { rolling.mac.C } { rolling.mac.C.get_i32(j.task, rolling.mac.C.sel(c"processIdentifier")) }
-pub fn Job.worked(j: Job) -> bool needs { rolling.mac.C } { rolling.mac.C.get_i32(j.task, rolling.mac.C.sel(c"terminationStatus")) == 0 }
+pub fn Job.is_running(j: Job) -> bool needs { rolling.mac.C } {
+    rolling.mac.C.get_bool(j.task, rolling.mac.C.sel(c"isRunning"))
+}
+pub fn Job.pid(j: Job) -> i32 needs { rolling.mac.C } {
+    rolling.mac.C.get_i32(j.task, rolling.mac.C.sel(c"processIdentifier"))
+}
+pub fn Job.worked(j: Job) -> bool needs { rolling.mac.C } {
+    rolling.mac.C.get_i32(j.task, rolling.mac.C.sel(c"terminationStatus")) == 0
+}
 pub fn Job.stop(j: Job) needs { rolling.mac.C } { let _ = rolling.mac.C.get(j.input, rolling.mac.C.sel(c"closeFile")) }
 pub fn Job.kill(j: Job) needs { rolling.mac.C } { let _ = rolling.mac.C.get(j.task, rolling.mac.C.sel(c"terminate")) }
 
 /// Selects a file in Finder.
 pub fn reveal(path: str) needs { rolling.mac.C } {
     let shop = rolling.mac.C.get(rolling.mac.C.class(c"NSWorkspace"), rolling.mac.C.sel(c"sharedWorkspace"))
-    let urls = rolling.mac.C.with(rolling.mac.C.class(c"NSArray"), rolling.mac.C.sel(c"arrayWithObject:"), rolling.mac.file_url(path))
+    let urls = rolling.mac.C.with(
+        rolling.mac.C.class(c"NSArray"), rolling.mac.C.sel(c"arrayWithObject:"), rolling.mac.file_url(path)
+    )
     let _ = rolling.mac.C.with(shop, rolling.mac.C.sel(c"activateFileViewerSelectingURLs:"), urls)
 }
 
 /// Opens a link, such as a page of System Settings.
 pub fn open_link(link: str) needs { rolling.mac.C } {
     let shop = rolling.mac.C.get(rolling.mac.C.class(c"NSWorkspace"), rolling.mac.C.sel(c"sharedWorkspace"))
-    let url = rolling.mac.C.with(rolling.mac.C.class(c"NSURL"), rolling.mac.C.sel(c"URLWithString:"), rolling.mac.string(link))
+    let url = rolling.mac.C.with(
+        rolling.mac.C.class(c"NSURL"), rolling.mac.C.sel(c"URLWithString:"), rolling.mac.string(link)
+    )
     if url.raw != 0 { let _ = rolling.mac.C.with_bool(shop, rolling.mac.C.sel(c"openURL:"), url) }
 }
 
@@ -56,6 +68,10 @@ pub fn open_folder(path: str) needs { rolling.mac.C } {
 
 /// Puts another app in front, so it can be used while it is filmed.
 pub fn bring_forward(pid: i32) needs { rolling.mac.C } {
-    let app = rolling.mac.C.for_pid(rolling.mac.C.class(c"NSRunningApplication"), rolling.mac.C.sel(c"runningApplicationWithProcessIdentifier:"), pid)
+    let app = rolling.mac.C.for_pid(
+        rolling.mac.C.class(c"NSRunningApplication"),
+        rolling.mac.C.sel(c"runningApplicationWithProcessIdentifier:"),
+        pid,
+    )
     if app.raw != 0 { let _ = rolling.mac.C.activate(app, rolling.mac.C.sel(c"activateWithOptions:"), 0) }
 }

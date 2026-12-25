@@ -1,0 +1,243 @@
+/// The pointer on the timeline: what is under it, what a press takes hold of, and letting go.
+namespace rolling.studio
+
+/// Which part of something from `from` to `to` is at `x`, if any of it is.
+fn part(s: State, x: f32, wide: f32, from: f64, to: f64, edges: bool) -> Option<Grab> {
+    let a = place(s, from, wide)
+    let b = std.f32.max(place(s, to, wide), a + 12.0)
+    if x < a - 3.0 || x > b + 3.0 { return .None }
+    if edges && b - a > 22.0 {
+        if x < a + NEAR { return .Some(.Front) }
+        if x > b - NEAR { return .Some(.Back) }
+    }
+    .Some(.Whole)
+}
+
+fn hit(s: State, x: f32, y: f32, wide: f32) -> (Pick, Grab) {
+    if y < RULER { return (.Nothing, .Seek) }
+    if y < top(s) - GAP / 2.0 {
+        // The clip already chosen has its edges first, where it meets another.
+        if s.pick is .Clip(i) {
+            if i < s.spans.len() {
+                if part(s, x, wide, s.spans[i].from, s.spans[i].to, true) is .Some(g) {
+                    if !(g is .Whole) { return (.Clip(i), g) }
+                }
+            }
+        }
+        for i in 0..s.spans.len() {
+            let c = s.spans[i]
+            if x >= place(s, c.from, wide) && x < place(s, c.to, wide) + if i + 1 == s.spans.len() {
+                4.0
+            } else {
+                0.0
+            } { return (.Clip(i), part(s, x, wide, c.from, c.to, true) ?? Grab.Whole) }
+        }
+        return (.Nothing, .Seek)
+    }
+    let l = lane_at(s, y)
+    for k in 0..s.blocks.len() {
+        let b = s.blocks[s.blocks.len() - 1 - k].clone()
+        if b.lane != l || rows(s, l) > 1 && std.f32.abs(
+            y - lane_y(s, l) - (row_h(s, l) + GAP) * b.row.to_f32() - row_h(s, l) / 2.0
+        ) > (row_h(s, l) + GAP) / 2.0 {
+            continue
+        }
+        let bends = match b.pick { .Line(_) => false, _ => true }
+        if part(s, x, wide, b.from, b.to, bends) is .Some(g) {
+            if g is .Whole && b.pick is .Cam(i) {
+                for n in 0..s.edit.cams[i].path.len() {
+                    if std.f32.abs(dot_at(s, b, i, n, wide) - x) < 7.0 { return (b.pick, .Stop(n)) }
+                }
+            }
+            return (b.pick, g)
+        }
+    }
+    (.Nothing, if l is .Film { .Seek } else { .Stretch(l) })
+}
+
+/// How far along a place on a camera's path is drawn, clear of the ends, which drag.
+fn dot_at(s: State, b: Block, i: u64, n: u64, wide: f32) -> f32 {
+    let c = s.edit.cams[i].clone()
+    let a = place(s, b.from, wide)
+    std.f32.clamp(place(s, stop_time(s, c, n), wide), a + 12.0, std.f32.max(a + 12.0, place(s, b.to, wide) - 12.0))
+}
+
+fn press(mut s: State, x: f32, y: f32, clicks: u32, wide: f32) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let t = time_at(s, x, wide)
+    let (pick, grab) = hit(s, x, y, wide)
+    s.typing = .Nothing
+    s.aside = .Nothing
+    // Whatever this drag does is a step of its own.
+    s.last = ""
+    s.grab_x = x
+    s.grab_t = t
+    s.grab_view = s.view_from
+    s.grab_at = s.at
+    s.before = s.edit.clone()
+    s.carry = 0.0
+    if s.playing && s.player.len() > 0 {
+        s.player[0].pause()
+        s.playing = false
+    }
+    if y < RULER {
+        s.grab = .Seek
+        go(mut s, t)
+        return
+    }
+    if pick is .Auto(i) {
+        own_zoom(mut s, i, grab)
+        return
+    }
+    if grab is .Stretch(l) {
+        if clicks >= 2 {
+            add_on(mut s, l, t)
+            s.grab = .Nothing
+            return
+        }
+        s.pick = .Nothing
+        s.grab_t = snapped(s, t, wide)
+        s.grab = grab
+        go(mut s, s.grab_t)
+        return
+    }
+    s.pick = pick
+    s.grab = grab
+    look_to(mut s, pick)
+    if pick is .Clip(i) { s.grab_end = if grab is .Back { s.spans[i].to } else { s.spans[i].from } }
+    if pick is .Clip(_) && grab is .Whole {
+        go(mut s, t)
+        // With one clip there is nowhere to move it, so dragging looks through it.
+        if s.spans.len() < 2 { s.grab = .Seek }
+    }
+    if grab is .Stop(k) { go_stop(mut s, k) }
+    if clicks >= 2 {
+        match pick {
+            .Title(i) => type_in(mut s, .Title(i))
+            .Line(i) => type_in(mut s, .Line(i))
+            .Caption(i) => type_in(mut s, .Caption(i))
+            _ => {}
+        }
+    }
+}
+
+/// A zoom on a click becomes one of your own once you take hold of it.
+fn own_zoom(mut s: State, i: u64, grab: Grab) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if i >= s.autos.len() { return }
+    let a = s.autos[i]
+    remember(mut s, "own zoom ${s.now}")
+    s.edit.zooms.push(rolling.track.Zoom { start: a.start, end: a.end })
+    settle(mut s)
+    s.before = s.edit.clone()
+    s.pick = .Zoom(s.edit.zooms.len() - 1)
+    s.grab = grab
+    s.tab = .Motion
+}
+
+/// Opens the page that has to do with what was chosen.
+fn look_to(mut s: State, p: Pick) {
+    match p {
+        .Zoom(_) => s.tab = .Motion
+        .Cam(_) => s.tab = .Camera
+        .Line(_) => s.tab = .Words
+        .Caption(_) => s.tab = .Words
+        _ => {}
+    }
+}
+
+/// Puts something new on a lane at a second of the video.
+fn add_on(mut s: State, l: Lane, t: f64) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    go(mut s, t)
+    match l {
+        .Zooms => add_zoom(mut s)
+        .Cams => add_cam(mut s)
+        .Titles => add_title(mut s)
+        .Words => fresh_line(mut s)
+        .Music => s.asked_music = true
+        _ => {}
+    }
+}
+
+fn slip(mut s: State, x: f32, y: f32, wide: f32) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let t = time_at(s, x, wide)
+    if s.grab is .Nothing {
+        s.over = t
+        let (over, g) = hit(s, x, y, wide)
+        s.near = over
+        s.cursor = match g { .Front => 3, .Back => 3, .Stop(_) => 3, .Whole => 1, _ => 0 }
+        return
+    }
+    s.over = -1.0
+    s.near = .Nothing
+    if s.grab is .Seek {
+        go(mut s, t)
+        return
+    }
+    if std.f32.abs(x - s.grab_x) < 3.0 && s.carry == 0.0 { return }
+    let by = ((x - s.grab_x) / std.f32.max(1.0, wide)).to_f64() * s.view_long
+    if s.grab is .Stretch(l) {
+        stretch(mut s, l, snapped(s, t, wide))
+        return
+    }
+    if s.pick is .Clip(i) {
+        if s.grab is .Whole {
+            s.carry = x - s.grab_x
+            s.drop_at = drop_place(s, i, t)
+        } else {
+            let to = snapped(s, s.grab_end + by, wide)
+            trim(mut s, i, to - s.grab_end)
+        }
+        return
+    }
+    drag(mut s, by, wide)
+}
+
+/// Which place a clip carried to `t` would take.
+fn drop_place(s: State, i: u64, t: f64) -> u64 {
+    let n: u64 = 0
+    for k in 0..s.spans.len() { if k != i && (s.spans[k].from + s.spans[k].to) / 2.0 < t { n += 1 } }
+    n
+}
+
+fn let_go(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let was = s.grab
+    s.grab = .Nothing
+    if s.asked_music {
+        s.asked_music = false
+        let path = rolling.bar.choose("sound")
+        if !path.is_empty() { add_file(mut s, path) }
+        return
+    }
+    if s.pick is .Clip(i) {
+        if was is .Whole && s.carry != 0.0 && s.drop_at != i {
+            remember(mut s, "move ${s.now}")
+            s.edit.move_clip(i, s.drop_at, s.length)
+            s.pick = .Clip(s.drop_at)
+            settle(mut s)
+            if s.drop_at < s.spans.len() { go(mut s, s.spans[s.drop_at].from) }
+        }
+    }
+    s.carry = 0.0
+    // A click on something shows it.
+    if !(was is .Seek) && s.edit == s.before { bring_up(mut s) }
+    // Whatever was left showing past an end closes up from here.
+    s.view_to = s.view_from
+}
+
+/// Goes to where what is chosen can be seen, unless it can be already.
+fn bring_up(mut s: State) needs { rolling.mac.C } {
+    match s.pick {
+        .Title(i) => show_title(mut s, i)
+        .Cam(i) => show_cam(mut s, i)
+        .Clip(_) => {}
+        .Music(_) => {}
+        _ => {
+            for b in s.blocks { if b.pick == s.pick && s.at >= b.from && s.at < b.to { return } }
+            for b in s.blocks {
+                if b.pick == s.pick {
+                    go(mut s, b.from + std.f64.min(s.look.move_time, (b.to - b.from) * 0.6))
+                    return
+                }
+            }
+        }
+    }
+}

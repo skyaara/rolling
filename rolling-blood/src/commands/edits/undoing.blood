@@ -1,0 +1,104 @@
+/// Going back over what was done to a recording, and forward again.
+namespace rolling.cli
+
+/// How a take was at one time, as its two files.
+@derive(Eq, std.Json)
+struct Step { edit: str, look: str }
+
+@derive(std.Json)
+struct Steps {
+    past: Vec<Step> = []
+    future: Vec<Step> = []
+    /// How the last command left the take, when there was one. If it is different now, it was changed
+    /// in the Studio since, and that is a step of its own.
+    left: Vec<Step> = []
+}
+
+fn Steps.elsewhere(all: Steps, now: Step) -> bool { !all.left.is_empty() && all.left[0] != now }
+
+/// A change is about to be made to a take that is like `now`.
+fn Steps.before(mut all: Steps, now: Step) {
+    if all.elsewhere(now) { all.past.push(all.left[0].clone()) }
+    all.past.push(now.clone())
+    if all.past.len() > 30 { all.past = all.past.slice(all.past.len() - 30, all.past.len()) }
+    all.future = []
+}
+
+/// A command has taken a take from `was` to `now`. One that changed nothing isn't a step, so there
+/// is nothing to undo after it, and what was undone before it can still be put back.
+fn Steps.made(mut all: Steps, was: Step, now: Step) -> bool {
+    if was == now { return false }
+    all.before(was)
+    all.left = [now.clone()]
+    true
+}
+
+/// What undoing goes to from `now`, or redoing with `again`.
+fn Steps.go(mut all: Steps, now: Step, again: bool) -> Option<Step> {
+    // What was done in the Studio since is undone first, and there is nothing to redo after it.
+    if all.elsewhere(now) {
+        if again { return .None }
+        all.future = [now.clone()]
+        return .Some(all.left[0].clone())
+    }
+    if again {
+        let to = all.future.pop() catch { NotFound => return .None }
+        all.past.push(now.clone())
+        return .Some(to)
+    }
+    let to = all.past.pop() catch { NotFound => return .None }
+    all.future.push(now.clone())
+    .Some(to)
+}
+
+fn steps_file(dir: str) -> str { std.path.join(dir, "undo.json") }
+
+fn step_of(dir: str) -> Step needs { std.sys.Fs } {
+    Step {
+        edit: std.sys.Fs.read_text(rolling.take.changes(dir)) ?? ""
+        look: std.sys.Fs.read_text(rolling.take.saved_look(dir)) ?? ""
+    }
+}
+
+fn steps(dir: str) -> Steps needs { std.sys.Fs } {
+    std.json.decode<Steps>(std.sys.Fs.read_text(steps_file(dir)) ?? "") catch { std.json.Bad { .. } => Steps {} }
+}
+
+/// Keeps what a command has just done to a take that was like `was`, so that it can be undone.
+fn done(dir: str, was: Step) -> bool needs { std.sys.Fs } {
+    let all = steps(dir)
+    if !all.made(was, step_of(dir)) { return false }
+    std.sys.write_text(steps_file(dir), std.json.encode(all)) ?? ()
+    true
+}
+
+/// Notes how a command left a take.
+fn leave(dir: str, mut all: Steps) needs { std.sys.Fs } {
+    all.left = [step_of(dir)]
+    std.sys.write_text(steps_file(dir), std.json.encode(all)) ?? ()
+}
+
+/// Puts a take back to how it was then.
+fn go_to(dir: str, s: Step) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for f in [(rolling.take.changes(dir), s.edit.clone()), (rolling.take.saved_look(dir), s.look.clone())] {
+        if f.1.is_empty() { std.sys.Fs.remove(f.0) ?? () } else { std.sys.write_text(f.0, f.1)? }
+    }
+}
+
+pub fn undo(
+    w: Words, again: bool
+) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Usage, Oops, std.sys.IoError } {
+    need(w, 1, if again { "redo TAKE" } else { "undo TAKE" })?
+    w.done()?
+    most(w, 1, if again { "redo TAKE" } else { "undo TAKE" })?
+    let dir = take(w.values[0])?
+    let turn = alone(dir)?
+    defer let_in(move turn)
+    let all = steps(dir)
+    let .Some(to) = all.go(step_of(dir), again) else {
+        fail Oops { why: if again { "There's nothing to put back." } else { "There's nothing to undo." } }
+    }
+    go_to(dir, to)?
+    leave(dir, mut all)
+    opened(dir)?.tell_length()
+}

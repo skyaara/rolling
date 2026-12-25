@@ -1,0 +1,190 @@
+/// What every pass on the graphics card is made of: textures, compiled code, and drawing over all of one.
+namespace rolling.shade
+
+const BGRA8: u64 = 80
+
+/// Thirty-two bits to a part, for what a shader keeps for itself.
+const RGBA32: u64 = 125
+
+/// Somewhere to draw to and read from, in memory only the card sees.
+pub fn texture(device: rolling.mac.Obj, w: u64, h: u64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    room_for(device, w, h, BGRA8)
+}
+
+/// The same with sixteen bits to a part, for what slopes are read from.
+pub fn deep_texture(device: rolling.mac.Obj, w: u64, h: u64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    room_for(device, w, h, 115)
+}
+
+fn room_for(device: rolling.mac.Obj, w: u64, h: u64, kind: u64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let plan = rolling.mac.C.texture_plan(
+        rolling.mac.C.class(c"MTLTextureDescriptor"),
+        rolling.mac.C.sel(c"texture2DDescriptorWithPixelFormat:width:height:mipmapped:"),
+        kind,
+        w,
+        h,
+        false,
+    )
+    // MTLTextureUsageShaderRead, ShaderWrite and RenderTarget.
+    let _ = rolling.mac.C.set_i64(plan, rolling.mac.C.sel(c"setUsage:"), 7)
+    let _ = rolling.mac.C.set_i64(plan, rolling.mac.C.sel(c"setStorageMode:"), 2)
+    rolling.mac.C.with(device, rolling.mac.C.sel(c"newTextureWithDescriptor:"), plan)
+}
+
+/// Makes the pass called `name` in some Metal code ready to run.
+pub fn compile(
+    device: rolling.mac.Obj, code: str, name: str
+) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } fails { Broken } {
+    compiled(device, code, "shader_vs", name, false)?
+}
+
+/// The same with its own corners, and laid over what is there already when `mixed`.
+pub fn compiled(
+    device: rolling.mac.Obj, code: str, corners: str, name: str, mixed: bool, kind: u64 = BGRA8
+) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } fails { Broken } {
+    let err = rolling.mac.C.calloc(1, 8)
+    defer rolling.mac.C.free(err)
+    // MTLMathModeRelaxed. Steps may be put together and in another order, which takes half as long as
+    // MTLMathModeSafe does and is never more than one of 255 steps off. What isn't a number stays so.
+    let options = rolling.mac.make(c"MTLCompileOptions")
+    defer rolling.mac.C.release(options)
+    let _ = rolling.mac.C.set_i64(options, rolling.mac.C.sel(c"setMathMode:"), 1)
+    let library = rolling.mac.C.with_err(
+        device, rolling.mac.C.sel(c"newLibraryWithSource:options:error:"), rolling.mac.string(code), options, err
+    )
+    if library.raw == 0 {
+        fail Broken {
+            why: rolling.mac.why(rolling.mac.peek<rolling.mac.Obj>(err), "The graphics card refused the shader.")
+        }
+    }
+    defer rolling.mac.C.release(library)
+    let vertex = rolling.mac.C.with(library, rolling.mac.C.sel(c"newFunctionWithName:"), rolling.mac.string(corners))
+    let fragment = rolling.mac.C.with(library, rolling.mac.C.sel(c"newFunctionWithName:"), rolling.mac.string(name))
+    let plan = rolling.mac.make(c"MTLRenderPipelineDescriptor")
+    let _ = rolling.mac.C.with(plan, rolling.mac.C.sel(c"setVertexFunction:"), vertex)
+    let _ = rolling.mac.C.with(plan, rolling.mac.C.sel(c"setFragmentFunction:"), fragment)
+    let target = rolling.mac.C.at(
+        rolling.mac.C.get(plan, rolling.mac.C.sel(c"colorAttachments")),
+        rolling.mac.C.sel(c"objectAtIndexedSubscript:"),
+        0,
+    )
+    let _ = rolling.mac.C.set_i64(target, rolling.mac.C.sel(c"setPixelFormat:"), kind.to_i64())
+    if mixed {
+        // MTLBlendFactorOne and OneMinusSourceAlpha, as colours are premultiplied.
+        rolling.mac.C.set_bool(target, rolling.mac.C.sel(c"setBlendingEnabled:"), true)
+        for s in [c"setSourceRGBBlendFactor:", c"setSourceAlphaBlendFactor:"] {
+            let _ = rolling.mac.C.set_i64(target, rolling.mac.C.sel(s), 1)
+        }
+        for s in [c"setDestinationRGBBlendFactor:", c"setDestinationAlphaBlendFactor:"] {
+            let _ = rolling.mac.C.set_i64(target, rolling.mac.C.sel(s), 5)
+        }
+    }
+    let pipeline = rolling.mac.C.with_err1(
+        device, rolling.mac.C.sel(c"newRenderPipelineStateWithDescriptor:error:"), plan, err
+    )
+    for o in [vertex, fragment, plan] { rolling.mac.C.release(o) }
+    if pipeline.raw == 0 {
+        fail Broken {
+            why: rolling.mac.why(rolling.mac.peek<rolling.mac.Obj>(err), "The graphics card refused the shader.")
+        }
+    }
+    pipeline
+}
+
+/// Numbers as a pass takes its settings.
+pub fn floats(all: Vec<f64>) -> Vec<u8> {
+    let b = std.bytes.Bytes.with_capacity(all.len() * 4)
+    for x in all { b.push_u32_le(std.f32.to_bits(x.to_f32())) }
+    std.bytes.Bytes.into_vec(b)
+}
+
+/// Draws one pass over all of `to`. An empty pass has no settings.
+pub fn pass(
+    work: rolling.mac.Obj, pipeline: rolling.mac.Obj, to: rolling.mac.Obj, from: Vec<rolling.mac.Obj>, settings: Vec<u8>
+) needs { rolling.mac.C } { pass_with(work, pipeline, to, from, settings, [], []) }
+
+fn pass_with(
+    work: rolling.mac.Obj,
+    pipeline: rolling.mac.Obj,
+    to: rolling.mac.Obj,
+    from: Vec<rolling.mac.Obj>,
+    first: Vec<u8>,
+    second: Vec<u8>,
+    third: Vec<u8>,
+) needs { rolling.mac.C } {
+    let pen = pen_on(work, to)
+    set_out(pen, pipeline, from, first, second, third)
+    let _ = rolling.mac.C.get(pen, rolling.mac.C.sel(c"endEncoding"))
+}
+
+/// Begins drawing on `to`, whose result is kept. When every pixel will be drawn there's nothing to load
+/// first; otherwise it is `cleared` to nothing.
+pub fn pen_on(
+    work: rolling.mac.Obj, to: rolling.mac.Obj, cleared: bool = false
+) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let plan = rolling.mac.C.get(
+        rolling.mac.C.class(c"MTLRenderPassDescriptor"), rolling.mac.C.sel(c"renderPassDescriptor")
+    )
+    let target = rolling.mac.C.at(
+        rolling.mac.C.get(plan, rolling.mac.C.sel(c"colorAttachments")),
+        rolling.mac.C.sel(c"objectAtIndexedSubscript:"),
+        0,
+    )
+    let _ = rolling.mac.C.with(target, rolling.mac.C.sel(c"setTexture:"), to)
+    let _ = rolling.mac.C.set_i64(target, rolling.mac.C.sel(c"setLoadAction:"), if cleared { 2 } else { 0 })
+    if cleared {
+        let _ = rolling.mac.C.set4_f64(target, rolling.mac.C.sel(c"setClearColor:"), 0.0, 0.0, 0.0, 0.0)
+    }
+    let _ = rolling.mac.C.set_i64(target, rolling.mac.C.sel(c"setStoreAction:"), 1)
+    rolling.mac.C.with(work, rolling.mac.C.sel(c"renderCommandEncoderWithDescriptor:"), plan)
+}
+
+fn set_out(
+    pen: rolling.mac.Obj,
+    pipeline: rolling.mac.Obj,
+    from: Vec<rolling.mac.Obj>,
+    first: Vec<u8>,
+    second: Vec<u8>,
+    third: Vec<u8>,
+) needs { rolling.mac.C } {
+    let _ = rolling.mac.C.with(pen, rolling.mac.C.sel(c"setRenderPipelineState:"), pipeline)
+    for i in 0..from.len() {
+        let _ = rolling.mac.C.at_index(pen, rolling.mac.C.sel(c"setFragmentTexture:atIndex:"), from[i], i)
+    }
+    if !first.is_empty() {
+        rolling.mac.C.set_bytes(pen, rolling.mac.C.sel(c"setFragmentBytes:length:atIndex:"), first, 0)
+    }
+    if !second.is_empty() {
+        rolling.mac.C.set_bytes(pen, rolling.mac.C.sel(c"setFragmentBytes:length:atIndex:"), second, 1)
+    }
+    if !third.is_empty() {
+        rolling.mac.C.set_bytes(pen, rolling.mac.C.sel(c"setFragmentBytes:length:atIndex:"), third, 2)
+    }
+    // One triangle, large enough to cover everything.
+    rolling.mac.C.draw_shapes(pen, rolling.mac.C.sel(c"drawPrimitives:vertexStart:vertexCount:"), 3, 0, 3)
+}
+
+/// Draws an image into a texture, top row first.
+pub fn into_texture(
+    context: rolling.mac.Obj, space: rolling.mac.Obj, picture: rolling.mac.Obj, to: rolling.mac.Obj, w: u64, h: u64
+) needs { rolling.mac.C } {
+    let place = rolling.mac.C.with2(
+        rolling.mac.alloc(c"CIRenderDestination"),
+        rolling.mac.C.sel(c"initWithMTLTexture:commandBuffer:"),
+        to,
+        rolling.mac.NIL,
+    )
+    let _ = rolling.mac.C.with(place, rolling.mac.C.sel(c"setColorSpace:"), space)
+    // Metal counts rows from the top.
+    rolling.mac.C.set_bool(place, rolling.mac.C.sel(c"setFlipped:"), true)
+    let _ = rolling.mac.C.begin(
+        context,
+        rolling.mac.C.sel(c"startTaskToRender:fromRect:toDestination:atPoint:error:"),
+        picture,
+        rolling.mac.Rect { x: 0.0, y: 0.0, w: w.to_f64(), h: h.to_f64() },
+        place,
+        rolling.mac.Point { x: 0.0, y: 0.0 },
+        0,
+    )
+    rolling.mac.C.release(place)
+}

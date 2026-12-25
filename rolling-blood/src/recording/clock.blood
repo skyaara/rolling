@@ -21,7 +21,9 @@ const BREATH: f64 = 0.2
 /// How fast a pause runs when it's hurried rather than cut.
 pub const HURRY: f64 = 8.0
 
-fn mark(mut busy: Vec<rolling.track.Span>, from: f64, to: f64) { if from < rolling.edit.SPACE / 2.0 { busy.push(rolling.track.Span { from, to }) } }
+fn mark(mut busy: Vec<rolling.track.Span>, from: f64, to: f64) {
+    if from < rolling.edit.SPACE / 2.0 { busy.push(rolling.track.Span { from, to }) }
+}
 
 /// The stretches where nothing is being done or said.
 pub fn pauses(t: rolling.track.Track, e: rolling.edit.Edit, over: f64) -> Vec<rolling.track.Span> {
@@ -44,7 +46,7 @@ pub fn pauses(t: rolling.track.Track, e: rolling.edit.Edit, over: f64) -> Vec<ro
     for h in t.heard { mark(mut busy, h.from, h.to) }
     for h in t.others { for s in h.samples { if s.down { mark(mut busy, s.t - 0.4, s.t + 0.9) } } }
     for z in e.zooms { mark(mut busy, z.start, z.start + 1.2) }
-    busy.sort_by { a, b => if a.from < b.from { .Less } else if a.from > b.from { .Greater } else { .Equal } }
+    busy.sort_by { a, b => rolling.numbers.sooner(a.from, b.from) }
     let out: Vec<rolling.track.Span> = []
     let free: f64 = 0.0
     for b in busy {
@@ -62,7 +64,9 @@ fn lay(mut c: Clock, from: f64, to: f64, speed: f64, clip: u64) {
 }
 
 /// Lays out one kept stretch, dealing with the pauses in it.
-fn stretch(mut c: Clock, from: f64, to: f64, quiet: Vec<rolling.track.Span>, look: rolling.look.Look, own: f64, clip: u64) {
+fn stretch(
+    mut c: Clock, from: f64, to: f64, quiet: Vec<rolling.track.Span>, look: rolling.look.Look, own: f64, clip: u64
+) {
     let speed = look.speed * own
     let at = from
     for q in quiet {
@@ -82,7 +86,11 @@ pub fn of(t: rolling.track.Track, e: rolling.edit.Edit, look: rolling.look.Look)
     for i in 0..out.clips.len() {
         let c = out.clips[i].clone()
         let from = out.seconds
-        if c.kind is .Film { stretch(mut out, std.f64.max(0.0, c.from), std.f64.min(t.seconds, c.to), quiet, look, c.speed, i) } else { lay(mut out, c.from, c.to, c.speed, i) }
+        if c.kind is .Film {
+            stretch(mut out, std.f64.max(0.0, c.from), std.f64.min(t.seconds, c.to), quiet, look, c.speed, i)
+        } else {
+            lay(mut out, c.from, c.to, c.speed, i)
+        }
         out.spans.push(rolling.track.Span { from, to: out.seconds })
     }
     // Everything cut leaves nothing to show; one frame is the least a video can be.
@@ -96,7 +104,9 @@ pub fn of(t: rolling.track.Track, e: rolling.edit.Edit, look: rolling.look.Look)
 
 /// Whether going from one moment to another starts something new: back in the recording, or into or
 /// out of something put in. A stretch left out is carried across.
-pub fn is_leap(from: f64, to: f64) -> bool { to < from - 0.0005 || rolling.edit.space_of(from) != rolling.edit.space_of(to) }
+pub fn is_leap(from: f64, to: f64) -> bool {
+    to < from - 0.0005 || rolling.edit.space_of(from) != rolling.edit.space_of(to)
+}
 
 /// Which piece is playing `t` seconds into the video.
 pub fn Clock.piece(c: Clock, t: f64) -> u64 {
@@ -125,8 +135,14 @@ pub fn Clock.video(c: Clock, s: f64) -> f64 {
     for p in c.pieces {
         if s >= p.from && s < p.to { return p.at + (s - p.from) / p.speed }
         if rolling.edit.space_of(p.from) != rolling.edit.space_of(s) { continue }
-        if p.from > s && p.from < after { after = p.from; next = p.at }
-        if p.to <= s && p.to > before { before = p.to; end = p.at + (p.to - p.from) / p.speed }
+        if p.from > s && p.from < after {
+            after = p.from
+            next = p.at
+        }
+        if p.to <= s && p.to > before {
+            before = p.to
+            end = p.at + (p.to - p.from) / p.speed
+        }
     }
     if after < std.f64.INFINITY { next } else { end }
 }
@@ -142,10 +158,20 @@ pub fn Clock.clip_at(c: Clock, t: f64) -> u64 { c.pieces[c.piece(t)].clip }
 
 /// Puts a clip in where the video is at `t`, parting whatever plays there unless that is at its
 /// end or beginning. Answers which clip it is.
-pub fn put_in(mut e: rolling.edit.Edit, clip: rolling.edit.Clip, t: f64, track: rolling.track.Track, look: rolling.look.Look) -> u64 {
+pub fn put_in(
+    mut e: rolling.edit.Edit, clip: rolling.edit.Clip, t: f64, track: rolling.track.Track, look: rolling.look.Look
+) -> u64 {
     let c = of(track, e, look)
     let i = c.clip_at(t)
-    let at = if t - c.spans[i].from < 0.15 { i } else if c.spans[i].to - t < 0.15 { i + 1 } else if e.split(i, c.source(t), track.seconds) { i + 1 } else { i + 1 }
+    let at = if t - c.spans[i].from < 0.15 {
+        i
+    } else if c.spans[i].to - t < 0.15 {
+        i + 1
+    } else if e.split(i, c.source(t), track.seconds) {
+        i + 1
+    } else {
+        i + 1
+    }
     e.insert(at, clip, track.seconds)
     at
 }
@@ -156,7 +182,12 @@ pub fn Clock.leads_on(c: Clock, i: u64) -> bool {
     if i == 0 || i >= c.clips.len() { return false }
     let a = c.clips[i - 1].clone()
     let b = c.clips[i].clone()
-    if a.kind != b.kind || a.file != b.file || rolling.edit.space_of(a.from) != rolling.edit.space_of(b.from) || b.from < a.to - 0.01 { return false }
+    if a.kind != b.kind
+            || a.file != b.file
+            || rolling.edit.space_of(a.from) != rolling.edit.space_of(b.from)
+            || b.from < a.to - 0.01 {
+        return false
+    }
     for o in c.clips { if o.from < b.from - 0.01 && o.to > a.to + 0.01 { return false } }
     true
 }
@@ -181,7 +212,11 @@ pub fn Clock.shown(c: Clock, a: f64, b: f64) -> Vec<rolling.track.Span> {
         let y = p.at + (to - p.from) / p.speed
         let n = out.len()
         // What was hurried or left out between two pieces doesn't part them.
-        if n > 0 && std.f64.abs(out[n - 1].to - x) < 0.005 { out[n - 1].to = y } else { out.push(rolling.track.Span { from: x, to: y }) }
+        if n > 0 && std.f64.abs(out[n - 1].to - x) < 0.005 {
+            out[n - 1].to = y
+        } else {
+            out.push(rolling.track.Span { from: x, to: y })
+        }
     }
     out
 }
@@ -193,10 +228,23 @@ pub fn cut_out(mut e: rolling.edit.Edit, a: f64, b: f64, track: rolling.track.Tr
     let out: Vec<rolling.edit.Clip> = []
     for i in 0..c.clips.len() {
         let s = c.spans[i]
-        if s.to <= a + 0.001 || s.from >= b - 0.001 { out.push(c.clips[i].clone()); continue }
+        if s.to <= a + 0.001 || s.from >= b - 0.001 {
+            out.push(c.clips[i].clone())
+            continue
+        }
         let some = false
-        if a - s.from >= 0.05 { let left = c.clips[i].clone(); left.to = c.source(a); out.push(left); some = true }
-        if s.to - b >= 0.05 { let right = c.clips[i].clone(); right.from = c.source(b); if some { right.join = .Cut }; out.push(right) }
+        if a - s.from >= 0.05 {
+            let left = c.clips[i].clone()
+            left.to = c.source(a)
+            out.push(left)
+            some = true
+        }
+        if s.to - b >= 0.05 {
+            let right = c.clips[i].clone()
+            right.from = c.source(b)
+            if some { right.join = .Cut }
+            out.push(right)
+        }
     }
     if out.is_empty() { return false }
     e.clips = out
@@ -214,8 +262,14 @@ pub fn Clock.ends(c: Clock, a: f64, b: f64) -> Option<(f64, f64)> {
         let from = std.f64.max(a, p.from)
         let to = std.f64.min(b, p.to)
         if to < from || to == from && b > a { continue }
-        if from < first { first = from; x = p.at + (from - p.from) / p.speed }
-        if to > last { last = to; y = p.at + (to - p.from) / p.speed }
+        if from < first {
+            first = from
+            x = p.at + (from - p.from) / p.speed
+        }
+        if to > last {
+            last = to
+            y = p.at + (to - p.from) / p.speed
+        }
     }
     if first < std.f64.INFINITY { .Some((x, y)) } else { .None }
 }

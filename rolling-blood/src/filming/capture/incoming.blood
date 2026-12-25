@@ -1,0 +1,121 @@
+/// What macOS hands over while it films: every picture, every piece of sound, and word that it has ended.
+namespace rolling.capture
+
+// The frame callback runs on ScreenCaptureKit's queue. Its state lives in the delegate's own
+// extra bytes, which only that queue writes until the stream has stopped.
+const WRITER: u64 = 0
+const INPUT: u64 = 8
+const FRAMES: u64 = 16
+const FIRST: u64 = 24
+const DROPPED: u64 = 32
+const SOUND: u64 = 40
+const ENDED: u64 = 48
+const REASON: u64 = 56
+const HEARD: u64 = 64
+/// When sound worth hearing last arrived.
+const LOUD: u64 = 72
+const STATE_BYTES: u64 = 96
+/// Something arrives many times a second, even from a still and silent window. This long without
+/// anything means macOS has dropped the recording, which it can do without saying so.
+const SILENCE: f64 = 3.0
+
+pub extern service Callbacks {
+    @c_symbol("rolling_on_frame") fn on_frame_fn() -> std.ffi.CFn<fn(
+        rolling.mac.Obj, rolling.mac.Sel, rolling.mac.Obj, rolling.mac.Obj, i64
+    ) -> ()>
+    @c_symbol("rolling_on_cut") fn on_cut_fn() -> std.ffi.CFn<fn(
+        rolling.mac.Obj, rolling.mac.Sel, rolling.mac.Obj, rolling.mac.Obj
+    ) -> ()>
+}
+
+/// macOS ended the recording itself, for instance because someone chose Stop Sharing.
+@c_fn("rolling_on_cut")
+pub fn on_cut(this: rolling.mac.Obj, cmd: rolling.mac.Sel, stream: rolling.mac.Obj, error: rolling.mac.Obj) {
+    provide { std.Unsafe, rolling.mac.C } {
+        let at = rolling.mac.C.extra_bytes(this)
+        if error.raw != 0 { rolling.mac.poke<rolling.mac.Obj>(at + REASON, rolling.mac.C.retain(error)) }
+        rolling.mac.poke<u64>(at + ENDED, 1)
+    }
+}
+
+@c_fn("rolling_on_frame")
+pub fn on_frame(
+    this: rolling.mac.Obj, cmd: rolling.mac.Sel, stream: rolling.mac.Obj, sample: rolling.mac.Obj, kind: i64
+) {
+    provide { std.Unsafe, rolling.mac.C } {
+        rolling.mac.poke<f64>(rolling.mac.C.extra_bytes(this) + HEARD, rolling.mac.C.now())
+        if kind == 0 && rolling.mac.C.sample_ok(sample) && is_complete(sample) {
+            let at = rolling.mac.C.extra_bytes(this)
+            let pts = rolling.mac.C.sample_pts(sample)
+            let input = rolling.mac.peek<rolling.mac.Obj>(at + INPUT)
+            let n = rolling.mac.peek<u64>(at + FRAMES)
+            // Once only, even when the first picture isn't taken: a second time ends the program.
+            if rolling.mac.peek<f64>(at + FIRST) <= 0.0 && rolling.mac.C.get_i64(
+                rolling.mac.peek<rolling.mac.Obj>(at + WRITER), rolling.mac.C.sel(c"status")
+            ) == 1 {
+                rolling.mac.C.set_time(
+                    rolling.mac.peek<rolling.mac.Obj>(at + WRITER), rolling.mac.C.sel(c"startSessionAtSourceTime:"), pts
+                )
+                rolling.mac.poke<f64>(at + FIRST, rolling.mac.C.time_seconds(pts))
+            }
+            if rolling.mac.C.get_bool(input, rolling.mac.C.sel(c"isReadyForMoreMediaData"))
+                    && rolling.mac.C.with_bool(input, rolling.mac.C.sel(c"appendSampleBuffer:"), sample) {
+                rolling.mac.poke<u64>(at + FRAMES, n + 1)
+            } else {
+                rolling.mac.poke<u64>(at + DROPPED, rolling.mac.peek<u64>(at + DROPPED) + 1)
+            }
+        }
+        // Sound arrives on the same queue, so it can't race the first frame that opens the movie.
+        if kind == 1 && rolling.mac.C.sample_ok(sample) {
+            let at = rolling.mac.C.extra_bytes(this)
+            let input = rolling.mac.peek<rolling.mac.Obj>(at + SOUND)
+            if is_loud(sample) { rolling.mac.poke<f64>(at + LOUD, rolling.mac.C.now()) }
+            if rolling.mac.peek<u64>(at + FRAMES) > 0
+                    && rolling.mac.C.get_bool(input, rolling.mac.C.sel(c"isReadyForMoreMediaData")) {
+                let _ = rolling.mac.C.with_bool(input, rolling.mac.C.sel(c"appendSampleBuffer:"), sample)
+            }
+        }
+    }
+}
+
+/// Whether a piece of sound can be heard. One number in sixteen is plenty to tell.
+fn is_loud(sample: rolling.mac.Obj) -> bool needs { rolling.mac.C, std.Unsafe } {
+    let b = rolling.mac.C.sample_bytes(sample)
+    if b.raw == 0 { return false }
+    let n = rolling.mac.C.bytes_length(b)
+    if n < 64 { return false }
+    let room = rolling.mac.C.calloc(1, n + 8)
+    let _ = rolling.mac.C.bytes_copy(b, 0, n, room)
+    let sum: f64 = 0.0
+    let i: u64 = 0
+    while i + 4 <= n {
+        let v = rolling.mac.peek<f32>(room + i).to_f64()
+        sum += v * v
+        i += 64
+    }
+    rolling.mac.C.free(room)
+    // 50 dB below full, squared.
+    sum / (n / 64).to_f64() > 0.00001
+}
+
+/// ScreenCaptureKit also sends "nothing changed" samples with no picture; status 0 means a frame.
+fn is_complete(sample: rolling.mac.Obj) -> bool needs { rolling.mac.C } {
+    let notes = rolling.mac.C.sample_notes(sample, false)
+    if rolling.mac.count(notes) == 0 { return false }
+    let status = field(rolling.mac.item(notes, 0), "SCStreamUpdateFrameStatus")
+    status.raw != 0 && rolling.mac.C.get_i64(status, rolling.mac.C.sel(c"longLongValue")) == 0
+}
+
+fn delegate_class() -> rolling.mac.Obj needs { rolling.mac.C, Callbacks } {
+    let known = rolling.mac.C.class(c"RollingFrames")
+    if known.raw != 0 { return known }
+    let k = rolling.mac.C.new_class(rolling.mac.C.class(c"NSObject"), c"RollingFrames", 0)
+    let _ = rolling.mac.C.add_method(
+        k, rolling.mac.C.sel(c"stream:didOutputSampleBuffer:ofType:"), Callbacks.on_frame_fn().raw(), c"v@:@@q"
+    )
+    let _ = rolling.mac.C.add_method(
+        k, rolling.mac.C.sel(c"stream:didStopWithError:"), Callbacks.on_cut_fn().raw(), c"v@:@@"
+    )
+    rolling.mac.C.register_class(k)
+    k
+}

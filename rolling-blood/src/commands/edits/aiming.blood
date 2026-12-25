@@ -1,0 +1,196 @@
+/// Where the cameras go: zooms, zooms that follow something, and the 3D camera.
+namespace rolling.cli
+
+/// Zooms in on something for a while.
+fn zoom(
+    mut o: Open, mut w: Words
+) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { Usage, Oops, std.sys.IoError } {
+    let some = false
+    if w.take("clicks") is .Some(v) {
+        o.edit.auto = is_on(v)
+        some = true
+    }
+    if w.has("clear") {
+        o.edit.zooms = []
+    } else if numbered(mut w, "remove", o.edit.zooms.len(), "zoom")? is .Some(i) {
+        o.edit.zooms = left_of(o.edit.zooms, i)
+    } else if !some || w.options.len() > 0 {
+        let at = numbered(mut w, "change", o.edit.zooms.len(), "zoom")?
+        let z = if at is .Some(i) {
+            o.edit.zooms[i]
+        } else {
+            rolling.track.Zoom { start: 0.0, end: 0.0, aim: .Pointer }
+        }
+        let (a, b) = o.moments(mut w, if at.is_some() { .Some((z.start, z.end)) } else { .None }, 2.5, "it")?
+        z.start = a
+        z.end = b
+        z.scale = w.number("scale", z.scale, 1.0, 8.0)?
+        z.time = w.number("time", z.time, 0.0, 10.0)?
+        let how = curve(mut w)?
+        if !how.is_empty() { z.curve = rolling.look.curve_number(how) }
+        let x = w.number("x", -1.0, 0.0, o.track.width)?
+        let y = w.number("y", -1.0, 0.0, o.track.height)?
+        if x >= 0.0 && y >= 0.0 {
+            z.x = x
+            z.y = y
+            z.aim = .Spot
+        } else if x >= 0.0 || y >= 0.0 {
+            fail Usage { why: "Give both --x and --y, in points from the window's top left." }
+        }
+        if w.take("on") is .Some(v) {
+            if v != "clicks" && v != "pointer" {
+                fail Usage { why: "--on is clicks or pointer. For a place give --x and --y." }
+            }
+            z.aim = if v == "clicks" { .Clicks } else { .Pointer }
+        }
+        if at is .Some(i) { o.edit.zooms[i] = z } else { o.edit.zooms.push(z) }
+        o.edit.zooms.sort_by { a, b => earlier(a.start, b.start) }
+    }
+    w.done()?
+    o.moved()
+}
+
+/// Adds a zoom that follows whatever is at a place as it moves, or takes those out.
+fn track(
+    mut o: Open, mut w: Words
+) needs {
+    rolling.mac.C, rolling.follow.Pixels, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
+} fails { Usage, Oops, std.sys.IoError } {
+    if w.has("clear") {
+        w.done()?
+        o.edit.zooms = o.edit.zooms.filter { z => !(z.aim is .Thing) }
+        o.moved()
+        return
+    }
+    let x = w.number("x", -1.0, 0.0, o.track.width)?
+    let y = w.number("y", -1.0, 0.0, o.track.height)?
+    if x < 0.0 || y < 0.0 {
+        fail Usage { why: "Say when and where it is: --at SECONDS --x X --y Y, in points from the window's top left." }
+    }
+    let (at, until) = o.moments(mut w, .None, 6.0, "it")?
+    if at >= rolling.edit.SPACE { fail Oops { why: "Only what was recorded can be followed, not what was put in." } }
+    let z = rolling.track.Zoom {
+        start: at
+        end: until
+        scale: w.number("scale", 2.2, 1.0, 8.0)?
+        aim: .Thing
+        path: o.track.paths.len()
+        time: w.number("time", 0.0, 0.0, 10.0)?
+        curve: rolling.look.curve_number(curve(mut w)?)
+    }
+    let box = w.number("box", 80.0, 8.0, 2000.0)?
+    w.done()?
+    let path = rolling.follow.path(rolling.take.movie(o.dir), o.track.width, x, y, box, at, until) catch {
+        rolling.reel.Unreadable { why } => fail Oops { why }
+    }
+    if path.len() < 2 {
+        fail Oops {
+            why: "Couldn't follow what is there. Point at something with an edge or a colour of its own, or change --box to about its size."
+        }
+    }
+    let last = path[path.len() - 1]
+    o.track.paths.push(rolling.track.Path { samples: path })
+    o.traced = true
+    o.edit.zooms.push(z)
+    o.edit.zooms.sort_by { a, b => earlier(a.start, b.start) }
+    let lost = if last.t < until - 0.2 {
+        " It goes out of sight at ${round2(o.time.video(last.t))} seconds, where the camera stays."
+    } else {
+        ""
+    }
+    o.told("Followed from ${x.to_i64()},${y.to_i64()} to ${last.x.to_i64()},${last.y.to_i64()}.$lost")
+    o.moved()
+}
+
+/// Sends the 3D camera somewhere for a stretch of the video, or brings it back to the front.
+fn camera(
+    mut o: Open, mut w: Words
+) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { Usage, Oops, std.sys.IoError } {
+    if w.has("clear") {
+        o.edit.cams = []
+    } else if numbered(mut w, "remove", o.edit.cams.len(), "camera move")? is .Some(i) {
+        o.edit.cams = left_of(o.edit.cams, i)
+    } else {
+        let at = numbered(mut w, "change", o.edit.cams.len(), "camera move")?
+        let c = if at is .Some(i) { o.edit.cams[i].clone() } else { rolling.edit.Cam { start: 0.0, end: 0.0 } }
+        let route = w.take("path") ?? ""
+        let found = if route.is_empty() || route == "none" {
+            rolling.path.Route { stops: [], timed: false }
+        } else {
+            rolling.path.read(route, if c.path.is_empty() { c.pose } else { rolling.space.Pose {} }) catch {
+                rolling.path.Bad { why } => fail Usage { why }
+            }
+        }
+        // A path with times says how long the move is, unless something else does.
+        if found.timed {
+            let said = false
+            for x in w.options { if x.0 == "to" || x.0 == "for" { said = true } }
+            if !said { w.options.push(("for", round2(found.usual()))) }
+        }
+        let (a, b) = o.moments(mut w, if at.is_some() { .Some((c.start, c.end)) } else { .None }, 3.0, "it")?
+        c.start = a
+        c.end = b
+        if route == "none" { c.path = [] }
+        if !found.stops.is_empty() { walk(o, mut c, found)? }
+        if w.take("through") is .Some(h) {
+            let .Some(how) = rolling.path.way(h) else { fail Usage { why: "--through is flow, steady or rest." } }
+            c.through = how
+        }
+        if !c.path.is_empty() {
+            for x in w.options {
+                if one_of(["angle", "turn", "tilt", "roll", "x", "y", "size", "lens"], x.0) {
+                    fail Usage {
+                        why: "This move follows a path, so --${x.0} goes in the path itself. --path none takes the path off."
+                    }
+                }
+            }
+        }
+        aim_camera(mut c.pose, mut w)?
+        c.drift = w.number("drift", c.drift, -60.0, 60.0)?
+        c.time = w.number("time", c.time, 0.0, 10.0)?
+        let how = curve(mut w)?
+        if !how.is_empty() { c.curve = rolling.look.curve_number(how) }
+        if at is .Some(i) { o.edit.cams[i] = move c } else { o.edit.cams.push(move c) }
+        o.edit.cams.sort_by { a, b => earlier(a.start, b.start) }
+    }
+    w.done()?
+    o.moved()
+}
+
+/// Puts a camera's places where they come in its move.
+fn walk(o: Open, mut c: rolling.edit.Cam, found: rolling.path.Route) fails { Usage } {
+    let a = c.start
+    let b = c.end
+    let from = o.time.video(a)
+    let long = o.time.video(b - 0.001) - from
+    c.path = found.fitted(long + 0.02) catch { rolling.path.Bad { why } => fail Usage { why } }
+    // Where clips play faster or slower, the places still come when they were asked for.
+    if found.timed {
+        for k in 0..c.path.len() {
+            c.path[k].at = std.f64.clamp(
+                (o.time.source(from + found.stops[k].at) - a) / std.f64.max(0.001, b - a), 0.0, 1.0
+            )
+        }
+    }
+    c.pose = c.path[0].pose
+}
+
+/// Where a camera stands, from an angle by name and what is said by itself.
+fn aim_camera(mut p: rolling.space.Pose, mut w: Words) fails { Usage } {
+    if w.take("angle") is .Some(a) {
+        let .Some(found) = rolling.space.angle(a) else {
+            fail Usage {
+                why: "--angle is one of ${std.text.join([named(x.0) for x in rolling.space.ANGLES], ", ")}."
+            }
+        }
+        p = found
+    }
+    let most = rolling.space.FURTHEST
+    p.turn = w.number("turn", p.turn, 0.0 - most, most)?
+    p.tilt = w.number("tilt", p.tilt, 0.0 - most, most)?
+    p.roll = w.number("roll", p.roll, -45.0, 45.0)?
+    p.x = w.number("x", p.x, -1.0, 1.0)?
+    p.y = w.number("y", p.y, -1.0, 1.0)?
+    p.size = w.number("size", p.size, 0.2, 4.0)?
+    p.lens = w.number("lens", p.lens, 16.0, 135.0)?
+}

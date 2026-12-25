@@ -1,0 +1,142 @@
+/// Puts the frame that should be on the stage there.
+namespace rolling.studio
+
+/// Draws the frame that should be on the stage and hands it to the window.
+fn show(
+    mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>
+) needs { ui.WindowHost, ui.MacUnsafeHost, rolling.mac.C, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    if r.window(ui.app.MAIN) is .Some(w) {
+        s.w = w.w
+        s.h = w.h
+        s.scale = w.scale
+        arrange(mut s)
+    }
+    show_pointer(mut s, mut r)
+    s.busy = false
+    let hello = s.screen is .Hello
+    if hello { s.may_film = rolling.mac.C.may_record() }
+    if s.player.len() > 0 && (hello || s.screen is .Studio) { show_frame(mut s, mut r) }
+    if hello { let _ = load_one(mut s, mut r) }
+    if s.screen is .Studio {
+        ask_faces(mut s)
+        take_faces(mut s, mut r)
+    }
+    if !hello && !s.playing && !s.busy {
+        if load_one(mut s, mut r) {
+            s.busy = true
+        } else if s.screen is .Studio && !s.soon.is_empty() {
+            if s.soon == s.chosen { flip_play(mut s) }
+            s.soon = ""
+        } else if s.player.len() > 0 && s.screen is .Studio && s.now - s.changed > 0.3 { s.player[0].warm() }
+    }
+}
+
+/// Gives the pointer its shape, when that has changed.
+fn show_pointer(
+    mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>
+) needs { ui.WindowHost } {
+    let shape = shape(s)
+    if shape != s.cursor_is {
+        s.cursor_is = shape
+        let _ = r.with_window(ui.app.MAIN) { mut w =>
+            let _ = w.set_cursor(
+                if shape == 3 {
+                    .ResizeEW
+                } else if shape == 4 {
+                    .ResizeNS
+                } else if shape == 2 {
+                    .Text
+                } else if shape == 1 {
+                    .Pointer
+                } else {
+                    .Default
+                },
+            )
+        }
+    }
+}
+
+/// Shows the frame that is ready and starts drawing the next one.
+fn show_frame(
+    mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>
+) needs { ui.WindowHost, ui.MacUnsafeHost, rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let hello = s.screen is .Hello
+    if !hello { learn(mut s) }
+    let settled = if hello { hello_fly(mut s) } else { ease(mut s) }
+    if !hello && glide(mut s) { settled = false }
+    let holding = !(s.grab is .Nothing) && !(s.grab is .Seek) || s.stage_moved && s.staging || s.orbit.is_some()
+    let moving = !settled || holding || s.now - s.changed < 0.15
+    s.busy = moving
+    let (wide, tall) = frame_size(s, moving)
+    s.player[0].dress(s.shown, wide, tall)
+    // Speed and pauses change how long the video is.
+    if s.player[0].time.seconds != s.seconds { settle(mut s) }
+    if s.wall.ready() is .Some(next) {
+        if s.fade && s.picture.raw != 0 {
+            // The last picture stays underneath until the new one has come in over it.
+            s.under = s.picture
+            s.under_shape = s.picture_shape
+            s.fades += 1
+        }
+        s.fade = false
+        s.picture = next.image
+        s.picture_shape = next.shape
+        s.busy = true
+    }
+    if s.wall.has_room() && s.player[0].is_behind() { start_frame(mut s, mut r) }
+    if s.wall.is_busy() { s.busy = true }
+}
+
+/// How large the frame is drawn, in pixels.
+fn frame_size(s: State, moving: bool) -> (u64, u64) {
+    let hello = s.screen is .Hello
+    let (pw, ph) = fit(
+        s, if s.left { s.left_w + SEAM } else { 0.0 }, if has_panel(s) { s.right_w } else { 0.0 }, timeline_h(s)
+    )
+    // Drawn at the screen's own sharpness, up to full HD. While things move, a little under
+    // that, so that every step of the way gets drawn.
+    if hello {
+        pw = s.w
+        ph = s.h
+    }
+    let most: f32 = if hello { 3200.0 } else if moving { 1200.0 } else { 1920.0 }
+    let k = std.f32.min(s.scale, most / std.f32.max(pw, ph))
+    // While an edge of the window is dragged the last size will do: the video keeps its shape.
+    if s.sizing && !hello && s.player[0].wide > 0 {
+        (s.player[0].wide, s.player[0].tall)
+    } else {
+        (std.num.max(1u64, (pw * k / 2.0).to_u64()) * 2, std.num.max(1u64, (ph * k / 2.0).to_u64()) * 2)
+    }
+}
+
+/// Has the player draw the frame it should be at, on a place that isn't being shown.
+fn start_frame(
+    mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>
+) needs { ui.WindowHost, ui.MacUnsafeHost, rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    s.player[0].volume(s.settings.volume)
+    let (face, buffer, new) = s.wall.free(s.player[0].wide, s.player[0].tall, [s.picture, s.under])
+    if new {
+        if rolling.wall.slot(face) is .Some(slot) {
+            let _ = r.with_window(ui.app.MAIN) { mut w =>
+                let _ = w.bind_external(slot, .PixelBuffer, buffer.raw, true)
+            }
+        }
+    }
+    let bad = ""
+    let job = s.player[0].start(buffer) catch {
+        rolling.reel.Unreadable { why } => {
+            bad = why
+            .None
+        }
+    }
+    if !bad.is_empty() { warn(mut s, bad) }
+    if job is .Some(j) { s.wall.await(face, move j) }
+    if !s.player[0].trouble.is_empty() && s.note.text != s.player[0].trouble {
+        let why = s.player[0].trouble.clone()
+        warn(mut s, why)
+    }
+    // Put right, so there is nothing left to say about it.
+    if s.player[0].trouble.is_empty() && s.note.bad && s.note.text.starts_with("The shader ") {
+        s.note.until = 0.0
+    }
+}

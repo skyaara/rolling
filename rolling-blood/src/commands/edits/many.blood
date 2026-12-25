@@ -1,0 +1,281 @@
+/// Many changes at once, from a list or a program: all of them, or none when one can't be made.
+namespace rolling.cli
+
+/// Tells everything about how a take is edited, or makes a list of changes to it: all of them, or
+/// none when one can't be made. Pictures of what they come to are made before any of it is saved, so that
+/// when one can't be, the same command can be given again. With --try nothing is saved at all.
+pub fn edit(
+    mut w: Words
+) needs {
+    std.sys.Process
+    rolling.mac.C
+    rolling.control.Signals
+    rolling.follow.Pixels
+    std.sys.Clock
+    std.sys.Env
+    std.sys.Fs
+    std.sys.Stdio
+    std.Unsafe
+} fails { Usage, Oops, rolling.voice.Mute, std.sys.IoError } {
+    need(
+        w,
+        1,
+        "edit TAKE [--json], or edit TAKE CHANGES.js, or edit TAKE --do 'title(\"Hi\", { at: 1 })', or edit TAKE - to read them",
+    )?
+    let json = w.has("json")
+    let typed = w.take("do")
+    let only = w.has("try")
+    let shots = w.shots(full(w.take("output") ?? ""))?
+    if w.values.len() < 2 && typed.is_none() {
+        unchanged(shots, only)?
+        w.done()?
+        tell_all(opened(w.values[0])?, json)
+        return
+    }
+    if !shots.any() && !shots.to.is_empty() { fail Usage { why: "--output says where a --frame goes." } }
+    let text = changes_in(w, typed)?
+    let program = given(mut w, text, if typed.is_some() { "" } else { w.values[1].clone() }, true)?
+    w.done()?
+    let dir = take(w.values[0])?
+    let turn = alone(dir)?
+    defer let_in(move turn)
+    let was = step_of(dir)
+    let o = opened(dir)?
+    o.strict = json
+    o.trial = only
+    o.name_all()
+    let heard = o.voiced()
+    let wrong = try {
+        programmed(mut o, program)?
+        ""
+    } catch {
+        Spoiled { why } => why
+    }
+    if !wrong.is_empty() {
+        // A list of changes has no dashes in it.
+        let plain = if wrong.starts_with("Line ") { wrong.replace(" --", " ") } else { wrong.clone() }
+        fail Oops { why: "$plain Nothing was changed." }
+    }
+    let made = if shots.any() { seen(o, shots)? } else { [] }
+    o.hushed(heard)
+    if !only {
+        // Undone in one go.
+        let now = o.save(was)?
+        let elsewhere = now != was
+        let _ = done(dir, now)
+        // The Studio changed it meanwhile, and that is in the video too.
+        if elsewhere && shots.any() { made = seen(o, shots) catch { Oops { .. } => made } }
+    }
+    // What a script calls things means nothing to the next command.
+    o.ids = []
+    if json { tell_all(o, true) } else { o.tell_length() }
+    // What is asked for as JSON is only that.
+    for m in made { if json { say(m) } else { out(m) } }
+    if only { say("Nothing was saved.") }
+}
+
+/// Pictures and --try are about changes, so without any they are a mistake.
+fn unchanged(shots: Shots, only: bool) fails { Usage } {
+    if shots.any() {
+        fail Usage {
+            why: "To see it as it is: rolling render TAKE --sheet all.png, or --frame 3. With `edit` they show what your changes come to."
+        }
+    }
+    if only {
+        fail Usage {
+            why: "Say what to try: edit TAKE CHANGES.js --try, or edit TAKE --do 'title(\"Hi\", { at: 1 })' --try"
+        }
+    }
+}
+
+/// The list of changes to make: what was typed after --do, a file, or what another program writes.
+fn changes_in(
+    w: Words, typed: Option<str>
+) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Usage, Oops, std.sys.IoError } {
+    if typed is .Some(t) { return t.clone() }
+    if w.values[1] != "-" { return script(w.values[1])? }
+    let b = std.bytes.Bytes.new()
+    while std.sys.Stdio.read_in(mut b)? > 0 {}
+    b.to_str() catch { std.Malformed { .. } => fail Usage { why: "Those changes aren't plain text." } }
+}
+
+/// Pictures of a take with its changes so far.
+fn seen(
+    o: Open, shots: Shots
+) -> Vec<str> needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Oops } {
+    shots.shoot(o.dir, o.track, o.edit, o.look) catch {
+        Usage { why } => fail Oops { why: "$why Nothing was changed." }
+        rolling.export.Failed { why } => fail Oops { why: "$why Nothing was changed." }
+    }
+}
+
+/// Why one of many changes couldn't be made, and where it is written.
+struct Spoiled { why: str }
+
+/// Makes one change of many.
+fn one(
+    verb: str, mut o: Open, mut words: Words, place: str
+) needs {
+    std.sys.Process
+    rolling.mac.C
+    rolling.control.Signals
+    rolling.follow.Pixels
+    std.sys.Env
+    std.sys.Fs
+    std.sys.Stdio
+    std.Unsafe
+} fails { Spoiled } {
+    let wrong = try {
+        if !is_edit(verb) {
+            fail Usage {
+                why: "There's no change called $verb.${nearly(verb, [e.0.clone() for e in EDITS], "")} There are ${std.text.join([e.0.clone() for e in EDITS], ", ")}."
+            }
+        }
+        change(verb, mut o, mut words)?
+        ""
+    } catch {
+        Usage { why } => why
+        Oops { why } => why
+        rolling.voice.Mute { why } => why
+        std.sys.IoError { .. } => "Couldn't write beside the recording."
+    }
+    if !wrong.is_empty() { fail Spoiled { why: "$place: $wrong" } }
+}
+
+/// A change as a program makes it. `made` is what it calls the thing this puts in, if anything.
+@derive(std.Json)
+struct Change { verb: str, values: Vec<str>, options: Vec<Vec<str>>, made: str, line: u64, file: str }
+
+fn read_change(d: rolling.program.Did, n: u64) -> Change fails { Spoiled } {
+    std.json.decode<Change>(d.json) catch {
+        std.json.Bad { .. } => fail Spoiled { why: "Change ${n + 1} has something in it that isn't text or a number." }
+    }
+}
+
+/// Makes what a program did after the first `made` of its changes.
+fn catch_up(
+    mut o: Open, did: Vec<rolling.program.Did>, mut made: u64
+) needs {
+    std.sys.Process
+    rolling.mac.C
+    rolling.control.Signals
+    rolling.follow.Pixels
+    std.sys.Env
+    std.sys.Fs
+    std.sys.Stdio
+    std.Unsafe
+} fails { Spoiled } {
+    while made < did.len() {
+        let c = read_change(did[made], made)?
+        let words = Words { values: [o.dir.clone()], options: [] }
+        for v in c.values { words.values.push(v.clone()) }
+        for x in c.options { words.options.push((x[0].clone(), x[1].clone())) }
+        let first = o.next
+        one(c.verb, mut o, mut words, "${if c.file.is_empty() { "Line" } else { "${c.file}, line" }} ${c.line}")?
+        // What wasn't there before is what this made.
+        if !c.made.is_empty() && o.next > first { o.called.push((c.made.clone(), first)) }
+        made += 1
+    }
+}
+
+/// Whether a change has to speak, listen, film or watch, which can take longer than a program may run.
+fn is_slow(c: Change) -> bool {
+    if one_of(["say", "track", "add", "music"], c.verb) { return true }
+    for x in c.options { if one_of(["from-sound", "refresh"], x[0]) { return true } }
+    one_of(["change", "copy"], c.verb) && c.values.len() > 0 && one_of(["say", "line", "lines", "music"], c.values[0])
+}
+
+/// What a program is changing, while it runs.
+struct Bench { open: Vec<Open>, made: u64, wrong: str }
+
+service Work {
+    fn swap(move with: Bench) -> Bench
+}
+
+layer Work.Kept: Work {
+    let kept: std.sync.Shared<std.sync.Mutex<Bench>> = std.sync.Shared.new_mutex<Bench>(Bench {
+        open: [], made: 0, wrong: ""
+    })
+    fn swap(move with: Bench) -> Bench {
+        std.sync.Shared.with_mutex<Bench, Bench>(kept, |mut b: Bench| -> Bench { std.mem.replace(mut b, with.clone()) })
+    }
+}
+
+fn nothing() -> Bench { Bench { open: [], made: 0, wrong: "" } }
+
+/// Tells a program about the video as its changes so far have left it, there and then.
+layer Telling: rolling.program.Live needs {
+    Work
+    std.sys.Process
+    rolling.mac.C
+    rolling.control.Signals
+    rolling.follow.Pixels
+    std.sys.Env
+    std.sys.Fs
+    std.sys.Stdio
+    std.Unsafe
+} {
+    fn answer(_json: str, did: Vec<rolling.program.Did>) -> Option<str> {
+        let b = Work.swap(nothing())
+        let slow = false
+        for i in b.made..did.len() {
+            let c = read_change(did[i], i) catch { Spoiled { .. } => continue }
+            if is_slow(c) { slow = true }
+        }
+        let out: Option<str> = .None
+        if !slow && b.wrong.is_empty() {
+            b.wrong = try {
+                catch_up(mut b.open[0], did, mut b.made)?
+                ""
+            } catch {
+                Spoiled { why } => why
+            }
+            if b.wrong.is_empty() { out = .Some(all_json(b.open[0])) }
+        }
+        let _ = Work.swap(move b)
+        out
+    }
+}
+
+/// Makes the changes a program does. It sees the video as its changes so far have left it.
+fn programmed(
+    mut o: Open, move g: rolling.program.Given
+) needs {
+    std.sys.Clock
+    std.sys.Process
+    rolling.mac.C
+    rolling.control.Signals
+    rolling.follow.Pixels
+    std.sys.Env
+    std.sys.Fs
+    std.sys.Stdio
+    std.Unsafe
+} fails { Spoiled } {
+    o.name_all()
+    provide { Work.Kept, Telling } {
+        let _ = Work.swap(Bench { open: [o.clone()], made: 0, wrong: "" })
+        try {
+            let ran = rolling.program.live(g)?
+            printed(ran, 0)
+            loop {
+                let b = Work.swap(nothing())
+                if !b.wrong.is_empty() { fail Spoiled { why: b.wrong } }
+                catch_up(mut b.open[0], ran.did, mut b.made)?
+                if ran.asks.is_empty() {
+                    o = b.open[0].clone()
+                    break
+                }
+                let now = all_json(b.open[0])
+                let _ = Work.swap(move b)
+                let next = rolling.program.live_on(mut g, ran, now)?
+                printed(next, ran.said.len())
+                ran = next
+            }
+        } catch {
+            Spoiled { why } => fail Spoiled { why }
+            rolling.script.Bad { line, why } => fail Spoiled {
+                why: if line > 0 { "Line $line: $why." } else { "$why." }
+            }
+        }
+    }
+}

@@ -1,0 +1,178 @@
+/// A recording while it goes on: how long it has been, where its windows are, what the pointer and the keys do, and
+/// what is asked of it.
+namespace rolling.capture
+
+/// Seconds since the first frame.
+pub fn Recorder.clock(r: Recorder) -> f64 needs { rolling.mac.C, std.Unsafe } {
+    rolling.mac.C.now() - rolling.mac.peek<f64>(r.state + FIRST)
+}
+/// Why macOS ended the recording early, or empty while it runs.
+pub fn Recorder.cut(r: Recorder) -> str needs { rolling.mac.C, std.Unsafe } {
+    if rolling.mac.peek<u64>(r.state + ENDED) == 0 {
+        let quiet = rolling.mac.C.now() - rolling.mac.peek<f64>(r.state + HEARD)
+        return if quiet < SILENCE { "" } else { "macOS stopped sending the picture." }
+    }
+    rolling.mac.why(rolling.mac.peek<rolling.mac.Obj>(r.state + REASON), "macOS ended the recording.")
+}
+/// When the app was last heard, on the Mac's running clock.
+pub fn Recorder.sounded(r: Recorder) -> f64 needs { std.Unsafe } { rolling.mac.peek<f64>(r.state + LOUD) }
+
+/// Keeps the picture on the window after it moves.
+fn follow(r: Recorder) needs { rolling.mac.C, std.Unsafe } {
+    let cut = rolling.mac.Rect {
+        x: r.origin.x - r.corner.x, y: r.origin.y - r.corner.y, w: r.track.width, h: r.track.height
+    }
+    rolling.mac.C.put_rect(r.config, rolling.mac.C.sel(c"setSourceRect:"), cut)
+    let done = rolling.mac.Reply.done()
+    let _ = rolling.mac.C.with2(
+        r.stream, rolling.mac.C.sel(c"updateConfiguration:completionHandler:"), r.config, done.block
+    )
+}
+
+/// What is wrong with where a filmed window is now, or empty. The picture has the size and the display
+/// it began with.
+pub fn oddity(f: rolling.mac.Rect, w: f64, h: f64, desk: rolling.mac.Rect) -> str {
+    let x = f.x + f.w / 2.0
+    let y = f.y + f.h / 2.0
+    if desk.w > 0.0 && (x < desk.x || y < desk.y || x > desk.x + desk.w || y > desk.y + desk.h) {
+        return "The window went to another screen, so the video is blank there. Keep it on the screen it began on."
+    }
+    if f.w > w + 2.0 || f.h > h + 2.0 {
+        return "The window was made larger, so the video shows part of it. Set its size before filming."
+    }
+    if f.w < w - 2.0 || f.h < h - 2.0 {
+        return "The window was made smaller, so the video has empty space beside it. Set its size before filming."
+    }
+    ""
+}
+
+/// Keeps up with the window as it moves. Call it often; it looks ten times a second.
+pub fn Recorder.watch(mut r: Recorder) needs { rolling.mac.C, std.Unsafe } {
+    let t = r.clock()
+    if r.origin_at >= 0.0 && t - r.origin_at <= 0.1 { return }
+    let pool = rolling.mac.C.pool_push()
+    for i in 0..r.windows.len() { r.corners[i] = window_origin(r.windows[i].id, r.corners[i]) }
+    if r.follows {
+        if r.origin_at >= 0.0 && !on_screen(r.windows[0].id) { r.away += t - r.origin_at }
+        let was = r.origin
+        r.origin = r.corners[0]
+        if was.x != r.origin.x || was.y != r.origin.y { follow(r) }
+        if r.odd.is_empty() {
+            let why = if seen_at(r.windows[0].id) is .Some(f) {
+                oddity(f, r.track.width, r.track.height, r.desk)
+            } else {
+                ""
+            }
+            // Half a second of it, so a window that is only passing through isn't mentioned.
+            r.odd_for = if why.is_empty() { 0 } else { r.odd_for + 1 }
+            if r.odd_for >= 5 { r.odd = why }
+        }
+    }
+    r.origin_at = t
+    rolling.mac.C.pool_pop(pool)
+}
+
+/// Whether the app in front is one being filmed.
+fn in_front(r: Recorder) -> bool needs { rolling.mac.C } {
+    if r.track.whole { return true }
+    let shop = rolling.mac.C.get(rolling.mac.C.class(c"NSWorkspace"), rolling.mac.C.sel(c"sharedWorkspace"))
+    let front = rolling.mac.C.get(shop, rolling.mac.C.sel(c"frontmostApplication"))
+    let pid = rolling.mac.C.get_i32(front, rolling.mac.C.sel(c"processIdentifier"))
+    for w in r.windows { if w.pid == pid { return true } }
+    false
+}
+
+/// Notes where the pointer is, and any shortcut being pressed. Of typing only the moment is
+/// kept, never the letter.
+pub fn Recorder.tick(mut r: Recorder) needs { rolling.mac.C, std.Unsafe } {
+    r.watch()
+    let pool = rolling.mac.C.pool_push()
+    let t = r.clock()
+    let e = rolling.mac.C.event_new(0)
+    let p = rolling.mac.C.event_at(e)
+    rolling.mac.C.cf_release(e)
+    r.track.samples.push(rolling.track.Sample {
+        t, x: p.x - r.origin.x, y: p.y - r.origin.y, down: rolling.mac.C.button_down(0, 0)
+    })
+    if r.listens {
+        let now: Vec<u16> = []
+        for code in 0..127u16 {
+            if !rolling.keys.is_modifier(code) && rolling.mac.C.key_held(0, code) { now.push(code) }
+        }
+        for code in now {
+            if r.held.contains(code) || !in_front(r) { continue }
+            let said = rolling.keys.worth(code, rolling.mac.C.flags_held(0), r.board)
+            if said.is_empty() {
+                r.track.typing.push(t)
+            } else {
+                r.track.keys.push(rolling.track.Key { t, text: said })
+            }
+        }
+        r.held = now
+        // 22 is the scroll wheel. A few marks a second are plenty to keep the moment.
+        let n = r.track.turns.len()
+        let inside = p.x >= r.origin.x
+            && p.y >= r.origin.y
+            && p.x <= r.origin.x + r.track.width
+            && p.y <= r.origin.y + r.track.height
+        if inside && rolling.mac.C.quiet_for(0, 22) < 0.05 && (n == 0 || t - r.track.turns[n - 1] > 0.25) {
+            r.track.turns.push(t)
+        }
+    }
+    rolling.mac.C.pool_pop(pool)
+}
+
+/// Does what `rolling mark` asked for, `t` seconds into the recording.
+pub fn Recorder.obey(mut r: Recorder, o: rolling.control.Order, t: f64) needs { rolling.mac.C } {
+    if o.what == "marker" { r.track.marks.push(rolling.track.Mark { t, name: o.text.clone() }) }
+    if o.what == "say" && !o.text.is_empty() {
+        r.asked.push(Asked { t, text: o.text.clone(), voice: o.voice.clone(), pace: o.pace, place: o.place.clone() })
+    }
+    // It was read once already when it was asked for, so this is for one typed by hand. A mark says why
+    // it changed nothing.
+    if o.what == "camera" {
+        rolling.path.steer(mut r.track.cams, t, o.words) catch {
+            rolling.path.Bad { why } => r.track.marks.push(rolling.track.Mark { t, name: why })
+        }
+    }
+    if o.what != "zoom" && o.what != "out" { return }
+    let n = r.track.zooms.len()
+    if n > 0 && r.track.zooms[n - 1].end > t { r.track.zooms[n - 1].end = t }
+    if o.what == "out" { return }
+    // One with no end stays in until `zoom out`, another zoom or the end of the take.
+    let z = rolling.track.Zoom {
+        start: t
+        end: if o.seconds > 0.0 { t + o.seconds } else { 9_000_000.0 }
+        scale: o.scale
+        aim: .Pointer
+        time: o.time
+        curve: rolling.look.curve_number(o.curve)
+    }
+    // A place is given as the app counts, before what it draws was made larger.
+    let k = r.track.drawn
+    if o.spot {
+        z.aim = .Spot
+        z.x = o.x * k
+        z.y = o.y * k
+    }
+    if o.spot && o.track {
+        z.aim = .Thing
+        z.path = r.chase(t, o.x * k, o.y * k, o.size * k)
+    }
+    r.track.zooms.push(z)
+}
+
+/// Has whatever is at `x`, `y` followed from `t` on. Answers which of the track's paths it will be.
+pub fn Recorder.chase(mut r: Recorder, t: f64, x: f64, y: f64, size: f64) -> u64 {
+    let path = r.track.paths.len()
+    r.track.paths.push(rolling.track.Path { samples: [rolling.track.Sample { t, x, y, down: false }] })
+    r.chases.push(Chase { path, x, y, size })
+    path
+}
+
+/// How long to go between saves, when the last was `at` seconds in. A long track takes a while to
+/// write, and nobody minds losing half a minute of notes from half an hour.
+pub fn rest(at: f64) -> f64 { 4.0 + at / 60.0 }
+
+/// What is known so far, for saving along the way.
+pub fn Recorder.so_far(mut r: Recorder) needs { rolling.mac.C, std.Unsafe } { r.track.seconds = r.clock() }

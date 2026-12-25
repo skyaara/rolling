@@ -1,0 +1,109 @@
+/// A recording opened to be changed: one command at a time, read once, and written when all is done.
+namespace rolling.cli
+
+/// A take opened for changing: its folder, what was recorded, the changes, and how it plays. It is read
+/// once however many changes are made, and written once they have all been.
+struct Open {
+    dir: str
+    track: rolling.track.Track
+    edit: rolling.edit.Edit
+    look: rolling.look.Look
+    time: rolling.clock.Clock
+    /// Which of its files are to be written again.
+    changed: bool = false
+    dressed: bool = false
+    traced: bool = false
+    /// A name for each thing of each kind that stays with it as the others come and go, once something
+    /// asks for them, and what a script calls some of them.
+    ids: Vec<Vec<u64>> = []
+    next: u64 = 1
+    called: Vec<(str, u64)> = []
+    /// Whether what is printed has to be JSON and nothing else.
+    strict: bool = false
+    /// Whether the changes are only being tried, so that nothing may be left behind.
+    trial: bool = false
+}
+
+/// Says something about a change on the way.
+fn Open.told(o: Open, what: str) needs { std.sys.Stdio } { if o.strict { say(what) } else { out(what) } }
+
+/// The names of the spoken lines that are heard.
+fn Open.voiced(o: Open) -> Vec<u64> {
+    [o.ids[seat(.Line)][i] for i in 0..o.edit.lines.len() if rolling.words.heard_at(o.edit, o.time, i).is_some()]
+}
+
+/// Says which of the lines that were heard no longer are, once all that was asked for is done. One that was
+/// taken out was meant to go.
+fn Open.hushed(o: Open, was: Vec<u64>) needs { std.sys.Stdio } {
+    let now = o.voiced()
+    for i in 0..o.edit.lines.len() {
+        let id = o.ids[seat(.Line)][i]
+        if was.contains(id) && !now.contains(id) {
+            say(
+                "\"${o.edit.lines[i].text}\" isn't heard any more, since the moment it starts at was cut. `rolling move TAKE say ${i + 1} --at S` brings it back.",
+            )
+        }
+    }
+}
+
+fn Open.tell_length(o: Open) needs { std.sys.Stdio } { out("The video is ${round2(o.time.seconds)} seconds long.") }
+
+fn opened(name: str) -> Open needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { Oops } {
+    let dir = take(name)?
+    let track = loaded(dir)?
+    let lost = rolling.take.is_damaged(dir)
+    let edit = rolling.take.edit(dir, track)
+    if lost { say(rolling.take.LOST) }
+    let look = rolling.take.look(dir)
+    let time = rolling.clock.of(track, edit, look)
+    Open { dir, track, edit, look, time }
+}
+
+/// The edit was changed, so the video plays differently from here on.
+fn Open.moved(mut o: Open) {
+    o.changed = true
+    o.time = rolling.clock.of(o.track, o.edit, o.look)
+}
+
+/// One command's turn at changing a take. Another that wants to waits for it, so that neither writes
+/// over what the other did.
+linear struct Alone { fd: std.os.Fd }
+
+fn alone(dir: str) -> Alone needs { std.sys.Fs } fails { Oops, std.sys.IoError } {
+    let fd = std.sys.Fs.open(dir, .Read)?
+    errdefer std.sys.Fs.close(move fd) ?? ()
+    std.sys.Fs.lock(fd, .Exclusive)?
+    if !(std.sys.Fs.exists(rolling.take.notes(dir)) ?? false) {
+        fail Oops { why: "${std.path.file_name(dir) ?? dir} was renamed or deleted just now. Nothing was changed." }
+    }
+    Alone { fd: move fd }
+}
+
+fn let_in(move a: Alone) needs { std.sys.Fs } {
+    let Alone { fd } = move a
+    std.sys.Fs.close(move fd) ?? ()
+}
+
+/// Writes what was changed since the take was like `was`, and tells how it was just before. Something
+/// else, such as the Studio, may have changed it meanwhile, and that stays.
+fn Open.save(mut o: Open, was: Step) -> Step needs { std.sys.Fs } fails { std.sys.IoError } {
+    let now = step_of(o.dir)
+    if now != was {
+        let base = rolling.edit.from(o.track)
+        if !was.edit.is_empty() {
+            base = std.json.decode<rolling.edit.Edit>(was.edit) catch { std.json.Bad { .. } => base }
+            base.folded(o.track.seconds)
+        }
+        o.edit = o.edit.merged(base, rolling.take.edit(o.dir, o.track))
+        o.look = o.look.merged(rolling.look.read(was.look, rolling.look.Look {}), rolling.take.look(o.dir))
+        o.moved()
+    }
+    if o.traced { rolling.take.save(o.dir, o.track)? }
+    if o.changed { rolling.take.save_edit(o.dir, o.edit)? }
+    if o.dressed { std.sys.write_text(rolling.take.saved_look(o.dir), o.look.write())? }
+    now
+}
+
+fn round2(x: f64) -> str { rolling.look.short(std.f64.round(x * 100.0) / 100.0) }
+
+fn earlier(a: f64, b: f64) -> std.Ordering { if a < b { .Less } else if a > b { .Greater } else { .Equal } }

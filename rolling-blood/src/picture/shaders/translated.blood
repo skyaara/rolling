@@ -1,0 +1,207 @@
+/// What is done to a shader's Metal once it is translated: it is given the pictures it reads, and what
+/// takes long to work out is worked out on a coarser grid.
+namespace rolling.shade
+
+/// Stands in for `picture` while the shader is checked and translated: the language it is checked
+/// against has no pictures. The number marks it, so that it can be found and given its real body.
+const MARK: str = "0.73828125"
+
+const STAND_IN: str = """
+
+fn picture(uv: vec2f) -> vec4f {
+  return vec4f(uv * 0.73828125, frame.time, 1.0);
+}
+"""
+
+const SAMPLED: str = "float4 c = _t.sample(sampler(coord::normalized, address::clamp_to_edge, filter::linear), v0); return c.a > 0.0f ? float4(c.rgb / c.a, c.a) : float4(0.0f);"
+
+/// The same for a cut, which has two pictures. How far along it is comes where a page would have its pointer.
+const SECOND: str = "0.65234375"
+
+const CUT_IN: str = """
+
+fn before(uv: vec2f) -> vec4f {
+  return vec4f(uv * 0.73828125, frame.time, 1.0);
+}
+fn after(uv: vec2f) -> vec4f {
+  return vec4f(uv * 0.65234375, frame.time, 1.0);
+}
+fn progress() -> f32 {
+  return frame.pointer.x;
+}
+"""
+
+/// Has the function with `mark` in it read the picture called `from` instead.
+fn reading(code: str, mark: str, picture: str) -> str fails { Broken } {
+    let at = code.find(mark) catch { NotFound { .. } => fail Broken { why: "The shader can't read the picture." } }
+    let from = at
+    while from > 0 && !code[from..code.len()].starts_with("return ") { from -= 1 }
+    let to = code.find_from(";", at) catch {
+        NotFound { .. } => fail Broken { why: "The shader can't read the picture." }
+    }
+    "${code[0..from]}${SAMPLED.replace("_t.", "$picture.")}${code[to + 1..code.len()]}"
+}
+
+/// Gives a translated shader the picture: `picture` reads it, and every function is handed it
+/// wherever it is handed the frame's own values. A cut is given both of its pictures.
+pub fn threaded(code: str, cut: bool = false) -> str fails { Broken } {
+    // A cut may have use for only one of them, and what isn't called isn't in the translation.
+    let one = cut && !code.contains(MARK) && code.contains(SECOND)
+    let whole = if one { code.clone() } else { reading(code, MARK, "_t")? }
+    if cut && whole.contains(SECOND) { whole = reading(whole, SECOND, "_n")? }
+    let taken = if cut { ", texture2d<float> _t, texture2d<float> _n" } else { ", texture2d<float> _t" }
+    let slots = if cut {
+        ", texture2d<float> _t [[texture(0)]], texture2d<float> _n [[texture(1)]]"
+    } else {
+        ", texture2d<float> _t [[texture(0)]]"
+    }
+    let handed = if cut { ", _t, _n" } else { ", _t" }
+    let out = ""
+    let done: u64 = 0
+    loop {
+        let at = whole.find_from("_f", done) catch { NotFound { .. } => break }
+        let after = at + 2
+        out.push(whole[done..after])
+        done = after
+        // Another name that only starts the same is left alone.
+        if at == 0 || after >= whole.len() || is_word(whole.byte(after)) { continue }
+        let before = whole.byte(at - 1)
+        if before == 38 {
+            let slot = " [[buffer(0)]]"
+            if whole[after..whole.len()].starts_with(slot) {
+                out.push("$slot$slots")
+                done = after + slot.len()
+            } else { out.push(taken) }
+        } else if !is_word(before) && (whole.byte(after) == 44 || whole.byte(after) == 41) { out.push(handed) }
+    }
+    out.push(whole[done..whole.len()])
+    out
+}
+
+/// How many points there are down a picture's shorter side, that a shader's `field` is worked out at.
+const MESH: u64 = 276
+
+const FIELD: str = "(float2 v0, constant Frame &_f, constant Params &_p"
+
+/// How many values a shader's `once` can work out.
+const KEPT: u64 = 29
+
+const ONCE: str = "(int v0, constant Frame &_f, constant Params &_p"
+
+/// Has `field` worked out at the points of a fine grid over the picture instead of at every pixel,
+/// and blended in between. A shader writes `fn field(px: vec2f) -> vec4f` for what takes long to work
+/// out and changes gently from place to place, and reads `field(px)` in `shade`. What is the same all
+/// over the picture goes in `fn once(k: i32) -> vec4f`, which `field` reads: a first small pass works
+/// it out a single time. Code it can't be done to stays as it is, and draws the same, only slower.
+pub fn meshed(code: str) -> str { rewritten(code) catch { NotFound { .. } => code.clone() } }
+
+/// How many steps of the grid it takes to cover `side` of a picture whose other side is `other`.
+fn across(side: u64, other: u64) -> u64 {
+    let least = std.num.max(1u64, std.num.min(side, other))
+    (side * MESH + least - 1) / least
+}
+
+fn is_meshed(code: str) -> bool { code.contains("fragment float4 shader_field(") }
+fn has_once(code: str) -> bool { code.contains("fragment float4 shader_once(") }
+
+/// The name of the function that starts with `sign` and is called between `body` and `last`, other
+/// than `but`, or nothing.
+fn called(code: str, sign: str, body: u64, last: u64, but: str) -> str {
+    let from: u64 = 0
+    loop {
+        let at = code.find_from("static float4 ", from) catch { NotFound { .. } => return "" }
+        let open = code.find_from("(", at) catch { NotFound { .. } => return "" }
+        let name = code[at + 14..open].clone()
+        if name != but && code[open..code.len()].starts_with(sign) && code[body..last].contains("$name(") {
+            return name
+        }
+        from = open
+    }
+}
+
+/// Has the function between `field` and `shut` look up what `once` works out, and adds the pass that works
+/// it out. `counted` is what else `once` is handed.
+fn reading_kept(code: str, once: str, field: u64, shut: u64, counted: str) -> str fails { NotFound } {
+    let read = ""
+    let done = field
+    loop {
+        let at = code.find_from("$once(", done) catch { NotFound { .. } => break }
+        if at > shut { break }
+        let which = at + once.len() + 1
+        let over = code.find_from(", _f, _p", which)?
+        read.push(code[done..at])
+        read.push("_k.read(uint2(uint(clamp(${code[which..over]}, 0, ${KEPT - 1})), 0u))")
+        done = code.find_from(")", over)? + 1
+    }
+    read.push(code[done..shut])
+    let sign = code[field..code.find_from(")", field)?].clone()
+    let told = "$sign, texture2d<float> _k"
+    // The declaration above says the same.
+    let before = code[0..field].clone().replace(sign, told)
+    let after = code[shut..code.len()].clone()
+    let out = "$before${read.replace(sign, told)}$after"
+    out.push(
+        "\nvertex float4 shader_all(uint i [[vertex_id]]) { return float4(float2(float((i << 1u) & 2u), float(i & 2u)) * 2.0f - 1.0f, 0.0f, 1.0f); }\n",
+    )
+    out.push(
+        "\nfragment float4 shader_once(float4 pos [[position]], constant Frame &_f [[buffer(0)]], constant Params &_p [[buffer(1)]]) {\n  thread uint _b = 0u;\n  return $once(int(pos.x), _f, _p$counted);\n}\n",
+    )
+    out
+}
+
+fn rewritten(code: str) -> str fails { NotFound } {
+    // The entries come last, and are written anew.
+    let end = code.find("\nvertex float4 shader_vs")?
+    let tail = code[end..code.len()].clone()
+    let named = tail.find("clamp(")? + 6
+    let main = tail[named..tail.find_from("(", named)?].clone()
+    let head = "static float4 $main("
+    let body = code.find_from(head, code.find(head)? + 1)?
+    let last = code.find_from("\n}\n\n", body)?
+    // The one it reads that takes a place and gives back four numbers.
+    let call = called(code, FIELD, body, last, main)
+    if call == "" || std.num.max(body, last) >= end { fail NotFound {} }
+    let budget = if code.contains("$call$FIELD, thread uint &_b") { ", _b" } else { "" }
+    let asked = code.find_from("$call(", body)?
+    let stop = code.find_from(")", asked)? + 1
+    // Read a second time, it may be for another place.
+    if stop > last || code[stop..last].contains("$call(") { fail NotFound {} }
+    let more = ", constant Params &_p"
+    let inner = "${code[body..asked]}_o${code[stop..last]}".replace(more, "$more, float4 _o")
+    let out = "${code[0..body]}$inner${code[last..end]}"
+    // The declaration is a line of its own above.
+    let plain = code[code.find(head)?..code.find_from(";", code.find(head)?)?].clone()
+    out = out.replace("$plain;", "${plain.replace(more, "$more, float4 _o")};")
+    let kept = ""
+    let field = out.find_from("static float4 $call(", out.find("static float4 $call(")? + 1)?
+    let shut = out.find_from("\n}\n\n", field)?
+    let once = called(out, ONCE, field, shut, main)
+    if once != "" {
+        out = reading_kept(
+            out, once, field, shut, if code.contains("$once$ONCE, thread uint &_b") { ", _b" } else { "" }
+        )?
+        kept = ", _k"
+    }
+    let strip = if kept == "" { "" } else { ", texture2d<float> _k [[texture(0)]]" }
+    out.push(
+        "\nvertex float4 shader_vs(uint i [[vertex_id]]) { return float4(float2(float((i << 1u) & 2u), float(i & 2u)) * 2.0f - 1.0f, 0.0f, 1.0f); }\n",
+    )
+    // A pixel for each point of the grid.
+    out.push(
+        "\nfragment float4 shader_field(float4 at [[position]], constant Frame &_f [[buffer(0)]], constant Params &_p [[buffer(1)]], constant float4 &_at [[buffer(2)]]$strip) {\n  thread uint _b = 0u;\n",
+    )
+    out.push("  return $call(floor(at.xy) * (min(_at.z, _at.w) / $MESH.0f) + _at.xy, _f, _p$budget$kept);\n}\n")
+    out.push(
+        "\nfragment float4 shader_fs_pm(constant Frame &_f [[buffer(0)]], constant Params &_p [[buffer(1)]], constant float4 &_at [[buffer(2)]], texture2d<float> _g [[texture(0)]], float4 pos [[position]]) {\n  thread uint _b = 0u;\n",
+    )
+    out.push(
+        "  float2 _start = _at.xy, _q = pos.xy * ($MESH.0f / min(_at.z, _at.w));\n  uint2 _i = uint2(_q);\n  float2 _w = _q - float2(_i);\n",
+    )
+    out.push(
+        "  float4 _o = mix(mix(_g.read(_i), _g.read(_i + uint2(1, 0)), _w.x), mix(_g.read(_i + uint2(0, 1)), _g.read(_i + 1), _w.x), _w.y);\n",
+    )
+    let last_of = tail.find("float4 c = clamp(")?
+    let whole = tail[last_of..tail.find_from("}", last_of)?].clone()
+    out.push("  ${whole.replace("_f, _p", "_f, _p, _o")}}\n")
+    out
+}

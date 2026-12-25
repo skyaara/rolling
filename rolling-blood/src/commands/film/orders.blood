@@ -1,0 +1,145 @@
+/// Talking to whoever is filming: `rolling mark`, `stop` and `status`.
+namespace rolling.cli
+
+/// Says something to whoever is filming.
+pub fn mark(
+    mut w: Words
+) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Usage, Oops, std.sys.IoError } {
+    need(
+        w,
+        1,
+        "mark zoom [SCALE] [SECONDS], mark zoom out, mark camera ANGLE, mark camera path \"0 left, 3 right\", mark camera out, mark say TEXT, or mark NAME",
+    )?
+    let first = w.values[0].clone()
+    let rest = std.text.join(w.values.slice(1, w.values.len()), " ")
+    let o = rolling.control.Order { what: "marker", text: std.text.join(w.values, " ") }
+    if (first == "marker" || first == "mark") && !rest.is_empty() { o.text = rest.clone() }
+    if first == "say" {
+        if rest.is_empty() { fail Usage { why: "Say what? rolling mark say \"Text\"" } }
+        o = rolling.control.Order {
+            what: "say", text: rest.clone(), voice: w.take("voice") ?? "", pace: w.number("pace", 0.0, 0.5, 2.0)?
+        }
+        if w.take("caption") is .Some(p) { o.place = caption_place(p)? }
+    } else if first == "camera" {
+        o = rolling.control.Order { what: "camera" }
+        for v in w.values.slice(1, w.values.len()) { o.words.push(worded(v)) }
+        for x in w.options { o.words.push(rolling.path.Said { name: x.0.clone(), value: x.1.clone() }) }
+        w.options = []
+        let tried: Vec<rolling.edit.Cam> = []
+        rolling.path.steer(mut tried, 0.0, o.words) catch { rolling.path.Bad { why } => fail Usage { why } }
+    } else if first == "zoom" && rest == "out" {
+        o = rolling.control.Order { what: "out" }
+    } else if first == "zoom" {
+        o = rolling.control.Order { what: "zoom" }
+        if w.values.len() > 1 { o.scale = ranged(w.values[1], "A zoom", 1.0, 8.0)? }
+        if w.values.len() > 2 { o.seconds = ranged(w.values[2], "How long", 0.0, 3600.0)? }
+        o.scale = w.number("scale", o.scale, 1.0, 8.0)?
+        o.seconds = w.number("for", o.seconds, 0.0, 3600.0)?
+        o.time = w.number("time", 0.0, 0.0, 10.0)?
+        o.curve = curve(mut w)?
+        let x = w.number("x", -1.0, 0.0, 20000.0)?
+        let y = w.number("y", -1.0, 0.0, 20000.0)?
+        if w.take("at") is .Some(at) {
+            let p = pair(at)?
+            x = p.0
+            y = p.1
+        }
+        if (x >= 0.0) != (y >= 0.0) { fail Usage { why: "A place needs both --x and --y." } }
+        if x >= 0.0 {
+            o.spot = true
+            o.x = x
+            o.y = y
+        }
+        o.size = w.number("box", 80.0, 8.0, 2000.0)?
+        o.track = w.has("track")
+        if o.track && !o.spot { fail Usage { why: "--track follows what is at --x and --y, so it needs both." } }
+    }
+    w.done()?
+    let .Some(n) = rolling.control.now() else { fail Oops { why: "Nothing is being filmed." } }
+    if n.phase != "filming" {
+        fail Oops {
+            why: if n.phase == "starting" {
+                "Filming hasn't begun yet."
+            } else {
+                "Filming is over; ${n.app} is being saved."
+            }
+        }
+    }
+    rolling.control.order(n.pid, std.json.encode(o))?
+    say("Noted in ${n.app}.")
+}
+
+/// Ends the recording being made, and waits until it is saved and its video is made.
+pub fn stop() needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Oops, std.sys.IoError } {
+    let .Some(n) = rolling.control.now() else { fail Oops { why: "Nothing is being filmed." } }
+    rolling.control.order(n.pid, "stop")?
+    let until = rolling.mac.C.now() + 60.0
+    let folder = n.folder.clone()
+    let said = false
+    loop {
+        let .Some(now) = rolling.control.now() else { break }
+        // Another may have begun already.
+        if now.pid != n.pid { break }
+        if !now.folder.is_empty() { folder = now.folder.clone() }
+        // A long video takes as long as it takes.
+        if now.phase == "rendering" {
+            until = rolling.mac.C.now() + 60.0
+            if !said {
+                said = true
+                say("Filming is over. Making the video.")
+            }
+        }
+        if rolling.mac.C.now() > until { fail Oops { why: "It was asked to stop, but hasn't finished saving yet." } }
+        let _ = rolling.mac.C.usleep(100_000)
+    }
+    if folder.is_empty() || !(std.sys.Fs.exists(folder) ?? false) {
+        say("Stopped before filming began.")
+        return
+    }
+    out(folder)
+    let video = rolling.library.made(folder)
+    if !video.is_empty() { out(video) }
+}
+
+pub fn status(
+    mut w: Words
+) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Usage } {
+    let json = w.has("json")
+    w.done()?
+    let free = std.f64.max(0.0, rolling.guard.free(standing(home())))
+    let .Some(n) = rolling.control.now() else {
+        out(
+            if json {
+                "{\"filming\":false,\"free\":$free}"
+            } else {
+                "Nothing is being filmed. ${size(free)} free for recordings."
+            },
+        )
+        return
+    }
+    let filming = n.phase == "filming"
+    let secs = if filming { rolling.mac.C.wall(0) - n.began } else { 0 }
+    let bytes = if n.folder.is_empty() { 0 } else { rolling.library.weight(n.folder) }
+    let left = if filming && n.limit > 0.0 { std.f64.max(0.0, n.limit - secs.to_f64()) } else { 0.0 }
+    if json {
+        out(
+            "{\"filming\":true,\"phase\":${std.json.encode(n.phase)},\"app\":${std.json.encode(n.app)},\"folder\":${std.json.encode(n.folder)},\"seconds\":$secs,\"limit\":${n.limit},\"left\":$left,\"percent\":${n.percent},\"bytes\":$bytes,\"free\":$free}",
+        )
+        return
+    }
+    if n.phase == "starting" {
+        out("Getting ready to film ${n.app}.")
+        return
+    }
+    if n.phase == "saving" {
+        out("Saving the recording of ${n.app}, in ${n.folder}.")
+        return
+    }
+    if n.phase == "rendering" {
+        out("Making the video of ${n.app}: ${n.percent}% done.")
+        return
+    }
+    out(
+        "Filming ${n.app} for ${rolling.studio.clock(secs.to_f64())}, into ${n.folder}. ${size(bytes.to_f64())} so far, ${size(free)} free.${if n.limit > 0.0 { " Stops by itself in ${rolling.studio.clock(left)}." } else { "" }}",
+    )
+}

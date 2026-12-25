@@ -1,0 +1,133 @@
+/// The timeline drawn with letters: a row for each kind of thing, and more where they overlap.
+namespace rolling.cli
+
+/// The lanes of the timeline, and what goes on each.
+const LANES: [(str, [rolling.arrange.What; 2], str); 6] = [
+    ("clips", [.Clip, .Clip], ""), ("zooms", [.Zoom, .Zoom], "zoom TAKE --from 2 --to 5"), (
+        "cameras", [.Camera, .Camera], "camera TAKE --from 2 --to 5 --angle left"
+    )
+    ("titles", [.Title, .Title], "title TAKE \"Text\" --at 1"), (
+        "words", [.Line, .Caption], "say TAKE \"Text\" --at 1, or caption"
+    ), ("music", [.Music, .Music], "music TAKE FILE")
+]
+
+/// Everything on one lane that is in the video, with the row it is on.
+fn Open.lane(o: Open, k: u64) -> Vec<(rolling.arrange.What, u64, rolling.track.Span, u64)> {
+    let all: Vec<(rolling.arrange.What, u64, rolling.track.Span)> = []
+    let kinds = LANES[k].1
+    let n: u64 = if kinds[0] == kinds[1] { 1 } else { 2 }
+    for j in 0..n {
+        for i in 0..o.count(kinds[j]) {
+            if rolling.arrange.place(o.edit, o.time, kinds[j], o.real(kinds[j], i)) is .Some(s) {
+                all.push((kinds[j], i, s))
+            }
+        }
+    }
+    let rows = rolling.arrange.rows([x.2 for x in all])
+    [(all[i].0, all[i].1, all[i].2, rows[i]) for i in 0..all.len()]
+}
+
+/// The row each thing of each kind is on. What isn't in the video is on the first.
+fn Open.all_rows(o: Open) -> Vec<Vec<u64>> {
+    let out: Vec<Vec<u64>> = []
+    for n in rolling.arrange.NAMES { out.push([0 for _ in 0..o.count(n.1)]) }
+    for k in 1..LANES.len() { for x in o.lane(k) { out[seat(x.0)][x.1] = x.3 } }
+    out
+}
+
+/// A recording's name, from its folder.
+fn called(dir: str) -> str { (std.path.file_name(dir) ?? dir.clone()).replace(".take", "") }
+
+/// What one is called on the timeline.
+fn Open.label(o: Open, what: rolling.arrange.What, i: u64) -> str {
+    let said = match what {
+        .Clip => if o.time.clips[i].take.is_empty() { kind_name(o.time.clips[i]) } else { called(o.time.clips[i].take) }
+        .Zoom => "${round2(if o.edit.zooms[i].scale > 0.0 { o.edit.zooms[i].scale } else { o.look.zoom })}x"
+        .Camera => if o.edit.cams[i].path.is_empty() { rolling.path.said(o.edit.cams[i].pose) } else { "path" }
+        .Title => rolling.letters.plainly(o.edit.titles[i])
+        .Caption => o.edit.captions[o.real(what, i)].text.clone()
+        .Line => o.edit.lines[i].text.clone()
+        .Music => o.edit.music[i].name.clone()
+    }
+    "${if what is .Caption { "caption " } else if what is .Line { "say " } else { "" }}${i + 1} $said"
+}
+
+/// How many letters wide the timeline is drawn.
+const WIDE: u64 = 84
+
+/// Draws the timeline: a row for each lane, and more where things overlap.
+pub fn timeline(mut w: Words) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Usage, Oops } {
+    need(w, 1, "timeline TAKE [--json]")?
+    let json = w.has("json")
+    w.done()?
+    let o = opened(w.values[0])?
+    if json {
+        out(all_json(o))
+        return
+    }
+    out("${std.path.file_name(o.dir) ?? o.dir}, ${round2(o.time.seconds)} seconds")
+    let step: f64 = 600.0
+    for x in [300.0f64, 120.0, 60.0, 30.0, 15.0, 10.0, 5.0, 2.0, 1.0, 0.5] { if o.time.seconds / x <= 8.0 { step = x } }
+    let marks: Vec<str> = [" " for _ in 0..WIDE + 8]
+    for i in 0..(o.time.seconds / step + 0.001).to_u64() + 1 {
+        written(mut marks, o.across(i.to_f64() * step), rolling.look.short(i.to_f64() * step), 8)
+    }
+    out("${padded("")}${std.text.join(marks, "")}")
+    for k in 0..LANES.len() {
+        let all = o.lane(k)
+        if all.is_empty() {
+            let kept = k > 0 && LANES[k].1.any { w => o.count(w) > 0 }
+            out(
+                "${padded(LANES[k].0)}${if kept { "none in the video: what they were on was cut. `rolling edit TAKE` lists them" } else { "nothing yet: rolling ${LANES[k].2}" }}",
+            )
+            continue
+        }
+        let high: u64 = 0
+        for x in all { high = std.num.max(high, x.3 + 1) }
+        for r in 0..high {
+            let cells: Vec<str> = [" " for _ in 0..WIDE]
+            for x in all {
+                if x.3 != r { continue }
+                let a = std.num.min(o.across(x.2.from), WIDE - 1)
+                let b = std.num.max(a + 1, o.across(x.2.to))
+                cells[a] = "["
+                if b - a >= 3 { cells[b - 1] = "]" }
+                if b - a >= 3 {
+                    let text = o.label(x.0, x.1)
+                    written(
+                        mut cells,
+                        a + 1,
+                        if b - a < 8 && text.len() > b - a - 2 { "${x.1 + 1}" } else { text },
+                        b - a - 2,
+                    )
+                } else if b - a == 2 {
+                    written(mut cells, a + 1, "${x.1 + 1}", 1)
+                }
+            }
+            out("${if r == 0 { padded(LANES[k].0) } else { padded("") }}${std.text.join(cells, "")}".trim_end())
+        }
+    }
+}
+
+fn padded(name: str) -> str {
+    let out = name.clone()
+    while out.len() < 8 { out.push(" ") }
+    out
+}
+
+/// Where a moment comes across the drawing.
+fn Open.across(o: Open, t: f64) -> u64 {
+    std.f64.round(std.f64.clamp(t / std.f64.max(0.1, o.time.seconds), 0.0, 1.0) * WIDE.to_f64()).to_u64()
+}
+
+/// Puts as much of some text as there is room for in a row of cells.
+fn written(mut cells: Vec<str>, at: u64, text: str, room: u64) {
+    let i = at
+    for c in text.chars() {
+        if i >= at + room || i >= cells.len() { return }
+        let one = ""
+        one.push_char(c)
+        cells[i] = if one == "\n" { " " } else { one }
+        i += 1
+    }
+}

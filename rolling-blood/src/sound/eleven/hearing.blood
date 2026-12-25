@@ -1,0 +1,167 @@
+/// Words heard by ElevenLabs: sending it a sound, and captions made of what it answers.
+namespace rolling.eleven
+
+/// A word that was heard, and from when to when, in seconds.
+@derive(Eq, Show)
+pub struct Word { pub text: str, pub from: f64, pub to: f64, pub glued: bool = false }
+
+@derive(std.Json)
+struct Piece { text: str = "", start: Option<f64> = .None, end: Option<f64> = .None, r#type: str = "word" }
+@derive(std.Json)
+struct Heard { words: Vec<Piece> }
+
+/// The words in an answer, in order. Laughter and the like are left out.
+pub fn words_in(raw: str) -> Vec<Word> fails { rolling.voice.Mute } {
+    let h = std.json.decode<Heard>(raw) catch {
+        std.json.Bad { .. } => fail rolling.voice.Mute { why: UNREADABLE.clone() }
+    }
+    let out: Vec<Word> = []
+    // Languages without spaces come a sign at a time, with nothing between.
+    let joined = false
+    let now: f64 = 0.0
+    for p in h.words {
+        if p.r#type == "audio_event" { continue }
+        let text = std.text.join(rolling.voice.words_of(p.text), " ")
+        if p.r#type == "spacing" || text.is_empty() {
+            joined = false
+            continue
+        }
+        let from = std.f64.max(now, sound_time(p.start, now))
+        let to = std.f64.max(from, sound_time(p.end, from))
+        now = from
+        let n = out.len()
+        if joined && n > 0 && out[n - 1].text.len() + text.len() <= 36 {
+            out[n - 1].text.push(text)
+            out[n - 1].to = to
+        } else {
+            let parts = rolling.voice.words_of(text)
+            for i in 0..parts.len() {
+                out.push(Word {
+                    text: parts[i].clone()
+                    from: from + (to - from) * i.to_f64() / parts.len().to_f64()
+                    to
+                    glued: joined && i == 0
+                })
+            }
+        }
+        joined = true
+    }
+    out
+}
+fn sound_time(t: Option<f64>, other: f64) -> f64 {
+    match t { .Some(x) => if std.f64.is_finite(x) && x >= 0.0 && x < 1000000.0 { x } else { other }, .None => other }
+}
+
+/// A silence this long starts a new caption.
+const PAUSE: f64 = 0.8
+
+/// Captions for what was heard, `at` seconds in, each of a length to read: they break where a
+/// sentence ends, at a pause, and before they get long.
+pub fn captions(words: Vec<Word>, at: f64, place: str) -> Vec<rolling.track.Caption> {
+    let out: Vec<rolling.track.Caption> = []
+    let from: u64 = 0
+    let size: u64 = 0
+    for i in 0..words.len() {
+        let w = words[i]
+        size += w.text.len() + 1
+        let last = i + 1 == words.len()
+        if !last
+                && !rolling.voice.ends_sentence(w.text)
+                && !words[i + 1].glued
+                && words[i + 1].from - w.to < PAUSE
+                && size + words[i + 1].text.len() <= rolling.voice.LONGEST
+                && i + 1 - from < rolling.voice.MOST_WORDS {
+            continue
+        }
+        let start = std.f64.max(0.0, at + words[from].from - 0.1)
+        // It stays a little after its last word, and is gone before the next one comes.
+        let stop = at + w.to + 0.4
+        if !last { stop = std.f64.min(stop, at + words[i + 1].from - 0.1) }
+        out.push(rolling.track.Caption {
+            start, end: std.f64.max(start + 0.2, stop), text: std.text.join(
+                [x.text.clone() for x in words.slice(from, i + 1)], " "
+            ), place: place.clone()
+            beats: [std.f64.max(0.0, at + x.from - start) for x in words.slice(from, i + 1)]
+        })
+        from = i + 1
+        size = 0
+    }
+    out
+}
+
+const HZ: u64 = 16000
+
+/// A sound as a file: so many numbers a second from -1 to 1, kept as 16 bits each.
+pub fn wav(samples: Vec<f32>) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity<u8>(44 + samples.len() * 2)
+    let size = samples.len() * 2
+    word_into(mut out, "RIFF")
+    number_into(mut out, 36 + size, 4)
+    word_into(mut out, "WAVEfmt ")
+    number_into(mut out, 16, 4)
+    number_into(mut out, 1, 2)
+    number_into(mut out, 1, 2)
+    number_into(mut out, HZ, 4)
+    number_into(mut out, HZ * 2, 4)
+    number_into(mut out, 2, 2)
+    number_into(mut out, 16, 2)
+    word_into(mut out, "data")
+    number_into(mut out, size, 4)
+    for x in samples {
+        let v = (
+            std.f32.round(
+                std.f32.clamp(if std.f32.is_finite(x) { x } else { 0.0 }, -1.0, 1.0) * 32767.0
+            ).to_i64() + 65536
+        ).to_u64()
+        out.push((v & 0xFF).to_u8())
+        out.push((v >> 8 & 0xFF).to_u8())
+    }
+    out
+}
+fn word_into(mut out: Vec<u8>, s: str) { for i in 0..s.len() { out.push(s.byte(i)) } }
+fn number_into(mut out: Vec<u8>, n: u64, bytes: u64) { for i in 0..bytes { out.push((n >> (i * 8) & 0xFF).to_u8()) } }
+
+/// The words said in a sound or video file. Only its sound is sent. `language` is a code such as
+/// `en`, or empty to have it worked out.
+pub fn listen(
+    path: str, language: str
+) -> Vec<Word> needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } fails { rolling.voice.Mute } {
+    if !has_key() {
+        fail rolling.voice.Mute { why: NO_KEY.clone() }
+    }
+    // The app's sound, and the microphone's where there is one.
+    let whole = rolling.sound.wave(path, 0, HZ)
+    let second = rolling.sound.wave(path, 1, HZ)
+    while whole.len() < second.len() { whole.push(0.0) }
+    for i in 0..second.len() { whole[i] += second[i] }
+    if whole.len() < HZ / 10 { fail rolling.voice.Mute { why: "There's no sound in it to listen to." } }
+    let loud = false
+    for x in whole {
+        if std.f32.abs(x) > 0.003 {
+            loud = true
+            break
+        }
+    }
+    // Nothing is sent for silence.
+    if !loud { fail rolling.voice.Mute { why: "Its sound is silent, so there are no words to find." } }
+    let dir = workshop()?
+    defer std.sys.Fs.remove_tree(dir) ?? ()
+    let file = std.path.join(dir, "sound.wav")
+    std.sys.Fs.write_atomic(file, wav(whole)) catch {
+        std.sys.IoError { .. } => fail rolling.voice.Mute {
+            why: "Couldn't write the sound to send. Check there's room on the disk."
+        }
+    }
+    let args: Vec<str> = [
+        "--form-string", "model_id=$EARS", "--form-string", "timestamps_granularity=word", "--form-string"
+        "tag_audio_events=false", "--form", "file=@\"$file\";type=audio/wav"
+    ]
+    if !language.is_empty() {
+        args.push("--form-string")
+        args.push("language_code=$language")
+    }
+    let long = whole.len().to_f64() / HZ.to_f64()
+    let words = words_in(ask("/v1/speech-to-text", args)?)?.filter { w => w.from <= long }
+    if words.is_empty() { fail rolling.voice.Mute { why: "ElevenLabs heard no words in it." } }
+    words
+}

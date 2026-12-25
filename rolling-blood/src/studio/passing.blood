@@ -1,0 +1,105 @@
+/// What happens as time goes by.
+namespace rolling.studio
+
+/// Part of the way from `a` to `b`, landing on it when close.
+fn toward(a: f64, b: f64, k: f64, close: f64) -> f64 { if std.f64.abs(b - a) <= close { b } else { a + (b - a) * k } }
+
+/// The same for a colour. Each part of it moves by at least one, or it would never get there.
+fn tint(a: u64, b: u64, k: f64) -> u64 {
+    if a == b || a == rolling.look.NONE || b == rolling.look.NONE { return b }
+    let out: u64 = 0
+    for part in [65536u64, 256, 1] {
+        let x = (a / part % 256).to_i64()
+        let far = (b / part % 256).to_i64() - x
+        let by = std.f64.round(far.to_f64() * k).to_i64()
+        if by == 0 { by = if far > 0 { 1 } else if far < 0 { -1 } else { 0 } }
+        out += (x + by).to_u64() * part
+    }
+    out
+}
+
+/// Brings what is on the stage closer to what was asked for. `true` once it is there.
+fn ease(mut s: State) -> bool {
+    let k = 1.0 - std.f64.exp(-std.f64.clamp(s.now - s.was, 0.001, 0.05) * 17.0)
+    let (w, h) = s.look.size(s.window_w, s.window_h)
+    s.shown_w = toward(s.shown_w, w.to_f64(), k, 2.0)
+    s.shown_h = toward(s.shown_h, h.to_f64(), k, 2.0)
+    let there = s.shown_w == w.to_f64() && s.shown_h == h.to_f64()
+    if s.shown == s.look { return there }
+    let n = s.look.clone()
+    let o = s.shown.clone()
+    n.glow = toward(o.glow, n.glow, k, 0.004)
+    n.angle = toward(o.angle, n.angle, k, 0.5)
+    n.blur = toward(o.blur, n.blur, k, 0.0005)
+    n.dim = toward(o.dim, n.dim, k, 0.004)
+    n.padding = toward(o.padding, n.padding, k, 0.0006)
+    n.corners = toward(o.corners, n.corners, k, 0.15)
+    n.shadow = toward(o.shadow, n.shadow, k, 0.005)
+    n.softness = toward(o.softness, n.softness, k, 0.0004)
+    n.zoom = toward(o.zoom, n.zoom, k, 0.01)
+    n.pointer = toward(o.pointer, n.pointer, k, 0.02)
+    n.key_size = toward(o.key_size, n.key_size, k, 0.0003)
+    n.caption_size = toward(o.caption_size, n.caption_size, k, 0.0003)
+    n.caption_x = toward(o.caption_x, n.caption_x, k, 0.001)
+    n.caption_y = toward(o.caption_y, n.caption_y, k, 0.001)
+    n.caption_solid = toward(o.caption_solid, n.caption_solid, k, 0.01)
+    n.bloom = toward(o.bloom, n.bloom, k, 0.004)
+    n.sweep = toward(o.sweep, n.sweep, k, 0.004)
+    n.edge_blur = toward(o.edge_blur, n.edge_blur, k, 0.004)
+    n.vignette = toward(o.vignette, n.vignette, k, 0.004)
+    n.grain = toward(o.grain, n.grain, k, 0.004)
+    n.pose = rolling.space.Pose {
+        turn: toward(o.pose.turn, n.pose.turn, k, 0.05), tilt: toward(o.pose.tilt, n.pose.tilt, k, 0.05), roll: toward(
+            o.pose.roll, n.pose.roll, k, 0.05
+        )
+        x: toward(o.pose.x, n.pose.x, k, 0.0005), y: toward(o.pose.y, n.pose.y, k, 0.0005), size: toward(
+            o.pose.size, n.pose.size, k, 0.001
+        ), lens: toward(o.pose.lens, n.pose.lens, k, 0.1)
+    }
+    n.start = tint(o.start, n.start, k)
+    n.middle = tint(o.middle, n.middle, k)
+    n.end = tint(o.end, n.end, k)
+    n.caption_color = tint(o.caption_color, n.caption_color, k)
+    n.caption_lit = tint(o.caption_lit, n.caption_lit, k)
+    n.caption_plate = tint(o.caption_plate, n.caption_plate, k)
+    s.shown = n
+    false
+}
+
+fn tick(mut s: State) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    s.was = s.now
+    s.now = rolling.mac.C.now()
+    s.today = rolling.mac.C.wall(0)
+    if s.player.len() > 0 {
+        s.player[0].tick()
+        s.at = s.player[0].at
+        s.playing = s.player[0].playing
+    }
+    hello_tick(mut s)
+    if s.sheet is .Access { hello_allowed(mut s) }
+    if !s.note.text.is_empty() && s.now > s.note.until { s.note.until = 0.0 }
+    // A script that is changing it saves too, one thing after another, so this waits until it is done.
+    if s.now - s.changed > 0.6 && s.now >= s.save_again && s.grab is .Nothing && s.changer.is_none() {
+        keep(mut s, true)
+        keep_dragged(mut s)
+    }
+    take_in(mut s)
+    if s.now - s.listed > 3.0 {
+        if s.screen is .Choosing {
+            refresh(mut s)
+        } else if s.looked && !s.playing && !s.busy {
+            s.listed = s.now
+            relist(mut s)
+            welcome_first(mut s)
+        }
+    }
+    hear_back(mut s)
+    hear_updater(mut s)
+    // Never in the middle of filming, or of making something.
+    if !s.updated.is_empty() && s.job.is_none() && s.talk.is_none() && s.changer.is_none() {
+        s.reopen = s.updated.clone()
+    }
+    hear_command(mut s)
+    hear_changer(mut s)
+    hear_job(mut s)
+}

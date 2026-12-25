@@ -16,10 +16,18 @@ fn crowded() -> State {
     for i in 0..60u64 {
         let t = i.to_f64() * 10.0
         all.push(Block { pick: .Zoom(i), lane: .Zooms, from: t, to: t + 4.0, text: "2.0×", mine: true })
-        all.push(Block { pick: .Title(i), lane: .Titles, from: t + 1.0, to: t + 8.0, text: "A weekend in Lisbon $i", mine: true })
-        all.push(Block { pick: .Line(i), lane: .Words, from: t, to: t + 9.0, text: "$i $long$long$long$long", mine: true })
+        all.push(Block {
+            pick: .Title(i), lane: .Titles, from: t + 1.0, to: t + 8.0, text: "A weekend in Lisbon $i", mine: true
+        })
+        all.push(Block {
+            pick: .Line(i), lane: .Words, from: t, to: t + 9.0, text: "$i $long$long$long$long", mine: true
+        })
     }
-    s.edit.music = [rolling.edit.Music { file: "", name: "Hum", seconds: 600.0, long: 600.0, beats: [i.to_f64() * 0.5 for i in 0..1200u64] }]
+    s.edit.music = [
+        rolling.edit.Music {
+            file: "", name: "Hum", seconds: 600.0, long: 600.0, beats: [i.to_f64() * 0.5 for i in 0..1200u64]
+        }
+    ]
     all.push(Block { pick: .Music(0), lane: .Music, from: 0.0, to: 600.0, text: "Hum", mine: true })
     s.blocks = all
     for l in LANES { stack_up(mut s.blocks, l) }
@@ -50,4 +58,8 @@ pub fn bench_plays_crowded(mut b: std.perf.Bencher) -> u64 { frames(mut b, crowd
 pub fn bench_points(mut b: std.perf.Bencher) -> u64 { frames(mut b, busy(1410.0, 860.0), false) }
 pub fn bench_points_crowded(mut b: std.perf.Bencher) -> u64 { frames(mut b, crowded(), false) }
 
-test "a crowded recording draws without anything out of place" { let s = crowded(); let w = drawn(s); assert said(w, "Hum") }
+test "a crowded recording draws without anything out of place" {
+    let s = crowded()
+    let w = drawn(s)
+    assert said(w, "Hum")
+}

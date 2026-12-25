@@ -1,0 +1,308 @@
+/// Numbers, times, dates, money and measures as people say them.
+namespace rolling.phonemes
+
+const SMALL: [str; 20] = [
+    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"
+    "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"
+]
+const TENS: [str; 10] = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]
+const LARGE: [(u64, str); 5] = [
+    (1_000_000_000_000, "trillion"), (1_000_000_000, "billion"), (1_000_000, "million"), (1000, "thousand")
+    (100, "hundred")
+]
+
+pub fn cardinal(n: u64) -> str {
+    if n < 20 { return SMALL[n].clone() }
+    if n < 100 { return if n % 10 == 0 { TENS[n / 10].clone() } else { "${TENS[n / 10]} ${SMALL[n % 10]}" } }
+    for l in LARGE {
+        if n < l.0 { continue }
+        let rest = n % l.0
+        return "${cardinal(n / l.0)} ${l.1}${if rest > 0 { " ${cardinal(rest)}" } else { "" }}"
+    }
+    ""
+}
+
+const ODD: [(str, str); 7] = [
+    ("one", "first"), ("two", "second"), ("three", "third"), ("five", "fifth"), ("eight", "eighth"), ("nine", "ninth")
+    ("twelve", "twelfth")
+]
+
+pub fn ordinal(n: u64) -> str {
+    let all = cardinal(n)
+    let from: u64 = 0
+    for i in 0..all.len() { if all.byte(i) == ' ' { from = i + 1 } }
+    let last = all[from..].clone()
+    let head = all[..from].clone()
+    for o in ODD { if last == o.0 { return "$head${o.1}" } }
+    if last.ends_with("y") { "$head${last[..last.len() - 1]}ieth" } else { "$head${last}th" }
+}
+
+/// `1985` as nineteen eighty five, `2005` as two thousand five.
+pub fn year(n: u64) -> str {
+    let low = n % 100
+    if n < 1000 || n > 9999 || n % 1000 < 10 { return cardinal(n) }
+    if low == 0 { return "${cardinal(n / 100)} hundred" }
+    if low < 10 { return "${cardinal(n / 100)} oh ${cardinal(low)}" }
+    "${cardinal(n / 100)} ${cardinal(low)}"
+}
+
+fn one_by_one(digits: str) -> str {
+    let out: Vec<str> = []
+    for i in 0..digits.len() {
+        if std.text.is_ascii_digit(digits.byte(i)) { out.push(SMALL[(digits.byte(i) - '0').to_u64()].clone()) }
+    }
+    std.text.join(out, " ")
+}
+
+fn is_digits(s: str) -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() { if !std.text.is_ascii_digit(s.byte(i)) { return false } }
+    true
+}
+
+fn whole(s: str) -> u64 { std.num.parse_u64(s) ?? 0 }
+
+/// Digits as they are said, `007` one at a time.
+fn counted(s: str) -> str {
+    if s.len() > 15 || s.len() > 1 && s.byte(0) == '0' { one_by_one(s) } else { cardinal(whole(s)) }
+}
+
+/// `3.14`, `1,200` or `2.0.1`, without a sign.
+fn amount(s: str) -> str {
+    let out: Vec<str> = []
+    let parts = s.replace(",", "").split(".")
+    for i in 0..parts.len() {
+        if parts[i].is_empty() { if i == 0 { continue } else { return one_by_one(s) } }
+        // After a point digits go one by one, but a version's parts are numbers.
+        out.push(if i > 0 && parts.len() == 2 { one_by_one(parts[i]) } else { counted(parts[i]) })
+    }
+    if parts[0].is_empty() { "point ${std.text.join(out, " point ")}" } else { std.text.join(out, " point ") }
+}
+
+/// What a measure is called, for one and for more.
+const UNITS: [(str, str, str); 53] = [
+    ("km", "kilometer", "kilometers"), ("m", "meter", "meters"), ("cm", "centimeter", "centimeters"), (
+        "mm", "millimeter", "millimeters"
+    ), ("kg", "kilogram", "kilograms"), ("g", "gram", "grams")
+    ("mg", "milligram", "milligrams"), ("lb", "pound", "pounds"), ("lbs", "pound", "pounds"), (
+        "oz", "ounce", "ounces"
+    ), ("ft", "foot", "feet"), ("mi", "mile", "miles"), ("mph", "mile per hour", "miles per hour")
+    ("km/h", "kilometer per hour", "kilometers per hour"), ("ms", "millisecond", "milliseconds"), (
+        "s", "second", "seconds"
+    ), ("sec", "second", "seconds"), ("secs", "second", "seconds"), ("min", "minute", "minutes")
+    ("mins", "minute", "minutes"), ("h", "hour", "hours"), ("hr", "hour", "hours"), ("hrs", "hour", "hours"), (
+        "KB", "kilobyte", "kilobytes"
+    ), ("kB", "kilobyte", "kilobytes"), ("MB", "megabyte", "megabytes")
+    ("GB", "gigabyte", "gigabytes"), ("TB", "terabyte", "terabytes"), (
+        "Kbps", "kilobit per second", "kilobits per second"
+    ), ("Mbps", "megabit per second", "megabits per second")
+    ("Gbps", "gigabit per second", "gigabits per second"), ("Hz", "hertz", "hertz"), (
+        "kHz", "kilohertz", "kilohertz"
+    ), ("MHz", "megahertz", "megahertz"), ("GHz", "gigahertz", "gigahertz")
+    ("px", "pixel", "pixels"), ("pt", "point", "points"), ("fps", "frame per second", "frames per second"), (
+        "°C", "degree Celsius", "degrees Celsius"
+    ), ("°F", "degree Fahrenheit", "degrees Fahrenheit")
+    ("°", "degree", "degrees"), ("W", "watt", "watts"), ("kW", "kilowatt", "kilowatts"), ("V", "volt", "volts"), (
+        "mAh", "milliamp hour", "milliamp hours"
+    ), ("L", "liter", "liters"), ("ml", "milliliter", "milliliters")
+    ("mL", "milliliter", "milliliters"), ("dB", "decibel", "decibels"), ("yd", "yard", "yards"), (
+        "yr", "year", "years"
+    ), ("yrs", "year", "years"), ("%", "percent", "percent")
+]
+
+fn unit(s: str, one: bool) -> str {
+    for u in UNITS { if u.0 == s { return if one { u.1.clone() } else { u.2.clone() } } }
+    ""
+}
+
+const MONEY: [(str, str, str, str, str); 5] = [
+    ("$", "dollar", "dollars", "cent", "cents"), ("€", "euro", "euros", "cent", "cents")
+    ("£", "pound", "pounds", "penny", "pence"), ("¥", "yen", "yen", "sen", "sen")
+    ("₹", "rupee", "rupees", "paisa", "paise")
+]
+const HEAPS: [(str, str); 7] = [
+    ("k", "thousand"), ("K", "thousand"), ("m", "million"), ("M", "million"), ("B", "billion"), ("bn", "billion")
+    ("T", "trillion")
+]
+
+fn is_heap(s: str) -> bool { s == "hundred" || s == "thousand" || s == "million" || s == "billion" || s == "trillion" }
+
+/// Which money a word starts with, as a place in `MONEY`.
+fn coin(s: str) -> Option<u64> {
+    for i in 0..MONEY.len() { if s.starts_with(MONEY[i].0) { return .Some(i) } }
+    .None
+}
+
+fn priced(s: str, next: str) -> str {
+    let .Some(k) = coin(s) else { return "" }
+    let c = MONEY[k]
+    let rest = s[c.0.len()..].clone()
+    let end = number_end(rest)
+    if end == 0 { return "" }
+    let sum = rest[..end].clone().replace(",", "")
+    let after = rest[end..].clone()
+    for h in HEAPS { if after == h.0 { return "${amount(sum)} ${h.1} ${c.2}" } }
+    if !after.is_empty() { return "${amount(sum)} ${c.2} ${mixed(after)}" }
+    // The word after says the money: five, then million dollars.
+    if is_heap(next) { return amount(sum) }
+    let parts = sum.split(".")
+    if parts.len() == 2 && parts[1].len() == 2 && is_digits(parts[0]) {
+        let big = whole(parts[0])
+        let small = whole(parts[1])
+        let cents = "${cardinal(small)} ${if small == 1 { c.3 } else { c.4 }}"
+        if small == 0 { return "${counted(parts[0])} ${if big == 1 { c.1 } else { c.2 }}" }
+        if big == 0 { return cents }
+        return "${counted(parts[0])} ${if big == 1 { c.1 } else { c.2 }} $cents"
+    }
+    "${amount(sum)} ${if sum == "1" { c.1 } else { c.2 }}"
+}
+
+/// Where the number a word starts with ends: `3.5MB` at 3, `1,200` at 5.
+fn number_end(s: str) -> u64 {
+    let end: u64 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if std.text.is_ascii_digit(c) {
+            end = i + 1
+            continue
+        }
+        // A mark counts only between digits, a comma only before three of them.
+        let more = i + 1 < s.len() && std.text.is_ascii_digit(s.byte(i + 1))
+        if c == '.' && more { continue }
+        if c == ','
+                && more
+                && i + 3 < s.len()
+                && std.text.is_ascii_digit(s.byte(i + 2))
+                && std.text.is_ascii_digit(s.byte(i + 3)) {
+            continue
+        }
+        break
+    }
+    end
+}
+
+const MONTHS: [(str, str); 12] = [
+    ("jan", "January"), ("feb", "February"), ("mar", "March"), ("apr", "April"), ("may", "May"), ("jun", "June"), (
+        "jul", "July"
+    ), ("aug", "August"), ("sep", "September"), ("oct", "October"), ("nov", "November"), ("dec", "December")
+]
+
+fn month(s: str) -> str {
+    let low = std.text.ascii_lower_str(s)
+    for m in MONTHS {
+        if low == m.0 || low == "sept" && m.0 == "sep" || low == std.text.ascii_lower_str(m.1) { return m.1.clone() }
+    }
+    ""
+}
+
+const DAYS: [(str, str); 10] = [
+    ("Mon", "Monday"), ("Tue", "Tuesday"), ("Tues", "Tuesday"), ("Wed", "Wednesday"), ("Thu", "Thursday"), (
+        "Thur", "Thursday"
+    ), ("Thurs", "Thursday"), ("Fri", "Friday"), ("Sat", "Saturday"), ("Sun", "Sunday")
+]
+
+/// Which half of the day is meant, as two letters.
+fn half(s: str) -> str {
+    let low = std.text.ascii_lower_str(s).replace(".", "")
+    if low == "am" { "A M" } else if low == "pm" { "P M" } else { "" }
+}
+
+fn clock(s: str, next: str) -> str {
+    let end = s.len()
+    while end > 0 && !std.text.is_ascii_digit(s.byte(end - 1)) { end -= 1 }
+    let tail = half(s[end..])
+    if end < s.len() && tail.is_empty() { return "" }
+    let p = s[..end].clone().split(":")
+    if p.len() < 2 || p.len() > 3 { return "" }
+    for x in p { if !is_digits(x) || x.len() > 2 { return "" } }
+    if p[1].len() != 2 || whole(p[1]) > 59 { return "" }
+    let low = whole(p[1])
+    let out = cardinal(whole(p[0]))
+    if p.len() == 3 {
+        out.push(" ${cardinal(low)} ${cardinal(whole(p[2]))}")
+    } else if low == 0 {
+        if tail.is_empty() && half(next).is_empty() { out.push(if whole(p[0]) > 12 { " hundred" } else { " o'clock" }) }
+    } else if low < 10 {
+        out.push(" oh ${cardinal(low)}")
+    } else {
+        out.push(" ${cardinal(low)}")
+    }
+    if tail.is_empty() { out } else { "$out $tail" }
+}
+
+/// `12/25/2024` and `2024-12-25`.
+fn dated(s: str) -> str {
+    let p = s.split(if s.contains("/") { "/" } else { "-" })
+    if p.len() != 3 { return "" }
+    for x in p { if !is_digits(x) { return "" } }
+    let (m, d, y) = if p[0].len() == 4 {
+        (whole(p[1]), whole(p[2]), whole(p[0]))
+    } else {
+        (whole(p[0]), whole(p[1]), whole(p[2]))
+    }
+    if m < 1 || m > 12 || d < 1 || d > 31 || p[0].len() != 4 && p[2].len() != 4 && p[2].len() != 2 { return "" }
+    "${MONTHS[m - 1].1} ${ordinal(d)} ${if y < 100 { cardinal(y) } else { year(y) }}"
+}
+
+fn shared_out(a: str, b: str) -> str {
+    let n = whole(a)
+    let d = whole(b)
+    if d == 2 { return if n == 1 { "one half" } else { "${cardinal(n)} halves" } }
+    if d == 4 { return if n == 1 { "one quarter" } else { "${cardinal(n)} quarters" } }
+    if d < 3 || d > 20 || n >= d { return "${cardinal(n)} over ${cardinal(d)}" }
+    "${cardinal(n)} ${ordinal(d)}${if n == 1 { "" } else { "s" }}"
+}
+
+/// A word that starts with a digit.
+fn numbered(prev: str, s: str, next: str) -> str {
+    if s.contains(":") {
+        let t = clock(s, next)
+        if !t.is_empty() { return t }
+    }
+    let low = std.text.ascii_lower_str(s)
+    if s.contains("/") || s.contains("-") {
+        let d = dated(s)
+        if !d.is_empty() { return d }
+        let over = s.split("/")
+        if over.len() == 2 && is_digits(over[0]) && is_digits(over[1]) { return shared_out(over[0], over[1]) }
+        let span = s.split("-")
+        // A telephone number has no ranges in it.
+        if span.len() > 1 && is_digits(s.replace("-", "")) && span[span.len() - 1].len() == 4 && span[0].len() == 3 {
+            return std.text.join([one_by_one(x) for x in span], ", ")
+        }
+        if span.len() == 2 && number_end(span[0]) > 0 && number_end(span[1]) > 0 {
+            return "${numbered("", span[0], "")} to ${numbered("", span[1], next)}"
+        }
+    }
+    let end = number_end(s)
+    let sum = s[..end].clone()
+    let after = s[end..].clone()
+    let plain = is_digits(sum)
+    if after.is_empty() {
+        if !month(prev).is_empty() && plain && sum.len() < 3 && whole(sum) > 0 && whole(sum) < 32 {
+            return ordinal(whole(sum))
+        }
+        if plain && sum.len() == 4 && whole(sum) > 1099 && whole(sum) < 2100 { return year(whole(sum)) }
+        return amount(sum)
+    }
+    if plain
+            && (low.ends_with("st") || low.ends_with("nd") || low.ends_with("rd") || low.ends_with("th"))
+            && after.len() == 2 {
+        return ordinal(whole(sum))
+    }
+    if plain && after == "s" && sum.ends_with("0") && (sum.len() == 4 || sum.len() == 2) && sum != "00" {
+        let decade = if sum.len() == 4 { year(whole(sum)) } else { cardinal(whole(sum)) }
+        return if decade.ends_with("y") { "${decade[..decade.len() - 1]}ies" } else { "${decade}s" }
+    }
+    let part = half(after)
+    if plain && !part.is_empty() { return "${cardinal(whole(sum))} $part" }
+    // 1080p is ten eighty, 720p seven twenty.
+    if plain && (after == "p" || after == "i") && whole(sum) >= 200 {
+        let top = whole(sum) / 100
+        let low = whole(sum) % 100
+        return "${cardinal(top)} ${if low == 0 { "hundred" } else { cardinal(low) }} $after"
+    }
+    let named = unit(after, sum == "1")
+    if !named.is_empty() { return "${amount(sum)} $named" }
+    "${amount(sum)} ${mixed(after)}"
+}

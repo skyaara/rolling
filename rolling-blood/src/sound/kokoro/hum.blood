@@ -1,0 +1,196 @@
+/// The arithmetic between the models: the hum and the breath under a voice, the tones in them, and
+/// turning tones back into sound.
+namespace rolling.kokoro
+
+/// Samples a second, and in each frame of pitch, of which there are 80 a second.
+pub const RATE: u64 = 24000
+const PITCH: u64 = 300
+
+@derive(std.Json)
+struct Weights { linear_weights: Vec<f64>, linear_bias: f64, weights_sha256: str = "" }
+
+/// The breath in the voice: noise in nine layers, weighed and added up. The same every time, so
+/// a line said twice sounds the same.
+@overflow(wrap)
+fn breath(weights: Vec<f64>) -> Vec<f32> {
+    let n = 2 * FRAMES * PITCH
+    let out: Vec<f32> = Vec.filled(n, 0.0f32)
+    // Seeded with 42, as the models were tried with.
+    let z: u64 = 42 + 0x9E37_79B9_7F4A_7C15
+    z = (z ^ z >> 30) * 0xBF58_476D_1CE4_E5B9
+    z = (z ^ z >> 27) * 0x94D0_49BB_1331_11EB
+    let state = z ^ z >> 31
+    let pairs = 9 * n / 2
+    for p in 0..pairs {
+        state = state ^ state << 13
+        state = state ^ state >> 7
+        state = state ^ state << 17
+        let a = state & 0xFF_FFFF
+        state = state ^ state << 13
+        state = state ^ state >> 7
+        state = state ^ state << 17
+        let b = state & 0xFF_FFFF
+        let at = 2 * p % n
+        let w = weights[2 * p / n].to_f32()
+        let size = std.f32.sqrt(-2.0 * std.f32.ln(std.f32.max(1.1920929e-7, a.to_f32() / 16777215.0))) * w
+        let (s, c) = std.f32.sin_cos(b.to_f32() / 16777215.0 * std.f32.TAU)
+        out[at] += size * c
+        out[at + 1] += size * s
+    }
+    out
+}
+
+/// The hum under a voice: a tone at its pitch and eight above it, or breath where it has none.
+fn hum(pitch: Vec<f32>, weights: Vec<f64>, bias: f64, noise: Vec<f32>, n: u64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(n)
+    // How many turns the tone has made by the middle of each frame. It has to be exact: a small
+    // error adds up over a long line until it is out of tune.
+    let turns: Vec<f64> = []
+    let sum: f64 = 0.0
+    for p in pitch {
+        sum += p.to_f64() / RATE.to_f64() * PITCH.to_f64()
+        turns.push(sum)
+    }
+    for i in 0..n {
+        let f = i / PITCH
+        let x = std.f64.clamp((i.to_f64() + 0.5) / PITCH.to_f64() - 0.5, 0.0, (turns.len() - 1).to_f64())
+        let lo = x.to_u64()
+        let hi = std.num.min(lo + 1, turns.len() - 1)
+        let voiced = pitch[std.num.min(f, pitch.len() - 1)] > 10.0
+        let v: f64 = 0.0
+        if voiced {
+            let t = turns[lo] + (turns[hi] - turns[lo]) * (x - lo.to_f64())
+            let (s, c) = std.f64.sin_cos((t - std.f64.floor(t)) * std.f64.TAU)
+            // Each tone above follows from the two below it.
+            let below: f64 = 0.0
+            let tone = s
+            for k in 0..9u64 {
+                v += tone * weights[k]
+                let above = 2.0 * c * tone - below
+                below = tone
+                tone = above
+            }
+            v *= 0.1
+        }
+        let loud: f64 = if voiced { 0.003 } else { 0.1 / 3.0 }
+        out.push(std.f64.tanh(v + noise[i].to_f64() * loud + bias).to_f32())
+    }
+    out
+}
+
+const SPAN: u64 = 20
+const HOP: u64 = 5
+const BINS: u64 = 11
+
+fn window(i: u64) -> f64 { 0.5 - 0.5 * std.f64.cos(std.f64.TAU * i.to_f64() / SPAN.to_f64()) }
+
+/// How strong each of eleven tones is in `sound` every five samples, then where in its turn.
+fn spectrum(sound: Vec<f32>, frames: u64) -> Vec<f32> {
+    let real: Vec<f32> = []
+    let other: Vec<f32> = []
+    for k in 0..BINS {
+        for i in 0..SPAN {
+            let a = std.f64.TAU * (k * i % SPAN).to_f64() / SPAN.to_f64()
+            real.push((window(i) * std.f64.cos(a)).to_f32())
+            other.push((0.0 - window(i) * std.f64.sin(a)).to_f32())
+        }
+    }
+    let out: Vec<f32> = Vec.filled(2 * BINS * frames, 0.0f32)
+    let near: [f32; 20] = [0.0; 20]
+    for f in 0..frames {
+        for i in 0..SPAN {
+            // Half a span in, the ends held.
+            let at = f * HOP + i
+            near[i] = sound[if at < SPAN / 2 { 0u64 } else { std.num.min(at - SPAN / 2, sound.len() - 1) }]
+        }
+        for k in 0..BINS {
+            let a: f32 = 0.0
+            let b: f32 = 0.0
+            for i in 0..SPAN {
+                a += near[i] * real[k * SPAN + i]
+                b += near[i] * other[k * SPAN + i]
+            }
+            // The lowest and highest have no other part, not even a tiny one.
+            if k == 0 || k == BINS - 1 { b = 0.0 }
+            out[k * frames + f] = std.f32.sqrt(a * a + b * b + 1.0e-14)
+            out[(BINS + k) * frames + f] = std.f32.atan2(b, a)
+        }
+    }
+    out
+}
+
+/// The maker of sound works on five strips side by side, each with a little of its neighbours.
+const STRIPS: u64 = 5
+const STRIP: u64 = 240
+const EDGE: u64 = 8
+const WIDE: u64 = 256
+
+/// Cuts `rows` rows of `n` numbers into strips. `rate` is how many there are to a frame of pitch.
+fn strips(values: Vec<f32>, rows: u64, n: u64, rate: u64, extra: u64) -> Grid needs { rolling.mac.C, std.Unsafe } {
+    let w = WIDE * rate + extra
+    let g = blank([STRIPS, rows, 1, w], FLOATS)
+    for s in 0..STRIPS {
+        for i in 0..w {
+            let at = (s * STRIP * rate + i).to_i64() - (EDGE * rate).to_i64()
+            if at < 0 || at >= n.to_i64() { continue }
+            for r in 0..rows { g.set((s * rows + r) * w + i, values[r * n + at.to_u64()]) }
+        }
+    }
+    g
+}
+
+/// Which numbers in the strips are real, and which of those are counted there and not next door.
+fn masks(n: u64, rate: u64, extra: u64) -> (Grid, Grid) needs { rolling.mac.C, std.Unsafe } {
+    let w = WIDE * rate + extra
+    let counted = blank([STRIPS, 1, 1, w], FLOATS)
+    let real = blank([STRIPS, 1, 1, w], FLOATS)
+    for s in 0..STRIPS {
+        for i in 0..w {
+            let at = (s * STRIP * rate + i).to_i64() - (EDGE * rate).to_i64()
+            if at < 0 || at >= n.to_i64() { continue }
+            real.set(s * w + i, 1.0)
+            if std.num.min(at.to_u64() / (STRIP * rate), STRIPS - 1) == s { counted.set(s * w + i, 1.0) }
+        }
+    }
+    (counted, real)
+}
+
+/// Turns what the maker of sound answers, tones and their turns, into samples.
+fn wave(out: Grid, pitches: u64) -> Vec<f32> needs { rolling.mac.C, std.Unsafe } {
+    let frames = pitches * 60 + 1
+    let strip = out.step(0)
+    let row = out.step(1)
+    let power: f64 = 0.0
+    for i in 0..SPAN { power += window(i) * window(i) }
+    let real: Vec<f32> = []
+    let other: Vec<f32> = []
+    for i in 0..SPAN {
+        for k in 0..BINS {
+            let a = std.f64.TAU * (k * i % SPAN).to_f64() / SPAN.to_f64()
+            let w = window(i) * (
+                if k == 0 || k == BINS - 1 { 1.0 } else { 2.0 }
+            ) / SPAN.to_f64() / (power / HOP.to_f64())
+            real.push((std.f64.cos(a) * w).to_f32())
+            other.push((0.0 - std.f64.sin(a) * w).to_f32())
+        }
+    }
+    let all: Vec<f32> = Vec.filled((frames - 1) * HOP + SPAN, 0.0f32)
+    let a: [f32; 11] = [0.0; 11]
+    let b: [f32; 11] = [0.0; 11]
+    for f in 0..frames {
+        let s = std.num.min(f / (STRIP * 60), STRIPS - 1)
+        let at = s * strip + f + EDGE * 60 - s * STRIP * 60
+        for k in 0..BINS {
+            let size = std.f32.exp(out.get(at + k * row))
+            let (y, x) = std.f32.sin_cos(std.f32.sin(out.get(at + (BINS + k) * row)))
+            a[k] = size * x
+            b[k] = size * y
+        }
+        for i in 0..SPAN {
+            let v: f32 = 0.0
+            for k in 0..BINS { v += a[k] * real[i * BINS + k] + b[k] * other[i * BINS + k] }
+            all[f * HOP + i] += v
+        }
+    }
+    all.slice(SPAN / 2, SPAN / 2 + pitches * PITCH)
+}

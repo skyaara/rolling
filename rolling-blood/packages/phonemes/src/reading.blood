@@ -1,0 +1,332 @@
+/// What is said for each written word: short forms in full, signs by their names, links and files in parts.
+namespace rolling.phonemes
+
+/// Said in full when a full stop follows. `true` when they are never the end of a sentence.
+const SHORT: [(str, str, bool); 40] = [
+    ("mr", "mister", true), ("mrs", "missus", true), ("ms", "miz", true), ("dr", "doctor", true), (
+        "prof", "professor", true
+    ), ("sr", "senior", false), ("jr", "junior", false), ("rev", "reverend", true)
+    ("gen", "general", true), ("sgt", "sergeant", true), ("capt", "captain", true), ("lt", "lieutenant", true), (
+        "col", "colonel", true
+    ), ("gov", "governor", true), ("sen", "senator", true), ("rep", "representative", true)
+    ("vs", "versus", true), ("etc", "etcetera", false), ("e.g", "for example", true), ("i.e", "that is", true), (
+        "approx", "approximately", true
+    ), ("dept", "department", false), ("est", "established", false)
+    ("inc", "incorporated", false), ("corp", "corporation", false), ("ltd", "limited", false), (
+        "co", "company", false
+    ), ("ave", "avenue", false), ("blvd", "boulevard", false), ("rd", "road", false), ("mt", "mount", true)
+    ("fig", "figure", true), ("vol", "volume", true), ("ch", "chapter", true), ("pp", "pages", true), (
+        "p", "page", true
+    ), ("ed", "edition", false), ("misc", "miscellaneous", false), ("tel", "telephone", true), (
+        "ext", "extension", true
+    )
+]
+/// Said in full with or without one.
+const ALWAYS: [(str, str); 16] = [
+    ("Mr", "mister"), ("Mrs", "missus"), ("Ms", "miz"), ("Dr", "doctor"), ("vs", "versus"), ("etc", "etcetera")
+    ("Cmd", "command"), ("cmd", "command"), ("Ctrl", "control"), ("ctrl", "control"), ("Esc", "escape")
+    ("w/o", "without"), ("C#", "C sharp"), ("F#", "F sharp"), ("iOS", "I O S"), ("macOS", "mac O S")
+]
+const SIGNS: [(str, str); 29] = [
+    ("&", "and"), ("+", "plus"), ("=", "equals"), ("@", "at"), ("%", "percent"), ("#", "number"), ("×", "times"), (
+        "÷", "divided by"
+    ), ("→", "to"), ("<", "less than"), (">", "greater than"), ("≤", "at most"), ("≥", "at least")
+    ("≈", "about"), ("~", "about"), ("±", "plus or minus"), ("⌘", "command"), ("⌥", "option"), ("⇧", "shift"), (
+        "⌃", "control"
+    ), ("⏎", "return"), ("⎋", "escape"), ("™", ""), ("®", ""), ("½", "one half"), ("¼", "one quarter"), (
+        "¾", "three quarters"
+    )
+    ("²", "squared"), ("³", "cubed")
+]
+
+/// Between a letter and a digit a word breaks: `mp3` is m p three.
+fn mixed(s: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < s.len() {
+        let j = i
+        let digit = std.text.is_ascii_digit(s.byte(i))
+        while j < s.len() && std.text.is_ascii_digit(s.byte(j)) == digit { j += 1 }
+        let run = s[i..j].clone()
+        if !out.is_empty() { out.push(" ") }
+        // `H264` goes digit by digit, `M2` and `iPhone15` don't.
+        out.push(
+            if digit {
+                if run.len() == 3 && i > 0 { one_by_one(run) } else { counted(run) }
+            } else if s.len() > run.len() && run.len() < 3 {
+                spelled(run)
+            } else {
+                run
+            },
+        )
+        i = j
+    }
+    out
+}
+
+/// Letters by their names.
+fn spelled(s: str) -> str {
+    let out: Vec<str> = []
+    for c in std.text.ascii_upper_str(s).chars() { if c != '.' { out.push(std.text.from_scalar(c)) } }
+    std.text.join(out, " ")
+}
+
+fn is_initials(s: str) -> bool {
+    if s.len() < 3 || s.len() % 2 == 0 { return false }
+    for i in 0..s.len() {
+        if i % 2 == 0 && !std.text.is_ascii_alpha(s.byte(i)) || i % 2 == 1 && s.byte(i) != '.' { return false }
+    }
+    true
+}
+
+/// A link, a file's name, or words run together with signs.
+fn joined(s: str) -> str {
+    let rest = s.clone()
+    for head in ["https://", "http://"] { if rest.starts_with(head) { rest = rest[head.len()..].clone() } }
+    if rest.ends_with("/") && rest.len() > 1 { rest = rest[..rest.len() - 1].clone() }
+    let link = rest.len() < s.len()
+        || rest.contains("@")
+        || rest.starts_with("/")
+        || rest.starts_with("~/")
+        || rest.contains("./")
+        || rest.contains(".com")
+        || rest.contains(".org")
+    let keys = false
+    for k in ["cmd", "command", "ctrl", "control", "shift", "option", "opt", "alt", "⌘", "⌥", "⇧", "⌃"] {
+        if std.text.ascii_lower_str(rest).starts_with("$k+") { keys = true }
+    }
+    let out = ""
+    let run = ""
+    for c in rest.chars() {
+        let mark = std.text.from_scalar(c)
+        let said = if c == '.' {
+            " dot "
+        } else if c == '/' {
+            if link { " slash " } else { " " }
+        } else if c == '_' {
+            " "
+        } else if c == '+' {
+            if keys { " " } else { " plus " }
+        } else if c == '\\' {
+            " backslash "
+        } else if c == '|' {
+            " "
+        } else {
+            sign(mark)
+        }
+        if said == mark {
+            run.push(mark)
+            continue
+        }
+        out.push("${piece(run)}$said")
+        run = ""
+    }
+    out.push(piece(run))
+    squeezed(out)
+}
+
+fn piece(s: str) -> str {
+    if s == "www" { return "W W W" }
+    for a in ALWAYS { if a.0 == s { return a.1.clone() } }
+    if s.is_empty() { "" } else if std.text.is_ascii_digit(s.byte(0)) { numbered("", s, "") } else { mixed(s) }
+}
+
+fn sign(mark: str) -> str {
+    for x in SIGNS { if x.0 == mark { return " ${x.1} " } }
+    mark.clone()
+}
+
+fn squeezed(s: str) -> str { std.text.join(s.split(" ").filter { w => !w.is_empty() }, " ") }
+
+fn has_digit(s: str) -> bool {
+    for i in 0..s.len() { if std.text.is_ascii_digit(s.byte(i)) { return true } }
+    false
+}
+
+/// What a word with a full stop after it is short for, or nothing.
+fn in_full(w: str, low: str, next: str) -> str {
+    if low == "no" && has_digit(next) { return "number" }
+    if low == "st" {
+        return if !next.is_empty() && std.text.is_ascii_upper(next.byte(0)) { "saint" } else { "street" }
+    }
+    for a in SHORT {
+        if low == a.0 && !(low.len() < 3 && low != "p" && low == w && a.2 == false) {
+            if low == "p" && !has_digit(next) { break }
+            return a.1.clone()
+        }
+    }
+    if !month(w).is_empty() { return month(w) }
+    if !next.is_empty() { for d in DAYS { if d.0 == w { return d.1.clone() } } }
+    ""
+}
+
+/// How one written word is said, given the ones around it.
+fn reading(prev: str, w: str, next: str, stop: bool) -> str {
+    if w.is_empty() { return "" }
+    let low = std.text.ascii_lower_str(w)
+    if stop {
+        let full = in_full(w, low, next)
+        if !full.is_empty() { return full }
+    }
+    for a in ALWAYS { if a.0 == w { return a.1.clone() } }
+    if low == "am" || low == "pm" || low == "a.m" || low == "p.m" {
+        if has_digit(prev) || low.len() == 3 { return half(w) }
+    }
+    if !month(w).is_empty()
+            && w.len() < 5
+            && (has_digit(next) || has_digit(prev))
+            && std.text.is_ascii_upper(w.byte(0)) {
+        return month(w)
+    }
+    let was = coin(prev)
+    if is_heap(low) { if was is .Some(k) { return "$w ${MONEY[k].2}" } }
+    if has_digit(prev) && number_end(prev) == prev.len() {
+        let u = unit(w, prev == "1")
+        if !u.is_empty() { return u }
+    }
+    if coin(w).is_some() && has_digit(w) {
+        let p = priced(w, std.text.ascii_lower_str(next))
+        if !p.is_empty() { return p }
+    }
+    let c = w.byte(0)
+    if w.len() > 1 {
+        let d = std.text.is_ascii_digit(w.byte(1))
+            || w.len() > 2 && w.byte(1) == '.' && std.text.is_ascii_digit(w.byte(2))
+        if c == '#' && d { return "number ${numbered("", w[1..], next)}" }
+        if c == '~' && d { return "about ${numbered("", w[1..], next)}" }
+        if c == '+' && d { return "plus ${numbered("", w[1..], next)}" }
+        if c == '-' && d { return "minus ${numbered("", w[1..], next)}" }
+        if w.starts_with("-$") { return "minus ${reading(prev, w[1..].clone(), next, stop)}" }
+        if c == '.' && std.text.is_ascii_digit(w.byte(1)) { return amount(w) }
+    }
+    if is_initials(w) { return spelled(w) }
+    if std.text.is_ascii_digit(c) && !w.contains("@") && !w.contains("×") && !w.contains("+") && !w.contains("=") {
+        return numbered(prev, w, next)
+    }
+    for x in SIGNS { if w.contains(x.0) { return joined(w) } }
+    for i in 0..w.len() {
+        let b = w.byte(i)
+        if b == '.' || b == '/' || b == '_' || b == '\\' || b == '|' { return joined(w) }
+    }
+    if has_digit(w) { return std.text.join([piece(p) for p in w.split("-")], " ") }
+    w.clone()
+}
+
+/// Letters with marks that English words are looked up without, and the plain ones.
+const MARKED: str = "àáâãäåçèéêëìíîïñòóôõöøùúûüýÿÀÁÂÃÄÅÇÈÉÊËÌÍÎÏÑÒÓÔÕÖØÙÚÛÜÝ"
+const PLAIN: str = "aaaaaaceeeeiiiinoooooouuuuyyAAAAAACEEEEIIIINOOOOOOUUUUY"
+
+fn simple(text: str) -> str {
+    let out = ""
+    for c in text.chars() {
+        if c < 128 {
+            std.text.push_scalar(mut out, c)
+            continue
+        }
+        if c == 0x2019 || c == 0x2018 || c == 0x02BC {
+            out.push("'")
+            continue
+        }
+        // Dashes: a long one is a pause, a shorter one joins like a hyphen, a hard space is a space.
+        if c == 0x2013 || c == 0x2011 || c == 0x2212 {
+            out.push("-")
+            continue
+        }
+        if c == 0xA0 || c == 0x202F || c == 0x2009 {
+            out.push(" ")
+            continue
+        }
+        let i: u64 = 0
+        let found = for m in MARKED.chars() {
+            if m == c { break true }
+            i += 1
+        } else { false }
+        if found {
+            std.text.push_byte(mut out, PLAIN.byte(i) & 127)
+            continue
+        }
+        std.text.push_scalar(mut out, c)
+    }
+    out
+}
+
+/// The words of `text`, as they are written.
+pub fn written(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let run = ""
+    for c in text.chars() {
+        if c == ' ' || c == '\n' || c == '\t' || c == '\r' {
+            if !run.is_empty() {
+                out.push(run.clone())
+                run = ""
+            }
+        } else { std.text.push_scalar(mut run, c) }
+    }
+    if !run.is_empty() { out.push(run) }
+    out
+}
+
+fn is_opening(c: u32) -> bool {
+    c == '"'
+        || c == '\''
+        || c == '('
+        || c == '['
+        || c == '{'
+        || c == '*'
+        || c == '`'
+        || c == 0x201C
+        || c == 0xAB
+        || c == 0xBF
+        || c == 0xA1
+}
+fn is_closing(c: u32) -> bool {
+    c == '"' || c == '\'' || c == ')' || c == ']' || c == '}' || c == '*' || c == '`' || c == 0x201D || c == 0xBB
+}
+fn is_stop(c: u32) -> bool {
+    c == '.' || c == ',' || c == '!' || c == '?' || c == ';' || c == ':' || c == 0x2026 || c == 0x2014
+}
+
+/// A word without the marks around it, and those marks.
+fn bare(w: str) -> (str, str, str) {
+    let cs: Vec<u32> = []
+    for c in w.chars() { cs.push(c + 0) }
+    let a: u64 = 0
+    let b = cs.len()
+    let low = std.text.ascii_lower_str(w)
+    let clipped = low.starts_with("'em")
+        || low.starts_with("'cause")
+        || low.starts_with("'til")
+        || low.starts_with("'tis")
+        || low.starts_with("'twas")
+    while a < b && (is_opening(cs[a]) && !(clipped && cs[a] == '\'') || cs[a] == 0x2014) { a += 1 }
+    while b > a && (is_closing(cs[b - 1]) || is_stop(cs[b - 1])) { b -= 1 }
+    let part: [str; 3] = ["", "", ""]
+    for i in 0..cs.len() {
+        std.text.push_scalar(mut part[if i < a { 0u64 } else if i < b { 1u64 } else { 2u64 }], cs[i])
+    }
+    (part[0].clone(), part[1].clone(), part[2].clone())
+}
+
+/// What is said for each of `words`: one string each, its punctuation kept, `""` when it is silent.
+pub fn spoken(words: Vec<str>) -> Vec<str> {
+    let parts = [bare(simple(w)) for w in words]
+    let out: Vec<str> = []
+    for i in 0..parts.len() {
+        let prev = if i > 0 && parts[i - 1].2.is_empty() { parts[i - 1].1.clone() } else { "" }
+        let next = if i + 1 < parts.len() { parts[i + 1].1.clone() } else { "" }
+        let (head, w, tail) = (parts[i].0.clone(), parts[i].1.clone(), parts[i].2.clone())
+        let stop = tail.starts_with(".")
+        let said = reading(prev, w, if tail.is_empty() || stop { next } else { "" }, stop)
+        // A shortened word's full stop ends nothing, unless the text or the sentence ends there too.
+        if stop && said != w && i + 1 < parts.len() {
+            let low = std.text.ascii_lower_str(w)
+            let mid = std.text.is_ascii_lower(if next.is_empty() { 'a' } else { next.byte(0) })
+            for a in SHORT { if low == a.0 && (a.2 || mid) { stop = false } }
+            for d in DAYS { if d.0 == w { stop = false } }
+            if low == "no" || low == "st" || !month(w).is_empty() || mid { stop = false }
+            if !stop { tail = tail[1..].clone() }
+        }
+        out.push("$head$said$tail")
+    }
+    out
+}

@@ -1,0 +1,157 @@
+/// What a press on the video does, and choosing something to go to it.
+namespace rolling.studio
+
+/// Points the chosen zoom at a place in the picture, when that is what it looks at.
+fn spot(mut s: State, x: f64, y: f64) -> bool needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let .Zoom(i) = s.pick else { return false }
+    if i >= s.edit.zooms.len() || s.player.is_empty() || !(s.edit.zooms[i].aim is .Spot) { return false }
+    remember(mut s, "spot $i")
+    let (wx, wy) = s.player[0].under(x, y)
+    s.edit.zooms[i].x = std.f64.clamp(wx, 0.0, s.window_w)
+    s.edit.zooms[i].y = std.f64.clamp(wy, 0.0, s.window_h)
+    settle(mut s)
+    true
+}
+
+fn zoom_by(mut s: State, x: f64) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let .Zoom(i) = s.pick else { return }
+    if i >= s.edit.zooms.len() { return }
+    remember(mut s, "zoom by $i")
+    s.edit.zooms[i].scale = x
+    settle(mut s)
+}
+
+fn zoom_aim(mut s: State, k: u64) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let .Zoom(i) = s.pick else { return }
+    if i >= s.edit.zooms.len() { return }
+    remember(mut s, "zoom aim ${s.now}")
+    let z = s.edit.zooms[i]
+    z.aim = if k == 0 { .Clicks } else if k == 1 { .Pointer } else { .Spot }
+    if k == 2 && z.x == 0.0 && z.y == 0.0 {
+        z.x = s.window_w / 2.0
+        z.y = s.window_h / 2.0
+    }
+    s.edit.zooms[i] = z
+    settle(mut s)
+}
+
+/// Where one caption goes, whatever the rest do. 0 is with the rest.
+fn line_place(mut s: State, k: u64) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let .Caption(i) = s.pick else { return }
+    if i >= s.edit.captions.len() || k > rolling.look.PLACES.len() { return }
+    remember(mut s, "line place ${s.now}")
+    s.edit.captions[i].place = if k == 0 { "" } else { rolling.look.plain(rolling.look.PLACES[k - 1].0) }
+    s.fade = true
+    settle(mut s)
+}
+
+/// Goes to where a title is all there, unless it is on the stage already.
+fn show_title(mut s: State, i: u64) needs { rolling.mac.C } {
+    if s.player.is_empty() || i >= s.edit.titles.len() { return }
+    let at = s.player[0].time.shown(s.edit.titles[i].start, s.edit.titles[i].end)
+    if at.is_empty() { return }
+    let long = at[0].to - at[0].from
+    if s.at >= at[0].from + std.f64.min(0.5, long / 2.0) && s.at < at[0].to - 0.3 { return }
+    go(mut s, at[0].from + std.f64.min(0.7, long / 2.0))
+}
+
+/// Chooses something on the timeline and goes to it.
+fn take(mut s: State, p: Pick) needs { rolling.mac.C } {
+    s.pick = p
+    s.aside = .Nothing
+    look_to(mut s, p)
+    match p {
+        .Clip(i) => if i < s.spans.len() { go(mut s, s.spans[i].from + 0.001) }
+        .Cam(i) => show_cam(mut s, i)
+        .Title(i) => show_title(mut s, i)
+        .Line(i) => type_in(mut s, .Line(i))
+        .Caption(i) => type_in(mut s, .Caption(i))
+        .Auto(i) => if i < s.autos.len() { go_moment(mut s, s.autos[i].start) }
+        .Nothing => {}
+        _ => for b in s.blocks {
+            if b.pick == p {
+                go(mut s, b.from + 0.001)
+                return
+            }
+        }
+    }
+}
+
+/// A press on the video, and what it does as it moves: takes hold of a title, points a zoom, places
+/// captions or takes the camera round. Anything else plays it.
+fn on_stage(mut s: State, x: f64, y: f64, clicks: u32) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if s.player.is_empty() { return }
+    if clicks > 0 {
+        s.staging = true
+        s.stage_moved = false
+        s.stage_x = x
+        s.stage_y = y
+        s.typing = .Nothing
+        let on_title = if s.playing { Option<u64>.None } else { s.player[0].title_at(x, y) }
+        if on_title is .Some(i) {
+            s.staged = .Title(i)
+            s.stage_was = rolling.mac.Point { x: s.edit.titles[i].x, y: s.edit.titles[i].y }
+            s.pick = .Title(i)
+            s.right = true
+            if clicks >= 2 { type_in(mut s, .Title(i)) }
+        } else if spot(mut s, x, y) || place_captions(mut s, x, y) {
+            s.staged = .Spot
+        } else if s.tab is .Camera && s.right {
+            s.staged = .Camera
+        } else {
+            s.staging = false
+            flip_play(mut s)
+        }
+        return
+    }
+    if !s.stage_moved && std.f64.hypot(x - s.stage_x, y - s.stage_y) < 0.006 { return }
+    s.stage_moved = true
+    match s.staged {
+        .Title(i) => if i < s.edit.titles.len() {
+            remember(mut s, "place title $i")
+            // The middle of the picture holds on to it a little.
+            let tx = std.f64.clamp(s.stage_was.x + x - s.stage_x, 0.0, 1.0)
+            let ty = std.f64.clamp(s.stage_was.y + y - s.stage_y, 0.0, 1.0)
+            s.edit.titles[i].x = if std.f64.abs(tx - 0.5) < 0.012 { 0.5 } else { tx }
+            s.edit.titles[i].y = if std.f64.abs(ty - 0.5) < 0.012 { 0.5 } else { ty }
+            settle(mut s)
+        }
+        .Camera => orbit(mut s, x - s.stage_x, y - s.stage_y, true, false)
+        .Spot => if !spot(mut s, x, y) { let _ = place_captions(mut s, x, y) }
+        .Nothing => {}
+    }
+}
+
+fn off_stage(mut s: State) needs { rolling.mac.C, std.Unsafe } {
+    if s.staging && s.staged is .Camera && !s.stage_moved { flip_play(mut s) }
+    s.staging = false
+    s.staged = .Nothing
+    s.orbit = .None
+}
+
+fn place_captions(mut s: State, x: f64, y: f64) -> bool {
+    if !(s.tab is .Words) || !(s.look.caption_place is .Spot) || !s.look.captions || s.edit.captions.is_empty() {
+        return false
+    }
+    remember(mut s, "caption-place")
+    s.look.caption_x = std.f64.clamp(x, 0.02, 0.98)
+    s.look.caption_y = std.f64.clamp(y, 0.02, 0.98)
+    true
+}
+
+fn flip_play(mut s: State) needs { rolling.mac.C, std.Unsafe } {
+    s.soon = ""
+    if s.player.is_empty() { return }
+    if s.player[0].playing { s.player[0].pause() } else { s.player[0].play() }
+    s.playing = s.player[0].playing
+}
+
+fn step_by(mut s: State, d: f64) needs { rolling.mac.C, std.Unsafe } {
+    if s.player.is_empty() { return }
+    if s.playing {
+        s.player[0].pause()
+        s.playing = false
+    }
+    s.player[0].seek(s.at + d)
+    s.at = s.player[0].at
+}

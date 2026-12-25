@@ -1,0 +1,132 @@
+/// The fields: starting to type in one, and what is done with what was typed.
+namespace rolling.studio
+
+fn write_in(mut s: State, what: Typing, start: str) {
+    s.typing = what
+    s.focus = true
+    let f = ui.TextField {}
+    f.set(start)
+    f.select_all()
+    s.field = move f
+}
+
+fn typed(mut s: State, change: ui.FieldChange) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let _ = s.field.apply_change(change)
+    // A title is on the video as it is typed.
+    if s.typing is .Title(i) {
+        if i < s.edit.titles.len() && s.edit.titles[i].text != s.field.value {
+            remember(mut s, "title words $i")
+            s.edit.titles[i].text = s.field.value.clone()
+            settle(mut s)
+        }
+    }
+}
+
+fn fresh_line(mut s: State) {
+    unfold(mut s, "Narration")
+    s.right = true
+    s.tab = .Words
+    s.pick = .Nothing
+    // While they are being spoken they are not to be written again.
+    write_in(mut s, .Fresh, if s.talk.is_some() { "" } else { s.unsaid })
+}
+
+fn accept(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.sys.Env, std.sys.Process, std.Unsafe } {
+    let said = s.field.value.trim().clone()
+    match s.typing {
+        .Take => if !rename_open(mut s, said) { return }
+        .Preset => if !name_preset(mut s, said) { return }
+        .Note => if !keep_note(mut s) { return }
+        .Fresh => if !said.is_empty() {
+            if !speak(mut s, "new", [
+                "add", "${here(s)}", s.settings.voice.clone(), "${s.settings.pace}", said.clone()
+            ]) {
+                return
+            }
+            s.unsaid = said.clone()
+        }
+        .Line(i) => if i < s.edit.lines.len() {
+            if said.is_empty() {
+                s.pick = .Line(i)
+                remove(mut s)
+            } else if said != s.edit.lines[i].text {
+                if !speak(mut s, "line $i", ["say", "$i", "${s.settings.pace}", said.clone()]) { return }
+            }
+        }
+        .Caption(i) => if i < s.edit.captions.len() {
+            if said.is_empty() {
+                s.pick = .Caption(i)
+                remove(mut s)
+            } else if said != s.edit.captions[i].text {
+                remember(mut s, "caption $i")
+                s.edit.captions[i].text = said.clone()
+                s.edit.captions[i].beats = []
+                settle(mut s)
+            }
+        }
+        .Title(i) => if said.is_empty() {
+            s.pick = .Title(i)
+            remove(mut s)
+        }
+        .Hex => {
+            let c = rolling.look.hex("colour", if said.starts_with("#") { said.clone() } else { "#$said" }) catch {
+                rolling.look.Bad { .. } => {
+                    warn(mut s, "Write a colour like #0E4D64.")
+                    return
+                }
+            }
+            paint(mut s, c)
+            read_well(mut s)
+            recall(mut s)
+        }
+        .Nothing => {}
+    }
+    s.typing = .Nothing
+}
+
+/// Puts away whatever is open, and leaves what was being typed as it was.
+fn dismiss(mut s: State) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } {
+    if s.typing is .Title(i) {
+        if i < s.edit.titles.len() && s.edit.titles[i].text != s.was_said.replace("\n", " ") {
+            s.edit.titles[i].text = s.was_said.clone()
+            settle(mut s)
+        }
+    }
+    s.typing = .Nothing
+    s.sheet = .Nothing
+    keep_dragged(mut s)
+    shut(mut s)
+}
+
+/// Starts typing into whatever `what` names.
+fn type_in(mut s: State, what: Typing) needs { rolling.mac.C } {
+    if what is .Line(i) {
+        if i >= s.edit.lines.len() { return }
+        go_moment(mut s, s.edit.lines[i].t)
+        s.pick = .Line(i)
+        s.right = true
+        s.tab = .Words
+        unfold(mut s, "Narration")
+        write_in(mut s, what, s.edit.lines[i].text.clone())
+    } else if what is .Caption(i) {
+        if i >= s.edit.captions.len() { return }
+        go_moment(mut s, std.f64.min(s.edit.captions[i].start + 0.4, s.edit.captions[i].end))
+        s.pick = .Caption(i)
+        s.right = true
+        s.tab = .Words
+        unfold(mut s, "Captions")
+        write_in(mut s, what, s.edit.captions[i].text.clone())
+    } else if what is .Title(i) {
+        if i >= s.edit.titles.len() { return }
+        s.pick = .Title(i)
+        s.aside = .Nothing
+        s.right = true
+        s.was_said = s.edit.titles[i].text.clone()
+        show_title(mut s, i)
+        write_in(mut s, what, s.edit.titles[i].text.replace("\n", " "))
+    } else if what is .Hex {
+        write_in(mut s, what, kit.hex_text(well_color(s)))
+    } else if what is .Nothing {
+        s.typing = .Nothing
+    } else { write_in(mut s, what, "") }
+}

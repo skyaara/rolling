@@ -1,0 +1,109 @@
+/// The settings down the right: how the scene looks, how the camera moves, what is said, and how
+/// the video is saved.
+namespace rolling.studio
+
+/// What each page has for a symbol. The camera's and the words' are those of their lanes.
+const SIGNS: [str; 4] = ["photo", "rotate.3d", "cursorarrow.motionlines", "text.bubble"]
+const TABS: [(str, Tab); 4] = [("Scene", .Scene), ("Camera", .Camera), ("Motion", .Motion), ("Words", .Words)]
+
+fn page_name(t: Tab) -> str {
+    for x in TABS { if x.1 == t { return "${x.0} page" } }
+    ""
+}
+
+/// The settings start from the top again on another page, and when another kind of thing is chosen.
+fn settings_key(s: State) -> str {
+    let kind = if s.aside == s.pick {
+        ""
+    } else {
+        match s.pick {
+            .Clip(_) => "clip"
+            .Zoom(_) => "zoom"
+            .Title(_) => "title"
+            .Music(_) => "music"
+            .Caption(_) => "caption"
+            _ => ""
+        }
+    }
+    "settings ${page_name(s.tab)} $kind"
+}
+
+/// Whether what is chosen on the timeline has the settings to itself. Turning to a page puts it aside.
+fn alone(s: State) -> bool {
+    if s.aside == s.pick { return false }
+    match s.pick {
+        .Clip(i) => i < s.clips.len() && i < s.spans.len()
+        .Zoom(i) => i < s.edit.zooms.len()
+        .Title(i) => i < s.edit.titles.len()
+        .Music(i) => i < s.edit.music.len()
+        _ => false
+    }
+}
+
+fn panel(s: State, mut v: ui.View<Msg>) {
+    v.col("panel", ui.Box { w: .Fixed(s.right_w - 1.0), h: .Fill }) { mut v =>
+        kit.bar(mut v, "top", kit.NEAR, EDGE - 1.0, BRIM) { mut v =>
+            let all: Vec<(str, str)> = [(TABS[i].0.clone(), SIGNS[i].clone()) for i in 0..TABS.len()]
+            let at: u64 = 0
+            for i in 0..TABS.len() { if TABS[i].1 == s.tab { at = i } }
+            // None of them is on show while what is chosen has the panel.
+            kit.pages(
+                mut v, "tab", all, if alone(s) { TABS.len() } else { at }, s.right_w - EDGE - BRIM - kit.ROW - kit.NEAR
+            ) { i =>
+                .Show(TABS[i].1)
+            }
+            kit.icon(mut v, "hide", "Hide settings", "sidebar.right", .Bare, false, .Fold(false))
+        }
+        kit.rule(mut v, "tabs-edge")
+        // What is chosen on the timeline has nothing to do with it.
+        if !alone(s) { preset(s, mut v) }
+        v.scroll(settings_key(s), ui.Box { h: .Fill }) { mut v =>
+            v.col(page_name(s.tab), ui.Box {
+                style: v.style(ui.Style {
+                    fade_enter: true
+                    enter_dy: 8.0
+                    transition: .Curve(ui.motion.Spring { duration: 0.28, bounce: 0.0 })
+                })
+            }) { mut v =>
+                if alone(s) {
+                    chosen(s, mut v)
+                    return
+                }
+                match s.tab {
+                    .Scene => scene_page(s, mut v)
+                    .Camera => camera_page(s, mut v)
+                    .Motion => motion_page(s, mut v)
+                    .Words => words_page(s, mut v)
+                }
+            }
+        }
+        export_foot(s, mut v)
+    }
+}
+
+/// Which preset the whole look was made from, and the way back to it once it has been changed. It is
+/// about every page, so it stands over them.
+fn preset(s: State, mut v: ui.View<Msg>) {
+    let from = s.look.origin(s.presets)
+    // With none, it is changed once it is no longer the usual look.
+    let edited = if from is .Some((_, changed)) { changed } else { !s.look.is_like(plain_look()) }
+    kit.group(mut v, "preset", true) { mut v =>
+        kit.group_name(mut v, "Preset") { mut v =>
+            if edited { kit.slim_button(mut v, "reset", "Reset", .Bare, .Hug, false, .ResetPreset) }
+        }
+        kit.opener(
+            mut v,
+            "which",
+            "Preset",
+            if from is .Some((i, _)) { s.presets[i].name.clone() } else { "None" },
+            if edited && from.is_some() { "Edited" } else { "" },
+            whole(s),
+            hangs(s, "presets"),
+        ) { at =>
+            .Unroll(.Presets, at)
+        }
+        if from is .Some((i, _)) {
+            if !s.presets[i].note.is_empty() { kit.prose(mut v, "note", s.presets[i].note, kit.SOFT) }
+        }
+    }
+}

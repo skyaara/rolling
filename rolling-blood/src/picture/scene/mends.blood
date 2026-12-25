@@ -1,0 +1,190 @@
+/// Where recorded pictures are put right, and the small sheet that is done on. How is in `repairs.blood`.
+namespace rolling.scene
+
+/// The few places where a recorded picture is put right, drawn small and side by side. The rest of
+/// the recording is used as it is, which matters: it can be many times as large as the video.
+struct Mends {
+    /// In the recording's pixels, up from the bottom left, and where each is on the sheet.
+    parts: Vec<(rolling.mac.Rect, f64)>
+    w: u64
+    h: u64
+    /// Taken in turns, since the last can still be being read.
+    sheets: Vec<rolling.mac.Obj>
+    turn: u64
+    /// How large the recording was when these were worked out, and which picture is on the last sheet.
+    scale: f64
+    number: Option<u64>
+}
+
+/// A picture from the recording with macOS's badge taken off the window's buttons.
+fn unbadged(s: Scene, picture: rolling.mac.Obj, scale: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    if s.clean.raw == 0 { return picture }
+    let i = picture
+    // The badge is a little larger than the buttons it covers.
+    for b in s.buttons {
+        let x = std.f64.floor(std.f64.max(0.0, b.x - 8.0) * scale)
+        let y = std.f64.floor((s.window_h - b.y - b.h - 8.0) * scale)
+        i = rolling.image.unbadged(
+            i, s.clean, x, y, std.f64.round((b.w + 22.0) * scale), std.f64.round((b.h + 16.0) * scale)
+        )
+    }
+    i
+}
+
+/// Each window in the picture and how round macOS drew its corners. One that touches another is left
+/// out: what shows at its corners is the other window.
+fn whole_windows(t: rolling.track.Track) -> Vec<(rolling.track.Pane, f64)> {
+    let out: Vec<(rolling.track.Pane, f64)> = []
+    if t.whole { return out }
+    let panes = t.panes.clone()
+    if panes.is_empty() { panes.push(rolling.track.Pane { x: 0.0, y: 0.0, w: t.width, h: t.height }) }
+    for i in 0..std.num.min(panes.len(), t.rounds.len()) {
+        let a = panes[i]
+        let clear = true
+        for j in 0..panes.len() {
+            let b = panes[j]
+            if i != j && a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h { clear = false }
+        }
+        if clear && t.rounds[i] > 0.0 { out.push((a, t.rounds[i])) }
+    }
+    out
+}
+
+/// The picture with macOS's round corners filled in, so a window can be a full rectangle or have
+/// corners of any size, and with its three buttons taken away when they aren't wanted.
+fn squared(s: Scene, picture: rolling.mac.Obj, scale: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let i = picture
+    for w in s.windows {
+        let p = w.0
+        i = rolling.image.squared(
+            i, p.x * scale, (s.window_h - p.y - p.h) * scale, p.w * scale, p.h * scale, w.1 * scale
+        )
+    }
+    if s.look.window_buttons { return i }
+    for b in s.buttons {
+        let x = std.f64.max(1.0, b.x - 4.0)
+        i = rolling.image.wiped(
+            i, x * scale, (s.window_h - b.y - b.h - 3.0) * scale, (b.x + b.w + 4.0 - x) * scale, (b.h + 6.0) * scale
+        )
+    }
+    i
+}
+
+/// Everything that puts a recorded picture right, over all of it.
+fn whole(s: Scene, film: rolling.mac.Obj, scale: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    squared(s, unbadged(s, film, scale), scale)
+}
+
+/// A part of a picture `wide` by `tall`, in whole pixels. At its edge a part goes on a little, so that
+/// it still covers the edge once both have been made smaller.
+fn part(x: f64, y: f64, w: f64, h: f64, wide: f64, tall: f64) -> rolling.mac.Rect {
+    let left = if x < 1.0 { -2.0 } else { std.f64.floor(x) }
+    let low = if y < 1.0 { -2.0 } else { std.f64.floor(y) }
+    let right = if x + w > wide - 1.0 { wide + 2.0 } else { std.f64.ceil(x + w) }
+    let high = if y + h > tall - 1.0 { tall + 2.0 } else { std.f64.ceil(y + h) }
+    rolling.mac.Rect { x: left, y: low, w: right - left, h: high - low }
+}
+
+/// Where that changes anything.
+fn mended(s: Scene, scale: f64) -> Vec<rolling.mac.Rect> {
+    let out: Vec<rolling.mac.Rect> = []
+    let wide = s.window_w * scale
+    let tall = s.window_h * scale
+    for q in s.windows {
+        let p = q.0
+        let (x, y, w, h) = (p.x * scale, (s.window_h - p.y - p.h) * scale, p.w * scale, p.h * scale)
+        let r = std.f64.min(rolling.image.bend(q.1 * scale), std.f64.min(w, h) / 2.0) + 2.0
+        for c in [(x, y), (x + w - r, y), (x, y + h - r), (x + w - r, y + h - r)] {
+            out.push(part(c.0, c.1, r, r, wide, tall))
+        }
+    }
+    for b in s.buttons {
+        // A badge is taken away with a soft edge, which reaches a little further.
+        if s.clean.raw != 0 {
+            out.push(
+                part(
+                    (b.x - 8.0) * scale - 14.0,
+                    (s.window_h - b.y - b.h - 8.0) * scale - 14.0,
+                    (b.w + 22.0) * scale + 28.0,
+                    (b.h + 16.0) * scale + 28.0,
+                    wide,
+                    tall,
+                ),
+            )
+        }
+        if !s.look.window_buttons {
+            out.push(
+                part(
+                    (b.x - 4.0) * scale - 1.0,
+                    (s.window_h - b.y - b.h - 3.0) * scale - 1.0,
+                    (b.w + 8.0) * scale + 2.0,
+                    (b.h + 6.0) * scale + 2.0,
+                    wide,
+                    tall,
+                ),
+            )
+        }
+    }
+    out
+}
+
+/// A recorded picture put right. `number` says which it is, since a video shows most of them twice.
+fn tidy(mut s: Scene, picture: rolling.mac.Obj, number: u64, scale: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let film = rolling.image.from_buffer(picture)
+    if s.device.raw == 0 { return whole(s, film, scale) }
+    if s.mends.is_empty() || s.mends[0].scale != scale {
+        for m in s.mends { m.close() }
+        let parts: Vec<(rolling.mac.Rect, f64)> = []
+        let w: f64 = 0.0
+        let h: f64 = 1.0
+        for r in mended(s, scale) {
+            parts.push((r, w))
+            w += r.w + 4.0
+            h = std.f64.max(h, r.h)
+        }
+        let fits = !parts.is_empty() && w <= 8192.0 && h <= 8192.0
+        s.mends = [
+            Mends {
+                parts
+                w: w.to_u64()
+                h: h.to_u64()
+                sheets: if fits {
+                    [rolling.shade.texture(s.device, w.to_u64(), h.to_u64()) for _ in 0..3u64]
+                } else {
+                    []
+                }
+                turn: 0
+                scale
+                number: .None
+            }
+        ]
+    }
+    if s.mends[0].parts.is_empty() { return film }
+    if s.mends[0].sheets.is_empty() { return whole(s, film, scale) }
+    let tall = s.mends[0].h
+    if s.mends[0].number != Option.Some(number) {
+        s.mends[0].number = .Some(number)
+        s.mends[0].turn += 1
+        let from = rolling.mac.C.get(whole(s, film, scale), rolling.mac.C.sel(c"imageByClampingToExtent"))
+        let all = rolling.image.empty()
+        for p in s.mends[0].parts {
+            all = rolling.image.over(
+                rolling.image.place(
+                    rolling.image.crop(from, p.0.x, p.0.y, p.0.w, p.0.h), 1.0, p.1 - p.0.x, 0.0 - p.0.y
+                ),
+                all,
+            )
+        }
+        rolling.shade.into_texture(s.context, s.space, all, s.mends[0].sheets[s.mends[0].turn % 3], s.mends[0].w, tall)
+    }
+    let sheet = rolling.image.from_texture(s.mends[0].sheets[s.mends[0].turn % 3], tall.to_f64())
+    let out = film
+    for p in s.mends[0].parts {
+        out = rolling.image.over(
+            rolling.image.place(rolling.image.crop(sheet, p.1, 0.0, p.0.w, p.0.h), 1.0, p.0.x - p.1, p.0.y), out
+        )
+    }
+    out
+}
+
+fn Mends.close(m: Mends) needs { rolling.mac.C } { for t in m.sheets { if t.raw != 0 { rolling.mac.C.release(t) } } }

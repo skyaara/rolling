@@ -1,0 +1,158 @@
+/// What a window or a picture sits on: what is behind it, its shadow and its shape, kept as finished
+/// pictures. Also pictures and videos put in from elsewhere, which have plates of their own.
+namespace rolling.scene
+
+/// Where something sits in the frame, and what goes round it: all that is behind it with its shadow
+/// on, the same without, the shadow alone with room round the frame, and its shape. The shadow alone
+/// is there only when the 3D camera needs it.
+@derive(Copy)
+struct Plate {
+    stage: rolling.camera.Stage
+    behind: rolling.mac.Obj
+    bare: rolling.mac.Obj
+    shadow: rolling.mac.Obj
+    mask: rolling.mac.Obj
+    rim: rolling.mac.Obj
+}
+
+fn plate(
+    look: rolling.look.Look,
+    stage: rolling.camera.Stage,
+    panes: Vec<rolling.track.Pane>,
+    corners: f64,
+    deep: bool,
+    w: f64,
+    h: f64,
+) -> Plate needs { rolling.mac.C } {
+    let worn = look.clone()
+    worn.corners = corners
+    Plate {
+        stage, behind: rolling.mac.C.retain(
+            rolling.image.backdrop(worn, stage, panes, w, h)
+        ), mask: rolling.mac.C.retain(rolling.image.mask(stage, panes, h, corners))
+        bare: if deep { rolling.mac.C.retain(rolling.image.bare(worn, stage, panes, w, h)) } else { rolling.mac.NIL }
+        shadow: if deep && worn.shadow > 0.0 {
+            rolling.mac.C.retain(rolling.image.shadow(worn, stage, panes, w, h, around(h)))
+        } else {
+            rolling.mac.NIL
+        }
+        rim: if worn.rim > 0.0 {
+            rolling.mac.C.retain(rolling.image.rim(stage, panes, h, corners, worn.rim))
+        } else {
+            rolling.mac.NIL
+        }
+    }
+}
+
+/// What is in the window, with the line round its edge on.
+fn Plate.edged(p: Plate, screen: rolling.mac.Obj) -> rolling.mac.Obj needs { rolling.mac.C } {
+    if p.rim.raw == 0 { screen } else { rolling.image.over(p.rim, screen) }
+}
+
+fn Plate.close(p: Plate) needs { rolling.mac.C } {
+    for o in [p.behind, p.bare, p.shadow, p.mask, p.rim] { if o.raw != 0 { rolling.mac.C.release(o) } }
+}
+
+/// Room kept around the frame for a shadow, which can come into view when the window is set back.
+fn around(h: f64) -> f64 { std.f64.round(h * 0.2) }
+
+/// A picture worked out once and kept, in place of one worked out every time.
+fn Scene.settled(
+    s: Scene, was: rolling.mac.Obj, more: f64, fine: f64
+) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } {
+    if was.raw == 0 { return was }
+    let w = std.f64.ceil((s.w + more) * fine)
+    let h = std.f64.ceil((s.h + more) * fine)
+    let b = new_buffer(w.to_u64(), h.to_u64())
+    paint_with(s.context, s.space, if fine == 1.0 { was } else { rolling.image.place(was, fine, 0.0, 0.0) }, b, w, h)
+    rolling.mac.C.release(was)
+    let now = rolling.mac.C.retain(rolling.image.place(rolling.image.from_buffer(b), 1.0 / fine, 0.0, 0.0))
+    // The picture holds on to it from here.
+    rolling.mac.C.cf_release(b)
+    now
+}
+
+fn Scene.baked(s: Scene, p: Plate) -> Plate needs { rolling.mac.C, std.Unsafe } {
+    // Nothing in a soft shadow is finer than a pixel, however near it is seen.
+    let soft = if s.look.softness >= 0.01 { 1.0 } else { s.fine }
+    Plate {
+        stage: p.stage
+        behind: s.settled(p.behind, 0.0, s.fine)
+        bare: s.settled(p.bare, 0.0, s.fine)
+        mask: s.settled(p.mask, 0.0, s.fine)
+        shadow: s.settled(p.shadow, around(s.h) * 2.0, soft)
+        rim: s.settled(p.rim, 0.0, s.fine)
+    }
+}
+
+/// The frame's own background with nothing on it.
+fn Scene.ground(mut s: Scene, i: u64) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } {
+    let at = s.guests.len()
+    for k in 0..s.guests.len() { if s.guests[k].0.is_empty() { at = k } }
+    if at == s.guests.len() {
+        let look = s.worn.clone()
+        look.shadow = 0.0
+        let p = s.baked(plate(look, s.stage, [], 0.0, false, s.w, s.h))
+        s.guests.push(("", p))
+    }
+    s.moving(s.guests[at].1.behind, i)
+}
+
+/// A backdrop with the moving background on it, when there is one.
+fn Scene.moving(s: Scene, still: rolling.mac.Obj, i: u64) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } {
+    let out = still
+    for m in s.shade {
+        let live = m.close_up(i, s.flow ?? i.to_f64() / s.look.fps.to_f64(), s.views[i])
+        // With no shadow on it and nothing dimmed, there is nothing to go over it.
+        out = if still.raw == s.base.bare.raw && s.look.dim <= 0.0 {
+            rolling.image.crop(live, 0.0, 0.0, s.w, s.h)
+        } else {
+            rolling.image.over(out, live)
+        }
+    }
+    out
+}
+
+/// A picture or video that was put in, in its place in the frame, and what goes round it.
+fn Scene.guest(
+    mut s: Scene, c: rolling.edit.Clip, at: f64, mut shelf: rolling.reel.Shelf
+) -> (rolling.mac.Obj, Plate) needs { rolling.mac.C, std.Unsafe } fails { rolling.reel.Unreadable } {
+    let i = shelf.guest(c, at)?
+    let e = rolling.image.extent(i)
+    let name = "${c.file} ${c.fill}"
+    for g in s.guests { if g.0 == name { return (put(s, i, e, g.1.stage), g.1) } }
+    let k = std.f64.max(s.w / e.w, s.h / e.h)
+    let stage = if c.fill {
+        rolling.camera.Stage { x: 0.0, y: 0.0, w: s.w, h: s.h, scale: k }
+    } else {
+        rolling.camera.stage(e.w, e.h, s.w, s.h, s.worn.padding)
+    }
+    let look = s.worn.clone()
+    if c.fill { look.shadow = 0.0 }
+    let p = s.baked(
+        plate(
+            look,
+            stage,
+            [],
+            if c.fill { 0.0 } else { look.corners * s.stage.scale / stage.scale },
+            !s.poses.is_empty() || any_behind(s.titles),
+            s.w,
+            s.h,
+        ),
+    )
+    s.guests.push((name, p))
+    (put(s, i, e, stage), p)
+}
+
+/// A picture `e` in size, set in the middle of where it goes.
+fn put(
+    s: Scene, i: rolling.mac.Obj, e: rolling.mac.Rect, stage: rolling.camera.Stage
+) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let placed = rolling.image.place(
+        i,
+        stage.scale,
+        stage.x + (stage.w - e.w * stage.scale) / 2.0,
+        s.h - stage.y - stage.h + (stage.h - e.h * stage.scale) / 2.0,
+    )
+    rolling.image.crop(placed, stage.x, s.h - stage.y - stage.h, stage.w, stage.h)
+}

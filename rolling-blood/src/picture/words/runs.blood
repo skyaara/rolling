@@ -1,0 +1,88 @@
+/// A title's words, and how those in braces are set their own way.
+namespace rolling.letters
+
+/// Some words set one way.
+pub struct Run { pub text: str, pub font: str, pub weight: u64, pub color: u64, pub size: f64 }
+
+/// Parts a title's words into runs. `{font=Impact color=#DC1F3A size=1.4: these words}` sets some
+/// of them their own way; braces that don't read so are only braces.
+pub fn runs(t: rolling.edit.Title) -> Vec<Run> {
+    let out: Vec<Run> = []
+    let text = t.text.clone()
+    let at: u64 = 0
+    let plain = Run { text: "", font: t.font.clone(), weight: std.num.min(t.weight, 4), color: t.color, size: 1.0 }
+    while at < text.len() {
+        let open = text.find_from("{", at) catch { NotFound { .. } => text.len() }
+        if open > at { plain.text.push(text[at..open]) }
+        if open >= text.len() { break }
+        let close = text.find_from("}", open) catch { NotFound { .. } => text.len() }
+        let ends = heading(text, open + 1, close)
+        if close >= text.len() || ends == 0 {
+            plain.text.push("{")
+            at = open + 1
+            continue
+        }
+        let some = plain.clone()
+        some.text = after_space(text[ends + 1..close].clone())
+        let fits = !some.text.is_empty()
+        for w in rolling.script.said("x ${text[open + 1..ends]}") {
+            if w.name == "font" {
+                some.font = w.value.clone()
+            } else if w.name == "size" {
+                let x = rolling.numbers.parse(w.value) ?? 0.0
+                if x > 0.0 { some.size = std.f64.clamp(x, 0.1, 6.0) } else { fits = false }
+            } else if w.name == "color" {
+                some.color = rolling.look.hex("color", w.value) catch {
+                    rolling.look.Bad { .. } => {
+                        fits = false
+                        0
+                    }
+                }
+            } else if w.name == "weight" {
+                let found = false
+                for k in 0..rolling.look.WEIGHTS.len() {
+                    if std.text.eq_ignore_ascii_case(rolling.look.WEIGHTS[k].0, w.value) {
+                        some.weight = k
+                        found = true
+                    }
+                }
+                if !found { fits = false }
+            } else if !(w.name.is_empty() && w.value == "x") { fits = false }
+        }
+        if !fits {
+            plain.text.push("{")
+            at = open + 1
+            continue
+        }
+        if !plain.text.is_empty() {
+            out.push(plain.clone())
+            plain.text = ""
+        }
+        out.push(some)
+        at = close + 1
+    }
+    if !plain.text.is_empty() || out.is_empty() { out.push(plain) }
+    out
+}
+
+/// What a title says, without how it is set.
+pub fn plainly(t: rolling.edit.Title) -> str {
+    let out = ""
+    for r in runs(t) { out.push(r.text) }
+    out
+}
+
+/// Where the settings in braces end: the first colon outside quotes, or 0.
+fn heading(text: str, from: u64, to: u64) -> u64 {
+    let quoted = false
+    let named = false
+    for i in from..to {
+        let b = text.byte(i)
+        if b == '"' { quoted = !quoted }
+        if b == '=' { named = true }
+        if b == ':' && !quoted { return if named { i } else { 0 } }
+    }
+    0
+}
+
+fn after_space(s: str) -> str { if s.starts_with(" ") { s[1..s.len()].clone() } else { s.clone() } }

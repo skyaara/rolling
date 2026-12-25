@@ -1,0 +1,90 @@
+/// The sound of a video being made, handed to the encoder beside its pictures.
+namespace rolling.export
+
+/// The recording's sound, copied across a little ahead of the picture. All nil when it has none.
+@derive(Copy)
+struct Sound {
+    reader: rolling.mac.Obj
+    output: rolling.mac.Obj
+    input: rolling.mac.Obj
+    next: rolling.mac.Obj
+    writer: rolling.mac.Obj
+    /// Whether reading it stopped before its end.
+    broke: bool = false
+}
+
+/// What to say when there was sound, and it couldn't be read.
+const SILENT: str = "The sound couldn't be read, so the video wasn't made. Check the music and recording files, or turn the sound off."
+
+fn has_failed(reader: rolling.mac.Obj) -> bool needs { rolling.mac.C } {
+    rolling.mac.C.get_i64(reader, rolling.mac.C.sel(c"status")) == 3
+}
+
+fn listen(m: rolling.sound.Mix, writer: rolling.mac.Obj) -> Sound needs { rolling.mac.C } fails { Failed } {
+    let none = Sound {
+        reader: rolling.mac.NIL, output: rolling.mac.NIL, input: rolling.mac.NIL, next: rolling.mac.NIL, writer
+    }
+    if !m.heard { return none }
+    let tracks = rolling.mac.C.with(m.whole, rolling.mac.C.sel(c"tracksWithMediaType:"), rolling.mac.string("soun"))
+    if rolling.mac.count(tracks) == 0 { return none }
+    let reader = rolling.mac.C.with_err1(
+        rolling.mac.alloc(c"AVAssetReader"), rolling.mac.C.sel(c"initWithAsset:error:"), m.whole, 0
+    )
+    if reader.raw == 0 { fail Failed { why: SILENT } }
+    let plain = rolling.mac.dict()
+    // 'lpcm'
+    rolling.mac.put(plain, "AVFormatIDKey", rolling.mac.int(1819304813))
+    rolling.mac.put(plain, "AVSampleRateKey", rolling.mac.int(48000))
+    rolling.mac.put(plain, "AVNumberOfChannelsKey", rolling.mac.int(2))
+    let output = rolling.mac.C.with2(
+        rolling.mac.alloc(c"AVAssetReaderAudioMixOutput"),
+        rolling.mac.C.sel(c"initWithAudioTracks:audioSettings:"),
+        tracks,
+        plain,
+    )
+    let _ = rolling.mac.C.with(output, rolling.mac.C.sel(c"setAudioMix:"), m.mix)
+    let _ = rolling.mac.C.with(reader, rolling.mac.C.sel(c"addOutput:"), output)
+    if !rolling.mac.C.get_bool(reader, rolling.mac.C.sel(c"startReading")) { fail Failed { why: SILENT } }
+    let first = rolling.mac.C.get(output, rolling.mac.C.sel(c"copyNextSampleBuffer"))
+    if first.raw == 0 {
+        if has_failed(reader) { fail Failed { why: SILENT } }
+        return none
+    }
+    let input = rolling.video.sound_input()
+    let _ = rolling.mac.C.with(writer, rolling.mac.C.sel(c"addInput:"), input)
+    Sound { reader, output, input, next: first, writer }
+}
+
+/// Hands over sound up to `until`, as far as the encoder will take it.
+fn Sound.pass(mut s: Sound, until: f64) needs { rolling.mac.C } {
+    while s.next.raw != 0 && is_writing(s.writer)
+        && rolling.mac.C.time_seconds(rolling.mac.C.sample_pts(s.next)) < until
+        && rolling.mac.C.get_bool(s.input, rolling.mac.C.sel(c"isReadyForMoreMediaData")) {
+        let _ = rolling.mac.C.with_bool(s.input, rolling.mac.C.sel(c"appendSampleBuffer:"), s.next)
+        rolling.mac.C.cf_release(s.next)
+        s.next = rolling.mac.C.get(s.output, rolling.mac.C.sel(c"copyNextSampleBuffer"))
+        // Say so the moment it runs out: until then the encoder refuses pictures, waiting for more sound.
+        if s.next.raw == 0 {
+            s.broke = has_failed(s.reader)
+            no_more(s.writer, s.input)
+        }
+    }
+}
+
+/// Whether sound before `until` is still waiting.
+fn Sound.is_behind(s: Sound, until: f64) -> bool needs { rolling.mac.C } {
+    s.next.raw != 0 && rolling.mac.C.time_seconds(rolling.mac.C.sample_pts(s.next)) < until
+}
+
+fn Sound.close(mut s: Sound) needs { rolling.mac.C } {
+    // Sound past the end of the picture is left out.
+    if s.next.raw != 0 {
+        rolling.mac.C.cf_release(s.next)
+        no_more(s.writer, s.input)
+    }
+    if s.reader.raw != 0 {
+        let _ = rolling.mac.C.get(s.reader, rolling.mac.C.sel(c"cancelReading"))
+        rolling.mac.C.release(s.output)
+        rolling.mac.C.release(s.reader)
+    }
+}

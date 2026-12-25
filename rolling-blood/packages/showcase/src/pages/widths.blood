@@ -1,0 +1,177 @@
+/// The page about widths: the same settings in panes of any width, and the bars and edges of panes.
+namespace showcase.pages
+
+/// How wide a pane is on the page about widths.
+const SAMPLES: [f32; 3] = [248.0, 336.0, 520.0]
+
+fn widths<M: Says + std.Clone>(s: Show, mut v: ui.View<M>, w: f32) {
+    let most = std.f32.max(200.0, w - 2.0)
+    let wide = std.f32.clamp(tried(s, "width", 420.0).to_f32(), 200.0, most)
+    let beside = SAMPLES[0] + SAMPLES[1] + SAMPLES[2] + kit.WIDE * 2.0 <= w
+    shown(mut v, "27  The same settings in three widths") { mut v =>
+        if beside {
+            v.row("three", ui.Box { gap: kit.WIDE }) { mut v =>
+                for x in SAMPLES { pane(s, mut v, "at ${x.to_u64()}", x) }
+            }
+        } else { for x in SAMPLES { if x <= w { pane(s, mut v, "at ${x.to_u64()}", x) } } }
+    }
+    shown(mut v, "28  Any width: drag the slider") { mut v =>
+        kit.knob(mut v, "Width", "${wide.to_u64()}", kit.Slide {
+            value: wide.to_f64()
+            low: 200.0
+            high: most.to_f64()
+            step: 1.0
+            width: std.f32.min(480.0, w - kit.NAME - kit.VALUE)
+        }) { to => Says.said(.Try("width", to)) }
+        pane(s, mut v, "any", wide)
+    }
+    shown(mut v, "29  Bars level with each other, and the edges between panes") { mut v =>
+        edges(s, mut v, std.f32.min(w, 560.0))
+        kit.words(
+            mut v,
+            "say",
+            "Drag an edge, or go to it with Tab and use the arrows. Click it twice to put it back",
+            kit.LABEL,
+            ui.FACE_REGULAR,
+            kit.SOFT,
+        )
+    }
+}
+
+/// A pane this wide with the usual controls in it.
+fn pane<M: Says + std.Clone>(s: Show, mut v: ui.View<M>, key: str, wide: f32) {
+    let w = wide - kit.APART * 2.0
+    v.col(key, ui.Box {
+        w: .Fixed(wide)
+        gap: kit.NEAR
+        style: v.style(ui.Style {
+            radius: kit.OUTER, border_w: 1.0, border: .Some(kit.ink(kit.EDGE)), pad: ui.Insets.all(kit.APART)
+        })
+    }) { mut v =>
+        kit.group_name(mut v, "${wide.to_u64()} points") { mut _v => }
+        rows(s, mut v, key, w)
+        let n = kit.across(w, 6, 48.0)
+        for row in 0..(6 + n - 1) / n {
+            v.row_ix(row, ui.Box { gap: kit.NEAR }) { mut v =>
+                for i in row * n..std.num.min(6u64, row * n + n) {
+                    kit.swatch(
+                        mut v,
+                        "Ground ${i + 1}",
+                        GREYS[i + 2].2,
+                        LAYERS[i % 5].1,
+                        tried(s, "under", 0.0) == i.to_f64(),
+                        kit.each(w, n),
+                        Says.said(.Try("under", i.to_f64())),
+                    )
+                }
+            }
+        }
+        let both: Vec<str> = ["Say all again", "Remove all"]
+        let tall = kit.stacks(mut v, both, w)
+        let one = if tall { w } else { kit.each(w, 2) }
+        if tall {
+            for l in both { kit.button(mut v, l, l, .Soft, .Fixed(one), false, Says.said(.Try("", 0.0))) }
+        } else {
+            kit.beside(mut v, "both") { mut v =>
+                for l in both { kit.button(mut v, l, l, .Soft, .Fixed(one), false, Says.said(.Try("", 0.0))) }
+            }
+        }
+    }
+}
+
+/// How large the panes in `edges` are when nobody has dragged them, how far each can go, and how tall all
+/// of it is.
+const SIDE: (f32, f32) = (160.0, 110.0)
+const UPPER: (f32, f32) = (92.0, 62.0)
+const ROWS: (f32, f32) = (kit.SLIM, 16.0)
+const WHOLE: f32 = 176.0
+
+/// A small window: a list and what is beside it, each under its bar, and two rows of a timeline.
+fn edges<M: Says + std.Clone>(s: Show, mut v: ui.View<M>, w: f32) {
+    let side = std.f32.clamp(tried(s, "side", SIDE.0.to_f64()).to_f32(), SIDE.1, w - 190.0)
+    let upper = std.f32.clamp(tried(s, "upper", UPPER.0.to_f64()).to_f32(), UPPER.1, 104.0)
+    let row = std.f32.clamp(tried(s, "row height", ROWS.0.to_f64()).to_f32(), ROWS.1, 32.0)
+    // Where the rows are, which begin under the line and keep clear of the wall.
+    let (x, y) = (side + 1.0 + kit.APART, upper + kit.CLEAR)
+    let long = w - x - kit.APART
+    v.stack("window", ui.Box {
+        w: .Fixed(w)
+        h: .Fixed(WHOLE)
+        style: v.style(ui.Style {
+            radius: kit.OUTER, border_w: 1.0, border: .Some(kit.ink(kit.EDGE)), clip_children: true
+        })
+    }) { mut v =>
+        v.row("panes", ui.Box { h: .Fill }) { mut v =>
+            v.col("list", ui.Box { w: .Fixed(side), h: .Fill }) { mut v =>
+                kit.bar(mut v, "bar", kit.TIGHT, kit.APART, kit.NEAR) { mut v =>
+                    kit.cut(mut v, "name", "Recordings", kit.TEXT, ui.FACE_SEMIBOLD, kit.INK)
+                    kit.icon(mut v, "add", "Add a recording", "plus", .Bare, false, Says.said(.Try("", 0.0)))
+                }
+                kit.rule(mut v, "under bar")
+            }
+            kit.wall(mut v, "wall")
+            v.col("video", ui.Box { h: .Fill }) { mut v =>
+                kit.bar(mut v, "bar", kit.TIGHT, kit.APART, kit.APART) { mut v =>
+                    kit.cut(mut v, "name", "Lisbon", kit.TEXT, ui.FACE_SEMIBOLD, kit.INK)
+                    kit.button(mut v, "do", "Share", .Soft, .Hug, false, Says.said(.Try("", 0.0)))
+                }
+                kit.rule(mut v, "under bar")
+            }
+        }
+        for i in 0..2u64 {
+            kit.put_at(mut v, "row $i", x, y + (row + kit.TIGHT) * i.to_f32(), long, row, ui.Style {
+                radius: kit.INNER, bg: .Some(kit.ink(kit.PIT))
+            }) { mut _v => }
+        }
+        edge(s, mut v, "Resize the list", "side", side, SIDE.0, .Upright, ui.Rect.new(side, 0.0, 5.0, WHOLE))
+        edge(
+            s,
+            mut v,
+            "Resize the video",
+            "upper",
+            upper,
+            UPPER.0,
+            .Level,
+            ui.Rect.new(side + 6.0, upper - 2.0, w - side - 12.0, 5.0),
+        )
+        edge(
+            s,
+            mut v,
+            "Resize the rows",
+            "row height",
+            row,
+            ROWS.0,
+            .Unseen,
+            ui.Rect.new(x, y + row - 0.5, kit.ROW, 5.0),
+        )
+    }
+}
+
+fn sized_to<M: Says + std.Clone>(name: str, x: f32) -> M {
+    Says.said(.Try(name.clone(), std.f32.round(x).to_f64()))
+}
+
+/// One of its edges, at `at`. `name` is what is set by dragging it, which is `now` and comes as `usual`.
+fn edge<M: Says + std.Clone>(
+    s: Show, mut v: ui.View<M>, label: str, name: str, now: f32, usual: f32, way: kit.Edge, at: ui.Rect
+) {
+    // How large it was when it was taken hold of.
+    let from = "$name from"
+    let was = tried(s, from, now.to_f64()).to_f32()
+    kit.put_at(mut v, "$name edge", at.x, at.y, at.w, at.h, ui.Style {}) { mut v =>
+        kit.grip(
+            mut v,
+            name,
+            label,
+            "${now.to_u64()} points",
+            way,
+            false,
+            .Some((sized_to(name, now - kit.TIGHT), sized_to(name, now + kit.TIGHT))),
+            .None,
+            sized_to(name, usual),
+        ) { e =>
+            if e.kind is .Start { return sized_to(from, now) }
+            sized_to(name, was + if way is .Upright { e.x - e.start_x } else { e.y - e.start_y })
+        }
+    }
+}

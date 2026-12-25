@@ -1,0 +1,189 @@
+/// ElevenLabs' answers, read without ever asking: words, captions, voices, and what went wrong.
+namespace rolling.eleven
+
+fn some(mut t: std.Tape, low: i64, high: i64, part: f64) -> f64 { t.int_span(low, high).to_f64() / part }
+
+const HEARD: str = "{\"language_code\":\"en\",\"language_probability\":0.98,\"text\":\"Hello there. Bye\",\"words\":[{\"text\":\"Hello\",\"type\":\"word\",\"logprob\":-0.1,\"start\":0.5,\"end\":0.9,\"speaker_id\":\"speaker_1\",\"characters\":null},{\"text\":\" \",\"type\":\"spacing\",\"start\":0.9,\"end\":1.0},{\"text\":\"there.\",\"type\":\"word\",\"start\":1.0,\"end\":1.4},{\"text\":\"(laughter)\",\"type\":\"audio_event\",\"start\":1.4,\"end\":3.0},{\"text\":\" \",\"type\":\"spacing\",\"start\":null,\"end\":null},{\"text\":\"Bye\",\"type\":\"word\",\"start\":3.0,\"end\":null}],\"transcription_id\":\"x\"}"
+
+test "the words heard come with their times, and laughter is left out" {
+    let all = words_in(HEARD)?
+    assert all == [
+        Word { text: "Hello", from: 0.5, to: 0.9 }, Word { text: "there.", from: 1.0, to: 1.4 }
+        Word { text: "Bye", from: 3.0, to: 3.0 }
+    ]
+    let c = captions(all, 2.0, "top")
+    assert c.len() == 2 && c[0].text == "Hello there." && c[1].text == "Bye" && c[0].place == "top"
+    assert std.f64.abs(c[0].start - 2.4) < 0.0001
+        && std.f64.abs(c[0].start + c[0].beats[1] - 3.0) < 0.0001
+        && c[0].end < c[1].start
+}
+
+test "a language without spaces is put back together, a few signs at a time" {
+    let parts: Vec<str> = []
+    for i in 0..60u64 {
+        parts.push("{\"text\":\"字\",\"type\":\"word\",\"start\":${i.to_f64() / 5.0},\"end\":${(i + 1).to_f64() / 5.0}}")
+    }
+    let all = words_in("{\"words\":[${std.text.join(parts, ",")}]}")?
+    assert all.len() == 5 && all[0].text == "字字字字字字字字字字字字" && all[1].glued
+    let c = captions(all, 0.0, "")
+    assert c.len() == 5
+}
+
+test "an answer that is cut off, or isn't one, is refused in words" {
+    for n in 0..HEARD.len() {
+        let refused = false
+        let _none: Vec<Word> = words_in(HEARD[0..n]) catch {
+            rolling.voice.Mute { why } => {
+                refused = why.contains("can't read")
+                []
+            }
+        }
+        assert refused
+    }
+    for bad in ["", "[]", "null", "{}", "<html>"] {
+        let refused = false
+        let _none: Vec<Word> = words_in(bad) catch {
+            rolling.voice.Mute { .. } => {
+                refused = true
+                []
+            }
+        }
+        assert refused
+    }
+}
+
+test "captions keep every word, in order, on time, and short enough to read" {
+    verify.property(verify.TrialOptions { seed: 81, trials: 4000, name: "heard captions" }) { mut t =>
+        let words: Vec<Word> = []
+        let now = some(mut t, 0, 400, 100.0)
+        for _ in 0..t.pick(60) + 1 {
+            let from = now
+            now += some(mut t, 0, 80, 100.0)
+            words.push(Word {
+                text: ["a", "wonderful", "day.", "Really?", "incomprehensibilities", "to", "word,"][t.pick(7)].clone()
+                from
+                to: now
+            })
+            now += if t.pick(6) == 0 { some(mut t, 0, 300, 100.0) } else { some(mut t, 0, 20, 100.0) }
+        }
+        let at = some(mut t, 0, 500, 10.0)
+        let all = captions(words, at, "")
+        let k: u64 = 0
+        for i in 0..all.len() {
+            let c = all[i]
+            let said = rolling.voice.words_of(c.text)
+            if said.len() != c.beats.len()
+                    || said.is_empty()
+                    || said.len() > rolling.voice.MOST_WORDS
+                    || c.text.len() > rolling.voice.LONGEST
+                    || c.end < c.start + 0.19 {
+                return false
+            }
+            for j in 0..said.len() {
+                // Each word lights up when it was heard.
+                if said[j] != words[k].text || std.f64.abs(c.start + c.beats[j] - at - words[k].from) > 0.0001 {
+                    return false
+                }
+                k += 1
+            }
+            if i > 0 && c.start < all[i - 1].start { return false }
+        }
+        k == words.len()
+    }
+}
+
+test "what went wrong is said in words that help, and never with the key" {
+    let key = "sk_0123456789abcdef0123"
+    assert trouble(
+        401, "{\"detail\":{\"status\":\"invalid_api_key\",\"message\":\"Invalid API key $key\"}}", key
+    ).contains("didn't accept the key")
+    assert trouble(
+        401, "{\"detail\":{\"status\":\"quota_exceeded\",\"message\":\"You have 3 credits\"}}", key
+    ) == "Your ElevenLabs plan hasn't enough credits left for this. It says: You have 3 credits."
+    assert trouble(
+        401, "{\"detail\":{\"status\":\"missing_permissions\",\"message\":\"no\"}}", key
+    ).contains("isn't allowed")
+    assert trouble(
+        422, "{\"detail\":[{\"loc\":[\"body\",\"text\"],\"msg\":\"Field required\",\"type\":\"missing\"}]}", key
+    ) == "ElevenLabs couldn't use what was sent (error 422). It says: Field required."
+    assert trouble(429, "", key).contains("Wait a minute")
+    assert trouble(503, "<html>", key).contains("Try again later")
+    assert trouble(400, "{\"detail\":\"No\\u001b[31m\"}", key).ends_with("It says: No[31m.")
+    for code in 300..600u64 {
+        let said = trouble(code, "{\"detail\":{\"status\":\"x\",\"message\":\"with $key in it\"}}", key)
+        assert !said.contains(key) && said.len() > 20
+    }
+    assert status("HTTP/1.1 100 Continue\r\n\r\nHTTP/2 429 \r\nx: y\r\n") == 429 && status("") == 0
+}
+
+test "only a key is taken for a key, and only a voice of theirs for a voice" {
+    assert is_key("sk_0123456789abcdef")
+    for bad in [
+        "", "short", "sk_0123456789 abcdef", "sk_0123456789abcdef\"\nurl = \"http://x", "sk_0123456789abcdefé"
+    ] {
+        assert !is_key(bad)
+    }
+    assert is_theirs("eleven:AbC123")
+        && !is_theirs("eleven:")
+        && !is_theirs("eleven:../x")
+        && !is_theirs("com.apple.voice")
+}
+
+test "voices come a page at a time, and one with an odd id is left out" {
+    let (some, next) = voices_in(
+        "{\"voices\":[{\"voice_id\":\"AAA1\",\"name\":\"Rachel\",\"labels\":{\"accent\":\"American\"},\"settings\":null},{\"voice_id\":\"../x\",\"name\":\"Bad\"}],\"has_more\":true,\"total_count\":9,\"next_page_token\":\"tok_1=\"}",
+    )?
+    assert some.len() == 1
+        && some[0].id == "eleven:AAA1"
+        && some[0].name == "Rachel"
+        && some[0].language == "American"
+        && next == "tok_1="
+    assert voices_in("{\"voices\":[],\"has_more\":true,\"total_count\":0,\"next_page_token\":\"a&b=c\"}")?.1 == ""
+    assert voices_in("{\"voices\":[],\"has_more\":false,\"total_count\":0,\"next_page_token\":null}")?.1 == ""
+}
+
+test "each word of a line starts when its first letter does" {
+    let text = "Hi 😀 there"
+    // A second of it: one loud number, then silence.
+    let coded = "/38A${std.text.join(["AAAA" for _ in 0..15999u64], "")}"
+    let signs = "\"H\",\"i\",\" \",\"😀\",\" \",\"t\",\"h\",\"e\",\"r\",\"e\""
+    let (wave, beats) = read_in(
+        "{\"audio_base64\":\"$coded\",\"alignment\":{\"characters\":[$signs],\"character_start_times_seconds\":[0.1,0.15,0.2,0.3,0.4,0.5,0.6,0.7,0.8,0.9],\"character_end_times_seconds\":[]},\"normalized_alignment\":null}",
+        text,
+    )?
+    assert wave.len() == 24000 && wave[0] > 0.99 && wave[1] == 0.0
+    assert beats == [0.1, 0.3, 0.5]
+    // Without the times, the words are spread over it.
+    assert read_in("{\"audio_base64\":\"$coded\",\"alignment\":null}", text)?.1.len() == 3
+    let refused = false
+    let _none: (Vec<f32>, Vec<f64>) = read_in("{\"audio_base64\":\"\"}", text) catch {
+        rolling.voice.Mute { .. } => {
+            refused = true
+            ([], [])
+        }
+    }
+    assert refused
+}
+
+test "sound is sent as a plain 16-bit file" {
+    let w = wav([0.0, 1.0, -1.0, 9.0])
+    assert w.len() == 52 && w[0] == 'R' && w[24].to_u64() + w[25].to_u64() * 256 == 16000 && w[40] == 8
+    assert w[44] == 0 && w[46] == 0xFF && w[47] == 0x7F && w[48] == 0x01 && w[49] == 0x80 && w[51] == 0x7F
+}
+
+test "hearing it again replaces what was heard, and leaves what was written or is said" {
+    let e = rolling.edit.Edit {}
+    let c = rolling.track.Caption { start: 1.0, end: 2.0, text: "Written" }
+    let said = rolling.track.Caption { start: 5.0, end: 6.0, text: "Said aloud", beats: [0.1, 0.5] }
+    e.lines = [rolling.track.Line { t: 5.0, text: "Said aloud", seconds: 1.0 }]
+    e.captions = [c, said]
+    for _ in 0..2 {
+        rolling.words.hear(
+            mut e, [rolling.track.Caption { start: 3.0, end: 4.0, text: "Heard", beats: [0.1] }], 0.0, 10.0
+        )
+        assert e.captions.len() == 3
+            && e.captions[1].text == "Heard"
+            && !rolling.words.is_said(e.lines, e.captions[1])
+            && rolling.words.is_said(e.lines, e.captions[2])
+    }
+}

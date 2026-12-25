@@ -21,17 +21,39 @@ pub struct Guard {
     pub driven: bool
 }
 
-pub fn over(limits: rolling.settings.Settings, r: rolling.capture.Recorder, folder: str, driven: bool) -> Guard needs { rolling.mac.C } {
+pub fn over(
+    limits: rolling.settings.Settings, r: rolling.capture.Recorder, folder: str, driven: bool
+) -> Guard needs { rolling.mac.C } {
     // A film of the whole screen goes on whichever apps come and go.
-    let g = fresh(limits, rolling.mac.C.now(), rolling.mac.C.wall(0), if r.track.whole { 0 } else { r.windows.len() }, driven)
+    let g = fresh(
+        limits, rolling.mac.C.now(), rolling.mac.C.wall(0), if r.track.whole { 0 } else { r.windows.len() }, driven
+    )
     g.folder = folder.clone()
-    if !r.track.whole { for w in r.windows { g.pids.push(w.pid); g.windows.push(w.id) } }
+    if !r.track.whole {
+        for w in r.windows {
+            g.pids.push(w.pid)
+            g.windows.push(w.id)
+        }
+    }
     g
 }
 
 /// One that has just begun, over this many windows.
 pub fn fresh(limits: rolling.settings.Settings, now: f64, wall: i64, windows: u64, driven: bool) -> Guard {
-    Guard { limits: limits.clone(), pids: [], windows: [], folder: "", began: now, unlocked: now, seen: [now for _w in 0..windows], looked: now, wall, warned: false, odd: false, driven }
+    Guard {
+        limits: limits.clone()
+        pids: []
+        windows: []
+        folder: ""
+        began: now
+        unlocked: now
+        seen: [now for _w in 0..windows]
+        looked: now
+        wall
+        warned: false
+        odd: false
+        driven
+    }
 }
 
 /// Bytes free where `folder` is.
@@ -39,7 +61,9 @@ pub fn free(folder: str) -> f64 needs { rolling.mac.C, std.Unsafe } {
     let pool = rolling.mac.C.pool_push()
     defer rolling.mac.C.pool_pop(pool)
     let files = rolling.mac.C.get(rolling.mac.C.class(c"NSFileManager"), rolling.mac.C.sel(c"defaultManager"))
-    let facts = rolling.mac.C.with_err1(files, rolling.mac.C.sel(c"attributesOfFileSystemForPath:error:"), rolling.mac.string(folder), 0)
+    let facts = rolling.mac.C.with_err1(
+        files, rolling.mac.C.sel(c"attributesOfFileSystemForPath:error:"), rolling.mac.string(folder), 0
+    )
     if facts.raw == 0 { return -1.0 }
     let v = rolling.mac.C.with(facts, rolling.mac.C.sel(c"objectForKey:"), rolling.mac.string("NSFileSystemFreeSize"))
     if v.raw == 0 { -1.0 } else { rolling.mac.C.get_i64(v, rolling.mac.C.sel(c"longLongValue")).to_f64() }
@@ -89,7 +113,9 @@ pub struct Facts {
 
 /// Looks twice a second. Answers why to stop, or nothing. `warn` is told once, a minute before
 /// the time runs out.
-pub fn Guard.check(mut g: Guard, r: rolling.capture.Recorder, mut warning: str) -> str needs { rolling.mac.C, std.Unsafe } {
+pub fn Guard.check(
+    mut g: Guard, r: rolling.capture.Recorder, mut warning: str
+) -> str needs { rolling.mac.C, std.Unsafe } {
     let now = rolling.mac.C.now()
     if now - g.looked < 0.5 { return "" }
     let pool = rolling.mac.C.pool_push()
@@ -97,11 +123,16 @@ pub fn Guard.check(mut g: Guard, r: rolling.capture.Recorder, mut warning: str) 
     let quit = false
     for p in g.pids { if rolling.mac.C.kill(p, 0) != 0 { quit = true } }
     let f = Facts {
-        now, wall: rolling.mac.C.wall(0), cut: r.cut(), locked: locked(), untouched: rolling.mac.C.quiet_for(0, 0xFFFF_FFFF), sounded: r.sounded(), quit
+        now, wall: rolling.mac.C.wall(0), cut: r.cut(), locked: locked(), untouched: rolling.mac.C.quiet_for(
+            0, 0xFFFF_FFFF
+        ), sounded: r.sounded(), quit
         open: [rolling.capture.exists(w) for w in g.windows], free: free(g.folder)
     }
     let why = g.judge(f, mut warning)
-    if why.is_empty() && warning.is_empty() && !g.odd && !r.odd.is_empty() { g.odd = true; warning = r.odd.clone() }
+    if why.is_empty() && warning.is_empty() && !g.odd && !r.odd.is_empty() {
+        g.odd = true
+        warning = r.odd.clone()
+    }
     why
 }
 
@@ -126,7 +157,10 @@ pub fn Guard.judge(mut g: Guard, f: Facts, mut warning: str) -> str {
     let l = g.limits.max_length
     if l > 0.0 {
         if f.now - g.began >= l { return "it reached ${rolling.settings.spoken(l)}, the longest a recording may be" }
-        if !g.warned && l > 120.0 && f.now - g.began >= l - 60.0 { g.warned = true; warning = "Filming stops in a minute, at ${rolling.settings.spoken(l)}." }
+        if !g.warned && l > 120.0 && f.now - g.began >= l - 60.0 {
+            g.warned = true
+            warning = "Filming stops in a minute, at ${rolling.settings.spoken(l)}."
+        }
     }
     // Any key, click or move of the mouse counts, and so does the app's own sound.
     let idle = g.limits.idle_stop
@@ -138,7 +172,9 @@ pub fn Guard.judge(mut g: Guard, f: Facts, mut warning: str) -> str {
     if f.quit { return if g.pids.len() > 1 { "one of the apps quit" } else { "the app quit" } }
     for i in 0..std.num.min(g.seen.len(), f.open.len()) {
         if f.open[i] { g.seen[i] = f.now }
-        if f.now - g.seen[i] >= 3.0 { return if g.seen.len() > 1 { "one of the windows was closed" } else { "the window was closed" } }
+        if f.now - g.seen[i] >= 3.0 {
+            return if g.seen.len() > 1 { "one of the windows was closed" } else { "the window was closed" }
+        }
     }
     if f.free >= 0.0 && f.free < std.f64.max(0.3, g.limits.keep_free) * GB { return "the disk is nearly full" }
     ""

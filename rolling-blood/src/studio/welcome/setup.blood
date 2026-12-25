@@ -1,0 +1,149 @@
+/// What Rolling needs from the Mac: the permissions, the command, and the agents' skill.
+namespace rolling.studio
+
+fn hello_set_up(was: Setup) -> Setup needs { rolling.mac.C } {
+    match was {
+        .Busy(j) => if j.is_running() { Setup.Busy(j) } else if j.worked() { Setup.Done } else { Setup.Failed }
+        .Not => Setup.Not
+        .Done => Setup.Done
+        .Failed => Setup.Failed
+    }
+}
+
+/// Notices by itself when something has been allowed in System Settings, and comes back to the front.
+fn hello_allowed(mut s: State) needs { rolling.mac.C, std.sys.Process, std.Unsafe } {
+    let films = s.hello.films || rolling.mac.C.may_record()
+    let presses = rolling.mac.C.ax_trusted()
+    if s.hello.probe is .Some(j) {
+        if !j.is_running() {
+            s.hello.probe = .None
+            if j.worked() { films = true }
+        }
+    } else if !films && s.now - s.hello.probed > 1.0 {
+        s.hello.probed = s.now
+        s.hello.probe = rolling.helper.start(["allowed"])
+    }
+    let new = films && !s.hello.films && s.hello.asked_film || presses && !s.hello.presses && s.hello.asked_press
+    s.hello.films = films
+    s.hello.presses = presses
+    if new { rolling.helper.bring_forward(std.sys.Process.pid().to_i32()) }
+}
+
+/// Says which permissions are off and what doesn't work without them, when any is, and unless that was
+/// not to be said again. The answer is whether it does.
+fn ask_access(mut s: State) -> bool needs { rolling.mac.C } {
+    if !s.settings.asks { return false }
+    s.may_film = rolling.mac.C.may_record()
+    s.hello.films = s.hello.films || s.may_film
+    s.hello.presses = rolling.mac.C.ax_trusted()
+    s.hello.lacks_film = !s.hello.films || !s.may_film
+    s.hello.lacks_press = !s.hello.presses
+    if !s.hello.lacks_film && !s.hello.lacks_press { return false }
+    s.sheet = .Access
+    true
+}
+
+/// Asks macOS for a permission, and opens the page where it is given.
+fn allow(which: u64) needs { rolling.mac.C } {
+    if which == 2 {
+        rolling.helper.open_link("x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders")
+        return
+    }
+    if which == 0 {
+        let _ = rolling.mac.C.ask_record()
+        rolling.helper.open_link("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+    } else {
+        // Asking is also what puts Rolling on the list there.
+        let _ = rolling.mac.C.ax_ask(
+            rolling.mac.C.with2(
+                rolling.mac.C.class(c"NSDictionary"),
+                rolling.mac.C.sel(c"dictionaryWithObject:forKey:"),
+                rolling.mac.yes(),
+                rolling.mac.string("AXTrustedCheckOptionPrompt"),
+            ),
+        )
+        rolling.helper.open_link("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+    }
+}
+
+/// Hands the request over once the command and the skill are in.
+fn hello_hand(mut s: State) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    let .Some(i) = s.hello.handing else { return }
+    if s.command is .Busy(_) || s.hello.agent is .Busy(_) { return }
+    s.hello.handing = .None
+    // Without the skill it wouldn't know what to do. The skill says where the command is, so the
+    // command may be missing from the PATH.
+    if s.hello.agent is .Failed { return }
+    let a = if i < s.hello.agents.len() {
+        s.hello.agents[i].clone()
+    } else {
+        rolling.agents.Agent { name: "your agent" }
+    }
+    move_in(mut s)
+    s.awaited_since = 0
+    for t in s.takes { s.awaited_since = std.num.max(s.awaited_since, t.when) }
+    s.awaiting = true
+    if a.link.is_empty() {
+        rolling.agents.copy(rolling.agents.REQUEST)
+        s.hello.copied = .Some(i)
+        return
+    }
+    hello_end(mut s)
+    tell(mut s, "Say what to film in ${a.name}, then send it. Its video opens here once it is filmed", "")
+    s.note.until = s.now + 20.0
+    rolling.agents.hand(a, rolling.agents.REQUEST)
+}
+
+fn hello_begin(args: Vec<str>) -> Setup needs { rolling.mac.C, std.sys.Process, std.Unsafe } {
+    if rolling.helper.start(args) is .Some(j) { Setup.Busy(j) } else { Setup.Failed }
+}
+
+/// What Rolling's settings say of the command when it couldn't be put in and that has been said.
+const NO_COMMAND: str = "-"
+
+/// Puts the command where new terminal windows find it, unless it is there or on its way.
+fn put_command_in(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    if s.command is .Busy(_) || s.command is .Done { return }
+    let file = std.path.join(s.peeks, "command")
+    std.sys.Fs.make_dir_all(s.peeks) ?? ()
+    std.sys.write_text(file, "") ?? ()
+    s.command = hello_begin(["--status", file, "install-cli", "--add-to-path"])
+}
+
+/// An app that was dragged in has nothing that runs then, so the command goes in when it first opens.
+/// It does so once for each place the app is at: whoever takes the command out has it stay out.
+fn command_first(mut s: State) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    let app = rolling.update.home()
+    if !rolling.cli.stays(app, std.sys.Env.var("HOME") ?? "") { return }
+    if s.settings.command == app { s.command = .Done } else { put_command_in(mut s) }
+}
+
+/// Notices when the command is in, and remembers for which copy. That it couldn't be is said once, in
+/// the Studio, and tried again each time Rolling opens.
+fn hear_command(mut s: State) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if s.command is .Busy(_) {
+        s.command = hello_set_up(s.command)
+        if s.command is .Done {
+            let app = rolling.update.home()
+            if !app.is_empty() && s.settings.command != app {
+                s.settings.command = app
+                keep_settings(mut s)
+            }
+        }
+        return
+    }
+    if !(s.command is .Failed) || !(s.screen is .Studio) || s.settings.command == NO_COMMAND || s.now < s.note.until {
+        return
+    }
+    s.settings.command = NO_COMMAND
+    keep_settings(mut s)
+    let word = std.sys.Fs.read_text(std.path.join(s.peeks, "command")) ?? ""
+    warn(
+        mut s,
+        if word.len() > 1 && word.starts_with("!") {
+            "Couldn't add the rolling command. ${word[1..word.len()]}"
+        } else {
+            "Couldn't add the rolling command to your PATH."
+        },
+    )
+}

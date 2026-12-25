@@ -1,0 +1,327 @@
+/// What a drag does to clips and to what is on the lanes, and what it lands on.
+namespace rolling.studio
+
+/// Everything worth landing on: the ends, the needle, the cuts, where anything else on the lanes
+/// starts and stops, and the beats of the music. Never what is being dragged. The needle counts
+/// where it was, since it goes along with a drag. An end of a clip takes all after it along, so it
+/// lands on the needle alone.
+fn marks_of(s: State) -> Vec<f64> {
+    let needle = if s.grab is .Nothing { s.at } else { s.grab_at }
+    if s.pick is .Clip(_) && !(s.grab is .Nothing) { return [needle] }
+    let marks: Vec<f64> = [0.0, needle, s.seconds]
+    for x in s.spans { marks.push(x.from) }
+    for b in s.blocks {
+        if b.pick != s.pick {
+            marks.push(b.from)
+            marks.push(b.to)
+        }
+    }
+    for i in 0..s.edit.music.len() {
+        if s.pick == Pick.Music(i) { continue }
+        for x in s.edit.music[i].beats {
+            let t = s.edit.music[i].at + x - s.edit.music[i].from
+            if x >= s.edit.music[i].from
+                    && t >= 0.0
+                    && t <= std.f64.min(s.seconds, s.edit.music[i].at + s.edit.music[i].seconds) {
+                marks.push(t)
+            }
+        }
+    }
+    marks
+}
+
+/// The nearest of them, when one is near enough and snapping is on.
+fn snapped(s: State, t: f64, wide: f32) -> f64 {
+    if !s.settings.snap { return t }
+    let best = t
+    let near = 6.0 / std.f32.max(1.0, wide).to_f64() * s.view_long
+    for m in marks_of(s) {
+        let off = std.f64.abs(m - t)
+        if off < near {
+            near = off
+            best = m
+        }
+    }
+    best
+}
+
+/// How far along something of `long` seconds starts when its start or its end lands on something.
+fn landed(s: State, t: f64, long: f64, wide: f32) -> f64 {
+    let a = snapped(s, t, wide)
+    if a != t { return a }
+    snapped(s, t + long, wide) - long
+}
+
+/// Where what is dragged has landed on something, if it has.
+fn landing_at(s: State) -> Option<f64> {
+    if !s.settings.snap
+            || s.grab is .Nothing | .Seek | .Stop(_)
+            || s.pick is .Nothing | .Clip(_)
+            || s.edit == s.before {
+        return .None
+    }
+    let marks = marks_of(s)
+    for b in s.blocks {
+        if b.pick != s.pick { continue }
+        for m in marks {
+            if !(s.grab is .Back) && std.f64.abs(m - b.from) < 0.0005 { return .Some(m) }
+            if !(s.grab is .Front) && std.f64.abs(m - b.to) < 0.0005 { return .Some(m) }
+        }
+    }
+    .None
+}
+
+/// What a drag says of itself: where on the timeline, and the time or the length to show there.
+fn dragged(s: State) -> Option<(f64, str)> {
+    if s.grab is .Nothing | .Seek | .Stop(_) || s.pick is .Nothing || s.edit == s.before { return .None }
+    let (a, b): (f64, f64) = (-1.0, 0.0)
+    if s.pick is .Clip(i) {
+        if i < s.spans.len() {
+            a = s.spans[i].from
+            b = s.spans[i].to
+        }
+    } else {
+        for x in s.blocks {
+            if x.pick == s.pick && a < 0.0 {
+                a = x.from
+                b = x.to
+            }
+        }
+    }
+    if a < 0.0 { return .None }
+    .Some(match s.grab { .Whole => (a, timer(a)), .Front => (a, "${tenths(b - a)} s"), _ => (b, "${tenths(b - a)} s") })
+}
+
+/// Draws something new out along a lane, from where the drag began to where it is.
+fn stretch(mut s: State, l: Lane, t: f64) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let from = std.f64.min(s.grab_t, t)
+    let long = std.f64.abs(t - s.grab_t)
+    if long < 0.2 || s.player.is_empty() { return }
+    remember(mut s, "new ${s.grab_t}")
+    s.edit = s.before.clone()
+    // Measured before it, as they were when the drag began.
+    settle(mut s)
+    let (a, b) = s.player[0].time.fit(from, long)
+    match l {
+        .Zooms => {
+            s.edit.zooms.push(rolling.track.Zoom { start: a, end: b })
+            s.pick = .Zoom(s.edit.zooms.len() - 1)
+        }
+        .Cams => {
+            s.edit.cams.push(rolling.edit.Cam { start: a, end: b, pose: usual_pose() })
+            s.pick = .Cam(s.edit.cams.len() - 1)
+        }
+        .Titles => {
+            s.edit.titles.push(rolling.edit.Title { start: a, end: b, text: "Title" })
+            s.pick = .Title(s.edit.titles.len() - 1)
+        }
+        _ => {
+            go(mut s, t)
+            return
+        }
+    }
+    look_to(mut s, s.pick)
+    settle(mut s)
+}
+
+/// `x` kept from `low` to `high`, or at `low` when there is nothing between them.
+fn held(x: f64, low: f64, high: f64) -> f64 { std.f64.clamp(x, low, std.f64.max(low, high)) }
+
+/// A clip with one end moved by so many seconds of the video, and how far along that puts its
+/// start. One that is already shorter than the least can only grow.
+fn trimmed(clip: rolling.edit.Clip, back: bool, by: f64, pace: f64, length: f64) -> (rolling.edit.Clip, f64) {
+    let c = clip.clone()
+    let speed = c.speed * pace
+    let base = c.from - rolling.edit.into(c.from)
+    let most = std.f64.max(
+        c.to,
+        base + match c.kind {
+            .Film => length
+            .Video => if c.long > 0.0 { c.long } else { rolling.edit.into(c.to) }
+            _ => 3600.0
+        },
+    )
+    let least = rolling.edit.LEAST * speed
+    let short = std.f64.min(c.to, c.from + least)
+    if back {
+        c.to = held(c.to + by * speed, short, most)
+        return (c, 0.0)
+    }
+    if c.kind is .Card || c.kind is .Picture {
+        // A picture is the same all through, so its start takes from its end.
+        let to = held(c.to - by * speed, short, most)
+        let gone = (c.to - to) / speed
+        c.to = to
+        return (c, gone)
+    }
+    let from = held(c.from + by * speed, base, std.f64.max(c.from, c.to - least))
+    let gone = (from - c.from) / speed
+    c.from = from
+    (c, gone)
+}
+
+/// Music with its start or its end moved to a second of the video.
+fn tuned(music: rolling.edit.Music, back: bool, to: f64) -> rolling.edit.Music {
+    let m = music.clone()
+    if back {
+        let most = if m.long > 0.0 { m.long } else { m.from + m.seconds }
+        m.seconds = held(to - m.at, std.f64.min(0.2, m.seconds), std.f64.max(m.seconds, most - m.from))
+        return m
+    }
+    let d = held(to - m.at, std.f64.max(0.0 - m.at, 0.0 - m.from), std.f64.max(0.0, m.seconds - 0.2))
+    m.at += d
+    m.from += d
+    m.seconds -= d
+    m
+}
+
+/// The moments something is on once its start or its end is moved to second `to` of the video.
+/// They play at `at.from` and `at.to` now.
+fn pulled(
+    c: rolling.clock.Clock, was: rolling.track.Span, at: rolling.track.Span, back: bool, to: f64
+) -> rolling.track.Span {
+    if back {
+        let (low, high) = c.run(at.to - 0.001)
+        // Its start can be on another stretch, when what it is on was parted and moved.
+        let start = if at.from >= low && at.from < at.to { at.from } else { low }
+        let x = held(to, std.f64.min(at.to, start + 0.2), high)
+        return rolling.track.Span { from: was.from, to: c.until(start, x - start) }
+    }
+    let (low, high) = c.run(at.from + 0.001)
+    let end = if at.to <= high && at.to > at.from { at.to } else { high }
+    let x = held(to, low, std.f64.max(at.from, end - 0.2))
+    rolling.track.Span { from: c.source(x), to: was.to }
+}
+
+/// Moves one end of a clip. The other stays where it is.
+fn trim(mut s: State, i: u64, by: f64) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    remember(mut s, "trim ${s.grab_t}")
+    let all = s.before.laid(s.length)
+    if i >= all.len() { return }
+    let (c, gone) = trimmed(all[i], s.grab is .Back, by, s.look.speed, s.length)
+    all[i] = c
+    s.edit = s.before.clone()
+    s.edit.clips = all
+    settle(mut s)
+    s.view_from = s.grab_view - gone
+    s.view_to = s.view_from
+    if i < s.spans.len() {
+        go(
+            mut s,
+            if s.grab is .Back { std.f64.max(s.spans[i].from, s.spans[i].to - 0.02) } else { s.spans[i].from + 0.001 },
+        )
+    }
+}
+
+/// Moves what is chosen on a lane, or one end of it, by so many seconds of the video.
+fn drag(mut s: State, by: f64, wide: f32) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if s.player.is_empty() { return }
+    remember(mut s, "drag ${s.grab_t}")
+    // The clips are as they were when the drag began, so their clock still holds.
+    let c = s.player[0].time
+    let e = s.before.clone()
+    let shows = s.at
+    if s.grab is .Stop(k) {
+        drag_stop(mut s, move e, k, by, wide)
+        return
+    }
+    if s.pick is .Music(i) {
+        if i >= e.music.len() { return }
+        let m = e.music[i].clone()
+        if s.grab is .Whole {
+            m.at = std.f64.clamp(landed(s, m.at + by, m.seconds, wide), 0.0, std.f64.max(0.0, s.seconds - 0.2))
+        } else if s.grab is .Front {
+            m = tuned(m, false, snapped(s, m.at + by, wide))
+        } else { m = tuned(m, true, snapped(s, std.f64.min(s.seconds, m.at + m.seconds) + by, wide)) }
+        e.music[i] = m
+    } else if s.pick is .Line(i) {
+        if i >= e.lines.len() { return }
+        let at = std.f64.clamp(
+            landed(s, (rolling.words.heard_at(e, c, i) ?? c.video(e.lines[i].t)) + by, e.lines[i].seconds, wide),
+            0.0,
+            std.f64.max(0.0, s.seconds - 0.1),
+        )
+        rolling.words.move_to(mut e, i, c.source(at))
+        shows = at + 0.02
+    } else {
+        let .Some(t) = drag_span(s, mut e, by, wide) else { return }
+        shows = t
+    }
+    s.edit = e
+    settle(mut s)
+    go(mut s, shows)
+}
+
+/// Moves a place on a camera's path.
+fn drag_stop(
+    mut s: State, move e: rolling.edit.Edit, k: u64, by: f64, wide: f32
+) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let c = s.player[0].time
+    let .Cam(i) = s.pick else { return }
+    if i >= e.cams.len() || k >= e.cams[i].path.len() { return }
+    let m = e.cams[i].clone()
+    let long = std.f64.max(0.001, m.end - m.start)
+    // It stays between the places on either side of it.
+    let low = if k > 0 { m.path[k - 1].at + 0.1 / long } else { 0.0 }
+    let high = if k + 1 < m.path.len() { m.path[k + 1].at - 0.1 / long } else { 1.0 }
+    e.cams[i].path[k].at = std.f64.clamp(
+        (c.source(snapped(s, c.video(m.start + m.path[k].at * long) + by, wide)) - m.start) / long,
+        low,
+        std.f64.max(low, high),
+    )
+    s.edit = move e
+    settle(mut s)
+    let after = s.edit.cams[i].clone()
+    go(mut s, stop_time(s, after, k))
+}
+
+/// Moves a zoom, a camera move, a title or a caption in `e`, or one end of it. Gives the second of the
+/// video to show, or nothing when it isn't there to move.
+fn drag_span(s: State, mut e: rolling.edit.Edit, by: f64, wide: f32) -> Option<f64> {
+    let c = s.player[0].time
+    let was = match s.pick {
+        .Zoom(i) => if i < e.zooms.len() { (e.zooms[i].start, e.zooms[i].end) } else { return .None }
+        .Cam(i) => if i < e.cams.len() { (e.cams[i].start, e.cams[i].end) } else { return .None }
+        .Title(i) => if i < e.titles.len() { (e.titles[i].start, e.titles[i].end) } else { return .None }
+        .Caption(i) => if i < e.captions.len() { (e.captions[i].start, e.captions[i].end) } else { return .None }
+        _ => return .None
+    }
+    let .Some((from, to)) = c.ends(was.0, was.1) else { return .None }
+    // All of it that plays on from its start.
+    let long = (if to > from { std.f64.min(to, c.run(from + 0.001).1) } else { c.run(from + 0.001).1 }) - from
+    let (a, b): (f64, f64) = if s.grab is .Whole {
+        c.fit(landed(s, from + by, long, wide), long)
+    } else {
+        let back = s.grab is .Back
+        let now = pulled(
+            c,
+            rolling.track.Span { from: was.0, to: was.1 },
+            rolling.track.Span { from, to },
+            back,
+            snapped(s, (if back { to } else { from }) + by, wide),
+        )
+        (now.from, now.to)
+    }
+    match s.pick {
+        .Zoom(i) => {
+            e.zooms[i].start = a
+            e.zooms[i].end = b
+        }
+        .Cam(i) => {
+            e.cams[i].start = a
+            e.cams[i].end = b
+        }
+        .Title(i) => {
+            e.titles[i].start = a
+            e.titles[i].end = b
+        }
+        .Caption(i) => {
+            e.captions[i].start = a
+            e.captions[i].end = b
+        }
+        _ => {}
+    }
+    let now = c.shown(a, b)
+    if !now.is_empty() { return .Some(if s.grab is .Back { now[now.len() - 1].to - 0.02 } else { now[0].from + 0.02 }) }
+    .Some(s.at)
+}

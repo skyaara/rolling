@@ -1,0 +1,142 @@
+/// One piece of a line said, from the numbers of its sounds to samples.
+namespace rolling.kokoro
+
+/// Samples in a frame of length, of which there are 40 a second.
+const FRAME: u64 = 600
+/// What the models have room for: sounds in a piece, and frames of length, which are 15 seconds.
+const ROOM: u64 = 128
+const FRAMES: u64 = 600
+
+/// One piece said: its samples, and how many frames each of its sounds lasts.
+struct Said { samples: Vec<f32>, frames: Vec<u64> }
+
+/// How long each sound lasts, in frames, and what the models that worked it out answered.
+fn timed(
+    root: str, ids: Vec<u32>, style: Grid, pace: f64
+) -> (rolling.mac.Obj, Vec<u64>) needs { rolling.mac.C, std.Unsafe } fails { rolling.voice.Mute } {
+    let n = ids.len() + 2
+    let tokens = blank([1, ROOM], INTS)
+    let used = blank([1, ROOM], INTS)
+    for i in 0..ids.len() { rolling.mac.poke<u32>(tokens.at + (i + 1) * 4, ids[i]) }
+    for i in 0..n { rolling.mac.poke<u32>(used.at + i * 4, 1) }
+    let speed = blank([1], FLOATS)
+    speed.set(0, pace.to_f32())
+    let read = run(
+        model(root, "compiled-v2/kokoro_duration_ane_front_t128", NEURAL)?,
+        [("input_ids", tokens.whole), ("attention_mask", used.whole)],
+    )?
+    let out = run(model(root, "compiled-v2/kokoro_duration_back_t128", CPU)?, [
+        ("d_en", answer(read, "d_en")?.whole), ("t_cnn", answer(read, "t_cnn")?.whole), ("ref_s", style.whole)
+        ("speed", speed.whole), ("attention_mask", used.whole)
+    ])?
+    let long = answer(out, "pred_dur")?
+    let frames: Vec<u64> = []
+    for i in 0..n { frames.push(std.num.max(1u64, std.f32.round(long.get(i)).to_u64())) }
+    (out, frames)
+}
+
+/// What is said in each frame: for the pitch, then for the sound itself.
+fn laid_out(
+    timed: rolling.mac.Obj, frames: Vec<u64>
+) -> (Grid, Grid) needs { rolling.mac.C, std.Unsafe } fails { rolling.voice.Mute } {
+    let inside = blank([1, 640, FRAMES], FLOATS)
+    let letters = blank([1, 512, FRAMES], FLOATS)
+    let d = answer(timed, "d")?
+    let e = answer(timed, "t_en")?
+    let (d1, d2, e1, e2) = (d.step(1), d.step(2), e.step(1), e.step(2))
+    let from: u64 = 0
+    for i in 0..frames.len() {
+        for c in 0..640u64 {
+            let v = d.get(i * d1 + c * d2)
+            for f in from..from + frames[i] { inside.set(c * FRAMES + f, v) }
+        }
+        for c in 0..512u64 {
+            let v = e.get(c * e1 + i * e2)
+            for f in from..from + frames[i] { letters.set(c * FRAMES + f, v) }
+        }
+        from += frames[i]
+    }
+    (inside, letters)
+}
+
+/// The pitch and the loudness of each half of a frame. `real` marks the frames that are used.
+fn sung(
+    root: str, inside: Grid, manner: Vec<f32>, real: Grid
+) -> (Vec<f32>, Vec<f32>) needs { rolling.mac.C, std.Unsafe } fails { rolling.voice.Mute } {
+    let shaped = run(model(root, "compiled-v2/kokoro_f0ntrain_front_t600", CPU)?, [
+        ("en", inside.whole), ("mask", real.whole)
+    ])?
+    let out = run(
+        model(root, "compiled-v2/kokoro_f0ntrain_ane_back_t600", NEURAL)?,
+        [("x", answer(shaped, "x")?.whole), ("s", filled(manner.slice(128, 256)).whole), ("mask", real.whole)],
+    )?
+    let high = answer(out, "F0_pred")?
+    let loud = answer(out, "N_pred")?
+    let pitch: Vec<f32> = []
+    let strength: Vec<f32> = []
+    for i in 0..2 * FRAMES {
+        pitch.push(high.get(i))
+        strength.push(loud.get(i))
+    }
+    (pitch, strength)
+}
+
+/// The sound itself, from its shape in `body`: `pitches` halves of a frame of it.
+fn sounded(
+    root: str, body: Grid, pitches: u64, pitch: Vec<f32>, style: Grid, weights: Weights, noise: Vec<f32>
+) -> Vec<f32> needs { rolling.mac.C, std.Unsafe } fails { rolling.voice.Mute } {
+    let row = body.step(1)
+    let shape: Vec<f32> = Vec.with_capacity(512 * pitches)
+    for c in 0..512u64 { for i in 0..pitches { shape.push(body.get(c * row + i)) } }
+    let hums = pitches * 60 + 1
+    let source = hum(
+        pitch, weights.linear_weights, weights.linear_bias, noise, std.num.min(pitches + 1, 2 * FRAMES) * PITCH
+    )
+    let (own1, real1) = masks(pitches * 10, 10, 0)
+    let (own2, real2) = masks(hums, 60, 5)
+    let made = run(model(root, "compiled-v2/kokoro_generator_fold_poly_15s", NEURAL)?, [
+        ("x_pre", strips(shape, 512, pitches, 1, 0).whole), (
+            "har", strips(spectrum(source, hums), 2 * BINS, hums, 60, 5).whole
+        ), ("ref_s", style.whole)
+        ("sm1", own1.whole), ("zm1", real1.whole), ("sm2", own2.whole), ("zm2", real2.whole)
+    ])?
+    wave(answer(made, "logits")?, pitches)
+}
+
+/// Says up to 126 sounds. No samples means they take longer than there is room for.
+fn uttered(
+    root: str, voice: str, ids: Vec<u32>, pace: f64, weights: Weights, noise: Vec<f32>
+) -> Said needs { rolling.mac.C, std.Unsafe } fails { rolling.voice.Mute } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    // A voice has a manner for each length of line.
+    let (at, size) = mapped("$root/voices/$voice.bin")?
+    if size < 1024 { fail rolling.voice.Mute { why: "The voice $voice is damaged." } }
+    let line = std.num.min(ids.len(), size / 1024) - 1
+    let manner: Vec<f32> = []
+    for i in 0..256u64 { manner.push(rolling.mac.peek<f32>(at + line * 1024 + i * 4)) }
+    let style = filled(manner)
+    let (out, frames) = timed(root, ids, style, pace)?
+    let total: u64 = 0
+    for f in frames { total += f }
+    if total > FRAMES { return Said { samples: [], frames } }
+
+    let (inside, letters) = laid_out(out, frames)?
+    let real = blank([1, 1, FRAMES], FLOATS)
+    for f in 0..total { real.set(f, 1.0) }
+    let (pitch, strength) = sung(root, inside, manner, real)?
+    let f0 = blank([1, 1, 2 * FRAMES], FLOATS)
+    let loud = blank([1, 1, 2 * FRAMES], FLOATS)
+    for i in 0..2 * FRAMES {
+        f0.set(i, pitch[i])
+        loud.set(i, strength[i])
+    }
+    let body = answer(
+        run(model(root, "compiled-v2/kokoro_decoder_pre_15s", NEURAL)?, [
+            ("asr", letters.whole), ("f0", f0.whole), ("n_input", loud.whole), ("ref_s", style.whole)
+            ("mask", real.whole)
+        ])?,
+        "x_pre",
+    )?
+    Said { samples: sounded(root, body, 2 * total, pitch, style, weights, noise)?, frames }
+}

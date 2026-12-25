@@ -2,15 +2,26 @@
 /// in words. It never breaks the program, and never leaves a number in it that isn't one.
 namespace rolling.script
 
-const VERBS: [str; 22] = ["click", "type", "press", "scroll", "drag", "zoom", "zoomout", "camera", "wait", "pause", "say", "caption", "marker", "hold", "move", "doubleclick", "together", "in", "at", "line", "é", ""]
-const NAMES: [str; 24] = ["at", "in", "to", "from", "scale", "duration", "curve", "role", "text", "follow", "track", "path", "turn", "dx", "dy", "timeout", "index", "gone", "cps", "pace", "place", "caption", "for", "wobble"]
-const SETS: [str; 24] = ["app", "apps", "size", "position", "fps", "gap", "layout", "render", "sound", "seed", "speed", "window", "keys", "2x", "display", "capture", "codec", "preroll", "mouse", "pace", "zoomed", "sound-from", "steps", "é"]
+const VERBS: [str; 22] = [
+    "click", "type", "press", "scroll", "drag", "zoom", "zoomout", "camera", "wait", "pause", "say", "caption", "marker"
+    "hold", "move", "doubleclick", "together", "in", "at", "line", "é", ""
+]
+const NAMES: [str; 24] = [
+    "at", "in", "to", "from", "scale", "duration", "curve", "role", "text", "follow", "track", "path", "turn", "dx"
+    "dy", "timeout", "index", "gone", "cps", "pace", "place", "caption", "for", "wobble"
+]
+const SETS: [str; 24] = [
+    "app", "apps", "size", "position", "fps", "gap", "layout", "render", "sound", "seed", "speed", "window", "keys"
+    "2x", "display", "capture", "codec", "preroll", "mouse", "pace", "zoomed", "sound-from", "steps", "é"
+]
 const BITS: [str; 40] = [
     "\"Notes\"", "\"New Note\"", "\"\"", "\"240,300\"", "\"1280x800\"", "\"cursor\"", "\"cmd+s\"", "\"nokey\"", "\"0 left, 2 right\"", "\"left\"", "\"out\"", "\"snap\"", "\"top\"", "\"0.5,0.2\"", "\"real\"", "\"row\""
     "\"inf\"", "\"nan\"", "\"1e999\"", "\"é🎬\"", "0", "1", "-1", "2.5", "1e5", "1e999", "240", "true", "false", "null", "[240,300]", "[1100,760]", "[]", "[1,2,3]", "{}", "{\"text\":\"Save\"}", "{\"role\":\"button\",\"index\":2}", "{\"dy\":4}", "{", "]"
 ]
 fn one_step(mut t: std.Tape, deep: bool) -> str {
-    if deep && t.pick(9) == 0 { return "{\"together\":[[${one_step(mut t, false)}],[${one_step(mut t, false)},${one_step(mut t, false)}]]}" }
+    if deep && t.pick(9) == 0 {
+        return "{\"together\":[[${one_step(mut t, false)}],[${one_step(mut t, false)},${one_step(mut t, false)}]]}"
+    }
     let out = "{\"${VERBS[t.pick(VERBS.len())]}\":${BITS[t.pick(BITS.len())]}"
     for _i in 0..t.pick(4) { out.push(",\"${NAMES[t.pick(NAMES.len())]}\":${BITS[t.pick(BITS.len())]}") }
     out.push("}")
@@ -30,13 +41,32 @@ fn sound_target(t: Target) -> bool { sound(t.x) && sound(t.y) && sound(t.dx) && 
 fn is_sound(s: Step) -> bool {
     for l in s.lists { for x in l { if !is_sound(x) || !fits_together(x.does) { return false } } }
     let cams: Vec<rolling.edit.Cam> = []
-    if s.does is .Camera { rolling.path.steer(mut cams, 1.0, s.words) catch { rolling.path.Bad { .. } => return false } }
+    if s.does is .Camera {
+        rolling.path.steer(mut cams, 1.0, s.words) catch { rolling.path.Bad { .. } => return false }
+    }
     for c in cams { if !sound(c.start) || !sound(c.end) || !(c.end >= c.start) { return false } }
-    sound_target(s.at) && sound_target(s.to) && sound(s.seconds) && sound(s.cps) && sound(s.dx) && sound(s.dy) && sound(s.scale) && sound(s.box) && sound(s.time) && sound(s.timeout) && sound(s.pace)
+    sound_target(s.at)
+        && sound_target(s.to)
+        && sound(s.seconds)
+        && sound(s.cps)
+        && sound(s.dx)
+        && sound(s.dy)
+        && sound(s.scale)
+        && sound(s.box)
+        && sound(s.time)
+        && sound(s.timeout)
+        && sound(s.pace)
 }
 fn is_sound_setup(s: Setup) -> bool {
     for a in s.apps { if !sound(a.w) || !sound(a.h) || !sound(a.x) || !sound(a.y) { return false } }
-    sound(s.gap) && sound(s.w) && sound(s.h) && sound(s.preroll) && sound(s.postroll) && sound(s.speed) && sound(s.pace) && sound(s.tail)
+    sound(s.gap)
+        && sound(s.w)
+        && sound(s.h)
+        && sound(s.preroll)
+        && sound(s.postroll)
+        && sound(s.speed)
+        && sound(s.pace)
+        && sound(s.tail)
 }
 fn takes(text: str) -> bool {
     let all = from_json(text) catch { Bad { line: _, why } => return !why.is_empty() }
@@ -45,10 +75,14 @@ fn takes(text: str) -> bool {
 }
 
 test "any steps at all are understood or refused" {
-    verify.property(verify.TrialOptions { seed: 1, trials: 20000, name: "script words" }) { mut t => takes(soup(mut t)) }
+    verify.property(verify.TrialOptions {
+        seed: 1, trials: 20000, name: "script words"
+    }) { mut t => takes(soup(mut t)) }
 }
 test "a script of any letters at all is refused in words" {
-    verify.property(verify.TrialOptions { seed: 2, trials: 6000, name: "script letters" }) { mut t => takes(t.utf8(60)) && takes("{${t.utf8(40)}}") }
+    verify.property(verify.TrialOptions { seed: 2, trials: 6000, name: "script letters" }) { mut t =>
+        takes(t.utf8(60)) && takes("{${t.utf8(40)}}")
+    }
 }
 
 test "a word in quotes comes back as it was" {
@@ -61,14 +95,21 @@ test "a word in quotes comes back as it was" {
 }
 
 test "keys mean the same however they are written" {
-    let parts = ["cmd", "command", "⌘", "shift", "alt", "option", "ctrl", "s", "return", "enter", "page-up", "f5", "-", "", "bogus", " A "]
-    for a in parts { for b in parts { for c in parts {
-        let text = "$a+$b+$c"
-        assert rolling.keys.chord(rolling.keys.written(text)) == rolling.keys.chord(text)
-        assert rolling.keys.holdable(rolling.keys.written(text)) == rolling.keys.holdable(text)
-        let _ = pressed(text)
-        let _ = rolling.keys.caps(text)
-    } } }
+    let parts = [
+        "cmd", "command", "⌘", "shift", "alt", "option", "ctrl", "s", "return", "enter", "page-up", "f5", "-", ""
+        "bogus", " A "
+    ]
+    for a in parts {
+        for b in parts {
+            for c in parts {
+                let text = "$a+$b+$c"
+                assert rolling.keys.chord(rolling.keys.written(text)) == rolling.keys.chord(text)
+                assert rolling.keys.holdable(rolling.keys.written(text)) == rolling.keys.holdable(text)
+                let _ = pressed(text)
+                let _ = rolling.keys.caps(text)
+            }
+        }
+    }
 }
 
 test "an order survives being written down" {
@@ -82,8 +123,15 @@ test "an order survives being written down" {
 
 // ---- Programs and the command line ----
 
-const CODE: [str; 26] = ["say(", "app(", "inApp(", "\"", "'", "`", "\\", "$$", "$${", "}", "hello", "é🎬", "\n", " ", "//", ")", ";", "x", "{", "\"steps\"", "app ", "=", "true", "1", "--", ","]
-fn code(mut t: std.Tape, most: u64) -> str { let out = ""; for _i in 0..t.pick(most) { out.push(CODE[t.pick(CODE.len())]) }; out }
+const CODE: [str; 26] = [
+    "say(", "app(", "inApp(", "\"", "'", "`", "\\", "$$", "$${", "}", "hello", "é🎬", "\n", " ", "//", ")", ";", "x", "{"
+    "\"steps\"", "app ", "=", "true", "1", "--", ","
+]
+fn code(mut t: std.Tape, most: u64) -> str {
+    let out = ""
+    for _i in 0..t.pick(most) { out.push(CODE[t.pick(CODE.len())]) }
+    out
+}
 
 test "narration is found in any text without trouble, and is always words that are in it" {
     verify.property(verify.TrialOptions { seed: 26, trials: 20000, name: "narration" }) { mut t =>
@@ -103,14 +151,24 @@ test "narration is found in any text without trouble, and is always words that a
 test "what is set for a program reaches it as it was typed" {
     verify.property(verify.TrialOptions { seed: 27, trials: 20000, name: "set" }) { mut t =>
         let name = ["a", "é", "a b", "\"", "x.y"][t.pick(5)].clone()
-        let v = if t.bool() { code(mut t, 6) } else { ["", "true", "false", "1", "-1.5", "1e5", "01", "+1", ".5", "1.", "NaN", "Infinity", "1e999", "null", "[1]", " 1", "0x10"][t.pick(17)].clone() }
+        let v = if t.bool() {
+            code(mut t, 6)
+        } else {
+            [
+                "", "true", "false", "1", "-1.5", "1e5", "01", "+1", ".5", "1.", "NaN", "Infinity", "1e999", "null"
+                "[1]", " 1", "0x10"
+            ][t.pick(17)].clone()
+        }
         let .Some(raw) = rolling.program.args(["$name=$v"]) else { return false }
         let at = std.json.Cursor.new(std.bytes.of_str(raw))
         try {
             let c = at.field(name)?
             if v == "true" || v == "false" { return raw.ends_with(":$v}") }
             // A number, or the very same words.
-            if raw.ends_with(":$v}") && !v.is_empty() { let _ = c.as_f64()?; return true }
+            if raw.ends_with(":$v}") && !v.is_empty() {
+                let _ = c.as_f64()?
+                return true
+            }
             c.as_str()? == v
         } catch { std.json.Bad { .. } => false }
     }
@@ -124,10 +182,23 @@ test "options come apart as they were put together, in any order" {
         for i in 0..t.pick(7) {
             let v = ["a", "é", "-5", "a=b", "x y", ""][t.pick(6)].clone()
             match t.pick(4) {
-                0 => { all.push(v.clone()); values.push(v) }
-                1 => { all.push("--n$i"); all.push(v.clone()); options.push(("n$i", v)) }
-                2 => { all.push("--n$i=$v"); options.push(("n$i", v)) }
-                _ => { all.push("--json"); options.push(("json", "on")) }
+                0 => {
+                    all.push(v.clone())
+                    values.push(v)
+                }
+                1 => {
+                    all.push("--n$i")
+                    all.push(v.clone())
+                    options.push(("n$i", v))
+                }
+                2 => {
+                    all.push("--n$i=$v")
+                    options.push(("n$i", v))
+                }
+                _ => {
+                    all.push("--json")
+                    options.push(("json", "on"))
+                }
             }
         }
         let w = rolling.cli.read(all) catch { rolling.cli.Usage { .. } => return false }
@@ -136,7 +207,11 @@ test "options come apart as they were put together, in any order" {
 }
 
 test "why a recording ended is said whatever the reason is called" {
-    for p in [("é left", "é left"), ("ab", "Ab"), ("", ""), ("🎬", "🎬"), ("a", "A"), ("1", "1")] { assert rolling.look.capital(p.0) == p.1 }
+    for p in [("é left", "é left"), ("ab", "Ab"), ("", ""), ("🎬", "🎬"), ("a", "A"), ("1", "1")] {
+        assert rolling.look.capital(p.0) == p.1
+    }
     assert rolling.kokoro.called("af_ünder").0 == "ünder" && rolling.kokoro.called("bm_george").0 == "George"
-    for why in ["é left", "🎬", "a", "macOS ended the recording: x", "the app quit", "1 thing"] { assert rolling.cli.brief(0.0, why).ends_with(" What was filmed is saved.") }
+    for why in ["é left", "🎬", "a", "macOS ended the recording: x", "the app quit", "1 thing"] {
+        assert rolling.cli.brief(0.0, why).ends_with(" What was filmed is saved.")
+    }
 }

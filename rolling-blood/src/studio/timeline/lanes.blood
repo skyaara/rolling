@@ -1,0 +1,254 @@
+/// The lanes of the timeline and what is on them: how many rows each has, how tall they are, and
+/// where that puts them.
+namespace rolling.studio
+
+/// What is chosen on the timeline.
+@derive(Copy, Eq)
+enum Pick { Nothing, Clip(u64), Zoom(u64), Auto(u64), Cam(u64), Title(u64), Caption(u64), Line(u64), Music(u64) }
+
+/// What a drag is doing: showing the moment under the pointer, drawing something new out along a
+/// lane, or moving what is chosen, one of its ends, or a place on a camera's path.
+@derive(Copy, Eq)
+enum Grab { Nothing, Seek, Stretch(Lane), Whole, Front, Back, Stop(u64) }
+
+@derive(Copy, Eq)
+enum Lane { Film, Zooms, Cams, Titles, Words, Music }
+const LANES: [Lane; 5] = [.Zooms, .Cams, .Titles, .Words, .Music]
+
+/// Something on a lane. One thing can be in two places when the clip it is on was parted.
+@derive(Eq)
+struct Block { pick: Pick, lane: Lane, from: f64, to: f64, text: str, mine: bool, row: u64 = 0 }
+
+/// The marks beside the lanes sit under the play button, and the lanes start where the time does.
+const GUTTER: f32 = 32.0
+const RULER: f32 = 22.0
+const FILM: f32 = 40.0
+const LANE: f32 = 24.0
+const GAP: f32 = 4.0
+/// How near an edge counts as on it.
+const NEAR: f32 = 7.0
+/// The furthest in the timeline goes: this many times closer than all of it at once.
+const CLOSEST: f64 = 40.0
+
+/// How low and how tall a row can be dragged, and what of the window the video always keeps.
+const ROWS: (f32, f32) = (18.0, 64.0)
+const FILMS: (f32, f32) = (28.0, 112.0)
+const VIDEO: f32 = 160.0
+
+/// Which place in `tall_own` is a lane's, with the film's first.
+fn seat(l: Lane) -> u64 { match l { .Film => 0, .Zooms => 1, .Cams => 2, .Titles => 3, .Words => 4, .Music => 5 } }
+fn own_h(s: State, l: Lane) -> f32 {
+    let i = seat(l)
+    if i < s.tall_own.len() { s.tall_own[i] } else { 0.0 }
+}
+/// How tall one row of a lane is: as it was dragged, or its share of the room there is.
+fn row_h(s: State, l: Lane) -> f32 {
+    let own = own_h(s, l)
+    if own > 0.0 { return own }
+    if l is .Film { std.f32.min(FILMS.1, FILM + s.grown) } else { std.f32.min(ROWS.1, LANE + s.grown) }
+}
+/// How much taller than usual the rows nobody dragged are, to fill a timeline that was dragged taller.
+fn grown(s: State) -> f32 {
+    if s.low_own <= 0.0 { return 0.0 }
+    let used = RULER + EDGE
+    let free: f32 = 0.0
+    for l in [Lane.Film, .Zooms, .Cams, .Titles, .Words, .Music] {
+        let n = if l is .Film { 1.0f32 } else { rows(s, l).to_f32() }
+        let own = own_h(s, l)
+        used += n * (if own > 0.0 { own } else if l is .Film { FILM } else { LANE })
+        if !(l is .Film) { used += n * GAP }
+        if own <= 0.0 { free += n }
+    }
+    if free == 0.0 { 0.0 } else { std.f32.clamp((s.low_own - used) / free, 0.0, FILMS.1 - FILM) }
+}
+
+/// What an empty lane says it is for.
+fn lane_hint(l: Lane) -> str {
+    match l {
+        .Film => ""
+        .Zooms => "Double-click to add a zoom"
+        .Cams => "Double-click to add a camera move"
+        .Titles => "Double-click to add a title"
+        .Words => "Double-click to add narration"
+        .Music => "Double-click to add music"
+    }
+}
+fn is_bare(s: State, l: Lane) -> bool {
+    for b in s.blocks { if b.lane == l { return false } }
+    true
+}
+
+/// What each lane's own colour is, as in the kit.
+fn lane_tint(l: Lane) -> u64 {
+    match l {
+        .Film => kit.SOFT
+        .Zooms => kit.ZOOMS
+        .Cams => kit.CAMERAS
+        .Titles => kit.TITLES
+        .Words => kit.CAPTIONS
+        .Music => kit.MUSIC
+    }
+}
+
+fn lane_no(l: Lane) -> u64 { match l { .Film => 0, .Zooms => 0, .Cams => 1, .Titles => 2, .Words => 3, .Music => 4 } }
+fn lane_mark(l: Lane) -> str {
+    match l {
+        .Film => "film"
+        .Zooms => "plus.magnifyingglass"
+        .Cams => "rotate.3d"
+        .Titles => "textformat"
+        .Words => "text.bubble"
+        .Music => "music.note"
+    }
+}
+fn lane_key(l: Lane) -> str {
+    match l {
+        .Film => "film"
+        .Zooms => "zooms"
+        .Cams => "cameras"
+        .Titles => "titles"
+        .Words => "words"
+        .Music => "music"
+    }
+}
+
+/// What a lane's symbol does when it is pressed: what it is called, and the order for it.
+fn lane_adds(l: Lane) -> (str, str) {
+    match l {
+        .Film => ("Add a picture or video", "add media")
+        .Zooms => ("Add a zoom here", "add zoom")
+        .Cams => ("Add a camera move here", "add camera")
+        .Titles => ("Add a title here", "add title")
+        .Words => ("Add narration here", "add line")
+        .Music => ("Add music", "add sound")
+    }
+}
+
+/// How many rows a lane has. Things at the same moment get rows of their own, as many as it takes.
+fn rows(s: State, l: Lane) -> u64 {
+    let n: u64 = 0
+    for b in s.blocks { if b.lane == l && b.row > n { n = b.row } }
+    n + 1
+}
+
+/// Gives each of a lane's blocks the first row that is free when it starts.
+fn stack_up(mut all: Vec<Block>, l: Lane) {
+    let mine: Vec<u64> = [i for i in 0..all.len() if all[i].lane == l]
+    let rows = rolling.arrange.rows([rolling.track.Span { from: all[i].from, to: all[i].to } for i in mine])
+    for k in 0..mine.len() { all[mine[k]].row = rows[k] }
+}
+
+/// The times and the film stay where they are. The lanes start under them.
+fn top(s: State) -> f32 { RULER + row_h(s, .Film) + GAP }
+/// How much of the timeline a lane takes, with the gap after each of its rows.
+fn lane_h(s: State, l: Lane) -> f32 { (row_h(s, l) + GAP) * rows(s, l).to_f32() }
+
+/// How far down a lane starts, which is less once the lanes have been scrolled up.
+fn lane_y(s: State, l: Lane) -> f32 {
+    if l is .Film { return RULER }
+    let y = top(s) - s.down
+    for x in LANES {
+        if x == l { return y }
+        y += lane_h(s, x)
+    }
+    y
+}
+
+fn lane_at(s: State, y: f32) -> Lane {
+    if y < top(s) - GAP / 2.0 { return .Film }
+    for l in LANES {
+        let from = lane_y(s, l) - GAP / 2.0
+        if y >= from && y < from + lane_h(s, l) { return l }
+    }
+    .Film
+}
+
+/// How tall all the lanes are, how much of that is on show, and the timeline with the room under it.
+/// Left alone it takes no more than half of what the video and it have between them, but always
+/// shows one row of each lane. Dragged, it is as tall as it was made while the video has room.
+fn lanes_h(s: State) -> f32 {
+    let y = top(s) - GAP
+    for l in LANES { y += lane_h(s, l) }
+    y
+}
+fn half_h(s: State) -> f32 {
+    std.f32.max(RULER + FILM + (LANE + GAP) * LANES.len().to_f32(), std.f32.floor((deep(s) - BAR * 2.0) * 0.5) - EDGE)
+}
+fn low_most(s: State) -> f32 { std.f32.max(half_h(s) + EDGE, deep(s) - BAR * 2.0 - VIDEO) }
+/// Room for the film and one row under it, as they are when nothing stretches them.
+fn low_least(s: State) -> f32 {
+    let film = own_h(s, .Film)
+    RULER + (if film > 0.0 { film } else { FILM }) + GAP + LANE + EDGE
+}
+fn shown_h(s: State) -> f32 {
+    let room = if s.low_own > 0.0 {
+        std.f32.clamp(s.low_own, low_least(s), std.f32.max(low_least(s), low_most(s))) - EDGE
+    } else {
+        half_h(s)
+    }
+    std.f32.min(lanes_h(s), room)
+}
+fn timeline_h(s: State) -> f32 { shown_h(s) + EDGE }
+/// How far the lanes can be scrolled up.
+fn most_down(s: State) -> f32 { std.f32.max(0.0, lanes_h(s) - shown_h(s)) }
+
+/// Scrolls the lanes so that what is chosen is on show.
+fn reach(mut s: State) {
+    for b in s.blocks {
+        if b.pick != s.pick { continue }
+        let y = lane_y(s, b.lane) + (row_h(s, b.lane) + GAP) * b.row.to_f32() + s.down
+        s.down = std.f32.clamp(
+            s.down, std.f32.max(0.0, y + row_h(s, b.lane) - shown_h(s)), std.f32.max(0.0, y - top(s))
+        )
+        return
+    }
+}
+
+/// Drags the timeline's top edge (`which` 0), or the top edge of a lane's rows (1 for the film, then
+/// the lanes in order). What is under a lane stays where it is, and the timeline grows with it.
+fn lift(mut s: State, which: u64, y: f32, done: bool) {
+    if s.lift_y < 0.0 {
+        s.lift_y = y
+        s.lift_low = timeline_h(s)
+        s.lift_row = if which == 0 { 0.0 } else { row_h(s, lane_of(which)) }
+    }
+    let by = s.lift_y - y
+    if s.lifting || std.f32.abs(by) >= 2.0 {
+        s.lifting = true
+        if which == 0 { s.low_own = std.f32.max(1.0, s.lift_low + by) } else {
+            let l = lane_of(which)
+            let n = if l is .Film { 1.0f32 } else { rows(s, l).to_f32() }
+            let (least, most) = if l is .Film { FILMS } else { ROWS }
+            let to = std.f32.clamp(std.f32.round(s.lift_row + by / n), least, most)
+            while s.tall_own.len() < LANES.len() + 1 { s.tall_own.push(0.0) }
+            s.tall_own[seat(l)] = to
+            if s.low_own > 0.0 || s.lift_low + (to - s.lift_row) * n > half_h(s) + EDGE {
+                s.low_own = s.lift_low + (to - s.lift_row) * n
+            }
+        }
+        if s.low_own > 0.0 {
+            s.low_own = std.f32.clamp(s.low_own, low_least(s), std.f32.max(low_least(s), low_most(s)))
+        }
+        s.grown = grown(s)
+        // It stops where there is nothing more to show.
+        if s.low_own > timeline_h(s) { s.low_own = timeline_h(s) }
+        s.low = timeline_h(s)
+        s.down = std.f32.clamp(s.down, 0.0, most_down(s))
+    }
+    if done {
+        s.lifting = false
+        s.lift_y = -1.0
+    }
+}
+fn lane_of(which: u64) -> Lane { if which < 2 { .Film } else { LANES[std.num.min(which - 2, LANES.len() - 1)] } }
+/// Puts an edge back where it comes.
+fn drop_back(mut s: State, which: u64) {
+    s.lifting = false
+    s.lift_y = -1.0
+    if which == 0 {
+        s.low_own = 0.0
+    } else if seat(lane_of(which)) < s.tall_own.len() {
+        s.tall_own[seat(lane_of(which))] = 0.0
+    }
+    s.grown = grown(s)
+}

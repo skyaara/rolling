@@ -1,0 +1,220 @@
+/// What is behind the window: its colours, pictures and light, the window's shadow, and its shape.
+namespace rolling.image
+
+/// A shape with round corners, filled with `ink`.
+fn rounded(
+    x: f64, y: f64, w: f64, h: f64, r: f64, ink: rolling.mac.Obj
+) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let f = ci("CIRoundedRectangleGenerator")
+    set(f, "inputExtent", four(x, y, w, h))
+    set(f, "inputRadius", rolling.mac.real(r))
+    set(f, "inputColor", ink)
+    out(f)
+}
+
+/// A block of one colour with round corners.
+pub fn block(x: f64, y: f64, w: f64, h: f64, r: f64, c: kit.Rgb) -> rolling.mac.Obj needs { rolling.mac.C } {
+    rounded(x, y, w, h, r, color(c.r, c.g, c.b, 1.0))
+}
+
+/// The shape of the window, or of each one when there are several, moved up by `lift`.
+fn outline(
+    s: rolling.camera.Stage, panes: Vec<rolling.track.Pane>, canvas_h: f64, radius: f64, lift: f64, alpha: f64
+) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let ink = color(0.0, 0.0, 0.0, alpha)
+    if panes.is_empty() { return rounded(s.x, canvas_h - s.y - s.h + lift, s.w, s.h, radius * s.scale, ink) }
+    let all = empty()
+    for p in panes {
+        let (x, y) = s.at(p.x, p.y)
+        all = over(
+            rounded(x, canvas_h - y - p.h * s.scale + lift, p.w * s.scale, p.h * s.scale, radius * s.scale, ink), all
+        )
+    }
+    all
+}
+
+/// The window's shape, for `masked`.
+pub fn mask(
+    s: rolling.camera.Stage, panes: Vec<rolling.track.Pane>, canvas_h: f64, radius: f64
+) -> rolling.mac.Obj needs { rolling.mac.C } {
+    outline(s, panes, canvas_h, radius, 0.0, 1.0)
+}
+
+/// A fine light line just inside the window's edge, `bright` from 0 to 1.
+pub fn rim(
+    s: rolling.camera.Stage, panes: Vec<rolling.track.Pane>, canvas_h: f64, radius: f64, bright: f64
+) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let thin = std.f64.max(1.0, s.scale)
+    let all = empty()
+    for i in 0..std.num.max(1u64, panes.len()) {
+        let (x, y) = if panes.is_empty() { (s.x, s.y) } else { s.at(panes[i].x, panes[i].y) }
+        let (w, h) = if panes.is_empty() { (s.w, s.h) } else { (panes[i].w * s.scale, panes[i].h * s.scale) }
+        let r = radius * s.scale
+        let ring = ci("CISourceOutCompositing")
+        set(ring, "inputImage", rounded(x, canvas_h - y - h, w, h, r, color(1.0, 0.97, 0.94, bright)))
+        set(
+            ring,
+            "inputBackgroundImage",
+            rounded(
+                x + thin,
+                canvas_h - y - h + thin,
+                w - thin * 2.0,
+                h - thin * 2.0,
+                std.f64.max(0.0, r - thin),
+                color(0.0, 0.0, 0.0, 1.0),
+            ),
+        )
+        all = over(out(ring), all)
+    }
+    all
+}
+
+fn slope(
+    kind: str, from: (f64, f64), to: (f64, f64), a: rolling.mac.Obj, b: rolling.mac.Obj
+) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let g = ci(kind)
+    set(g, "inputPoint0", point(from.0, from.1))
+    set(g, "inputPoint1", point(to.0, to.1))
+    set(g, "inputColor0", a)
+    set(g, "inputColor1", b)
+    out(g)
+}
+
+/// A soft round light of one colour, gone by `reach` pixels from its middle.
+fn light(x: f64, y: f64, reach: f64, rgb: u64, strength: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let g = ci("CIGaussianGradient")
+    set(g, "inputCenter", point(x, y))
+    set(g, "inputRadius", rolling.mac.real(reach))
+    set(g, "inputColor0", tint(rgb, strength))
+    set(g, "inputColor1", tint(rgb, 0.0))
+    out(g)
+}
+
+/// Noise too faint to see, which keeps the video encoder from turning a smooth ramp into bands.
+fn grained(i: rolling.mac.Obj, w: f64, h: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let grey = ci("CIColorMatrix")
+    set(grey, "inputImage", crop(out(ci("CIRandomGenerator")), 0.0, 0.0, w, h))
+    let row = four(0.024, 0.0, 0.0, 0.0)
+    set(grey, "inputRVector", row)
+    set(grey, "inputGVector", row)
+    set(grey, "inputBVector", row)
+    set(grey, "inputAVector", four(0.0, 0.0, 0.0, 0.0))
+    set(grey, "inputBiasVector", four(-0.012, -0.012, -0.012, 0.0))
+    let sum = ci("CIAdditionCompositing")
+    set(sum, "inputImage", out(grey))
+    set(sum, "inputBackgroundImage", i)
+    crop(out(sum), 0.0, 0.0, w, h)
+}
+
+fn gradient(look: rolling.look.Look, w: f64, h: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let (from, to) = look.colors()
+    let a = kit.rgb(from)
+    let b = kit.rgb(to)
+    // The line through the middle that reaches exactly into the corners.
+    let turn = look.angle * std.f64.PI / 180.0
+    let dx = std.f64.sin(turn)
+    let dy = std.f64.cos(turn)
+    let half = (std.f64.abs(w * dx) + std.f64.abs(h * dy)) / 2.0
+    let start = (w / 2.0 - dx * half, h / 2.0 - dy * half)
+    let end = (w / 2.0 + dx * half, h / 2.0 + dy * half)
+    let first = color(a.r, a.g, a.b, 1.0)
+    let last = color(b.r, b.g, b.b, 1.0)
+    let base = if look.has_middle() {
+        // The second half goes over the first, coming up from nothing at the middle.
+        let middle = (w / 2.0, h / 2.0)
+        over(
+            slope("CILinearGradient", middle, end, tint(to, 0.0), last),
+            slope("CILinearGradient", start, middle, first, tint(look.middle, 1.0)),
+        )
+    } else { slope("CISmoothLinearGradient", start, end, first, last) }
+    if look.glow > 0.0 {
+        // One light of the far colour where the ramp is going, and a smaller one across from it.
+        let reach = std.f64.hypot(w, h)
+        base = over(
+            light(
+                w / 2.0 + dx * half * 0.72,
+                h / 2.0 + dy * half * 0.72,
+                reach * 0.52,
+                rolling.look.lifted(to),
+                look.glow * 0.8,
+            ),
+            base,
+        )
+        base = over(
+            light(w / 2.0 - dy * half * 0.8, h / 2.0 + dx * half * 0.8, reach * 0.34, to, look.glow * 0.45), base
+        )
+    }
+    grained(crop(base, 0.0, 0.0, w, h), w, h)
+}
+
+/// The desktop picture on the main screen.
+fn wallpaper() -> rolling.mac.Obj needs { rolling.mac.C } {
+    let shop = rolling.mac.C.get(rolling.mac.C.class(c"NSWorkspace"), rolling.mac.C.sel(c"sharedWorkspace"))
+    let screen = rolling.mac.C.get(rolling.mac.C.class(c"NSScreen"), rolling.mac.C.sel(c"mainScreen"))
+    if screen.raw == 0 { return rolling.mac.NIL }
+    rolling.mac.C.with(shop, rolling.mac.C.sel(c"desktopImageURLForScreen:"), screen)
+}
+
+/// A picture filling the canvas, or nil when it can't be opened.
+fn filling(url: rolling.mac.Obj, w: f64, h: f64, blur: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    if url.raw == 0 { return url }
+    let options = rolling.mac.dict()
+    rolling.mac.put(options, "CIImageApplyOrientationProperty", rolling.mac.yes())
+    let i = rolling.mac.C.with2(
+        rolling.mac.C.class(c"CIImage"), rolling.mac.C.sel(c"imageWithContentsOfURL:options:"), url, options
+    )
+    if i.raw == 0 { return i }
+    let e = extent(i)
+    if e.w < 1.0 || e.h < 1.0 { return rolling.mac.NIL }
+    let k = std.f64.max(w / e.w, h / e.h)
+    let placed = place(i, k, (w - e.w * k) / 2.0 - e.x * k, (h - e.h * k) / 2.0 - e.y * k)
+    if blur <= 0.0 { return crop(placed, 0.0, 0.0, w, h) }
+    // Stretching the edges out first keeps them from fading to nothing.
+    crop(
+        blurred(endless(placed), blur * std.f64.min(w, h)),
+        0.0,
+        0.0,
+        w,
+        h,
+    )
+}
+
+/// What fills the frame behind the window, with the window's shadow already on it. A shader moves,
+/// so for one this is only what goes over it.
+pub fn backdrop(
+    look: rolling.look.Look, s: rolling.camera.Stage, panes: Vec<rolling.track.Pane>, w: f64, h: f64
+) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let base = match look.ground {
+        .Preset => rolling.mac.NIL
+        .Colors => rolling.mac.NIL
+        .Shader => empty()
+        .Picture => filling(rolling.mac.file_url(look.picture), w, h, look.blur)
+        .Wallpaper => filling(wallpaper(), w, h, look.blur)
+        .Nothing => crop(flood(color(0.0, 0.0, 0.0, 0.0)), 0.0, 0.0, w, h)
+    }
+    if base.raw == 0 { base = gradient(look, w, h) }
+    if look.dim > 0.0 && !look.is_clear() {
+        base = crop(over(flood(color(0.0, 0.0, 0.0, look.dim)), base), 0.0, 0.0, w, h)
+    }
+    if look.shadow <= 0.0 { return base }
+    let drop = h * look.softness * 0.62
+    let shade = outline(s, panes, h, look.corners, -drop, std.f64.min(1.0, look.shadow))
+    crop(over(blurred(shade, h * look.softness), base), 0.0, 0.0, w, h)
+}
+
+/// What is behind the window without its shadow, and the shadow by itself with `margin` pixels of
+/// room around the frame. Seen at an angle, they move apart.
+pub fn bare(
+    look: rolling.look.Look, s: rolling.camera.Stage, panes: Vec<rolling.track.Pane>, w: f64, h: f64
+) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let l = look.clone()
+    l.shadow = 0.0
+    backdrop(l, s, panes, w, h)
+}
+
+pub fn shadow(
+    look: rolling.look.Look, s: rolling.camera.Stage, panes: Vec<rolling.track.Pane>, w: f64, h: f64, margin: f64
+) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let shade = outline(s, panes, h, look.corners, 0.0 - h * look.softness * 0.62, std.f64.min(1.0, look.shadow))
+    crop(place(blurred(shade, h * look.softness), 1.0, margin, margin), 0.0, 0.0, w + margin * 2.0, h + margin * 2.0)
+}

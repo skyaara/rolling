@@ -1,0 +1,261 @@
+/// Tests for the panes, the header over them and the foot, and how often the window is drawn.
+namespace rolling.studio
+
+test "each side pane has its own button to hide it, and the header one to bring it back" {
+    let s = busy(1410.0, 860.0)
+    for left in [true, false] {
+        for right in [true, false] {
+            s.left = left
+            s.right = right
+            arrange(mut s)
+            let w = drawn(s)
+            assert said(w, "Hide recordings") == s.left && said(w, "Show recordings") == !s.left
+            assert said(w, "Hide settings") == has_panel(s) && said(w, "Show settings") == !has_panel(s)
+        }
+    }
+}
+
+test "the panes always leave the video room, and grow with the window until they are dragged" {
+    verify.property(verify.TrialOptions { seed: 73, trials: 20000, name: "panes" }) { mut t =>
+        let w = some(mut t, 900, 5000, 1.0).to_f32()
+        let list = t.bool()
+        let a = if t.bool() { some(mut t, 1, 900, 1.0).to_f32() } else { 0.0 }
+        let b = if t.bool() { some(mut t, 1, 2000, 1.0).to_f32() } else { 0.0 }
+        let (left, right) = panes(w, list, a, b)
+        let (left2, right2) = panes(w + 40.0, list, a, b)
+        let used = right + if list { left + SEAM } else { 0.0 }
+        left >= LEFT.0
+            && left <= LEFT.1
+            && right >= RIGHT.0
+            && right <= RIGHT.1
+            && w - used >= MIDDLE - 0.01
+            && left2 >= left - 0.01
+            && right2 >= right - 0.01
+    }
+}
+
+test "in a narrow window one pane makes way for the other, and comes back when there is room again" {
+    provide { std.sys.Host, rolling.mac.C, rolling.bar.Native, std.Unsafe } {
+        verify.property(verify.TrialOptions { seed: 75, trials: 1000, name: "tucked" }) { mut t =>
+            let s = busy(1320.0, 860.0)
+            for _ in 0..12 {
+                let before = (s.left, has_panel(s))
+                match t.pick(3) {
+                    0 => {
+                        s.w = some(mut t, 720, 1600, 1.0).to_f32()
+                        arrange(mut s)
+                    }
+                    1 => {
+                        on(mut s, .Fold(true))
+                        if s.left == before.0 { return false }
+                    }
+                    _ => {
+                        on(mut s, .Fold(false))
+                        if has_panel(s) == before.1 { return false }
+                    }
+                }
+                // Never both where there isn't room, and the video keeps its share.
+                if s.w < BOTH && s.left && has_panel(s) { return false }
+                let used = if s.left { s.left_w + SEAM } else { 0.0 } + if has_panel(s) { s.right_w } else { 0.0 }
+                if s.w - used < MIDDLE - 0.01 { return false }
+            }
+            true
+        }
+        let s = busy(1320.0, 860.0)
+        s.w = 735.0
+        arrange(mut s)
+        assert !s.left && s.right
+        s.w = 1320.0
+        arrange(mut s)
+        assert s.left && s.right
+        // What was put away by hand stays away.
+        on(mut s, .Fold(true))
+        s.w = 735.0
+        arrange(mut s)
+        s.w = 1320.0
+        arrange(mut s)
+        assert !s.left && s.right
+    }
+}
+
+test "an edge of the window goes with the pointer, and the ones across from it stay" {
+    verify.property(verify.TrialOptions { seed: 76, trials: 20000, name: "edges" }) { mut t =>
+        let from = rolling.mac.Rect {
+            x: some(mut t, -2000, 2000, 1.0)
+            y: some(mut t, -1000, 1000, 1.0)
+            w: some(mut t, 720, 3000, 1.0)
+            h: some(mut t, 520, 1800, 1.0)
+        }
+        let least = rolling.mac.Size { w: 720.0, h: 520.0 }
+        let roof = from.y + from.h + some(mut t, 0, 400, 1.0)
+        let side = t.pick(3)
+        let end = t.pick(3)
+        if side == 1 && end == 1 { return true }
+        let p = rolling.mac.Point {
+            x: match side { 0 => from.x, 1 => from.x + from.w / 2.0, _ => from.x + from.w } + some(mut t, -4, 4, 1.0)
+            y: match end { 0 => from.y, 1 => from.y + from.h / 2.0, _ => from.y + from.h } + some(mut t, -4, 4, 1.0)
+        }
+        let edges = rolling.bar.held(from, p)
+        let want = match side {
+            0 => rolling.bar.LEFT
+            1 => 0u64
+            _ => rolling.bar.RIGHT
+        } | match end { 0 => rolling.bar.BOTTOM, 1 => 0u64, _ => rolling.bar.TOP }
+        let dx = some(mut t, -3000, 3000, 1.0)
+        let dy = some(mut t, -3000, 3000, 1.0)
+        let to = rolling.bar.pulled(from, edges, dx, dy, least, roof)
+        let across = match side {
+            0 => to.x + to.w == from.x + from.w && to.w == std.f64.max(720.0, from.w - dx)
+            1 => to.x == from.x && to.w == from.w
+            _ => to.x == from.x && to.w == std.f64.max(720.0, from.w + dx)
+        }
+        let along = match end {
+            0 => to.y + to.h == from.y + from.h && to.h == std.f64.max(520.0, from.h - dy)
+            1 => to.y == from.y && to.h == from.h
+            _ => to.y == from.y && to.y + to.h <= roof && to.h >= 520.0
+        }
+        edges == want && across && along
+    }
+}
+
+test "the list starts closed, and what is at its foot is in the header until it opens" {
+    assert !State {}.left
+    for full in [false, true] {
+        let s = busy(1320.0, 860.0)
+        s.full = full
+        s.left = false
+        let w = drawn(s)
+        for x in ["Show recordings", "New recording", "Settings"] { assert said(w, x) }
+        // The window's own buttons are left room for, but only when there are any.
+        assert if full { rect_said(w, "Show recordings").x == BRIM } else { rect_said(w, "Show recordings").x == 88.0 }
+        s.left = true
+        let o = drawn(s)
+        assert said(o, "Hide recordings") && !said(o, "Show recordings") && said(o, "Recordings") == full
+    }
+}
+
+test "a recording's name is in the middle of the video, clear of the buttons, and Settings comes after the Trash" {
+    for wide in [720.0f32, 900.0, 1100.0, 1320.0, 1700.0] {
+        for k in 0..4u64 {
+            for name in ["Lisbon", "A recording whose name goes on for longer than most"] {
+                let s = busy(wide, 860.0)
+                s.left = k & 1 != 0
+                s.right = k & 2 != 0
+                for i in 0..s.takes.len() { if s.takes[i].dir == s.chosen { s.takes[i].name = name.clone() } }
+                arrange(mut s)
+                let w = drawn(s)
+                let gear = rect_said(w, "Settings")
+                assert gear.w > 0.0
+                let trash = rect_said(w, "Move recording to Trash")
+                let more = rect_said(w, "More for this recording")
+                assert (trash.w > 0.0) != (more.w > 0.0)
+                assert gear.x >= if trash.w > 0.0 { trash.right() } else { more.right() }
+                if wide >= 1320.0 && name == "Lisbon" {
+                    let at = title_at(w, name)
+                    let from = if s.left { past(s.left_w) } else { 0.0 }
+                    let to = wide - if s.right { s.right_w } else { 0.0 }
+                    assert std.f32.abs(at.x + at.w / 2.0 - (from + to) / 2.0) <= 1.5
+                }
+            }
+        }
+    }
+}
+
+test "the video reaches the edges of its player, and every sound has a volume of its own" {
+    let s = busy(1320.0, 860.0)
+    for shape in [(1920.0f64, 1080.0f64), (1080.0, 1920.0), (1080.0, 1080.0)] {
+        s.shown_w = shape.0
+        s.shown_h = shape.1
+        let (w, h) = fit(s, s.left_w, s.right_w, s.low)
+        assert w == s.w - s.left_w - s.right_w || h == s.h - BAR * 2.0 - s.low
+    }
+    let other = s.edit.music[0].clone()
+    s.edit.music.push(other)
+    provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
+        loudness(mut s, 0, 0.4)
+        loudness(mut s, 1, 0.3)
+        loudness(mut s, 2, 1.2)
+        loudness(mut s, 3, 0.7)
+        loudness(mut s, 4, 0.0)
+        loudness(mut s, 5, 1.0)
+        assert s.settings.volume == 0.4
+            && s.look.sound_level == 0.3
+            && s.look.voice_level == 1.2
+            && s.edit.music[0].level == 0.7
+            && s.edit.music[1].level == 0.0
+        loudness(mut s, 1, 0.0)
+        assert !s.look.sound
+        loudness(mut s, 1, 0.5)
+        assert s.look.sound
+        // What is only heard here is not something to undo, and never louder than it was made.
+        let steps = s.past.len()
+        loudness(mut s, 0, 3.0)
+        assert s.settings.volume == 1.0 && s.past.len() == steps
+    }
+}
+
+test "the first button in the header keeps clear of the window's own three at every size" {
+    let s = busy(1320.0, 860.0)
+    for z in [0.8f64, 0.9, 1.0, 1.1, 1.25, 1.5] {
+        s.settings.zoom = z
+        assert start_of(s, 0.0) * z.to_f32() >= 84.0
+    }
+    assert [title_bar(z) for z in [0.8f64, 0.9, 1.0, 1.1, 1.25, 1.5]] == [
+        TitleBar.Plain, .Compact, .Compact, .Compact, .Tall, .Tall
+    ]
+}
+
+test "the video is made from the foot of the window, and nothing at the top of it" {
+    for size in [(720.0f32, 520.0f32), (900.0, 600.0), (1410.0, 860.0), (2560.0, 1440.0)] {
+        for right in [true, false] {
+            for open in [false, true] {
+                let s = busy(size.0, size.1)
+                s.right = right
+                if open { s.settings.folds.push(EXPORT.clone()) }
+                s.foot = foot_h(s)
+                s.low = timeline_h(s)
+                assert first(wrong(s)) == ""
+                let w = drawn(s)
+                let make = rect_said(w, "Render video")
+                // In the bottom right corner, whether the settings show or not.
+                assert make.w > 0.0 && make.bottom() > s.h - BAR && make.right() > s.w - EDGE - 1.0
+                assert said(w, "Format") == (right && open) && said(w, "Export settings") == !right
+            }
+        }
+    }
+}
+
+test "at rest the window is hardly drawn, and at once when there is something to see" {
+    let s = busy(1410.0, 860.0)
+    s.seen = true
+    s.playing = false
+    s.busy = false
+    s.focus = false
+    s.staging = false
+    s.grab = .Nothing
+    s.curious = 99
+    assert !is_lively(s)
+    assert stays_right(s) >= 1.0 && rounds(s) >= 100
+    // Whatever moves is drawn as often as the screen shows it.
+    s.playing = true
+    assert stays_right(s) < 1.0 / 60.0 && rounds(s) <= 5
+    s.playing = false
+    // One nobody has seen yet is drawn until it has come up.
+    s.seen = false
+    assert stays_right(s) < 1.0 / 60.0
+    s.seen = true
+    // What comes in by itself shows without waiting for the next second.
+    let was = marks(s)
+    assert marks(s) == was
+    s.strip_done += 1
+    assert marks(s) != was
+    was = marks(s)
+    s.posters.push(("/r/One.take", ui.ImageId.none()))
+    assert marks(s) != was
+    was = marks(s)
+    s.note.until += 3.0
+    assert marks(s) != was
+    // Covered by another window, it only looks now and then.
+    s.covered = true
+    assert rounds(s) > 200
+}

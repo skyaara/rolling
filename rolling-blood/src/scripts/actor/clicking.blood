@@ -1,0 +1,238 @@
+/// Presses, drags and scrolls: through Accessibility where that will do, and else with the mouse,
+/// real or one only the app hears of.
+namespace rolling.actor
+
+const LEFT_DOWN: u32 = 1
+const LEFT_UP: u32 = 2
+const RIGHT_DOWN: u32 = 3
+const RIGHT_UP: u32 = 4
+const MOVED: u32 = 5
+const DRAGGED: u32 = 6
+
+/// Sends a real mouse event at a place in the picture.
+fn mouse(s: Stage, h: Hand, kind: u32, presses: i64) needs { rolling.mac.C } {
+    let e = rolling.mac.C.mouse_event(
+        0,
+        kind,
+        rolling.mac.Point { x: h.x + s.r.origin.x, y: h.y + s.r.origin.y },
+        if kind == RIGHT_DOWN || kind == RIGHT_UP { 1 } else { 0 },
+    )
+    // Which click of a double click this is.
+    if presses > 0 { rolling.mac.C.event_note(e, 1, presses) }
+    rolling.mac.C.post(0, e)
+    rolling.mac.C.cf_release(e)
+}
+
+/// Addresses an event to one window of one app and sends it there, past the pointer and whatever
+/// covers the window.
+fn send(s: Stage, who: u64, to: rolling.capture.Under, h: Hand, e: rolling.mac.Obj) needs { rolling.mac.C } {
+    let x = h.x + s.r.origin.x
+    let y = h.y + s.r.origin.y
+    rolling.mac.C.event_move(e, rolling.mac.Point { x, y })
+    rolling.mac.C.event_place(e, rolling.mac.Point { x: x - to.x, y: y - to.y })
+    for f in [51u32, 91u32, 92u32] { rolling.mac.C.event_note(e, f, to.id.to_i64()) }
+    rolling.mac.C.post_to(s.cast[who].pid, e)
+}
+
+/// The mouse of a list: the real one, or one only the app hears of.
+fn click(s: Stage, a: Act, kind: u32, presses: i64) needs { rolling.mac.C } {
+    let .Some(to) = a.straight else {
+        mouse(s, a.hand, kind, presses)
+        return
+    }
+    let e = rolling.mac.C.mouse_event(
+        0, kind, rolling.mac.Point { x: 0.0, y: 0.0 }, if kind == RIGHT_DOWN || kind == RIGHT_UP { 1 } else { 0 }
+    )
+    if presses > 0 { rolling.mac.C.event_note(e, 1, presses) }
+    send(s, a.who, to, a.hand, e)
+    rolling.mac.C.cf_release(e)
+}
+
+fn window_under(s: Stage, a: Act) -> Option<rolling.capture.Under> needs { rolling.mac.C, std.Unsafe } {
+    rolling.capture.under(s.cast[a.who].pid, a.hand.x + s.r.origin.x, a.hand.y + s.r.origin.y)
+}
+
+/// Borrows the real mouse. `false` while another list has it.
+fn borrow(mut s: Stage, lane: u64) -> bool needs { rolling.mac.C } {
+    if !take(mut s, lane) { return false }
+    if s.moved { return true }
+    s.moved = true
+    let e = rolling.mac.C.event_new(0)
+    s.mine = rolling.mac.C.event_at(e)
+    rolling.mac.C.cf_release(e)
+    true
+}
+
+fn give_back(mut s: Stage, lane: u64) needs { rolling.mac.C } {
+    if s.holds != lane + 1 { return }
+    s.holds = 0
+    if s.moved && s.setup.mouse != "real" { let _ = rolling.mac.C.warp(s.mine) }
+}
+
+/// Puts the button down on what a step points at.
+fn press_down(mut s: Stage, mut a: Act, fresh: bool) -> bool needs { rolling.mac.C, std.Unsafe } fails { Stuck } {
+    a.presses += 1
+    let once = !a.step.right && !a.step.twice && a.step.does is .Click
+    let named = once && a.found.len() > 0
+    if fresh { a.straight = .None }
+    let page = fresh && named && s.setup.mouse != "real" && rolling.ax.in_chrome(a.found[0].element)
+    // The first click on a window behind only wakes it, so what is there is pressed instead.
+    if fresh && s.setup.mouse == "quiet" && a.found.is_empty() && once && press_at(s, a) {
+        a.quiet = true
+        a.down = true
+        return true
+    }
+    if s.setup.mouse == "quiet" || page { a.straight = window_under(s, a) }
+    if fresh && named && s.setup.mouse != "real" && !page {
+        a.quiet = press_named(a.found[0])
+        if a.quiet {
+            a.down = true
+            return true
+        }
+    }
+    if a.straight.is_none() {
+        if s.setup.mouse == "quiet" { fail Stuck { why: "${s.cast[a.who].name} has no window at that spot." } }
+        if !borrow(mut s, a.lane) {
+            a.presses -= 1
+            return false
+        }
+        come_forward(s, a.who)?
+    }
+    click(s, a, MOVED, 0)
+    let _ = rolling.mac.C.usleep(12_000)
+    click(s, a, if a.step.right { RIGHT_DOWN } else { LEFT_DOWN }, a.presses)
+    a.quiet = false
+    a.down = true
+    true
+}
+
+/// Presses something that was found by its name. `false` when only a click will do.
+fn press_named(it: rolling.ax.Found) -> bool needs { rolling.mac.C, std.Unsafe } {
+    let e = it.element
+    let _ = rolling.mac.C.ax_patience(e, 0.4)
+    // Plain text claims to take a press, then does nothing with it.
+    if it.plain { return false }
+    // Some fields take a press and don't move the cursor there, so they are asked for it.
+    if is_field(e) && takes_cursor(e) { return true }
+    takes_press(e)
+}
+
+/// Asks something to be pressed, and says whether it was.
+fn takes_press(e: rolling.mac.Obj) -> bool needs { rolling.mac.C } {
+    let code = rolling.mac.C.ax_do(e, rolling.mac.string("AXPress"))
+    // A menu that opens holds up the answer until it closes; that is still a press.
+    code == 0 || code == -25204
+}
+
+/// Lets the button go.
+fn let_go(mut s: Stage, mut a: Act) -> bool needs { rolling.mac.C } {
+    a.down = false
+    if a.quiet {
+        a.quiet = false
+        return true
+    }
+    click(s, a, if a.step.right { RIGHT_UP } else { LEFT_UP }, a.presses)
+    if a.straight.is_some() { return true }
+    let last = a.presses >= if a.step.twice { 2 } else { 1 }
+    // The app has to see it before the mouse goes home.
+    if last {
+        let _ = rolling.mac.C.usleep(30_000)
+        give_back(mut s, a.lane)
+    }
+    true
+}
+
+/// Turns the wheel a little further.
+fn scroll(
+    mut s: Stage, mut a: Act, t: f64, fresh: bool, age: f64
+) -> bool needs { rolling.mac.C, std.Unsafe } fails { Stuck } {
+    if fresh {
+        a.straight = if s.setup.mouse == "quiet" { window_under(s, a) } else { .None }
+        if s.setup.mouse != "quiet" {
+            if !borrow(mut s, a.lane) {
+                a.began = -1.0
+                return false
+            }
+            come_forward(s, a.who)?
+            mouse(s, a.hand, MOVED, 0)
+        }
+        a.scrolled = Hand { x: 0.0, y: 0.0 }
+        a.long = if a.step.seconds > 0.0 { a.step.seconds } else { 0.7 }
+    }
+    let u = std.f64.min(1.0, age / a.long)
+    let e = eased(if a.step.curve.is_empty() { "ease-out" } else { a.step.curve }, u)
+    // Whole pixels, with what is left over carried on.
+    let dy = std.f64.round(a.step.dy * e - a.scrolled.y)
+    let dx = std.f64.round(a.step.dx * e - a.scrolled.x)
+    if dx != 0.0 || dy != 0.0 {
+        a.scrolled = Hand { x: a.scrolled.x + dx, y: a.scrolled.y + dy }
+        let ev = rolling.mac.C.scroll_event(0, 0, 2, (0.0 - dy).to_i32(), (0.0 - dx).to_i32(), 0)
+        if a.straight is .Some(to) {
+            send(s, a.who, to, a.hand, ev)
+        } else if s.setup.mouse != "quiet" {
+            rolling.mac.C.post(0, ev)
+        }
+        rolling.mac.C.cf_release(ev)
+        let n = s.r.track.turns.len()
+        if n == 0 || t - s.r.track.turns[n - 1] > 0.25 { s.r.track.turns.push(t) }
+    }
+    if u >= 1.0 {
+        let _ = rolling.mac.C.usleep(20_000)
+        give_back(mut s, a.lane)
+        return true
+    }
+    false
+}
+
+fn is_field(e: rolling.mac.Obj) -> bool needs { rolling.mac.C, std.Unsafe } {
+    let role = rolling.ax.words(e, "AXRole")
+    role == "AXTextField" || role == "AXTextArea" || role == "AXComboBox"
+}
+
+/// Presses whatever an app has at the spot a list points at. `false` when nothing there can be, or
+/// when only a click will do.
+fn press_at(s: Stage, a: Act) -> bool needs { rolling.mac.C, std.Unsafe } {
+    let slot = rolling.mac.C.calloc(1, 8)
+    defer rolling.mac.C.free(slot)
+    if rolling.mac.C.ax_at(
+        s.cast[a.who].app, (a.hand.x + s.r.origin.x).to_f32(), (a.hand.y + s.r.origin.y).to_f32(), slot
+    ) != 0 {
+        return false
+    }
+    let e = rolling.mac.peek<rolling.mac.Obj>(slot)
+    if e.raw == 0 { return false }
+    defer rolling.mac.C.cf_release(e)
+    if rolling.ax.in_chrome(e) { return false }
+    if is_field(e) { return takes_cursor(e) }
+    // The words in a field are a thing of their own, inside it.
+    let around = rolling.ax.attribute(e, "AXParent")
+    for i in 0..3u64 {
+        if around.raw == 0 { break }
+        if is_field(around) {
+            let went = takes_cursor(around)
+            rolling.mac.C.cf_release(around)
+            return went
+        }
+        let next = rolling.ax.attribute(around, "AXParent")
+        rolling.mac.C.cf_release(around)
+        around = next
+    }
+    if around.raw != 0 { rolling.mac.C.cf_release(around) }
+    let _ = rolling.mac.C.ax_patience(e, 0.4)
+    takes_press(e)
+}
+
+/// Puts the typing cursor in a field, and says whether it went.
+fn takes_cursor(e: rolling.mac.Obj) -> bool needs { rolling.mac.C, std.Unsafe } {
+    if rolling.mac.C.ax_set(e, rolling.mac.string("AXFocused"), rolling.mac.yes()) != 0 { return false }
+    for i in 0..10u64 {
+        let there = rolling.ax.attribute(e, "AXFocused")
+        if there.raw != 0 {
+            let yes = rolling.mac.C.get_bool(there, rolling.mac.C.sel(c"boolValue"))
+            rolling.mac.C.cf_release(there)
+            if yes { return true }
+        }
+        let _ = rolling.mac.C.usleep(10_000)
+    }
+    false
+}

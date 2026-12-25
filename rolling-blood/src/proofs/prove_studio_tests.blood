@@ -8,7 +8,10 @@ fn some(mut t: std.Tape, low: i64, high: i64, part: f64) -> f64 { t.int_span(low
 /// Something done in the Studio. A change is one of a kind, some seconds after the one before.
 @derive(Copy, Eq, Show)
 enum Did { Change { kind: u64, after: f64 }, Drag, Undo, Redo }
-const DEEDS: [Did; 7] = [.Change { kind: 1, after: 0.5 }, .Change { kind: 1, after: 2.0 }, .Change { kind: 2, after: 0.5 }, .Change { kind: 2, after: 2.0 }, .Drag, .Undo, .Redo]
+const DEEDS: [Did; 7] = [
+    .Change { kind: 1, after: 0.5 }, .Change { kind: 1, after: 2.0 }, .Change { kind: 2, after: 0.5 }
+    .Change { kind: 2, after: 2.0 }, .Drag, .Undo, .Redo
+]
 
 /// Does these in the Studio and in a plain list of how things were, and says whether they agree.
 fn agree(all: Vec<Did>, flaw: u64) -> bool {
@@ -26,7 +29,13 @@ fn agree(all: Vec<Did>, flaw: u64) -> bool {
                 remember(mut s, "kind $kind")
                 s.look.blur = next
                 if flaw == 1 { s.last = "" }
-                if kind != last || after >= 1.2 { line = line.slice(0, at + 1); line.push(next); at += 1 } else { line[at] = next }
+                if kind != last || after >= 1.2 {
+                    line = line.slice(0, at + 1)
+                    line.push(next)
+                    at += 1
+                } else {
+                    line[at] = next
+                }
                 last = kind
             }
             // Held still for a while in the middle, and still one step.
@@ -36,15 +45,32 @@ fn agree(all: Vec<Did>, flaw: u64) -> bool {
                 line = line.slice(0, at + 1)
                 line.push(0.0)
                 at += 1
-                for wait in [0.1f64, 5.0, 0.1] { s.now += wait; next += 1.0; remember(mut s, "drag 3"); s.look.blur = next }
+                for wait in [0.1f64, 5.0, 0.1] {
+                    s.now += wait
+                    next += 1.0
+                    remember(mut s, "drag 3")
+                    s.look.blur = next
+                }
                 line[at] = next
                 s.grab = .Nothing
                 // One that starts at the same place is another.
                 last = 0
                 s.last = ""
             }
-            .Undo => { let _ = step_back(mut s, flaw == 2); if at > 0 { at -= 1; last = 0 } }
-            .Redo => { let _ = step_back(mut s, true); if at + 1 < line.len() { at += 1; last = 0 } }
+            .Undo => {
+                let _ = step_back(mut s, flaw == 2)
+                if at > 0 {
+                    at -= 1
+                    last = 0
+                }
+            }
+            .Redo => {
+                let _ = step_back(mut s, true)
+                if at + 1 < line.len() {
+                    at += 1
+                    last = 0
+                }
+            }
         }
         if s.look.blur != line[at] || s.past.len() != at || s.future.len() != line.len() - 1 - at { return false }
     }
@@ -56,8 +82,14 @@ test "undo in the Studio keeps to a plain history, for every order of six things
     for code in 0..7u64 * 7 * 7 * 7 * 7 * 7 {
         let left = code
         let all: Vec<Did> = []
-        for _i in 0..6u64 { all.push(DEEDS[left % 7]); left = left / 7 }
-        if !agree(all, 0) { let _ = dbg("${std.text.show(all)}"); assert false }
+        for _i in 0..6u64 {
+            all.push(DEEDS[left % 7])
+            left = left / 7
+        }
+        if !agree(all, 0) {
+            let _ = dbg("${std.text.show(all)}")
+            assert false
+        }
         n += 1
     }
     assert n == 117_649
@@ -66,16 +98,26 @@ test "undo in the Studio keeps to a plain history, for every order of six things
 test "a Studio whose undo is broken on purpose is caught" {
     for flaw in 1..3u64 {
         let caught = false
-        for code in 0..343u64 { if !agree([DEEDS[code % 7], DEEDS[code / 7 % 7], DEEDS[code / 49]], flaw) { caught = true } }
+        for code in 0..343u64 {
+            if !agree([DEEDS[code % 7], DEEDS[code / 7 % 7], DEEDS[code / 49]], flaw) { caught = true }
+        }
         assert caught
     }
 }
 
 test "undo goes back through at least a hundred and fifty changes, in order" {
     let s = State {}
-    for i in 1..1001u64 { s.now += 2.0; remember(mut s, "$i"); s.look.blur = i.to_f64(); assert s.past.len() <= 200 }
+    for i in 1..1001u64 {
+        s.now += 2.0
+        remember(mut s, "$i")
+        s.look.blur = i.to_f64()
+        assert s.past.len() <= 200
+    }
     let back: u64 = 0
-    while step_back(mut s, false) { back += 1; assert s.look.blur == (1000 - back).to_f64() }
+    while step_back(mut s, false) {
+        back += 1
+        assert s.look.blur == (1000 - back).to_f64()
+    }
     assert back >= 150
     while step_back(mut s, true) { back -= 1 }
     assert back == 0 && s.look.blur == 1000.0
@@ -89,10 +131,17 @@ fn turns() -> Vec<f64> { [1.0 - std.f64.exp(0.0 - 17.0 / hz) for hz in [24.0f64,
 test "every colour glides all the way to the one that was chosen" {
     verify.property(verify.TrialOptions { seed: 51, trials: 6000, name: "colours" }) { mut t =>
         let a = t.pick(0x1000000)
-        let to = if t.bool() { t.pick(0x1000000) } else { a / 65536 * 65536 + (a / 256 + t.pick(4)) % 256 * 256 + (a + t.pick(4)) % 256 }
+        let to = if t.bool() {
+            t.pick(0x1000000)
+        } else {
+            a / 65536 * 65536 + (a / 256 + t.pick(4)) % 256 * 256 + (a + t.pick(4)) % 256
+        }
         let k = turns()[t.pick(6)]
         let c = a
-        for _i in 0..600u64 { if c == to { return true }; c = tint(c, to, k) }
+        for _i in 0..600u64 {
+            if c == to { return true }
+            c = tint(c, to, k)
+        }
         false
     }
 }
@@ -102,19 +151,39 @@ test "every number glides all the way to the one that was chosen" {
         let to = some(mut t, -100000, 100000, 100.0)
         let x = some(mut t, -100000, 100000, 100.0)
         let k = turns()[t.pick(6)]
-        for _i in 0..600u64 { if x == to { return true }; let was = x; x = toward(x, to, k, 0.004); if std.f64.abs(to - x) > std.f64.abs(to - was) { return false } }
+        for _i in 0..600u64 {
+            if x == to { return true }
+            let was = x
+            x = toward(x, to, k, 0.004)
+            if std.f64.abs(to - x) > std.f64.abs(to - was) { return false }
+        }
         false
     }
 }
 
 // ---- The timeline ----
 
-fn a_track(mut t: std.Tape) -> rolling.track.Track { rolling.track.Track { app: "A", width: 800.0, height: 600.0, seconds: some(mut t, 1, 200, 10.0), samples: [], captions: [] } }
+fn a_track(mut t: std.Tape) -> rolling.track.Track {
+    rolling.track.Track {
+        app: "A", width: 800.0, height: 600.0, seconds: some(mut t, 1, 200, 10.0), samples: [], captions: []
+    }
+}
 
 fn an_edit(mut t: std.Tape, long: f64) -> rolling.edit.Edit {
     let e = rolling.edit.Edit {}
-    for _i in 0..t.pick(4) { let from = some(mut t, 0, 200, 10.0); e.cut(from, from + some(mut t, 1, 30, 10.0), long) }
-    if t.pick(3) == 0 { e.insert(t.pick(4), rolling.edit.Clip { from: rolling.edit.SPACE, to: rolling.edit.SPACE + some(mut t, 1, 30, 10.0), kind: .Card }, long) }
+    for _i in 0..t.pick(4) {
+        let from = some(mut t, 0, 200, 10.0)
+        e.cut(from, from + some(mut t, 1, 30, 10.0), long)
+    }
+    if t.pick(3) == 0 {
+        e.insert(
+            t.pick(4),
+            rolling.edit.Clip {
+                from: rolling.edit.SPACE, to: rolling.edit.SPACE + some(mut t, 1, 30, 10.0), kind: .Card
+            },
+            long,
+        )
+    }
     if t.pick(3) == 0 { e.move_clip(t.pick(4), t.pick(4), long) }
     if t.pick(3) == 0 { let _ = e.split(t.pick(3), some(mut t, 0, 200, 10.0), long) }
     e.clips = e.laid(long)
@@ -140,10 +209,26 @@ fn a_state(mut t: std.Tape) -> (State, rolling.clock.Clock) {
     s.view_from = std.f64.max(0.0, s.seconds - s.view_long) * some(mut t, 0, 10, 10.0)
     s.view_to = s.view_from
     s.at = s.seconds * some(mut t, 0, 10, 10.0)
-    for i in 0..t.pick(3) { let a = some(mut t, 0, 200, 10.0); s.edit.titles.push(rolling.edit.Title { start: a, end: a + some(mut t, 1, 40, 10.0), text: "t$i" }) }
-    for _i in 0..t.pick(3) { let a = some(mut t, 0, 200, 10.0); s.edit.zooms.push(rolling.track.Zoom { start: a, end: a + some(mut t, 1, 40, 10.0) }) }
-    for i in 0..s.edit.titles.len() { let x = s.edit.titles[i].clone(); for q in c.shown(x.start, x.end) { s.blocks.push(Block { pick: .Title(i), lane: .Titles, from: q.from, to: q.to, text: "", mine: true }) } }
-    for i in 0..s.edit.zooms.len() { let x = s.edit.zooms[i]; for q in c.shown(x.start, x.end) { s.blocks.push(Block { pick: .Zoom(i), lane: .Zooms, from: q.from, to: q.to, text: "", mine: true }) } }
+    for i in 0..t.pick(3) {
+        let a = some(mut t, 0, 200, 10.0)
+        s.edit.titles.push(rolling.edit.Title { start: a, end: a + some(mut t, 1, 40, 10.0), text: "t$i" })
+    }
+    for _i in 0..t.pick(3) {
+        let a = some(mut t, 0, 200, 10.0)
+        s.edit.zooms.push(rolling.track.Zoom { start: a, end: a + some(mut t, 1, 40, 10.0) })
+    }
+    for i in 0..s.edit.titles.len() {
+        let x = s.edit.titles[i].clone()
+        for q in c.shown(x.start, x.end) {
+            s.blocks.push(Block { pick: .Title(i), lane: .Titles, from: q.from, to: q.to, text: "", mine: true })
+        }
+    }
+    for i in 0..s.edit.zooms.len() {
+        let x = s.edit.zooms[i]
+        for q in c.shown(x.start, x.end) {
+            s.blocks.push(Block { pick: .Zoom(i), lane: .Zooms, from: q.from, to: q.to, text: "", mine: true })
+        }
+    }
     (s, c)
 }
 
@@ -162,14 +247,27 @@ test "however it is swiped and pinched, the timeline comes to rest showing part 
     verify.property(verify.TrialOptions { seed: 54, trials: 3000, name: "glide" }) { mut t =>
         let (s, _c) = a_state(mut t)
         for _i in 0..t.pick(8) {
-            swipe(mut s, some(mut t, -3000, 3000, 1.0).to_f32(), some(mut t, -3000, 3000, 1.0).to_f32(), some(mut t, 0, 900, 1.0).to_f32(), 900.0, t.bool())
+            swipe(
+                mut s,
+                some(mut t, -3000, 3000, 1.0).to_f32(),
+                some(mut t, -3000, 3000, 1.0).to_f32(),
+                some(mut t, 0, 900, 1.0).to_f32(),
+                900.0,
+                t.bool(),
+            )
             s.was = s.now
             s.now += some(mut t, 0, 100, 1000.0)
             let _ = glide(mut s)
             if !(s.close >= 1.0 && s.close <= CLOSEST) || !(s.view_long > 0.0) { return false }
         }
         let n: u64 = 0
-        loop { s.was = s.now; s.now += 1.0 / 60.0; n += 1; if !glide(mut s) { break }; if n > 600 { return false } }
+        loop {
+            s.was = s.now
+            s.now += 1.0 / 60.0
+            n += 1
+            if !glide(mut s) { break }
+            if n > 600 { return false }
+        }
         s.view_from >= 0.0 && s.view_from + s.view_long <= std.f64.max(0.1, s.seconds) + 0.001
     }
 }
@@ -180,10 +278,18 @@ test "whatever is pressed on the timeline is something that is there" {
         let x = some(mut t, -20, 920, 1.0).to_f32()
         let y = some(mut t, -20, 400, 1.0).to_f32()
         let (pick, grab) = hit(s, x, y, 900.0)
-        let there = match pick { .Nothing => true, .Clip(i) => i < s.spans.len(), .Title(i) => i < s.edit.titles.len(), .Zoom(i) => i < s.edit.zooms.len(), _ => false }
+        let there = match pick {
+            .Nothing => true
+            .Clip(i) => i < s.spans.len()
+            .Title(i) => i < s.edit.titles.len()
+            .Zoom(i) => i < s.edit.zooms.len()
+            _ => false
+        }
         // The film has no holes: on it there is always a clip.
         let film = y >= RULER && y < RULER + FILM && x >= place(s, 0.0, 900.0) && x < place(s, s.seconds, 900.0)
-        there && (!film || pick is .Clip(_)) && (!(pick is .Nothing) || (match grab { .Seek => true, .Stretch(_) => true, _ => false }))
+        there
+            && (!film || pick is .Clip(_))
+            && (!(pick is .Nothing) || (match grab { .Seek => true, .Stretch(_) => true, _ => false }))
     }
 }
 
@@ -196,7 +302,10 @@ test "what is dragged lands on something near by, or stays where it is" {
         let to = landed(s, at, long, 900.0)
         if std.f64.abs(to - at) > near + 1e-9 { return false }
         // A clip let go over its own place stays there.
-        for i in 0..s.spans.len() { let q = s.spans[i]; if drop_place(s, i, q.from + (q.to - q.from) * some(mut t, 1, 9, 10.0)) != i { return false } }
+        for i in 0..s.spans.len() {
+            let q = s.spans[i]
+            if drop_place(s, i, q.from + (q.to - q.from) * some(mut t, 1, 9, 10.0)) != i { return false }
+        }
         true
     }
 }
@@ -205,7 +314,11 @@ test "either end of anything can be dragged anywhere, and what it is on stays a 
     verify.property(verify.TrialOptions { seed: 57, trials: 12000, name: "ends" }) { mut t =>
         let (s, c) = a_state(mut t)
         for b in s.blocks {
-            let was = match b.pick { .Title(i) => rolling.track.Span { from: s.edit.titles[i].start, to: s.edit.titles[i].end }, .Zoom(i) => rolling.track.Span { from: s.edit.zooms[i].start, to: s.edit.zooms[i].end }, _ => return false }
+            let was = match b.pick {
+                .Title(i) => rolling.track.Span { from: s.edit.titles[i].start, to: s.edit.titles[i].end }
+                .Zoom(i) => rolling.track.Span { from: s.edit.zooms[i].start, to: s.edit.zooms[i].end }
+                _ => return false
+            }
             let .Some((x, y)) = c.ends(was.from, was.to) else { return false }
             let at = rolling.track.Span { from: x, to: y }
             let back = t.bool()
@@ -240,18 +353,34 @@ test "either end of any clip can be dragged anywhere, and there is still a clip"
         // Never less than the least, unless it was already.
         if now.to - now.from < std.f64.min(rolling.edit.LEAST * speed, was.to - was.from) - 1e-9 { return false }
         // What is taken off the front is as much as the rest moves along.
-        std.f64.abs((was.to - was.from) - (now.to - now.from) - (if back { was.to - now.to } else { gone * speed })) < 1e-6
+        std.f64.abs(
+            (was.to - was.from) - (now.to - now.from) - (if back { was.to - now.to } else { gone * speed })
+        ) < 1e-6
     }
 }
 
 test "either end of any music can be dragged anywhere, and it stays inside its file" {
     verify.property(verify.TrialOptions { seed: 59, trials: 12000, name: "music" }) { mut t =>
-        let m = rolling.edit.Music { file: "m", at: some(mut t, 0, 100, 10.0), from: some(mut t, 0, 100, 10.0), seconds: some(mut t, 1, 100, 20.0) }
+        let m = rolling.edit.Music {
+            file: "m"
+            at: some(mut t, 0, 100, 10.0)
+            from: some(mut t, 0, 100, 10.0)
+            seconds: some(mut t, 1, 100, 20.0)
+        }
         m.long = if t.bool() { 0.0 } else { m.from + m.seconds + some(mut t, 0, 100, 10.0) }
         let back = t.bool()
         let n = tuned(m, back, some(mut t, -100, 400, 10.0))
-        if !(n.seconds > 0.0) || !(n.at >= -1e-9) || !(n.from >= -1e-9) || n.from + n.seconds > std.f64.max(m.long, m.from + m.seconds) + 1e-9 { return false }
-        if back { n.at == m.at && n.from == m.from } else { std.f64.abs(n.at + n.seconds - m.at - m.seconds) < 1e-9 && std.f64.abs(n.at - n.from - m.at + m.from) < 1e-9 }
+        if !(n.seconds > 0.0)
+                || !(n.at >= -1e-9)
+                || !(n.from >= -1e-9)
+                || n.from + n.seconds > std.f64.max(m.long, m.from + m.seconds) + 1e-9 {
+            return false
+        }
+        if back {
+            n.at == m.at && n.from == m.from
+        } else {
+            std.f64.abs(n.at + n.seconds - m.at - m.seconds) < 1e-9 && std.f64.abs(n.at - n.from - m.at + m.from) < 1e-9
+        }
     }
 }
 
@@ -264,7 +393,11 @@ test "the video fits on the stage in any window, in its own shape" {
         s.shown_h = some(mut t, 100, 4000, 1.0)
         let (w, h) = fit(s, 248.0, 336.0, 148.0)
         let k = s.shown_w.to_f32() / s.shown_h.to_f32()
-        w >= 1.0 && h >= 1.0 && w <= std.f32.max(80.0, s.w - 584.0) && h <= std.f32.max(80.0, s.h - 148.0) && std.f32.abs(w - h * k) <= 1.0 + k
+        w >= 1.0
+            && h >= 1.0
+            && w <= std.f32.max(80.0, s.w - 584.0)
+            && h <= std.f32.max(80.0, s.h - 148.0)
+            && std.f32.abs(w - h * k) <= 1.0 + k
     }
 }
 
@@ -279,10 +412,21 @@ test "the time reads as it is" {
 test "the pill always says something, and only offers to stop what can be stopped" {
     verify.property(verify.TrialOptions { seed: 61, trials: 6000, name: "pill" }) { mut t =>
         let phase = ["starting", "filming", "saving", "rendering", "", "é"][t.pick(6)].clone()
-        let n = rolling.control.Now { pid: 1, app: "App", folder: "", began: t.int_span(0, 9000), limit: some(mut t, 0, 9000, 1.0), phase: phase.clone(), percent: t.pick(101) }
+        let n = rolling.control.Now {
+            pid: 1
+            app: "App"
+            folder: ""
+            began: t.int_span(0, 9000)
+            limit: some(mut t, 0, 9000, 1.0)
+            phase: phase.clone()
+            percent: t.pick(101)
+        }
         let stopping = t.bool()
         let w = rolling.pill.words(n, t.int_span(0, 20000), t.bool(), stopping, if t.bool() { "" } else { "click" })
-        !w.main.is_empty() && !w.about.is_empty() && w.can_stop == (!stopping && (phase == "filming" || phase == "starting")) && (!w.live || phase == "filming" && !stopping)
+        !w.main.is_empty()
+            && !w.about.is_empty()
+            && w.can_stop == (!stopping && (phase == "filming" || phase == "starting"))
+            && (!w.live || phase == "filming" && !stopping)
     }
 }
 

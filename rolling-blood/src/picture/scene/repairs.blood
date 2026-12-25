@@ -1,0 +1,125 @@
+/// Puts right what macOS leaves on a recorded window: its sharing badge, its round corners and its buttons.
+namespace rolling.image
+
+/// One of the small programs below, made ready the first time it is needed and kept for good:
+/// making one takes longer than drawing with it.
+fn kernel(name: str, code: str) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let kept = rolling.mac.C.get(
+        rolling.mac.C.get(rolling.mac.C.class(c"NSThread"), rolling.mac.C.sel(c"currentThread")),
+        rolling.mac.C.sel(c"threadDictionary"),
+    )
+    let there = rolling.mac.C.with(kept, rolling.mac.C.sel(c"objectForKey:"), rolling.mac.string(name))
+    if there.raw != 0 { return there }
+    let made = rolling.mac.C.with(
+        rolling.mac.C.class(c"CIColorKernel"), rolling.mac.C.sel(c"kernelWithString:"), rolling.mac.string(code)
+    )
+    if made.raw != 0 { rolling.mac.put(kept, name, made) }
+    made
+}
+
+/// Finds macOS's sharing purple, which no window button has, in either kind of colour space.
+const PURPLE: str = "kernel vec4 purple(__sample s) { float v = step(0.28, s.b - s.g) * step(-0.03, s.r - s.g) * step(s.r, 0.62); return vec4(v, v, v, 1.0); }"
+
+/// White when any of `part` is the sharing purple, black when none is, whatever its size.
+fn purple_in(i: rolling.mac.Obj, x: f64, y: f64, w: f64, h: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let kernel = kernel("rolling purple", PURPLE)
+    if kernel.raw == 0 { return flood(color(0.0, 0.0, 0.0, 1.0)) }
+    let area = rolling.mac.Rect { x, y, w, h }
+    let all = rolling.mac.C.with(rolling.mac.C.class(c"NSArray"), rolling.mac.C.sel(c"arrayWithObject:"), i)
+    let marked = rolling.mac.C.applied(kernel, rolling.mac.C.sel(c"applyWithExtent:arguments:"), area, all)
+    let most = ci("CIAreaMaximum")
+    set(most, "inputImage", marked)
+    set(most, "inputExtent", four(x, y, w, h))
+    // A little larger than the area, so that all of it is still covered once its edge is softened.
+    crop(endless(out(most)), x - 5.0, y - 5.0, w + 10.0, h + 10.0)
+}
+
+/// macOS can lay a purple badge over the buttons of a window being filmed. Where a frame has one
+/// inside the area given, this puts back how the buttons looked just before filming began.
+pub fn unbadged(
+    frame: rolling.mac.Obj, clean: rolling.mac.Obj, x: f64, y: f64, w: f64, h: f64
+) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let f = ci("CIBlendWithMask")
+    // The still has nothing in it outside the window's round corners, so the frame stays under it.
+    // Compared beside the buttons and above any title.
+    set(f, "inputImage", over(level(clean, frame, x + w + 6.0, y + h - 7.0, 16.0, 4.0), frame))
+    set(f, "inputBackgroundImage", frame)
+    // A soft edge, because a title bar changes shade as its window gains and loses the keyboard.
+    set(f, "inputMaskImage", blurred(purple_in(frame, x, y, w, h), 3.0))
+    out(f)
+}
+
+/// Makes `i` as light as `like` is, going by the part of both given. A title bar changes shade when
+/// its window gains or loses the keyboard, so the still and the frame seldom agree.
+const LEVEL: str = "kernel vec4 level(__sample s, __sample want, __sample have) { return vec4(clamp(s.rgb + (want.rgb - have.rgb) * s.a, 0.0, 1.0), s.a); }"
+
+fn level(
+    i: rolling.mac.Obj, like: rolling.mac.Obj, x: f64, y: f64, w: f64, h: f64
+) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let kernel = kernel("rolling level", LEVEL)
+    if kernel.raw == 0 { return i }
+    let all = rolling.mac.make(c"NSMutableArray")
+    let _ = rolling.mac.C.with(all, rolling.mac.C.sel(c"addObject:"), i)
+    let _ = rolling.mac.C.with(all, rolling.mac.C.sel(c"addObject:"), average(like, x, y, w, h))
+    let _ = rolling.mac.C.with(all, rolling.mac.C.sel(c"addObject:"), average(i, x, y, w, h))
+    let made = rolling.mac.C.applied(
+        kernel,
+        rolling.mac.C.sel(c"applyWithExtent:arguments:"),
+        extent(i),
+        all,
+    )
+    rolling.mac.C.release(all)
+    if made.raw == 0 { i } else { made }
+}
+
+/// The average colour of a part, going on for ever.
+fn average(i: rolling.mac.Obj, x: f64, y: f64, w: f64, h: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let f = ci("CIAreaAverage")
+    set(f, "inputImage", i)
+    set(f, "inputExtent", four(x, y, w, h))
+    endless(out(f))
+}
+
+/// How far from its corner a window's edge starts to bend: a little before a circle's would.
+pub fn bend(round: f64) -> f64 { round * 1.3 }
+
+/// Fills in the round corners of the window at (`x`, `y`): each row carries on outwards with what is
+/// just inside the curve, so a title bar or a sidebar reaches the corner in its own colours.
+pub fn squared(
+    i: rolling.mac.Obj, x: f64, y: f64, w: f64, h: f64, round: f64
+) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let r = std.f64.min(bend(round), std.f64.min(w, h) / 2.0)
+    let inside = masked(crop(i, x, y, w, h), empty(), rounded(x, y, w, h, r, color(0.0, 0.0, 0.0, 1.0)))
+    let all = inside
+    // Moved out by more and more, each time only seen where nothing nearer reached.
+    for share in [0.06f64, 0.13, 0.22, 0.34, 0.5, 0.72, 1.02] {
+        let by = std.f64.ceil(r * share)
+        all = over(all, crop(place(inside, 1.0, 0.0 - by, 0.0), x, y, r, h))
+        all = over(all, crop(place(inside, 1.0, by, 0.0), x + w - r, y, r, h))
+    }
+    over(all, i)
+}
+
+/// Covers a part of a title bar with the colours of the bar just left of it.
+pub fn wiped(i: rolling.mac.Obj, x: f64, y: f64, w: f64, h: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let edge = crop(i, std.f64.floor(x), std.f64.floor(y), 1.0, std.f64.ceil(h))
+    over(crop(endless(edge), std.f64.floor(x), std.f64.floor(y), std.f64.ceil(w), std.f64.ceil(h)), i)
+}
+
+/// Glass over a frame. What is dark stays as it is, and the lighter it is the more of its light is taken, so
+/// that nothing seen through it is lighter than a dark grey. The other is the same for what is light.
+const SMOKE: str = "kernel vec4 smoke(__sample s) { float m = max(s.r, max(s.g, s.b)); return vec4(s.rgb * min(1.0, 0.045 / (m + 0.035)), 1.0); }"
+const MILK: str = "kernel vec4 milk(__sample s) { vec3 c = 1.0 - s.rgb; float m = max(c.r, max(c.g, c.b)); return vec4(1.0 - c * min(1.0, 0.045 / (m + 0.035)), 1.0); }"
+
+/// A part of a frame as it looks through dark or light glass, which softens it too.
+pub fn glass(
+    i: rolling.mac.Obj, x: f64, y: f64, w: f64, h: f64, soft: f64, dark: bool
+) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let (left, low) = (std.f64.floor(x), std.f64.floor(y))
+    let area = rolling.mac.Rect { x: left, y: low, w: std.f64.ceil(w) + 1.0, h: std.f64.ceil(h) + 1.0 }
+    let through = crop(blurred(endless(crop(i, area.x, area.y, area.w, area.h)), soft), area.x, area.y, area.w, area.h)
+    let kernel = if dark { kernel("rolling smoke", SMOKE) } else { kernel("rolling milk", MILK) }
+    if kernel.raw == 0 { return through }
+    let all = rolling.mac.C.with(rolling.mac.C.class(c"NSArray"), rolling.mac.C.sel(c"arrayWithObject:"), through)
+    rolling.mac.C.applied(kernel, rolling.mac.C.sel(c"applyWithExtent:arguments:"), area, all)
+}

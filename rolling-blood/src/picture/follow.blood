@@ -55,10 +55,12 @@ pub fn hunt(p: Patch, x: f64, y: f64, t: f64) -> Hunt {
     let looks: Vec<f64> = []
     let left = std.f64.floor(x).to_i64() - ACROSS / 2
     let top = std.f64.floor(y).to_i64() - ACROSS / 2
-    for cy in 0..ACROSS { for cx in 0..ACROSS {
-        let i = index(p, left + cx, top + cy)
-        for k in 0..3i64 { looks.push(if i < 0 { -1.0 } else { p.cells[(i + k).to_u64()] }) }
-    } }
+    for cy in 0..ACROSS {
+        for cx in 0..ACROSS {
+            let i = index(p, left + cx, top + cy)
+            for k in 0..3i64 { looks.push(if i < 0 { -1.0 } else { p.cells[(i + k).to_u64()] }) }
+        }
+    }
     Hunt { plain: against(looks), looks, x, y, vx: 0.0, vy: 0.0, at: t, seen: t, trail: [] }
 }
 
@@ -66,28 +68,37 @@ pub fn hunt(p: Patch, x: f64, y: f64, t: f64) -> Hunt {
 fn against(looks: Vec<f64>) -> f64 {
     let ground: [f64; 3] = [0.0, 0.0, 0.0]
     let n: f64 = 0.0
-    for cy in 0..ACROSS { for cx in 0..ACROSS {
-        let a = ((cy * ACROSS + cx) * 3).to_u64()
-        if counts(cx, cy) || looks[a] < 0.0 { continue }
-        n += 1.0
-        for k in 0..3u64 { ground[k] += looks[a + k] }
-    } }
+    for cy in 0..ACROSS {
+        for cx in 0..ACROSS {
+            let a = ((cy * ACROSS + cx) * 3).to_u64()
+            if counts(cx, cy) || looks[a] < 0.0 { continue }
+            n += 1.0
+            for k in 0..3u64 { ground[k] += looks[a + k] }
+        }
+    }
     if n == 0.0 { return APART }
     let sum: f64 = 0.0
     let m: f64 = 0.0
-    for cy in 0..ACROSS { for cx in 0..ACROSS {
-        let a = ((cy * ACROSS + cx) * 3).to_u64()
-        if !counts(cx, cy) || looks[a] < 0.0 { continue }
-        m += 1.0
-        let d: f64 = 0.0
-        for k in 0..3u64 { let e = looks[a + k] - ground[k] / n; d += e * e }
-        sum += std.f64.min(APART, d)
-    } }
+    for cy in 0..ACROSS {
+        for cx in 0..ACROSS {
+            let a = ((cy * ACROSS + cx) * 3).to_u64()
+            if !counts(cx, cy) || looks[a] < 0.0 { continue }
+            m += 1.0
+            let d: f64 = 0.0
+            for k in 0..3u64 {
+                let e = looks[a + k] - ground[k] / n
+                d += e * e
+            }
+            sum += std.f64.min(APART, d)
+        }
+    }
     if m == 0.0 { APART } else { sum / m }
 }
 
 /// How many cells away it may be at `t`, from where it was heading. More the longer it is hidden.
-pub fn Hunt.reach(h: Hunt, t: f64) -> i64 { std.f64.min(24.0, 9.0 + (h.at - h.seen) * 24.0 + std.f64.max(0.0, t - h.at - 0.05) * 30.0).to_i64() }
+pub fn Hunt.reach(h: Hunt, t: f64) -> i64 {
+    std.f64.min(24.0, 9.0 + (h.at - h.seen) * 24.0 + std.f64.max(0.0, t - h.at - 0.05) * 30.0).to_i64()
+}
 
 /// Where it should be at `t` by its speed.
 pub fn Hunt.guess(h: Hunt, t: f64) -> (f64, f64) { (h.x + h.vx * (t - h.at), h.y + h.vy * (t - h.at)) }
@@ -96,19 +107,24 @@ pub fn Hunt.guess(h: Hunt, t: f64) -> (f64, f64) { (h.x + h.vx * (t - h.at), h.y
 fn unlike(h: Hunt, p: Patch, x: i64, y: i64) -> f64 {
     let sum: f64 = 0.0
     let n: f64 = 0.0
-    for cy in 0..ACROSS { for cx in 0..ACROSS {
-        if !counts(cx, cy) { continue }
-        let a = ((cy * ACROSS + cx) * 3).to_u64()
-        if h.looks[a] < 0.0 { continue }
-        n += 1.0
-        let i = index(p, x - ACROSS / 2 + cx, y - ACROSS / 2 + cy)
-        if i < 0 { sum += APART; continue }
-        let b = i.to_u64()
-        let r = h.looks[a] - p.cells[b]
-        let g = h.looks[a + 1] - p.cells[b + 1]
-        let u = h.looks[a + 2] - p.cells[b + 2]
-        sum += std.f64.min(APART, r * r + g * g + u * u)
-    } }
+    for cy in 0..ACROSS {
+        for cx in 0..ACROSS {
+            if !counts(cx, cy) { continue }
+            let a = ((cy * ACROSS + cx) * 3).to_u64()
+            if h.looks[a] < 0.0 { continue }
+            n += 1.0
+            let i = index(p, x - ACROSS / 2 + cx, y - ACROSS / 2 + cy)
+            if i < 0 {
+                sum += APART
+                continue
+            }
+            let b = i.to_u64()
+            let r = h.looks[a] - p.cells[b]
+            let g = h.looks[a + 1] - p.cells[b + 1]
+            let u = h.looks[a + 2] - p.cells[b + 2]
+            sum += std.f64.min(APART, r * r + g * g + u * u)
+        }
+    }
     if n == 0.0 { APART } else { sum / n }
 }
 
@@ -129,20 +145,32 @@ pub fn Hunt.look(mut h: Hunt, p: Patch, t: f64) -> bool {
     let colour = APART
     let bx = mx
     let by = my
-    for y in my - far..my + far + 1 { for x in mx - far..mx + far + 1 {
-        let away = ((x - mx) * (x - mx) + (y - my) * (y - my)).to_f64()
-        let near = away * if hidden { 1.0 } else { 5.0 }
-        if near >= best { continue }
-        let c = unlike(h, p, x, y)
-        // Of two alike, the one where it was heading is the one.
-        if c + near < best { best = c + near; colour = c; bx = x; by = y }
-    } }
+    for y in my - far..my + far + 1 {
+        for x in mx - far..mx + far + 1 {
+            let away = ((x - mx) * (x - mx) + (y - my) * (y - my)).to_f64()
+            let near = away * if hidden { 1.0 } else { 5.0 }
+            if near >= best { continue }
+            let c = unlike(h, p, x, y)
+            // Of two alike, the one where it was heading is the one.
+            if c + near < best {
+                best = c + near
+                colour = c
+                bx = x
+                by = y
+            }
+        }
+    }
     h.x = gx
     h.y = gy
     h.at = t
     // Out of sight it's less and less likely to have gone on as it was.
-    if hidden { h.vx *= 0.85; h.vy *= 0.85 }
-    if colour > std.f64.min(h.plain * if hidden { 0.3 } else { 0.5 }, APART * if hidden { 0.3 } else { 0.5 }) { return t - h.seen <= PATIENCE }
+    if hidden {
+        h.vx *= 0.85
+        h.vy *= 0.85
+    }
+    if colour > std.f64.min(h.plain * if hidden { 0.3 } else { 0.5 }, APART * if hidden { 0.3 } else { 0.5 }) {
+        return t - h.seen <= PATIENCE
+    }
     h.x = bx.to_f64() + 0.5 + lean(unlike(h, p, bx - 1, by), colour, unlike(h, p, bx + 1, by))
     h.y = by.to_f64() + 0.5 + lean(unlike(h, p, bx, by - 1), colour, unlike(h, p, bx, by + 1))
     h.seen = t
@@ -152,17 +180,22 @@ pub fn Hunt.look(mut h: Hunt, p: Patch, t: f64) -> bool {
     for s in h.trail { if s.t > t - 0.3 { kept.push(s) } }
     h.trail = kept
     let first = h.trail[0]
-    if t - first.t > 0.05 { h.vx = (h.x - first.x) / (t - first.t); h.vy = (h.y - first.y) / (t - first.t) }
+    if t - first.t > 0.05 {
+        h.vx = (h.x - first.x) / (t - first.t)
+        h.vy = (h.y - first.y) / (t - first.t)
+    }
     // It may change a little as it goes, by the light or what is behind it.
-    for cy in 0..ACROSS { for cx in 0..ACROSS {
-        let i = index(p, bx - ACROSS / 2 + cx, by - ACROSS / 2 + cy)
-        if i < 0 || !counts(cx, cy) { continue }
-        for k in 0..3i64 {
-            let a = ((cy * ACROSS + cx) * 3 + k).to_u64()
-            let d = p.cells[(i + k).to_u64()] - h.looks[a]
-            if d * d < APART / 3.0 { h.looks[a] += d * 0.04 }
+    for cy in 0..ACROSS {
+        for cx in 0..ACROSS {
+            let i = index(p, bx - ACROSS / 2 + cx, by - ACROSS / 2 + cy)
+            if i < 0 || !counts(cx, cy) { continue }
+            for k in 0..3i64 {
+                let a = ((cy * ACROSS + cx) * 3 + k).to_u64()
+                let d = p.cells[(i + k).to_u64()] - h.looks[a]
+                if d * d < APART / 3.0 { h.looks[a] += d * 0.04 }
+            }
         }
-    } }
+    }
     true
 }
 
@@ -176,14 +209,21 @@ pub fn smooth(path: Vec<rolling.track.Sample>) -> Vec<rolling.track.Sample> {
         let y: f64 = 0.0
         let n: f64 = 0.0
         let i = from
-        while i < path.len() && path[i].t <= s.t + 0.1 { x += path[i].x; y += path[i].y; n += 1.0; i += 1 }
+        while i < path.len() && path[i].t <= s.t + 0.1 {
+            x += path[i].x
+            y += path[i].y
+            n += 1.0
+            i += 1
+        }
         out.push(rolling.track.Sample { t: s.t, x: x / n, y: y / n, down: false })
     }
     out
 }
 
 /// Reads the cells around one. Each is the mean of four points in it.
-fn patch(picture: rolling.mac.Obj, cell: f64, x: f64, y: f64, far: i64) -> Patch needs { rolling.mac.C, Pixels, std.Unsafe } {
+fn patch(
+    picture: rolling.mac.Obj, cell: f64, x: f64, y: f64, far: i64
+) -> Patch needs { rolling.mac.C, Pixels, std.Unsafe } {
     let wide = rolling.mac.C.buffer_width(picture).to_f64()
     let tall = Pixels.tall(picture).to_f64()
     let half = ACROSS / 2 + far + 1
@@ -196,25 +236,29 @@ fn patch(picture: rolling.mac.Obj, cell: f64, x: f64, y: f64, far: i64) -> Patch
     if Pixels.hold(picture, 1) != 0 { return Patch { x: 0, y: 0, w: 0, h: 0, cells: [] } }
     let base = Pixels.base(picture)
     let row = Pixels.row(picture)
-    for cy in 0..p.h { for cx in 0..p.w {
-        let sum: [f64; 3] = [0.0, 0.0, 0.0]
-        for k in 0..4u64 {
-            let px = (((left + cx).to_f64() + if k % 2 == 0 { 0.25 } else { 0.75 }) * cell).to_u64()
-            let py = (((top + cy).to_f64() + if k < 2 { 0.25 } else { 0.75 }) * cell).to_u64()
-            let v = rolling.mac.peek<u32>(base + py * row + px * 4)
-            sum[0] += (v % 256).to_f64()
-            sum[1] += (v / 256 % 256).to_f64()
-            sum[2] += (v / 65536 % 256).to_f64()
+    for cy in 0..p.h {
+        for cx in 0..p.w {
+            let sum: [f64; 3] = [0.0, 0.0, 0.0]
+            for k in 0..4u64 {
+                let px = (((left + cx).to_f64() + if k % 2 == 0 { 0.25 } else { 0.75 }) * cell).to_u64()
+                let py = (((top + cy).to_f64() + if k < 2 { 0.25 } else { 0.75 }) * cell).to_u64()
+                let v = rolling.mac.peek<u32>(base + py * row + px * 4)
+                sum[0] += (v % 256).to_f64()
+                sum[1] += (v / 256 % 256).to_f64()
+                sum[2] += (v / 65536 % 256).to_f64()
+            }
+            for s in sum { p.cells.push(s / 4.0) }
         }
-        for s in sum { p.cells.push(s / 4.0) }
-    } }
+    }
     let _ = Pixels.let_go(picture, 1)
     p
 }
 
 /// Where the thing at (`x`, `y`) at `from` goes until `to`, in window points. `size` is about how
 /// big it is. The path ends where it was last seen if it is lost, and is empty if it never was.
-pub fn path(movie: str, width: f64, x: f64, y: f64, size: f64, from: f64, to: f64) -> Vec<rolling.track.Sample> needs { rolling.mac.C, Pixels, std.Unsafe } fails { rolling.reel.Unreadable } {
+pub fn path(
+    movie: str, width: f64, x: f64, y: f64, size: f64, from: f64, to: f64
+) -> Vec<rolling.track.Sample> needs { rolling.mac.C, Pixels, std.Unsafe } fails { rolling.reel.Unreadable } {
     let reel = rolling.reel.open(movie)?
     defer reel.close()
     let out: Vec<rolling.track.Sample> = []
@@ -226,7 +270,12 @@ pub fn path(movie: str, width: f64, x: f64, y: f64, size: f64, from: f64, to: f6
     let seen: u64 = 0
     while t <= to {
         let pool = rolling.mac.C.pool_push()
-        let picture = reel.picture(t) catch { rolling.reel.Unreadable { .. } => { rolling.mac.C.pool_pop(pool); break } }
+        let picture = reel.picture(t) catch {
+            rolling.reel.Unreadable { .. } => {
+                rolling.mac.C.pool_pop(pool)
+                break
+            }
+        }
         if h.is_empty() {
             scale = rolling.mac.C.buffer_width(picture).to_f64() / width
             cell = std.f64.max(1.0, size * scale / ACROSS.to_f64())
@@ -234,11 +283,17 @@ pub fn path(movie: str, width: f64, x: f64, y: f64, size: f64, from: f64, to: f6
             let cy = y * scale / cell
             h.push(hunt(patch(picture, cell, cx, cy, 0), cx, cy, t))
             // Nothing stands out there, so it would "find" it anywhere.
-            if h[0].plain < 40.0 { rolling.mac.C.pool_pop(pool); return [] }
+            if h[0].plain < 40.0 {
+                rolling.mac.C.pool_pop(pool)
+                return []
+            }
         } else {
             let (gx, gy) = h[0].guess(t)
             let near = patch(picture, cell, gx, gy, h[0].reach(t))
-            if !h[0].look(near, t) { rolling.mac.C.pool_pop(pool); break }
+            if !h[0].look(near, t) {
+                rolling.mac.C.pool_pop(pool)
+                break
+            }
         }
         out.push(rolling.track.Sample { t, x: h[0].x * cell / scale, y: h[0].y * cell / scale, down: false })
         if h[0].seen >= t { seen = out.len() }

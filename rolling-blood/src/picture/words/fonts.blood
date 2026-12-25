@@ -1,0 +1,136 @@
+/// Font files of your own. They are kept in a Fonts folder beside the recordings, so a video drawn
+/// again later still finds them, and only Rolling sees them: nothing is installed on the Mac.
+namespace rolling.fonts
+
+@derive(Show)
+pub struct Bad { pub why: str }
+
+const ENDINGS: [str; 4] = [".ttf", ".otf", ".ttc", ".otc"]
+/// kCTFontManagerScopeProcess: for this program, while it runs.
+const HERE: u32 = 1
+
+pub fn is_font(path: str) -> bool {
+    let p = std.text.ascii_lower_str(path)
+    for e in ENDINGS { if p.ends_with(e) { return true } }
+    false
+}
+
+pub fn folder(dir: str) -> str { std.path.join(dir, "Fonts") }
+
+pub fn files(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for e in std.sys.Fs.list(folder(dir)) ?? [] {
+        if is_font(e.name) && !e.name.starts_with(".") { out.push(std.path.join(folder(dir), e.name)) }
+    }
+    out.sort()
+    out
+}
+
+/// OpenMono, which comes with Rolling: what `mono` is, and what the welcome is written in.
+pub const MONO: str = "OpenMono"
+
+/// Every font that comes with it. The last is for the welcome's headings.
+const OURS: [str; 3] = ["OpenMono-Regular", "OpenMono-Bold", "ChainsawCarnage-Regular"]
+
+/// Where the fonts that come with Rolling are.
+pub fn ours() -> str needs { std.sys.Process } {
+    let app = rolling.update.home()
+    if !app.is_empty() { return std.path.join(app, "Contents/Resources/fonts") }
+    std.path.join(std.path.parent(std.sys.Process.self_path() ?? "") ?? ".", "../app/fonts")
+}
+
+/// Makes your fonts, and the ones that come with Rolling, there to draw with. Doing it again does no harm.
+pub fn ready(dir: str) needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    bring(files(dir))
+    ready_ours()
+}
+
+/// The same of only the ones that come with it, without a look at the recordings folder.
+pub fn ready_ours() needs { rolling.mac.C, std.sys.Process, std.Unsafe } {
+    bring([std.path.join(ours(), "$name.ttf") for name in OURS])
+}
+fn bring(all: Vec<str>) needs { rolling.mac.C, std.Unsafe } {
+    let pool = rolling.mac.C.pool_push()
+    for f in all { let _ = rolling.mac.C.font_in(rolling.mac.file_url(f), HERE, 0) }
+    rolling.mac.C.pool_pop(pool)
+}
+
+/// The families in a font file, most files having one. None when it isn't a font macOS can read.
+pub fn families(file: str) -> Vec<str> needs { rolling.mac.C, std.Unsafe } {
+    let out: Vec<str> = []
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let faces = rolling.mac.C.font_faces(rolling.mac.file_url(file))
+    if faces.raw == 0 { return out }
+    for i in 0..rolling.mac.count(faces) {
+        // What kCTFontFamilyNameAttribute is.
+        let name = rolling.mac.C.font_about(rolling.mac.item(faces, i), rolling.mac.string("NSFontFamilyAttribute"))
+        if name.raw == 0 { continue }
+        let said = rolling.mac.text(name)
+        rolling.mac.C.cf_release(name)
+        if !out.contains(said) { out.push(said) }
+    }
+    rolling.mac.C.cf_release(faces)
+    out
+}
+
+/// Every family of your own.
+pub fn mine(dir: str) -> Vec<str> needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let out: Vec<str> = []
+    for f in files(dir) { for n in families(f) { if !out.contains(n) { out.push(n.clone()) } } }
+    out
+}
+
+/// Keeps a copy of a font file, and says which family it holds.
+pub fn add(dir: str, file: str) -> str needs { std.sys.Process, rolling.mac.C, std.sys.Fs, std.Unsafe } fails { Bad } {
+    let name = std.path.file_name(file) ?? file.clone()
+    if !is_font(file) { fail Bad { why: "$name isn't a .ttf or .otf file." } }
+    let data = std.sys.Fs.read(file) catch {
+        std.sys.IoError { .. } => fail Bad { why: "Couldn't open the font $file." }
+    }
+    let all = families(file)
+    if all.is_empty() { fail Bad { why: "macOS can't read a font from $name." } }
+    let to = std.path.join(folder(dir), name)
+    if to != file {
+        try {
+            std.sys.Fs.make_dir_all(folder(dir))?
+            std.sys.Fs.write(to, data)?
+        } catch {
+            std.sys.IoError { .. } => fail Bad { why: "Couldn't keep a copy of $name in ${folder(dir)}." }
+        }
+    }
+    ready(dir)
+    all[0].clone()
+}
+
+/// Moves the files that hold a family to the Trash, and says how many there were.
+pub fn remove(dir: str, family: str) -> u64 needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let n: u64 = 0
+    for f in files(dir) {
+        let has = std.text.eq_ignore_ascii_case(std.path.file_name(f) ?? "", family)
+        for name in families(f) { if std.text.eq_ignore_ascii_case(name, family) { has = true } }
+        if !has { continue }
+        let _ = rolling.mac.C.font_out(rolling.mac.file_url(f), HERE, 0)
+        if rolling.library.discard(f) { n += 1 }
+    }
+    n
+}
+
+/// The family meant by what was typed: a name on this Mac or among your own, or a font file, which
+/// is added on the way, or with `trial` only used from where it is, for as long as this program runs.
+pub fn known(
+    dir: str, said: str, trial: bool = false
+) -> str needs { std.sys.Process, rolling.mac.C, std.sys.Fs, std.Unsafe } fails { Bad } {
+    if said.is_empty() || said == "system" { return said.clone() }
+    if is_font(said) && trial {
+        let all = families(said)
+        if all.is_empty() { fail Bad { why: "macOS can't read a font from ${std.path.file_name(said) ?? said}." } }
+        let _ = rolling.mac.C.font_in(rolling.mac.file_url(said), HERE, 0)
+        return all[0].clone()
+    }
+    if is_font(said) { return add(dir, said)? }
+    for f in rolling.caption.families() { if std.text.eq_ignore_ascii_case(f, said) { return f.clone() } }
+    fail Bad {
+        why: "There's no font called $said on this Mac. `rolling font` lists them, and the path of a .ttf or .otf file works too."
+    }
+}

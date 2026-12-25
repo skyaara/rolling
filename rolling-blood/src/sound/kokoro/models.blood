@@ -1,0 +1,150 @@
+/// Core ML: loading Kokoro's models, running them, and the blocks of numbers they read and write.
+namespace rolling.kokoro
+
+/// Where a part of the work runs. The processor is enough for the small ones.
+const CPU: i64 = 0
+const NEURAL: i64 = 3
+
+fn model(
+    root: str, name: str, units: i64
+) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } fails { rolling.voice.Mute } {
+    let had = kept(name)
+    if had.raw != 0 { return had }
+    let options = with(rolling.mac.make(c"MLModelConfiguration"), c"self", rolling.mac.NIL)
+    let _ = rolling.mac.C.set_i64(options, rolling.mac.C.sel(c"setComputeUnits:"), units)
+    let err = rolling.mac.C.calloc(1, 8)
+    defer rolling.mac.C.free(err)
+    let url = rolling.mac.file_url("$root/$name.mlmodelc")
+    // The Neural Engine now and then refuses a model it takes a moment later.
+    for _try in 0..3u64 {
+        let m = rolling.mac.C.with_err(
+            rolling.mac.C.class(c"MLModel"),
+            rolling.mac.C.sel(c"modelWithContentsOfURL:configuration:error:"),
+            url,
+            options,
+            err,
+        )
+        if m.raw != 0 {
+            keep(name, m)
+            return m
+        }
+        let _ = rolling.mac.C.usleep(300_000)
+    }
+    fail rolling.voice.Mute {
+        why: "The voice couldn't be loaded: ${rolling.mac.why(rolling.mac.peek<rolling.mac.Obj>(err), name)}"
+    }
+}
+
+const FLOATS: i64 = 65568
+const HALVES: i64 = 65552
+const INTS: i64 = 131104
+
+/// A block of numbers a model reads or writes, `at` in memory.
+@derive(Copy)
+struct Grid { whole: rolling.mac.Obj, at: u64, half: bool, whole_numbers: bool }
+
+fn blank(shape: [u64], kind: i64) -> Grid needs { rolling.mac.C, std.Unsafe } {
+    let sizes = send(rolling.mac.C.class(c"NSMutableArray"), c"array")
+    let n: u64 = 1
+    for s in shape {
+        let _ = with(sizes, c"addObject:", rolling.mac.int(s.to_i64()))
+        n *= s
+    }
+    let made = send(
+        rolling.mac.C.shaped(
+            rolling.mac.alloc(c"MLMultiArray"), rolling.mac.C.sel(c"initWithShape:dataType:error:"), sizes, kind, 0
+        ),
+        c"autorelease",
+    )
+    let at = rolling.mac.C.get_u64(made, rolling.mac.C.sel(c"dataPointer"))
+    // It comes with whatever was in that memory before.
+    for i in 0..n { rolling.mac.poke<u32>(at + i * 4, 0) }
+    Grid { whole: made, at, half: false, whole_numbers: kind == INTS }
+}
+
+fn Grid.set(g: Grid, i: u64, v: f32) needs { std.Unsafe } { rolling.mac.poke<f32>(g.at + i * 4, v) }
+fn Grid.get(g: Grid, i: u64) -> f32 needs { std.Unsafe } {
+    if g.half {
+        rolling.mac.peek<f16>(g.at + i * 2).to_f32()
+    } else if g.whole_numbers {
+        rolling.mac.peek<i32>(g.at + i * 4).to_f32()
+    } else {
+        rolling.mac.peek<f32>(g.at + i * 4)
+    }
+}
+/// How far apart neighbours along `axis` are.
+fn Grid.step(g: Grid, axis: u64) -> u64 needs { rolling.mac.C } {
+    rolling.mac.C.get_u64(
+        rolling.mac.item(send(g.whole, c"strides"), axis), rolling.mac.C.sel(c"unsignedLongLongValue")
+    )
+}
+
+fn filled(values: [f32]) -> Grid needs { rolling.mac.C, std.Unsafe } {
+    let g = blank([1, values.len()], FLOATS)
+    for i in 0..values.len() { g.set(i, values[i]) }
+    g
+}
+
+/// Runs a model on named blocks.
+fn run(
+    m: rolling.mac.Obj, given: [(str, rolling.mac.Obj)]
+) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } fails { rolling.voice.Mute } {
+    let all = rolling.mac.dict()
+    for g in given {
+        rolling.mac.put(all, g.0, with(rolling.mac.C.class(c"MLFeatureValue"), c"featureValueWithMultiArray:", g.1))
+    }
+    let err = rolling.mac.C.calloc(1, 8)
+    defer rolling.mac.C.free(err)
+    let set = send(
+        rolling.mac.C.with_err1(
+            rolling.mac.alloc(c"MLDictionaryFeatureProvider"), rolling.mac.C.sel(c"initWithDictionary:error:"), all, err
+        ),
+        c"autorelease",
+    )
+    let out = rolling.mac.C.with_err1(m, rolling.mac.C.sel(c"predictionFromFeatures:error:"), set, err)
+    if out.raw == 0 {
+        fail rolling.voice.Mute {
+            why: "The voice stopped: ${rolling.mac.why(rolling.mac.peek<rolling.mac.Obj>(err), "Core ML gave no reason")}"
+        }
+    }
+    out
+}
+
+fn answer(out: rolling.mac.Obj, name: str) -> Grid needs { rolling.mac.C, std.Unsafe } fails { rolling.voice.Mute } {
+    let whole = send(with(out, c"featureValueForName:", rolling.mac.string(name)), c"multiArrayValue")
+    if whole.raw == 0 {
+        fail rolling.voice.Mute { why: "The voice models aren't the ones Rolling knows: there's no $name." }
+    }
+    let kind = rolling.mac.C.get_i64(whole, rolling.mac.C.sel(c"dataType"))
+    if kind != HALVES && kind != FLOATS && kind != INTS {
+        fail rolling.voice.Mute { why: "The voice models aren't the ones Rolling knows: $name is another kind." }
+    }
+    Grid {
+        whole
+        at: rolling.mac.C.get_u64(whole, rolling.mac.C.sel(c"dataPointer"))
+        half: kind == HALVES
+        whole_numbers: kind == INTS
+    }
+}
+
+/// A file's bytes as they lie on disk: where they are and how many.
+fn mapped(path: str) -> (u64, u64) needs { rolling.mac.C, std.Unsafe } fails { rolling.voice.Mute } {
+    let had = kept(path)
+    let data = if had.raw != 0 {
+        had
+    } else {
+        rolling.mac.C.shaped(
+            rolling.mac.C.class(c"NSData"),
+            rolling.mac.C.sel(c"dataWithContentsOfFile:options:error:"),
+            rolling.mac.string(path),
+            1,
+            0,
+        )
+    }
+    if data.raw == 0 { fail rolling.voice.Mute { why: "Couldn't read $path." } }
+    if had.raw == 0 { keep(path, data) }
+    (
+        rolling.mac.C.get_u64(data, rolling.mac.C.sel(c"bytes")),
+        rolling.mac.C.get_u64(data, rolling.mac.C.sel(c"length")),
+    )
+}

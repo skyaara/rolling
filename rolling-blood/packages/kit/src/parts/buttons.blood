@@ -1,0 +1,392 @@
+/// Everything that is pressed: buttons with words, with a symbol or both, and links to the web, each at rest,
+/// under the pointer and switched off. Every one has a name that is read out, whether it shows words or not.
+namespace kit
+
+/// How lit something under the pointer is, from 0 to 1.
+fn lit<Msg>(mut v: ui.View<Msg>, id: ui.Id, name: str) -> f32 {
+    let over = v.is_hovered(id)
+    ui.clamp01(v.spring(name, if over { 1.0 } else { 0.0 }, touch()))
+}
+
+/// Makes what is drawn under it a button called `label`, without anything of its own to see but the
+/// ring round it when the keyboard has it.
+pub fn press<Msg>(mut v: ui.View<Msg>, key: str, label: str, radius: f32, move msg: Msg) {
+    let id = v.scope_id().child(key)
+    v.button_box(
+        key,
+        label,
+        .Fill,
+        .Fill,
+        v.style(ui.Style {
+            font: ui.Font.sized(0.0, 0)
+            bg: .Some(nothing())
+            hover_bg: .Some(nothing())
+            pressed_bg: .Some(nothing())
+            pad: ui.Insets.zero()
+            radius
+            focus_for: id
+        }),
+        move msg,
+    )
+}
+
+/// The same, for what draws that ring itself.
+fn bare_press<Msg>(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg) {
+    v.button_box(
+        key,
+        label,
+        .Fill,
+        .Fill,
+        v.style(ui.Style {
+            font: ui.Font.sized(0.0, 0)
+            bg: .Some(nothing())
+            hover_bg: .Some(nothing())
+            pressed_bg: .Some(nothing())
+            pad: ui.Insets.zero()
+        }),
+        move msg,
+    )
+}
+
+/// A button that can't be pressed now. It hears nothing, but is there to be named.
+fn off_press<Msg>(mut v: ui.View<Msg>, label: str, style: ui.StyleId, move msg: Msg) {
+    v.button_box("press", label, .Fill, .Fill, style, move msg)
+    v.describe(ui.DISABLED, "")
+}
+
+/// How much a button asks to be pressed. The main one wears the accent, a soft one is filled, and a
+/// bare one is only an edge, or for a symbol nothing at all until the pointer is on it. A dried one is
+/// the welcome's, for whatever isn't the main one there.
+@derive(Copy, Eq)
+pub enum Weight { Main(u64), Soft, Bare, Dried }
+
+/// How a button is drawn: its ground, the same pressed, its edge, and its words.
+@derive(Copy)
+struct Face { bg: ui.Color, down: ui.Color, edge: ui.Color, words: ui.Color, raised: bool, much: f32 = 1.0 }
+
+const FLAT: Depth = Depth { blur: 0.0, drop: 0.0, dark: 0.0 }
+
+fn face_of(w: Weight, glow: f32, off: bool) -> Face {
+    if off {
+        // Flat, and with no shadow, so it can't be taken for one that can be pressed.
+        return match w {
+            .Main(c) => Face {
+                bg: mix(SHELL, c, 0.3)
+                down: nothing()
+                edge: mix(SHELL, c, 0.3)
+                words: mix(SHELL, INK, 0.55)
+                raised: false
+            }
+            .Soft => Face {
+                bg: mix(SHELL, FILL, 0.4), down: nothing(), edge: ink(LINE), words: ink(FAINT), raised: false
+            }
+            .Bare => Face { bg: nothing(), down: nothing(), edge: ink(LINE), words: ink(FAINT), raised: false }
+            .Dried => Face { bg: ink(DRIED), down: nothing(), edge: ink(SEAM), words: ink(FAINT), raised: false }
+        }
+    }
+    match w {
+        .Main(c) => Face {
+            bg: mix(c, WHITE, glow * 0.12)
+            down: veil(BLACK, 0.2)
+            edge: mix(c, WHITE, 0.2 + glow * 0.1)
+            words: ink(over(c))
+            raised: true
+        }
+        .Soft => Face {
+            bg: mix(FILL, OVER, glow)
+            down: veil(WHITE, 0.03)
+            edge: mix(EDGE, EDGE_OVER, glow)
+            words: ink(INK)
+            raised: true
+        }
+        .Bare => Face {
+            bg: veil(FILL, glow), down: ink(OVER), edge: mix(EDGE, EDGE_OVER, glow), words: ink(INK), raised: false
+        }
+        .Dried => Face {
+            bg: mix(DRIED, WET, glow), down: veil(BLACK, 0.2), edge: ink(CRUST), words: ink(INK), raised: false
+        }
+    }
+}
+
+/// What a button's words lie on: its colour, its edge and its shadow, and the metal if it stands out.
+fn ground<Msg>(mut v: ui.View<Msg>, f: Face, tall: f32, radius: f32) {
+    let deep = if f.raised { RAISED } else { FLAT }
+    v.row("ground", ui.Box {
+        h: .Fill, style: v.style(ui.Style {
+            bg: .Some(f.bg), border_w: 1.0, border: .Some(f.edge), radius, clip_children: true, shadow_blur: deep.blur, shadow_dy: deep.drop, shadow_alpha: deep.dark
+        })
+    }) { mut v =>
+        v.decorative()
+        if f.raised { sheen(mut v, tall, f.much) }
+    }
+}
+
+/// The usual button. `off` shows one that can't be pressed now.
+pub fn button<Msg>(mut v: ui.View<Msg>, key: str, label: str, weight: Weight, w: ui.Sizing, off: bool, move msg: Msg) {
+    button_in(mut v, key, label, weight, w, ROW, ui.FACE_MEDIUM, off, move msg)
+}
+
+/// A small one, inside a row that is about something else.
+pub fn slim_button<Msg>(
+    mut v: ui.View<Msg>, key: str, label: str, weight: Weight, w: ui.Sizing, off: bool, move msg: Msg
+) { button_in(mut v, key, label, weight, w, SLIM, ui.FACE_MEDIUM, off, move msg) }
+
+fn side_of(tall: f32) -> f32 { if tall >= HIGH { WIDE - TIGHT } else if tall <= SLIM { NEAR } else { CLEAR + 2.0 } }
+
+fn letters_of(tall: f32) -> f32 { if tall <= SLIM { LABEL } else if tall > HIGH { TITLE } else { TEXT } }
+
+/// How wide a button is with these words on it.
+pub fn button_w<Msg>(mut v: ui.View<Msg>, label: str, tall: f32, letters: u8) -> f32 {
+    let own = std.f32.ceil(v.measure_text(label, ui.Font.sized(letters_of(tall), letters))) + side_of(tall) * 2.0
+    if tall <= SLIM { own } else { std.f32.max(STUB, own) }
+}
+
+/// Whether buttons with these words don't fit beside each other in `w`, and go one over the other.
+pub fn stacks<Msg>(mut v: ui.View<Msg>, labels: Vec<str>, w: f32) -> bool {
+    let most: f32 = 0.0
+    for l in labels { most = std.f32.max(most, button_w(mut v, l, ROW, ui.FACE_MEDIUM)) }
+    most > each(w, labels.len())
+}
+
+/// Any of them, at any height and in another typeface.
+pub fn button_in<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    weight: Weight,
+    w: ui.Sizing,
+    tall: f32,
+    letters: u8,
+    off: bool,
+    move msg: Msg,
+) {
+    let width: ui.Sizing = if w is .Hug { .Fixed(button_w(mut v, label, tall, letters)) } else { w }
+    button_face(mut v, key, label, weight, width, tall, letters, 0.0, off, move msg)
+}
+
+/// `lead` is the room kept on the left for a symbol.
+fn button_face<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    weight: Weight,
+    w: ui.Sizing,
+    tall: f32,
+    letters: u8,
+    lead: f32,
+    off: bool,
+    move msg: Msg,
+) {
+    let font = ui.Font.aligned(letters_of(tall), letters, .Center)
+    let pad = ui.Insets { left: TIGHT + lead, top: 0.0, right: TIGHT, bottom: 0.0 }
+    let radius = if tall <= SLIM { INNER } else if tall > HIGH { OUTER } else { ROUND }
+    if off {
+        let f = face_of(weight, 0.0, true)
+        v.stack(key, ui.Box { w, h: .Fixed(tall) }) { mut v =>
+            ground(mut v, f, tall, radius)
+            // Still a button, so that it is known what there would be to press.
+            off_press(
+                mut v,
+                label,
+                v.style(ui.Style {
+                    text_trim: .Cap
+                    font
+                    color: .Some(f.words)
+                    hover_color: .Some(f.words)
+                    radius
+                    pad
+                    bg: .Some(nothing())
+                    hover_bg: .Some(nothing())
+                    pressed_bg: .Some(nothing())
+                }),
+                move msg,
+            )
+        }
+        return
+    }
+    let id = v.scope_id().child(key).child("press")
+    let f = face_of(weight, lit(mut v, id, "$key lit"), false)
+    v.stack(key, ui.Box { w, h: .Fixed(tall) }) { mut v =>
+        ground(mut v, f, tall, radius)
+        v.button_box("press", label, .Fill, .Fill, v.style(ui.Style {
+            text_trim: .Cap, font, color: .Some(f.words), bg: .Some(nothing()), hover_bg: .Some(nothing()), pressed_bg: .Some(f.down), radius, pad, focus_for: id
+        }), move msg)
+    }
+}
+
+/// A button with a symbol before its words. While `busy` it can't be pressed, and the symbol is a
+/// ring that goes round.
+pub fn button_with<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    symbol: str,
+    label: str,
+    weight: Weight,
+    w: ui.Sizing,
+    off: bool,
+    busy: bool,
+    move msg: Msg,
+) {
+    let lead = BOX + TIGHT
+    let own = v.measure_text(label, ui.Font.sized(TEXT, ui.FACE_MEDIUM))
+    let width: ui.Sizing = if w is .Hug { .Fixed(std.f32.ceil(own) + lead + side_of(ROW) * 2.0) } else { w }
+    let f = face_of(weight, 0.0, off || busy)
+    v.stack(key, ui.Box { w: width, h: .Fixed(ROW) }) { mut v =>
+        button_face(mut v, "press", label, weight, .Fill, ROW, ui.FACE_MEDIUM, lead, off || busy, move msg)
+        v.row("symbol", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.decorative()
+            v.col("slot", ui.Box { w: .Fixed(BOX), h: .Fixed(BOX), align: .Center, justify: .Center }) { mut v =>
+                if busy {
+                    ui.kit.spinner(mut v, "ring", SMALL, f.words)
+                } else {
+                    mark(mut v, "mark", symbol, SMALL, f.words)
+                }
+            }
+            v.spacer("words", .Fixed(TIGHT + own), .Fixed(1.0))
+        }
+    }
+}
+
+/// What a button turns into while what it started gets on: how far it has come, and a way to stop it.
+pub fn making<Msg>(mut v: ui.View<Msg>, key: str, label: str, stop: str, done: f32, w: f32, tint: u64, move msg: Msg) {
+    let k = ui.clamp01(v.spring("$key done", done, slide()))
+    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(ROW) }) { mut v =>
+        v.row("rail", ui.Box {
+            h: .Fill
+            style: v.style(ui.Style {
+                radius: ROUND, bg: .Some(ink(FILL)), border_w: 1.0, border: .Some(ink(EDGE)), clip_children: true
+            })
+        }) { mut v =>
+            v.decorative()
+            v.stack("metal", ui.Box { h: .Fill }) { mut v =>
+                v.rect("done", ui.Box {
+                    w: .Fixed(w * k), h: .Fill, style: v.style(ui.Style { bg: .Some(mix(SHELL, tint, 0.6)) })
+                })
+                sheen(mut v, ROW, 1.0)
+            }
+        }
+        v.row("words", ui.Box {
+            h: .Fill
+            align: .Center
+            style: v.style(ui.Style { pad: ui.Insets { left: CLEAR, top: 0.0, right: TIGHT, bottom: 0.0 } })
+        }) { mut v =>
+            words(mut v, "say", label, TEXT, ui.FACE_MEDIUM, INK)
+            v.space()
+            small_icon(mut v, "stop", stop, "xmark", .Bare, false, move msg)
+        }
+    }
+}
+
+/// A square button showing a symbol. `label` is what it's called aloud.
+pub fn icon<Msg>(mut v: ui.View<Msg>, key: str, label: str, symbol: str, weight: Weight, off: bool, move msg: Msg) {
+    icon_of(mut v, key, label, symbol, weight, off, false, ROW, SYMBOL, move msg)
+}
+
+/// A small one, beside words.
+pub fn small_icon<Msg>(
+    mut v: ui.View<Msg>, key: str, label: str, symbol: str, weight: Weight, off: bool, move msg: Msg
+) {
+    icon_of(mut v, key, label, symbol, weight, off, false, SLIM, SMALL, move msg)
+}
+
+/// The same, for something that can be on: `on` keeps it lit.
+pub fn choice_icon<Msg>(
+    mut v: ui.View<Msg>, key: str, label: str, symbol: str, weight: Weight, off: bool, on: bool, move msg: Msg
+) {
+    icon_of(mut v, key, label, symbol, weight, off, on, ROW, SYMBOL, move msg)
+}
+
+fn icon_of<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    symbol: str,
+    weight: Weight,
+    off: bool,
+    on: bool,
+    box: f32,
+    size: f32,
+    move msg: Msg,
+) {
+    v.stack(key, ui.Box { w: .Fixed(box), h: .Fixed(box) }) { mut v =>
+        let id = v.scope_id().child("press")
+        let held = ui.clamp01(v.spring("on", if on { 1.0 } else { 0.0 }, touch()))
+        let glow = if off { 0.0 } else { lit(mut v, id, "lit") }
+        if off {
+            off_press(
+                mut v,
+                label,
+                v.style(ui.Style {
+                    font: ui.Font.sized(0.0, 0)
+                    pad: ui.Insets.zero()
+                    bg: .Some(nothing())
+                    hover_bg: .Some(nothing())
+                    pressed_bg: .Some(nothing())
+                }),
+                move msg,
+            )
+        } else {
+            let f = face_of(weight, glow, false)
+            let face = if held > 0.0 { blend(f.bg, mix(INK, WHITE, glow), held) } else { f.bg }
+            let radius = if box <= SLIM { INNER } else { ROUND }
+            if !(weight is .Bare) || held > 0.0 {
+                ground(
+                    mut v,
+                    Face {
+                        bg: face, edge: if weight is .Bare { face } else { f.edge }, raised: f.raised || held > 0.5, ..f
+                    },
+                    box,
+                    radius,
+                )
+            }
+            let still = if weight is .Bare && held <= 0.0 { f.bg } else { nothing() }
+            v.button_box("press", label, .Fill, .Fill, v.style(ui.Style {
+                font: ui.Font.sized(0.0, 0), bg: .Some(still), hover_bg: .Some(still), pressed_bg: .Some(f.down), radius, pad: ui.Insets.zero(), focus_for: id
+            }), move msg)
+            if on { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
+        }
+        v.col("mark", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.decorative()
+            // A new symbol fades in where the last one was.
+            v.col(symbol, ui.Box {
+                w: .Fixed(size + 6.0)
+                h: .Fixed(size + 6.0)
+                style: v.style(ui.Style { fade_enter: true, transition: appear() })
+            }) { mut v =>
+                mark(mut v, "symbol", symbol, size, if off { ink(FAINT) } else { mix(INK, SHELL, held) })
+            }
+        }
+    }
+}
+
+/// A button that opens a page on the web, which the arrow at its end says. It shows a logo, or its
+/// address when there is none.
+pub fn link<Msg>(mut v: ui.View<Msg>, key: str, address: str, logo: ui.ImageId, move msg: Msg) {
+    let side = SYMBOL + 1.0
+    let wide = if logo.raw != 0 {
+        side
+    } else {
+        std.f32.ceil(v.measure_text(address, ui.Font.sized(TEXT, ui.FACE_MEDIUM)))
+    }
+    let arrow = ARROW + 2.0
+    v.stack(key, ui.Box { w: .Fixed(CLEAR * 2.0 + wide + NEAR + arrow), h: .Fixed(ROW) }) { mut v =>
+        let glow = lit(mut v, v.scope_id().child("press"), "lit")
+        ground(mut v, face_of(.Soft, glow, false), ROW, ROUND)
+        press(mut v, "press", address, ROUND, move msg)
+        v.row("face", ui.Box {
+            h: .Fill, align: .Center, gap: NEAR, style: v.style(ui.Style { pad: ui.Insets.xy(CLEAR, 0.0) })
+        }) { mut v =>
+            v.decorative()
+            if logo.raw != 0 {
+                v.image("logo", ui.Size { w: side, h: side }, logo)
+            } else {
+                v.row("say", ui.Box { w: .Fixed(wide), h: .Fill, align: .Center }) { mut v =>
+                    words(mut v, "address", address, TEXT, ui.FACE_MEDIUM, INK)
+                }
+            }
+            v.system_symbol("arrow", "arrow.up.right", arrow, ARROW, ui.FACE_SEMIBOLD, .Color {
+                color: mix(SOFT, INK, glow)
+            })
+        }
+    }
+}

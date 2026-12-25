@@ -1,0 +1,328 @@
+/// Rolling's own settings: the card they are on, and each of its pages.
+namespace rolling.studio
+
+/// The pages of the settings, and a symbol for each.
+const SETS: [(str, str); 5] = [
+    ("General", "gearshape"), ("Recording", "record.circle"), ("Your files", "folder"), ("Voices", "waveform")
+    ("About", "info.circle")
+]
+const FILES: u64 = 2
+const ABOUT: u64 = 4
+/// How wide the card is in this window, and what is left for a page once the names of the pages are
+/// beside it. A narrow card has them over it.
+const SETS_W: f32 = 156.0
+fn card_w(s: State) -> f32 { std.f32.clamp(s.w - 48.0, 360.0, 640.0) }
+fn sets_beside(s: State) -> bool { card_w(s) >= 560.0 }
+/// The card's own edge takes a point on each side.
+fn page_w(s: State) -> f32 { card_w(s) - 2.0 - if sets_beside(s) { SETS_W + 1.0 } else { 0.0 } }
+/// What changes a setting is as wide in every row, so that they line up. Its name has the rest.
+fn sets_by(s: State) -> f32 { std.f32.clamp(page_w(s) - EDGE * 2.0 - 164.0, 132.0, 240.0) }
+
+/// The settings are a small Studio: the pages down the left, a bar over the open one, and the same
+/// rows between the same rules.
+fn settings(s: State, mut v: ui.View<Msg>) {
+    kit.pane_sheet(mut v, "settings", s.sheet is .Settings, card_w(s), .Dismiss) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Dismiss)
+        let beside = sets_beside(s)
+        let all: Vec<(str, str)> = [(p.0.clone(), p.1.clone()) for p in SETS]
+        // As tall whichever page it is on, so that nothing jumps. What doesn't fit scrolls.
+        let above = if beside { BAR + 1.0 } else { BAR * 2.0 + 1.0 }
+        let tall = std.f32.max(112.0, std.f32.min((kit.TALL + 1.0) * 7.0, s.h - 48.0 - above))
+        v.row("card", ui.Box { h: .Fixed(tall + above) }) { mut v =>
+            if beside {
+                v.col("side", ui.Box { w: .Fixed(SETS_W), h: .Fill }) { mut v =>
+                    kit.bar(mut v, "head", 0.0, EDGE, EDGE) { mut v => title(mut v, "Settings") }
+                    kit.rule(mut v, "head edge")
+                    v.col("names", ui.Box { style: v.style(ui.Style { pad: ui.Insets.all(BRIM) }) }) { mut v =>
+                        kit.pages_down(mut v, "pages", all, s.page) { i => .Page(i) }
+                    }
+                }
+                kit.wall(mut v, "edge")
+            }
+            v.col("main", ui.Box { w: .Fixed(page_w(s)), h: .Fill }) { mut v =>
+                kit.bar(mut v, "head", 0.0, EDGE, BRIM) { mut v =>
+                    title(mut v, if beside { SETS[s.page].0.clone() } else { "Settings" })
+                    v.space()
+                    kit.icon(mut v, "close", "Close settings", "xmark", .Bare, false, .Dismiss)
+                }
+                if !beside {
+                    v.col("ways", ui.Box {
+                        h: .Fixed(BAR), style: v.style(ui.Style { pad: ui.Insets.xy(EDGE, 0.0) })
+                    }) { mut v => kit.pages(mut v, "pages", all, s.page, page_w(s) - EDGE * 2.0) { i => .Page(i) } }
+                }
+                kit.rule(mut v, "head edge")
+                if s.page == FILES && no_files(s) { no_files_page(mut v) } else {
+                    v.scroll("page ${s.page}", ui.Box { h: .Fill }) { mut v => v.col("all", ui.Box {}) { mut v =>
+                        match s.page {
+                            0 => general_page(s, mut v)
+                            1 => recording_page(s, mut v)
+                            2 => files_page(s, mut v)
+                            3 => voices_page(s, mut v)
+                            _ => about_page(s, mut v)
+                        }
+                    } }
+                }
+            }
+        }
+    }
+}
+
+/// One of the settings on the card with a few answers to pick from.
+fn answer(s: State, mut v: ui.View<Msg>, name: str, names: Vec<str>, at: u64, send: |u64| -> Msg) {
+    kit.asked(mut v, name, "") { mut v =>
+        v.col("answers", ui.Box { w: .Fixed(sets_by(s)) }) { mut v =>
+            kit.choice(mut v, name, "", names, at, kit.Room {
+                w: sets_by(s), open: hangs(s, name)
+            }, { i => send(i) }, { move menu =>
+                .Drop(move menu)
+            }
+            )
+        }
+    }
+}
+
+const LENGTHS: [(str, str); 4] = [("10 min", "10m"), ("30 min", "30m"), ("1 hour", "1h"), ("No limit", "off")]
+const IDLES: [(str, str); 4] = [("5 min", "5m"), ("10 min", "10m"), ("30 min", "30m"), ("Never", "off")]
+const LOCKS: [(str, str); 4] = [("At once", "1s"), ("30 sec", "30s"), ("5 min", "5m"), ("Never", "off")]
+const FREES: [(str, str); 4] = [("1 GB", "1"), ("2 GB", "2"), ("5 GB", "5"), ("10 GB", "10")]
+
+fn limit(s: State, mut v: ui.View<Msg>, name: str, which: str, now: str, all: [(str, str)]) {
+    let names: Vec<str> = [a.0.clone() for a in all]
+    let at = all.len()
+    for i in 0..all.len() { if all[i].1 == now { at = i } }
+    answer(s, mut v, name, names, at) { i => .Limit(which.clone(), all[i].1.clone()) }
+}
+
+const SIZES: [(str, f64); 6] = [("80%", 0.8), ("90%", 0.9), ("100%", 1.0), ("110%", 1.1), ("125%", 1.25), ("150%", 1.5)]
+fn size_now(s: State) -> u64 {
+    for i in 0..SIZES.len() { if std.f64.abs(SIZES[i].1 - s.settings.zoom) < 0.01 { return i } }
+    SIZES.len()
+}
+
+/// Where a folder is, from the top of the disk. One too long for `w` loses folders from its front,
+/// since its end says most.
+fn whole_path(mut v: ui.View<Msg>, path: str, w: f32) -> str {
+    let font = ui.Font.sized(kit.LABEL, ui.FACE_REGULAR)
+    if v.measure_text(path, font) <= w { return path.clone() }
+    let rest = path.clone()
+    loop {
+        let i = rest.find_from("/", 1) ?? 0
+        if i == 0 { break }
+        rest = rest[i..rest.len()].clone()
+        if v.measure_text("…$rest", font) <= w { break }
+    }
+    "…$rest"
+}
+
+/// The look new recordings start with, by the preset it was made from.
+fn starts_with(s: State) -> str {
+    let first = rolling.look.read(s.settings.look, plain_look())
+    let .Some((i, edited)) = first.origin(s.presets) else {
+        return if first.is_like(plain_look()) { "The usual look" } else { "A look of your own" }
+    }
+    "${s.presets[i].name}${if edited { ", edited" } else { "" }}"
+}
+
+fn general_page(s: State, mut v: ui.View<Msg>) {
+    kit.asked(
+        mut v,
+        "Recordings folder",
+        whole_path(
+            mut v, s.folder, page_w(s) - EDGE * 2.0 - kit.NEAR - kit.button_w(mut v, "Change", kit.ROW, ui.FACE_MEDIUM)
+        ),
+    ) { mut v => kit.button(mut v, "pick", "Change", .Soft, .Hug, s.job.is_some(), .PickFolder) }
+    kit.asked(mut v, "New recordings start with", starts_with(s)) { mut v =>
+        if !s.settings.look.is_empty() { kit.button(mut v, "forget", "Reset", .Bare, .Hug, false, .ForgetLook) }
+        kit.button(
+            mut v, "keep", "Use this look", .Soft, .Hug, !is_open(s) || s.settings.look == s.look.write(), .KeepLook
+        )
+    }
+    answer(s, mut v, "Interface size", [z.0.clone() for z in SIZES], size_now(s)) { i => .Sized(SIZES[i].1) }
+    kit.asked(mut v, "Accent colour", "") { mut v =>
+        v.row("choices", ui.Box { w: .Fixed(sets_by(s)), justify: .SpaceBetween }) { mut v =>
+            for a in kit.ACCENTS {
+                kit.swatch(mut v, a.0, a.1, a.1, s.settings.accent == a.1, kit.each(sets_by(s), 7), .Accent(a.1))
+            }
+        }
+    }
+    kit.asked(mut v, "Sample video", "") { mut v =>
+        kit.button(mut v, "sample", "Open", .Soft, .Hug, s.job.is_some(), .Sample)
+    }
+}
+
+fn recording_page(s: State, mut v: ui.View<Msg>) {
+    limit(s, mut v, "Stop filming after", "max-length", rolling.settings.spoken(s.settings.max_length), LENGTHS)
+    limit(s, mut v, "Stop when idle for", "idle-stop", rolling.settings.spoken(s.settings.idle_stop), IDLES)
+    limit(s, mut v, "Stop when the Mac locks", "lock-stop", rolling.settings.spoken(s.settings.lock_stop), LOCKS)
+    limit(s, mut v, "Leave free on the disk", "keep-free", "${std.f64.round(s.settings.keep_free).to_u64()}", FREES)
+    kit.asked(mut v, "Border while filming", "") { mut v =>
+        kit.flick(mut v, "Border while filming", s.settings.border, .Border(!s.settings.border))
+    }
+    kit.asked(mut v, "Ask for missing permissions", "") { mut v =>
+        kit.flick(mut v, "Ask for missing permissions", s.settings.asks, .Asks(!s.settings.asks))
+    }
+    kit.asked(mut v, "Move unused files to the Trash", "") { mut v =>
+        kit.button(mut v, "sweep", "Move now", .Bare, .Hug, false, .SweepNow)
+        kit.flick(mut v, "Move unused files to the Trash", s.settings.tidy, .Tidy(!s.settings.tidy))
+    }
+}
+
+/// Something that was added: what it looks like, its name, where it is, and a button that takes it away.
+fn own_file(s: State, mut v: ui.View<Msg>, key: str, name: str, place: str, symbol: str, move away: Msg) {
+    v.row(key, ui.Box { h: .Fixed(kit.HIGH), align: .Center, gap: kit.CLEAR }) { mut v =>
+        let picture = ui.ImageId.none()
+        for x in s.samples { if x.0 == key { picture = x.1 } }
+        kit.frame(mut v, "look", 42.0, 28.0, picture, symbol)
+        if place.is_empty() {
+            kit.cut(mut v, "name", name, kit.TEXT, ui.FACE_MEDIUM, kit.INK)
+        } else {
+            kit.about(mut v, name, place)
+        }
+        kit.button(mut v, "away", "Remove", .Bare, .Hug, false, move away)
+    }
+}
+
+/// The files of one kind under its name, set out as a group of the panel is.
+@inline
+fn files_of(mut v: ui.View<Msg>, name: str, n: u64, body: |mut ui.View<Msg>| -> ()) {
+    if n == 0 { return }
+    let key = name.clone()
+    kit.group(mut v, key, true) { mut v =>
+        kit.group_name(mut v, name) { mut v => kit.words(mut v, "count", "$n", kit.TEXT, ui.FACE_REGULAR, kit.SOFT) }
+        body(mut v)
+    }
+}
+
+/// The name of the folder a file is in.
+fn within(f: str) -> str { rolling.library.file_name(std.path.parent(f) ?? "") }
+
+fn files_page(s: State, mut v: ui.View<Msg>) {
+    files_of(mut v, "Pictures", s.pictures.len()) { mut v =>
+        for f in s.pictures {
+            own_file(s, mut v, f, rolling.library.file_name(f), within(f), "photo", .Forget(f.clone()))
+        }
+    }
+    files_of(mut v, "Shaders", s.own.len()) { mut v =>
+        for o in s.own {
+            own_file(s, mut v, o.0, rolling.library.file_name(o.0), within(o.0), "sparkles", .Forget(o.0.clone()))
+        }
+    }
+    files_of(mut v, "Fonts", s.own_fonts.len()) { mut v =>
+        for f in s.own_fonts { own_file(s, mut v, "font $f", f, "", "textformat", .DropFont(f.clone())) }
+    }
+    files_of(mut v, "Presets", s.presets.len()) { mut v =>
+        for p in s.presets {
+            own_file(s, mut v, "preset ${p.name}", p.name, p.note, "slider.horizontal.3", .DropSaved(p.name.clone()))
+        }
+    }
+}
+
+fn no_files(s: State) -> bool {
+    s.pictures.is_empty() && s.own.is_empty() && s.own_fonts.is_empty() && s.presets.is_empty()
+}
+
+fn no_files_page(mut v: ui.View<Msg>) {
+    v.col("none", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: kit.CLEAR }) { mut v =>
+        kit.mark(mut v, "mark", "folder", kit.LARGE, kit.ink(kit.FAINT))
+        kit.words(mut v, "say", "No files yet", kit.TEXT, ui.FACE_MEDIUM, kit.INK)
+        kit.words(mut v, "what", "Pictures, shaders, fonts and presets you add", kit.LABEL, ui.FACE_REGULAR, kit.SOFT)
+    }
+}
+
+fn voices_page(s: State, mut v: ui.View<Msg>) {
+    kit.asked(mut v, "ElevenLabs key", if s.eleven { "In your Keychain" } else { "None" }) { mut v =>
+        if s.eleven { kit.button(mut v, "drop", "Remove", .Bare, .Hug, false, .Key(false)) }
+        kit.button(mut v, "key", if s.eleven { "Change" } else { "Add" }, .Soft, .Hug, false, .Key(true))
+    }
+    v.col("aside", ui.Box { style: v.style(ui.Style { pad: ui.Insets.all(EDGE) }) }) { mut v =>
+        kit.prose(
+            mut v,
+            "say",
+            "For captions from sound, and more voices. Only the sound or words you ask for are sent.",
+            kit.SOFT,
+        )
+    }
+}
+
+/// Who made it, and where it and what it is made with are. The last is the logo it goes by, or none.
+const LINKS: [(str, str, str); 3] = [
+    ("Made by @aak4shreddy", "x.com/aak4shreddy", "x.png")
+    ("Rolling on GitHub", "github.com/skyaara/rolling", "github.png"), ("Made with Blood", "blood-lang.org", "")
+]
+/// How large those logos are kept, in pixels.
+const SITE: u64 = 48
+
+/// Rolling's own icon, at the top of the page about it.
+const LOGO: u64 = 192
+const LOGO_SIDE: f32 = 48.0
+
+fn about_page(s: State, mut v: ui.View<Msg>) {
+    let logo = badge_of(s, "Rolling")
+    v.row("rolling", ui.Box {
+        h: .Fixed(LOGO_SIDE + EDGE * 2.0)
+        align: .Center
+        gap: EDGE
+        style: v.style(ui.Style { pad: ui.Insets.xy(EDGE, 0.0) })
+    }) { mut v =>
+        v.stack("logo", ui.Box { w: .Fixed(LOGO_SIDE), h: .Fixed(LOGO_SIDE) }) { mut v =>
+            v.decorative()
+            if logo.raw != 0 {
+                v.image_styled(
+                    "icon",
+                    ui.Size { w: LOGO_SIDE, h: LOGO_SIDE },
+                    logo,
+                    v.style(ui.Style { fade_enter: true, transition: kit.appear() }),
+                )
+            }
+        }
+        v.col("about", ui.Box { w: .Fill, gap: kit.NEAR }) { mut v =>
+            kit.cut(mut v, "name", "Rolling", kit.TITLE, ui.FACE_SEMIBOLD, kit.INK)
+            kit.cut(
+                mut v,
+                "version",
+                "${rolling.VERSION}${if s.can_update { since(s) } else { "" }}",
+                kit.LABEL,
+                ui.FACE_REGULAR,
+                kit.SOFT,
+            )
+        }
+        if s.can_update {
+            kit.button(
+                mut v,
+                "check",
+                if s.updating is .Asked || s.updating is .Looking { "Checking" } else { "Check for updates" },
+                .Soft,
+                .Hug,
+                s.updater.is_some(),
+                .LookForUpdate,
+            )
+        }
+    }
+    kit.rule(mut v, "rolling edge")
+    if s.can_update {
+        kit.asked(mut v, "Look for updates every day", "") { mut v =>
+            kit.flick(mut v, "Look for updates every day", s.settings.updates, .Often(!s.settings.updates))
+        }
+    }
+    kit.asked(mut v, "Welcome", "") { mut v =>
+        kit.button(mut v, "again", "Show again", .Soft, .Hug, s.job.is_some(), .Order("welcome"))
+    }
+    for l in LINKS {
+        kit.asked(mut v, l.0, "") { mut v =>
+            kit.link(mut v, "open", l.1, badge_of(s, l.2), .Link(l.1.clone()))
+        }
+    }
+}
+
+/// How long ago updates were looked for.
+fn since(s: State) -> str {
+    if s.checked == 0 || s.today < s.checked { return "" }
+    let hours = (s.today - s.checked) / 3600
+    if hours < 1 {
+        ", checked just now"
+    } else if hours < 48 {
+        ", checked $hours ${if hours == 1 { "hour" } else { "hours" }} ago"
+    } else {
+        ", checked ${hours / 24} days ago"
+    }
+}

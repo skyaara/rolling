@@ -1,0 +1,97 @@
+/// What lies on the timeline: its layers, and the times over them.
+namespace kit
+
+/// Something on the timeline, in the colour of its kind. One that Rolling put there itself is fainter
+/// than one of your own, and the one that is chosen has the whole colour.
+/// `near` when the pointer is over it, and `bends` when its ends can be dragged, which two marks say.
+/// `said` is its whole name, however little of it `text` has room for.
+pub fn layer<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    said: str,
+    text: str,
+    tint: u64,
+    on: bool,
+    mine: bool,
+    near: bool,
+    bends: bool,
+    w: f32,
+    h: f32,
+    move msg: Msg,
+) {
+    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+        let k = ui.clamp01(v.spring("on", if on { 1.0 } else { 0.0 }, touch()))
+        let id = v.scope_id().child("press")
+        let glow = std.f32.max(
+            lit(mut v, id, "lit"), ui.clamp01(v.spring("near", if near { 1.0 } else { 0.0 }, touch()))
+        )
+        let deep: f32 = (if mine { 0.42 } else { 0.2 }) + glow * 0.12
+        let words = mix(if mine { INK } else { SOFT }, over(tint), k)
+        // Only what is yours stands out. The rest is Rolling's own, and lies flat.
+        ground(
+            mut v,
+            Face {
+                bg: blend(mix(SHELL, tint, deep), ink(tint), k)
+                down: nothing()
+                edge: blend(mix(SHELL, tint, deep + 0.3), ink(INK), k)
+                words
+                raised: mine
+                much: 0.6
+            },
+            h,
+            INNER,
+        )
+        press(mut v, "press", said, INNER, move msg)
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        v.row("name", ui.Box {
+            h: .Fill, align: .Center, style: v.style(ui.Style { pad: ui.Insets.xy(CLEAR, 0.0), clip_children: true })
+        }) { mut v =>
+            v.decorative()
+            v.text(
+                "say",
+                text,
+                v.style(ui.Style { text_trim: .Cap, font: ui.Font.sized(LABEL, ui.FACE_MEDIUM), color: .Some(words) }),
+            )
+        }
+        let shown = std.f32.max(glow, k)
+        if bends && shown > 0.01 && w > SLIM {
+            v.row("ends", ui.Box {
+                h: .Fill, align: .Center, style: v.style(ui.Style { pad: ui.Insets.xy(2.0, 0.0) })
+            }) { mut v =>
+                v.decorative()
+                for side in ["front", "back"] {
+                    if side == "back" { v.space() }
+                    v.rect(side, ui.Box {
+                        w: .Fixed(2.0)
+                        h: .Fixed(std.f32.round(h * 0.5))
+                        style: v.style(ui.Style { corners: .Capsule, bg: .Some(ui.Color { a: 0.7 * shown, ..words }) })
+                    })
+                }
+            }
+        }
+    }
+}
+
+/// On the nearest whole pixel, so that an edge there is sharp. `scale` is how large the interface is shown.
+pub fn crisp(x: f32, scale: f32) -> f32 {
+    let k = 2.0 * std.f32.max(0.1, scale)
+    std.f32.round(x * k) / k
+}
+
+/// How wide a time in a `stamp` is. All digits count the same, so it stays as wide while they change.
+pub fn stamp_w<Msg>(mut v: ui.View<Msg>, text: str) -> f32 {
+    let wide = text.clone()
+    for d in ["1", "2", "3", "4", "5", "6", "7", "8", "9"] { wide = wide.replace(d, "0") }
+    std.f32.ceil(v.measure_text(wide, ui.Font.sized(CAPTION, ui.FACE_MEDIUM))) + NEAR * 2.0
+}
+
+/// A time or a length over the timeline, `STAMP` tall. `lit` for the one that is being dragged.
+pub fn stamp<Msg>(mut v: ui.View<Msg>, key: str, text: str, lit: bool, w: f32, seen: f32) {
+    v.row(key, ui.Box {
+        w: .Fixed(w), h: .Fixed(STAMP), align: .Center, justify: .Center, style: v.style(ui.Style {
+            radius: INNER, opacity: seen, bg: .Some(ink(if lit { INK } else { FLOAT })), border_w: 1.0, border: .Some(
+                ink(if lit { INK } else { EDGE })
+            ), clip_children: true
+        })
+    }) { mut v => words(mut v, "at", text, CAPTION, ui.FACE_MEDIUM, if lit { SHELL } else { INK }) }
+}

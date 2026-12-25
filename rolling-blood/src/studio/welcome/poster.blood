@@ -1,0 +1,238 @@
+/// Where everything in the welcome is and how large, at any size of window, and how the clips get from one
+/// screen to the next.
+namespace rolling.studio
+
+/// How far everything is from the window's sides and its foot, and how tall the row of buttons is.
+fn hello_brim(w: f32) -> f32 { if w < 1200.0 { 40.0 } else { 72.0 } }
+const HELLO_FOOT: f32 = 16.0
+const HELLO_ROW: f32 = 40.0
+
+/// From 0 in a window as low as it goes to 1 in one with room to spare.
+fn hello_ample(h: f32) -> f32 { ui.clamp01((h - 660.0) / 240.0) }
+
+/// How large a heading's letters are, and how far its top is from the window's.
+fn hello_type(step: u64, h: f32) -> f32 {
+    if step == AT_HELLO { 120.0 + 80.0 * hello_ample(h) } else { 43.0 + 31.0 * hello_ample(h) }
+}
+fn hello_top(step: u64, w: f32, h: f32) -> f32 {
+    // Unless it fills the window, all of it is in the middle together.
+    if step == AT_ABLE {
+        hello_high(w, h)
+    } else if step == AT_HELLO {
+        std.f32.round((h - hello_type(step, h) - HELLO_UNDER - hello_drop(h) - hello_row(w, h)) / 2.0)
+    } else {
+        std.f32.round((h - hello_type(step, h) - hello_air(h) - hello_needs_h(h) - HELLO_BELOW - HELLO_ROW) / 2.0)
+    }
+}
+/// What is under the name: a space, the line, what goes on from it, another and the button.
+const HELLO_SAYS: f32 = 30.0 + 8.0 + 46.0
+const HELLO_UNDER: f32 = 20.0 + HELLO_SAYS + 26.0 + HELLO_ROW
+/// The space between that button and the first clips, and how tall those are.
+fn hello_drop(h: f32) -> f32 { 24.0 + 24.0 * hello_ample(h) }
+fn hello_row(w: f32, h: f32) -> f32 {
+    let room = h - hello_type(AT_HELLO, h) - HELLO_UNDER - hello_drop(h) - 64.0
+    std.f32.max(80.0, std.f32.min(room, (w - hello_brim(w) * 2.0) * (ABLE[0].h / ABLE_W).to_f32()))
+}
+/// The space under a heading, and where what it is about begins.
+fn hello_air(h: f32) -> f32 { 10.0 + 8.0 * hello_ample(h) }
+/// The top of the second screen: in the middle too, but never so low that the clips of the first,
+/// which are just above, can be seen.
+fn hello_high(w: f32, h: f32) -> f32 {
+    let above = hello_grid(w, h) * ((ABLE[ABLE_FIRST].y - ABLE[0].h) / ABLE_REST).to_f32()
+    let words = hello_type(AT_ABLE, h) + hello_air(h)
+    let middle = std.f32.round((h - words - hello_grid(w, h) - HELLO_BELOW - HELLO_ROW) / 2.0)
+    std.f32.min(std.f32.max(HELLO_HEAD, middle), std.f32.floor(above - words - 2.0))
+}
+/// The space over the row of buttons, and the least there is over a heading.
+const HELLO_BELOW: f32 = 14.0
+const HELLO_HEAD: f32 = 30.0
+/// How tall the clips of the second screen are together: across the window, or as tall as fits.
+fn hello_grid(w: f32, h: f32) -> f32 {
+    let room = h - HELLO_HEAD - hello_type(AT_ABLE, h) - hello_air(h) - HELLO_BELOW - HELLO_ROW - HELLO_FOOT
+    std.f32.min(std.f32.max(200.0, w - hello_brim(w) * 2.0) * (ABLE_REST / ABLE_W).to_f32(), std.f32.max(48.0, room))
+}
+fn hello_under(step: u64, w: f32, h: f32) -> f32 { hello_top(step, w, h) + hello_type(step, h) + hello_air(h) }
+
+/// How large the clips are drawn when nothing moves them, across.
+fn hello_natural(s: State) -> f64 {
+    let w = s.w.to_f64()
+    let h = s.h.to_f64()
+    let around = std.f64.min(w, h) * 0.08 * 2.0
+    std.f64.max(1.0, std.f64.min(w - around, (h - around) * ABLE_W / ABLE_H))
+}
+
+/// Where the clips belong at a screen, from the same edge as its heading. On the first screen their
+/// first row is under the button, on the next the others are as large as fits under the heading, and
+/// on the last they have all gone off the top.
+fn hello_stand(s: State, step: u64) -> rolling.space.Pose {
+    let w = std.f64.max(1.0, s.w.to_f64())
+    let h = std.f64.max(1.0, s.h.to_f64())
+    let brim = hello_brim(s.w).to_f64()
+    let (top, across) = if step == AT_HELLO {
+        let row = hello_row(s.w, s.h)
+        (
+            hello_top(step, s.w, s.h) + hello_type(step, s.h) + HELLO_UNDER + hello_drop(s.h),
+            row.to_f64() * ABLE_W / ABLE[0].h,
+        )
+    } else {
+        let under = hello_under(AT_ABLE, s.w, s.h)
+        let across = hello_grid(s.w, s.h).to_f64() * ABLE_W / ABLE_REST
+        let over = across * (ABLE_H - ABLE_REST) / ABLE_W
+        (under - over.to_f32() - if step == AT_READY { s.h } else { 0.0 }, across)
+    }
+    // The camera counts up from the middle.
+    let y = 0.5 - (top.to_f64() + across * ABLE_H / ABLE_W / 2.0) / h
+    rolling.space.Pose { x: (brim + across / 2.0) / w - 0.5, y, size: across / hello_natural(s), lens: 35.0 }
+}
+
+/// Where they are on the way from one screen to the next.
+fn hello_between(s: State, way: f64) -> rolling.space.Pose {
+    let i = std.f64.clamp(std.f64.floor(way), 0.0, (AT_READY - 1).to_f64())
+    let k = std.f64.clamp(way - i, 0.0, 1.0)
+    let a = hello_stand(s, i.to_u64())
+    let b = hello_stand(s, i.to_u64() + 1)
+    rolling.space.Pose {
+        x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, size: a.size + (b.size - a.size) * k, lens: a.lens
+    }
+}
+
+/// The clips there are to see: at rest only those of the screen, and all while one makes way for another.
+fn hello_panes(s: State) -> Vec<rolling.track.Pane> {
+    let all: Vec<rolling.track.Pane> = []
+    for i in 0..ABLE.len() {
+        if i >= ABLE_FIRST && s.hello.step == AT_HELLO && s.hello.way < 0.01 { continue }
+        all.push(rolling.track.Pane { x: ABLE[i].x, y: ABLE[i].y, w: ABLE[i].w, h: ABLE[i].h })
+    }
+    all
+}
+
+const PAIR: f32 = 780.0
+/// The space between the two cards of the last screen, which is as wide as that between clips, and
+/// how wide each is. Where two would be too narrow there is one, and no space.
+fn hello_pair(w: f32) -> (f32, f32) {
+    let wide = w - hello_brim(w) * 2.0
+    if wide < PAIR { return (0.0, wide) }
+    let gap = std.f32.round(wide * (ABLE_GAP / ABLE_W).to_f32())
+    (gap, std.f32.min(760.0, (wide - gap) / 2.0))
+}
+
+/// How tall the cards of the last screen are.
+fn hello_needs_h(h: f32) -> f32 { NEED_ROW * 3.0 + 22.0 + std.f32.floor(10.0 * hello_ample(h)) * 3.0 }
+
+/// How much of a screen's words are seen. They come in once the clips of the last one are out of
+/// their way. On the first screen those pass over the very words, so there it waits until they are
+/// nearly home.
+fn hello_clear(s: State) -> f32 {
+    let near: f32 = if s.hello.step == AT_HELLO { 0.05 } else { 0.20 }
+    ui.clamp01((near - std.f32.abs(s.hello.way.to_f32() - s.hello.step.to_f32())) / (near * 0.7))
+}
+
+/// Where a part of the clips' recording is in the window now, and how large.
+fn hello_spot(s: State, x: f64, y: f64, w: f64, h: f64) -> (f32, f32, f32, f32) {
+    let k = hello_natural(s) * s.hello.at.size / ABLE_W
+    let left = s.w.to_f64() * (0.5 + s.hello.at.x) - ABLE_W * k / 2.0
+    let top = s.h.to_f64() * (0.5 - s.hello.at.y) - ABLE_H * k / 2.0
+    ((left + x * k).to_f32(), (top + y * k).to_f32(), (w * k).to_f32(), (h * k).to_f32())
+}
+
+/// One step of a spring that doesn't overshoot, worked out exactly, so a slow frame can't upset it.
+fn sprung(x: f64, v: f64, to: f64, quick: f64, dt: f64) -> (f64, f64) {
+    let d = x - to
+    let j = (v + quick * d) * dt
+    let e = std.f64.exp(0.0 - quick * dt)
+    (to + (d + j) * e, (v - quick * j) * e)
+}
+
+/// Takes the clips on their way, and puts them in what is shown. `true` once they are there.
+fn hello_fly(mut s: State) -> bool {
+    let dt = std.f64.clamp(s.now - s.was, 0.0, 0.05)
+    // The blood never starts over, however often the clips do or the screen changes.
+    s.hello.flow += dt
+    if s.player.len() > 0 { s.player[0].flow = .Some(s.hello.flow) }
+    let to = s.hello.step.to_f64()
+    let (way, pace) = sprung(s.hello.way, s.hello.pace, to, if s.hello.still { 60.0 } else { 6.0 }, dt)
+    s.hello.way = way
+    s.hello.pace = pace
+    // Only from screen to screen is a journey. The window's size they keep to at once.
+    s.hello.at = hello_between(s, way)
+    let l = hello_look(s)
+    l.pose = s.hello.at
+    s.look = l.clone()
+    s.shown = l
+    s.shown_w = s.look.width.to_f64()
+    s.shown_h = s.look.height.to_f64()
+    std.f64.abs(way - to) < 0.0003
+}
+
+/// As its settings go.
+fn hundredths(x: f32) -> f64 { std.f64.round(x.to_f64() * 100.0) / 100.0 }
+
+/// How wide the words under the name are.
+const HELLO_LONG: f32 = 590.0
+/// How far to the side the blood keeps and how large it is, so that it is clear of the name and the
+/// line under it. The less room there is beside them, the smaller it is.
+fn hello_blood(w: f32, h: f32) -> (f64, f64) {
+    let small = std.f32.max(1.0, std.f32.min(w, h))
+    let edge = w / small / 2.0
+    let words = (hello_brim(w) + std.f32.max(HELLO_LONG, hello_type(AT_HELLO, h) * 3.42)) / small - edge
+    let size = std.f32.clamp((edge - words) * 1.6, 0.6, 1.2)
+    (hundredths(std.f32.clamp(words + size * 0.52, 0.42, 1.0)), hundredths(size))
+}
+
+/// How it looks, for a frame as large as the window.
+fn hello_look(s: State) -> rolling.look.Look {
+    let l = rolling.look.Look {}
+    l.width = std.num.max(2u64, (s.w / 2.0).to_u64() * 2)
+    l.height = std.num.max(2u64, (s.h / 2.0).to_u64() * 2)
+    l.ground = .Shader
+    l.shader = "blood"
+    // To the right, so that it is never behind the words.
+    let (aside, size) = hello_blood(s.w, s.h)
+    l.tuned = [
+        rolling.look.Setting { name: "aside", value: "$aside" }, rolling.look.Setting { name: "size", value: "$size" }
+    ]
+    // The lamp has trouble starting, once. Never for whoever asked for less movement.
+    if !s.hello.still { l.tuned.push(rolling.look.Setting { name: "flicker", value: "$CATCHES" }) }
+    // The cards of the last screen have the same corners and line, drawn by the kit.
+    l.corners = 11.0
+    l.rim = 0.02
+    l.zoom = 1.0
+    l.smear = 0.0
+    l.captions = false
+    l.keys = false
+    l
+}
+
+/// The heading of a screen, which arrives when the screen does and then stays as it is.
+fn hello_edit(s: State) -> rolling.edit.Edit {
+    if s.player.is_empty() { return rolling.edit.Edit {} }
+    let e = rolling.edit.from(s.player[0].track)
+    let step = s.hello.step
+    let small = std.f64.min(s.w.to_f64(), s.h.to_f64())
+    let tall = hello_type(step, s.h).to_f64()
+    let name = step == AT_HELLO
+    let arrives = s.hello.fresh && !s.hello.still
+    e.titles.push(rolling.edit.Title {
+        start: if arrives { s.hello.since } else { 0.0 }, end: 1000.0, text: PAGES[step].0.clone()
+        x: hello_brim(s.w).to_f64() / s.w.to_f64(), hold: .Left, side: .Left, y: (
+            hello_top(step, s.w, s.h).to_f64() + tall * 0.5
+        ) / s.h.to_f64()
+        size: tall / small, font: HEADING, weight: 2, color: kit.ACCENT
+        enter: if arrives {
+            PAGES[step].1
+        } else {
+            .Still
+        }, leave: .Still, by: .Letter, time: if name { 1.3 } else { 0.5 }, each: if name { 0.09 } else { 0.02 }
+        metal: 1.0, shadow: 0.0, spacing: 0.01, seed: step + 3
+    })
+    e
+}
+
+/// Lays the heading out for the window as it is.
+fn hello_dress(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    s.look = hello_look(s)
+    s.edit = hello_edit(s)
+    s.hello.wide = s.w
+    s.hello.tall = s.h
+    if s.player.len() > 0 { s.player[0].change(s.edit) }
+}

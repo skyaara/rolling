@@ -1,0 +1,103 @@
+/// The labels that come up beside what the pointer rests on, and the shape the pointer has there.
+/// The kit finds and draws them; this says when, and what does the same on the keyboard.
+namespace rolling.studio
+
+/// How long the pointer rests on something before it says what it is. Once one has, the next says so at once.
+const RESTS: f64 = 0.45
+const NEXT: f64 = 0.35
+
+/// The label that is up, or was last.
+struct Hint {
+    tip: kit.Tip = kit.Tip {}
+    on: bool = false
+    /// When it comes up, or 0 while nothing is waited for.
+    due: f64 = 0.0
+    gone: f64 = -10.0
+    /// Where the pointer was, and what the keyboard was on, to tell which of them moved last.
+    x: f32 = -1.0
+    y: f32 = -1.0
+    keyed: ui.Id = ui.Id.none()
+    by_keys: bool = false
+    /// Pressed, so it stays away until the pointer is on something else.
+    done: ui.Id = ui.Id.none()
+}
+
+/// Looks at what the pointer and the keyboard are on. True when a label comes or goes.
+fn look_under(mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>) -> bool {
+    let .Some(ix) = r.find_slot(ui.app.MAIN) else { return false }
+    let got = kit.Under {}
+    let keyed = kit.Tip {}
+    let leased = r.take_slot(ix)
+    if move leased is .Some(slot) {
+        defer r.restore_slot(ix, move slot)
+        got = kit.under(slot.session.scene)
+        if !got.keyed.is_none() { keyed = kit.about_keyed(slot.session.scene) }
+    }
+    rest_on(mut s, move got, move keyed)
+}
+
+fn rest_on(mut s: State, move got: kit.Under, move keyed: kit.Tip) -> bool {
+    let h = std.mem.replace(mut s.hint, Hint {})
+    let was = h.on
+    let before = h.tip.about
+    if got.x != h.x || got.y != h.y { h.by_keys = false }
+    if got.keyed != h.keyed { h.by_keys = !got.keyed.is_none() }
+    h.x = got.x
+    h.y = got.y
+    h.keyed = got.keyed
+    let held = got.pressed || !(s.grab is .Nothing) || s.hung.state.open || s.pulling || s.hauling
+    // Nothing changes shape while something is being dragged.
+    if !held { s.on = got.on }
+    let next = if h.by_keys { move keyed } else { got.tip.clone() }
+    if held { h.done = next.about }
+    if next.about != h.done && !held { h.done = ui.Id.none() }
+    if next.said.is_empty() || next.about == h.done {
+        if h.on { h.gone = s.now }
+        h.on = false
+        h.due = 0.0
+    } else {
+        if next.about != before || !h.on && h.due == 0.0 {
+            h.due = if h.on || s.now - h.gone < NEXT { s.now } else { s.now + RESTS }
+            if h.on && next.about != before { h.gone = s.now }
+        }
+        h.tip = move next
+        h.on = s.now >= h.due
+    }
+    let changed = h.on != was || h.on && h.tip.about != before
+    s.hint = move h
+    changed
+}
+
+/// Whether one is about to come up, which won't wait for anything else to happen.
+fn is_resting(s: State) -> bool { !s.hint.on && s.hint.due > 0.0 }
+
+fn labelled(s: State, mut v: ui.View<Msg>) {
+    kit.tip(mut v, s.hint.tip, keys_for(s.hint.tip.said), s.hint.on && !s.hung.state.open, s.w, s.h)
+}
+
+/// The key that does what a button does, as the menus write it.
+const KEYS: [(str, str); 18] = [
+    ("Play", "Space"), ("Pause", "Space"), ("Previous cut", "↑"), ("Next cut", "↓"), ("Undo", "⌘Z"), ("Redo", "⇧⌘Z")
+    ("Turn snapping off", "N"), ("Turn snapping on", "N"), ("Split the clip here", "S"), ("Remove what is chosen", "⌫")
+    ("Show the whole video", "0")
+    ("Add a zoom here", "Z"), ("Add a camera move here", "C"), ("Add a title here", "T")
+    ("New recording", "⌘N"), ("Settings", "⌘,"), ("Open recordings folder", "⇧⌘O"), ("Move recording to Trash", "⌘⌫")
+]
+fn keys_for(said: str) -> str {
+    for k in KEYS { if k.0 == said { return k.1.clone() } }
+    if said == "Hide recordings" || said == "Show recordings" {
+        "⌃⌘S"
+    } else if said == "Hide settings" || said == "Show settings" {
+        "⌥⌘0"
+    } else if said == "Show video in Finder" {
+        "⇧⌘R"
+    } else {
+        ""
+    }
+}
+
+/// The shape of the pointer: 1 a hand, 2 for typing, 3 and 4 for making room sideways and up.
+fn shape(s: State) -> u32 {
+    if s.cursor != 0 { return s.cursor }
+    match s.on { .Button => 1, .Field => 2, .Nothing => 0 }
+}

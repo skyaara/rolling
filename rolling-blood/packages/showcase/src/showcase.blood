@@ -1,0 +1,342 @@
+/// The window that shows the kit: every size, colour and part of it, and what is made of it for the
+/// timeline and the window. It is a program of its own (`tools/showcase.sh`) and no part of the app, which
+/// only lends it the timeline.
+namespace showcase
+
+/// What the window keeps: a Studio with a sample timeline and no recording, and what has been set.
+struct Showcase { page: rolling.studio.State, tried: Vec<(str, f64)> = [] }
+
+/// What something set by its name is sent as. The Studio has no number of its own that starts so.
+const SET: str = "kit "
+/// How large the sample's picture is.
+const COVER_W: u64 = 1280
+const COVER_H: u64 = 720
+
+/// The pages' messages, as those of the Studio's that say the same.
+impl showcase.pages.Says for rolling.studio.Msg {
+    fn said(move tap: showcase.pages.Tap) -> rolling.studio.Msg {
+        match tap {
+            .Try(name, x) => .Num("$SET$name", x)
+            .Mixed(x, y) => .Square(x, y)
+            .Hang(key, at) => .Drop(kit.menu_at(key, at))
+            .Accent(c) => .Colour(c)
+        }
+    }
+    fn opened(move menu: kit.Hung<rolling.studio.Msg>) -> rolling.studio.Msg { .Drop(move menu) }
+    fn typed(move change: ui.FieldChange) -> rolling.studio.Msg { .Typed(move change) }
+}
+
+/// What the pages are drawn from, with what is the window's own filled in.
+fn on_show(o: Showcase) -> showcase.pages.Show {
+    let s = o.page
+    let poster = ui.ImageId.none()
+    for p in s.samples { poster = p.1 }
+    showcase.pages.Show {
+        tried: o.tried.clone()
+        w: s.w
+        accent: s.settings.accent
+        field: s.field.clone()
+        poster
+        open: if s.hung.state.open { s.hung.key.clone() } else { "" }
+    }
+}
+
+fn draw(o: Showcase, mut v: ui.View<rolling.studio.Msg>) {
+    let s = o.page
+    let show = on_show(o)
+    if s.sizing { let _ = v.width() }
+    v.stack("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(kit.ink(kit.SHELL)) }) }) { mut v =>
+        v.col("whole", ui.Box { h: .Fill }) { mut v =>
+            kit.bar(
+                mut v, "header", kit.APART, rolling.studio.start_of(s, 0.0), rolling.studio.EDGE
+            ) { mut v =>
+                rolling.studio.title(mut v, "UI kit")
+                showcase.pages.chooser(show, mut v, std.f32.min(780.0, s.w - rolling.studio.start_of(s, 0.0) - 80.0))
+            }
+            kit.rule(mut v, "header-edge")
+            showcase.pages.body(show, mut v) { mut v, page, w =>
+                if page == 4 { kit_windows(mut v, w) } else { kit_timeline(s, mut v, w) }
+            }
+        }
+        showcase.pages.card(show, mut v)
+        rolling.studio.noted(s, mut v, 0.0, 0.0)
+        rolling.studio.menus_open(s, mut v)
+        rolling.studio.labelled(s, mut v)
+    }
+}
+
+/// Carries out what was pressed. Of what the timeline asks for only what moves or picks something is
+/// done, since there is no recording behind it to change.
+fn on(mut o: Showcase, move msg: rolling.studio.Msg) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    match msg {
+        .Num(name, x) => if name.starts_with(SET) {
+            let what = name[SET.len()..name.len()].clone()
+            if what == "note" {
+                if x < 1.5 {
+                    rolling.studio.tell(mut o.page, "Moved Smoke.wgsl to the Trash", "")
+                } else {
+                    rolling.studio.warn(mut o.page, "Couldn't open the shader.")
+                }
+            }
+            set(mut o, what, x)
+        }
+        .Square(x, y) => {
+            set(mut o, "strong", x)
+            set(mut o, "light", y)
+        }
+        .Colour(c) => o.page.settings.accent = c
+        .Drop(menu) => {
+            // One of the pages' own comes with only its name.
+            let hung = if menu.entries.is_empty() { showcase.pages.menu(on_show(o), menu.key, menu.at) } else { menu }
+            o.page.hung = move hung
+            o.page.hung.bring(true, o.page.w, o.page.h)
+        }
+        .Steer(how) => {
+            if o.page.hung.steer(how) is .Some(next) {
+                on(mut o, move next)
+                return
+            }
+            match how {
+                .Roll(by) => o.page.hung.roll(by, o.page.w, o.page.h)
+                .Point(_) | .Away => ()
+                _ => o.page.hung.bring(false, o.page.w, o.page.h)
+            }
+        }
+        .Typed(change) => { let _ = o.page.field.apply_change(change) }
+        .Dismiss => rolling.studio.shut(mut o.page)
+        .Hush => o.page.note.until = 0.0
+        .Take(p) => o.page.pick = p
+        .Snap => o.page.settings.snap = !o.page.settings.snap
+        .Point(i) => o.page.cursor = i
+        .Press(x, y, _, wide) => {
+            let (pick, grab) = rolling.studio.hit(o.page, x, y, wide)
+            if y < rolling.studio.RULER || grab is .Seek {
+                o.page.grab = .Seek
+                go(mut o, rolling.studio.time_at(o.page, x, wide))
+            } else {
+                o.page.pick = pick
+            }
+        }
+        .Slip(x, _, wide) => if o.page.grab is .Seek { go(mut o, rolling.studio.time_at(o.page, x, wide)) }
+        .Let_go => o.page.grab = .Nothing
+        _ => ()
+    }
+}
+fn set(mut o: Showcase, name: str, x: f64) {
+    let show = on_show(o)
+    show.set(name, x)
+    o.tried = move show.tried
+}
+fn go(mut o: Showcase, t: f64) { o.page.at = std.f64.clamp(t, 0.0, o.page.length) }
+
+/// What the window needs once it is there: its own buttons in their place, the kit's metal, and a picture.
+fn furnish(
+    mut o: Showcase, mut r: ui.app.Runner<ui.app.Main, rolling.studio.Msg>
+) needs { ui.WindowHost, rolling.mac.C, rolling.bar.Native, std.sys.Process, std.Unsafe } {
+    rolling.studio.settle_buttons(false, 1.0)
+    rolling.bar.centre()
+    if kit.sheen_slot() is .Some(slot) {
+        let _ = r.with_window(ui.app.MAIN) { mut w =>
+            let _ = w.upload_external(slot, kit.sheen_pixels(), kit.SHEEN_PX.0, kit.SHEEN_PX.1, .Rgba8)
+        }
+    }
+    o.page.context = rolling.mac.make(c"CIContext")
+    let picture = rolling.studio.picture_of(
+        mut r,
+        ui.ImageId.none(),
+        rolling.stills.picture(
+            o.page.context,
+            rolling.studio.supplied("sample.jpg"),
+            COVER_W,
+            COVER_H,
+        ),
+        COVER_W,
+        COVER_H,
+    )
+    o.page.samples.push(("", picture))
+    // The sample timeline's film shows it too.
+    o.page.strip = [picture for _ in 0..rolling.studio.STRIP]
+    o.page.strip_done = rolling.studio.STRIP
+}
+
+/// Opens the window at a page, from 1.
+pub fn window(
+    first: u64
+) -> u8 needs {
+    ui.WindowHost
+    ui.MacUnsafeHost
+    rolling.mac.C
+    rolling.bar.Native
+    std.sys.Fs
+    std.sys.Env
+    std.sys.Process
+    std.Unsafe
+} {
+    let o = Showcase { page: rolling.studio.State {} }
+    o.tried.push(("page", std.num.min(std.num.max(first, 1) - 1, showcase.pages.PAGES.len() - 1).to_f64()))
+    o.page.seen = true
+    o.page.now = rolling.mac.C.now()
+    kit_sample(mut o.page)
+    rolling.bar.prepare()
+    let r = ui.app.Runner.open<ui.app.Main, rolling.studio.Msg>()
+    r.font(rolling.studio.MONO, std.path.join(rolling.fonts.ours(), "OpenMono-Regular.ttf"))
+    defer r.close()
+    let ready = false
+    loop {
+        let pool = rolling.mac.C.pool_push()
+        r.set_idle_wait_ms(16)
+        let more = r.next(mut o,
+            { _o, mut sh =>
+                sh.window_with(ui.app.MAIN, "Rolling's UI kit", ui.app.WindowSpec {
+                    kind: .Standard {
+                        initial_size: ui.app.Size { w: rolling.studio.USUAL.0, h: rolling.studio.USUAL.1 }
+                        min: .Some(ui.app.Size { w: rolling.studio.LEAST.0, h: rolling.studio.LEAST.1 })
+                    }
+                    capacity: 1024
+                })
+                sh.every("tick", std.time.millis(1000), .Tick)
+            },
+            { _w, o, mut v => draw(o, mut v) },
+            { mut o, move msg, mut _cmds => on(mut o, move msg) },
+        )
+        if more && r.window(ui.app.MAIN).is_some() {
+            rolling.bar.install()
+            o.page.now = rolling.mac.C.now()
+            if !ready {
+                ready = true
+                furnish(mut o, mut r)
+            }
+            let _ = rolling.studio.follow(mut o.page)
+            let _ = rolling.studio.look_under(mut o.page, mut r)
+            rolling.studio.show(mut o.page, mut r)
+            r.invalidate_all()
+        }
+        rolling.mac.C.pool_pop(pool)
+        if !more { break }
+    }
+    0
+}
+
+/// How the window divides its width, small.
+fn kit_windows(mut v: ui.View<rolling.studio.Msg>, w: f32) {
+    showcase.pages.shown(mut v, "30  The window at four sizes") { mut v =>
+        let all: [(f32, f32); 4] = [(720.0, 520.0), (1100.0, 700.0), (1440.0, 900.0), (1920.0, 1080.0)]
+        let k = std.f32.min(0.16, (w - kit.WIDE * 3.0) / 5180.0)
+        v.row("windows", ui.Box { gap: kit.WIDE, align: .End }) { mut v =>
+            for x in all {
+                let list = x.0 >= rolling.studio.BOTH
+                let (left, right) = rolling.studio.panes(x.0, list, 0.0, 0.0)
+                v.col("${x.0.to_u64()}", ui.Box { w: .Fixed(x.0 * k), gap: kit.NEAR }) { mut v =>
+                    v.row("window", ui.Box {
+                        h: .Fixed(x.1 * k)
+                        style: v.style(ui.Style {
+                            radius: kit.ROUND
+                            bg: .Some(kit.ink(kit.PIT))
+                            border_w: 1.0
+                            border: .Some(kit.ink(kit.EDGE))
+                            clip_children: true
+                        })
+                    }) { mut v =>
+                        if list {
+                            v.rect("list", ui.Box {
+                                w: .Fixed(left * k), h: .Fill, style: v.style(ui.Style { bg: .Some(kit.ink(kit.HELD)) })
+                            })
+                        }
+                        v.space()
+                        v.rect("settings", ui.Box {
+                            w: .Fixed(right * k), h: .Fill, style: v.style(ui.Style { bg: .Some(kit.ink(kit.HELD)) })
+                        })
+                    }
+                    showcase.pages.sized(mut v, "${x.0.to_u64()} × ${x.1.to_u64()}")
+                    showcase.pages.sized(
+                        mut v,
+                        if list {
+                            "List ${left.to_u64()}, settings ${right.to_u64()}"
+                        } else {
+                            "Settings ${right.to_u64()}"
+                        },
+                    )
+                }
+            }
+        }
+        kit.words(
+            mut v,
+            "say",
+            "Under ${rolling.studio.BOTH.to_u64()} points wide, the list and the settings take turns",
+            kit.LABEL,
+            ui.FACE_REGULAR,
+            kit.SOFT,
+        )
+    }
+}
+
+/// What the page about the timeline is about: a video with something on every lane.
+fn kit_sample(mut s: rolling.studio.State) {
+    s.seconds = 24.0
+    s.length = 24.0
+    s.view_long = 24.0
+    s.at = 7.2
+    s.clips = [
+        rolling.edit.Clip { from: 0.0, to: 9.0 }, rolling.edit.Clip { from: 9.0, to: 15.0, speed: 2.0 }
+        rolling.edit.Clip { kind: .Card, from: 0.0, to: 2.0 }, rolling.edit.Clip { from: 15.0, to: 25.0 }
+    ]
+    s.spans = [
+        rolling.track.Span { from: 0.0, to: 9.0 }, rolling.track.Span { from: 9.0, to: 12.0 }
+        rolling.track.Span { from: 12.0, to: 14.0 }, rolling.track.Span { from: 14.0, to: 24.0 }
+    ]
+    let all: [(rolling.studio.Pick, rolling.studio.Lane, f64, f64, str, bool); 11] = [
+        (.Auto(0), .Zooms, 1.0, 3.4, "Click", false), (.Zoom(0), .Zooms, 4.2, 8.0, "2.0×", true), (
+            .Zoom(1), .Zooms, 15.0, 19.0, "1.7×", true
+        )
+        (.Cam(0), .Cams, 9.0, 13.5, "Left", true), (.Title(0), .Titles, 0.5, 4.0, "A weekend in Lisbon", true), (
+            .Title(1), .Titles, 12.0, 14.0, "Day two", true
+        ), (.Title(2), .Titles, 13.0, 18.0, "Tram 28", true)
+        (.Line(0), .Words, 1.4, 5.0, "Add a place", true), (.Caption(0), .Words, 14.5, 18.5, "It joins the walk", true)
+        (.Music(0), .Music, 0.0, 24.0, "Hum", true), (.Title(3), .Titles, 20.0, 20.4, "End", true)
+    ]
+    s.blocks = [
+        rolling.studio.Block { pick: b.0, lane: b.1, from: b.2, to: b.3, text: b.4.clone(), mine: b.5 }
+        for b in all
+    ]
+    for l in rolling.studio.LANES { rolling.studio.stack_up(mut s.blocks, l) }
+    s.edit.cams = [rolling.edit.Cam { start: 9.0, end: 13.5 }]
+    s.edit.music = [
+        rolling.edit.Music {
+            file: "", name: "Hum", seconds: 24.0, long: 24.0, beats: [i.to_f64() * 0.5 for i in 0..48u64]
+        }
+    ]
+    s.low = rolling.studio.timeline_h(s)
+}
+
+fn kit_timeline(s: rolling.studio.State, mut v: ui.View<rolling.studio.Msg>, w: f32) {
+    showcase.pages.shown(mut v, "31  The timeline") { mut v =>
+        // It has the edges of a pane of its own.
+        v.col("pane", ui.Box {
+            style: v.style(ui.Style {
+                radius: kit.OUTER, border_w: 1.0, border: .Some(kit.ink(kit.EDGE)), clip_children: true
+            })
+        }) { mut v =>
+            rolling.studio.transport(s, mut v, w - rolling.studio.EDGE * 2.0)
+            rolling.studio.timeline(s, mut v, w - rolling.studio.EDGE * 2.0)
+        }
+        kit.words(
+            mut v,
+            "say",
+            "Drag the times, point at things, press them, zoom in and drag the bar under it. Nothing here is a real video, so nothing moves",
+            kit.LABEL,
+            ui.FACE_REGULAR,
+            kit.SOFT,
+        )
+    }
+    showcase.pages.shown(mut v, "32  Its bar, in less room") { mut v =>
+        for x in [620.0f32, 540.0, 440.0, 360.0] {
+            if x > w { continue }
+            v.col("${x.to_u64()}", ui.Box {
+                w: .Fixed(x)
+                style: v.style(ui.Style {
+                    radius: kit.OUTER, border_w: 1.0, border: .Some(kit.ink(kit.EDGE)), clip_children: true
+                })
+            }) { mut v => rolling.studio.transport(s, mut v, x - rolling.studio.EDGE * 2.0) }
+        }
+    }
+}

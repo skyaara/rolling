@@ -9,16 +9,24 @@ const NAMES: [(str, u16); 73] = [
     ("b", 11), ("q", 12), ("w", 13), ("e", 14), ("r", 15), ("y", 16), ("t", 17), ("1", 18), ("2", 19), ("3", 20)
     ("4", 21), ("6", 22), ("5", 23), ("9", 25), ("7", 26), ("8", 28), ("0", 29), ("o", 31), ("u", 32), ("i", 34)
     ("p", 35), ("l", 37), ("j", 38), ("k", 40), (",", 43), ("n", 45), ("m", 46), (".", 47), ("return", 36), ("tab", 48)
-    ("space", 49), ("delete", 51), ("escape", 53), ("left", 123), ("right", 124), ("down", 125), ("up", 126), ("/", 44), ("-", 27)
+    ("space", 49), ("delete", 51), ("escape", 53), ("left", 123), ("right", 124), (
+        "down", 125
+    ), ("up", 126), ("/", 44), ("-", 27)
     ("=", 24), ("]", 30), ("[", 33), ("'", 39), (";", 41), ("\\", 42), ("`", 50)
     ("home", 115), ("end", 119), ("pageup", 116), ("pagedown", 121), ("forwarddelete", 117)
-    ("f1", 122), ("f2", 120), ("f3", 99), ("f4", 118), ("f5", 96), ("f6", 97), ("f7", 98), ("f8", 100), ("f9", 101), ("f10", 109), ("f11", 103), ("f12", 111)
+    ("f1", 122), ("f2", 120), ("f3", 99), ("f4", 118), ("f5", 96), ("f6", 97), ("f7", 98), ("f8", 100), ("f9", 101), (
+        "f10", 109
+    ), ("f11", 103), ("f12", 111)
 ]
 
 /// Other names people have for the same keys.
 const ALSO: [(str, str); 18] = [
-    ("command", "cmd"), ("⌘", "cmd"), ("⇧", "shift"), ("opt", "option"), ("alt", "option"), ("⌥", "option"), ("control", "ctrl"), ("⌃", "ctrl")
-    ("enter", "return"), ("esc", "escape"), ("backspace", "delete"), ("page-up", "pageup"), ("page-down", "pagedown"), ("forward-delete", "forwarddelete")
+    ("command", "cmd"), ("⌘", "cmd"), ("⇧", "shift"), ("opt", "option"), ("alt", "option"), ("⌥", "option"), (
+        "control", "ctrl"
+    ), ("⌃", "ctrl")
+    ("enter", "return"), ("esc", "escape"), ("backspace", "delete"), ("page-up", "pageup"), ("page-down", "pagedown"), (
+        "forward-delete", "forwarddelete"
+    )
     ("del", "forwarddelete"), ("arrowleft", "left"), ("arrowright", "right"), ("minus", "-")
 ]
 
@@ -35,11 +43,16 @@ pub fn chord(text: str) -> Option<Chord> {
     let code: Option<u16> = .None
     for raw in text.split("+") {
         let part = known(raw)
-        if part == "cmd" { flags |= 0x10_0000
-        } else if part == "shift" { flags |= 0x2_0000
-        } else if part == "option" { flags |= 0x8_0000
-        } else if part == "ctrl" { flags |= 0x4_0000
-        } else if part == "fn" { flags |= 0x80_0000
+        if part == "cmd" {
+            flags |= 0x10_0000
+        } else if part == "shift" {
+            flags |= 0x2_0000
+        } else if part == "option" {
+            flags |= 0x8_0000
+        } else if part == "ctrl" {
+            flags |= 0x4_0000
+        } else if part == "fn" {
+            flags |= 0x80_0000
         } else {
             if code.is_some() { return .None }
             for k in NAMES { if k.0 == part { code = .Some(k.1) } }
@@ -56,7 +69,10 @@ pub const ONLY_MODIFIERS: u16 = 0xFFFF
 pub fn holdable(text: str) -> Option<Chord> {
     if chord(text) is .Some(c) { return .Some(c) }
     // Any key will do to see whether the rest are modifiers.
-    match chord("$text+a") { .Some(c) => if c.flags != 0 { .Some(Chord { code: ONLY_MODIFIERS, flags: c.flags }) } else { .None }, .None => .None }
+    match chord("$text+a") {
+        .Some(c) => if c.flags != 0 { .Some(Chord { code: ONLY_MODIFIERS, flags: c.flags }) } else { .None }
+        .None => .None
+    }
 }
 
 /// The name of the key with a code, on an American keyboard. Empty when it has none here.
@@ -74,8 +90,12 @@ pub fn marks(code: u16) -> u64 {
 }
 
 const GLYPHS: [(str, str); 18] = [
-    ("cmd", "⌘"), ("shift", "⇧"), ("option", "⌥"), ("ctrl", "⌃"), ("return", "↩"), ("tab", "⇥"), ("delete", "⌫"), ("escape", "esc")
-    ("left", "←"), ("right", "→"), ("up", "↑"), ("down", "↓"), ("space", "space"), ("pageup", "⇞"), ("pagedown", "⇟"), ("home", "↖"), ("end", "↘"), ("forwarddelete", "⌦")
+    ("cmd", "⌘"), ("shift", "⇧"), ("option", "⌥"), ("ctrl", "⌃"), ("return", "↩"), ("tab", "⇥"), ("delete", "⌫"), (
+        "escape", "esc"
+    )
+    ("left", "←"), ("right", "→"), ("up", "↑"), ("down", "↓"), ("space", "space"), ("pageup", "⇞"), ("pagedown", "⇟"), (
+        "home", "↖"
+    ), ("end", "↘"), ("forwarddelete", "⌦")
 ]
 
 /// Modifiers in the order macOS writes them in its menus.
@@ -102,19 +122,25 @@ fn cap(part: str) -> str {
 pub fn is_modifier(code: u16) -> bool { code >= 54 && code <= 63 }
 
 /// Keys that say something on their own. The rest only count with a modifier held.
-const LOUD: [str; 13] = ["return", "tab", "delete", "escape", "left", "right", "up", "down", "home", "end", "pageup", "pagedown", "forwarddelete"]
+const LOUD: [str; 13] = [
+    "return", "tab", "delete", "escape", "left", "right", "up", "down", "home", "end", "pageup", "pagedown"
+    "forwarddelete"
+]
 
 fn letter(c: u32) -> str { std.text.from_utf8([c.to_u8()]) catch { std.Malformed { .. } => "" } }
 
 /// Writes a key press as a chord worth showing, or nothing when it is only typing. `board` is the
 /// keyboard as it is set up here, or empty to name keys as on an American one.
 pub fn worth(code: u16, flags: u64, board: Vec<rolling.board.Key>) -> str {
-    let name = ""
-    for k in NAMES { if k.1 == code { name = k.0.clone() } }
+    let name = name_of(code)
     if name.is_empty() { return name }
     // The digits keep their names: on a French keyboard they take shift, and menus still say 1.
     if name.len() == 1 && !(name.byte(0) >= '0' && name.byte(0) <= '9') {
-        for k in board { if k.code == code && k.flags == 0 && k.character > 32 && k.character < 127 && k.character != '+' { name = rolling.keys.letter(k.character) } }
+        for k in board {
+            if k.code == code && k.flags == 0 && k.character > 32 && k.character < 127 && k.character != '+' {
+                name = rolling.keys.letter(k.character)
+            }
+        }
     }
     let out = ""
     if flags & 0x4_0000 != 0 { out.push("ctrl+") }

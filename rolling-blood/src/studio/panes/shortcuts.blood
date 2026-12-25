@@ -1,0 +1,81 @@
+/// What the keys do on each screen, and which field they go to while something is being typed.
+namespace rolling.studio
+
+/// Where the field being typed in is, so it can be given the keyboard.
+fn typing_field(s: State) -> ui.Id {
+    let root = ui.key("root")
+    let own = root.child("panes").child("right").child("panel").child(settings_key(s)).child(page_name(s.tab))
+    let first = own.child("halves").child("first")
+    let second = own.child("halves").child("second")
+    match s.typing {
+        .Take => root.child("naming floats").child("place").child("card").child("name")
+        .Preset => root.child("saving floats").child("place").child("card").child("name")
+        .Note => root.child("saving floats").child("place").child("card").child("note")
+        .Hex => (
+            if s.well.starts_with("caption") {
+                second.child("Caption style")
+            } else if s.well.starts_with("title") {
+                own.child("This title")
+            } else if s.well == "join-color" || mixes_cut(s) {
+                own.child("This clip")
+            } else if mixes_over(s) {
+                second.child(OVER_VIDEO)
+            } else {
+                first.child("Background")
+            }
+        ).child("mixer inside").child("whole").child("hexes").child("field")
+        .Caption(_) => second.child("Captions").child("field")
+        .Title(_) => own.child("This title").child("field")
+        _ => first.child("Narration").child("field")
+    }
+}
+
+fn shortcuts(s: State, mut v: ui.View<Msg>) {
+    let cmd = ui.Mods { cmd: true }
+    // What floats over the window has keys of its own.
+    if s.hung.state.open || s.saving || s.mixing || !(s.sheet is .Nothing) { return }
+    if s.screen is .Hello {
+        let step = s.hello.step
+        v.key(.Enter, ui.Mods {}, .Hi(if step == AT_READY { .Sample } else { .Go(step + 1) }))
+        if s.typing is .Nothing {
+            if step < AT_READY { for k in [ui.KeyIn.Right, .Down] { v.key(k, ui.Mods {}, .Hi(.Go(step + 1))) } }
+            if step > AT_HELLO { for k in [ui.KeyIn.Left, .Up] { v.key(k, ui.Mods {}, .Hi(.Go(step - 1))) } }
+        }
+        return
+    }
+    if !(s.typing is .Nothing) {
+        v.key(.Escape, ui.Mods {}, .Dismiss)
+        v.key(.Enter, ui.Mods {}, .Accept)
+        return
+    }
+    if s.screen is .Choosing {
+        v.key(.Escape, ui.Mods {}, .Leave)
+        v.key(.Enter, ui.Mods {}, .Film)
+        return
+    }
+    if !(s.screen is .Studio) || !is_open(s) { return }
+    v.key(.Space, ui.Mods {}, .Play)
+    v.key(.Char { ch: 122 }, cmd, .Undo)
+    v.key(.Char { ch: 122 }, ui.Mods { cmd: true, shift: true }, .Redo)
+    v.key(.Left, ui.Mods {}, .Step(-1.0 / 30.0))
+    v.key(.Right, ui.Mods {}, .Step(1.0 / 30.0))
+    v.key(.Left, ui.Mods { shift: true }, .Step(-1.0))
+    v.key(.Right, ui.Mods { shift: true }, .Step(1.0))
+    v.key(.Home, ui.Mods {}, .Leap(0.0))
+    v.key(.End, ui.Mods {}, .Leap(s.seconds))
+    v.key(.Char { ch: 115 }, ui.Mods {}, .Split)
+    v.key(.Char { ch: 122 }, ui.Mods {}, .AddZoom)
+    v.key(.Char { ch: 99 }, ui.Mods {}, .AddCam)
+    v.key(.Char { ch: 116 }, ui.Mods {}, .AddTitle)
+    v.key(.Char { ch: 61 }, ui.Mods {}, .Closer(std.f64.log2(s.close) + 0.5))
+    v.key(.Char { ch: 45 }, ui.Mods {}, .Closer(std.f64.log2(s.close) - 0.5))
+    v.key(.Char { ch: 48 }, ui.Mods {}, .Closer(0.0))
+    v.key(.Char { ch: 110 }, ui.Mods {}, .Snap)
+    v.key(.Up, ui.Mods {}, .Hop(false))
+    v.key(.Down, ui.Mods {}, .Hop(true))
+    if !(s.pick is .Nothing) {
+        v.key(.Backspace, ui.Mods {}, .Remove)
+        v.key(.Delete, ui.Mods {}, .Remove)
+        v.key(.Escape, ui.Mods {}, .Take(.Nothing))
+    }
+}

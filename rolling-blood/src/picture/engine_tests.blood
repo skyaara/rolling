@@ -1,214 +1,27 @@
-/// Tests of the engine and the command line.
+/// Tests of the camera, what it follows, and the names and times of what is made.
 namespace rolling.engine_tests
-
-fn words(line: str) -> rolling.cli.Words fails { rolling.cli.Usage } { rolling.cli.read(line.split(" "))? }
-
-test "options are read with and without values" {
-    let w = words("record Notes --no-render --sound --for 30s --name=Demo --keys off --revoice --voice Ava")?
-    assert w.values == ["record", "Notes"]
-    assert (w.take("no-render") ?? "") == "on" && (w.take("sound") ?? "") == "on" && (w.take("for") ?? "") == "30s"
-    assert (w.take("name") ?? "") == "Demo" && (w.take("keys") ?? "") == "off"
-    assert (w.take("revoice") ?? "") == "on" && (w.take("voice") ?? "") == "Ava" && w.options.is_empty()
-    let named = words("say x --revoice Daniel")?
-    assert (named.take("revoice") ?? "") == "Daniel"
-}
-
-test "one dash and a letter is an option, never a name" {
-    let w = words("render Lisbon -o out.mp4")?
-    assert (w.take("output") ?? "") == "out.mp4" && w.values == ["render", "Lisbon"]
-    let h = words("render -h")?
-    assert h.has("help")
-    let why = try { let _ = words("render Lisbon -v")?; "" } catch { rolling.cli.Usage { why } => why }
-    assert why == "There's no -v. Options are whole words after two dashes, such as --output."
-    // A number below nothing is a value, and so is a dash by itself.
-    assert words("edit Lisbon - --x -1")?.values == ["edit", "Lisbon", "-"] && words("title a -5")?.values == ["title", "a", "-5"]
-}
-
-test "a missing value and an unknown option are mistakes" {
-    let why = try { let _ = words("record --for")?; "" } catch { rolling.cli.Usage { why } => why }
-    assert why == "--for needs a value."
-    let left = words("list --nonsense 3")?
-    let said = try { left.done()?; "" } catch { rolling.cli.Usage { why } => why }
-    assert said == "There's no option called --nonsense here."
-}
-
-test "every look option reads back as it was written" {
-    let given: [(str, str); 62] = [
-        ("preset", "Launch"), ("shape", "4:3"), ("side", "720"), ("fps", "30"), ("size", "1280x960"), ("shader", "aura"), ("background", "#112233,#445566,#778899"), ("angle", "200"), ("glow", "0.1")
-        ("blur", "0.05"), ("dim", "0.3"), ("padding", "0.2"), ("corners", "3"), ("shadow", "0.9"), ("softness", "0.05"), ("zoom", "3"), ("curve", "spring"), ("smear", "0.9")
-        ("pauses", "fast"), ("pause-over", "3"), ("speed", "2"), ("window-buttons", "off"), ("move-time", "0.5"), ("stay", "4"), ("pointer", "3"), ("smoothing", "0.7"), ("resting", "off")
-        ("clicks", "off"), ("keys", "off"), ("key-size", "0.05"), ("captions", "off"), ("caption-size", "0.06"), ("caption-place", "0.25,0.75"), ("caption-font", "serif"), ("caption-weight", "heavy")
-        ("caption-color", "#010203"), ("caption-lit", "#040506"), ("caption-ahead", "0.2"), ("caption-plate", "#070809"), ("caption-solid", "0.4"), ("sound", "off"), ("sound-level", "0.5"), ("voice", "off")
-        ("voice-level", "1.5"), ("under", "0.1"), ("codec", "h264"), ("quality", "best"), ("caption-place", "top")
-        ("camera", "corner"), ("camera-turn", "-20"), ("camera-tilt", "12"), ("camera-roll", "3"), ("camera-x", "0.1"), ("camera-y", "-0.1"), ("camera-size", "1.2"), ("camera-lens", "85")
-        ("tone", "warm"), ("bloom", "0.5"), ("sweep", "0.6"), ("edge-blur", "0.7"), ("vignette", "0.4"), ("grain", "0.2")
-    ]
-    let l = rolling.look.Look {}
-    for g in given {
-        let before = l.clone()
-        l.set(g.0, g.1)?
-        // Each one has to change something, and nothing may be lost by writing it down.
-        assert l != before
-        assert rolling.look.read(l.write(), rolling.look.Look {}) == l
-    }
-}
-
-/// What a script has done by its end.
-fn script_of(text: str) -> rolling.script.Script fails { rolling.script.Bad } {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed } { rolling.program.script(rolling.program.run(rolling.program.Given { text: text.clone(), path: "/s/demo.js" })?)? }
-}
-
-test "scripts take several apps, sizes and looks" {
-    let s = script_of("apps('Notes', 'Safari')   // both of them\nset({ size: [460, 820] })\nrender({ background: '#112233', cursor: false })\n\nzoom(2)\nzoomOut()\nmarker('Two')\ntype('hello\\n')\ninApp('Safari', () => click('Go'))")?
-    assert s.setup.apps.len() == 2 && s.setup.w == 460.0 && s.setup.h == 820.0
-    assert s.setup.render == [("background", "#112233"), ("cursor", "false")]
-    assert s.steps.len() == 5 && s.steps[0].scale == 2.0 && s.steps[1].does is .ZoomOut && s.steps[2].text == "Two"
-    assert s.steps[3].text == "hello\n" && s.steps[4].app == "Safari"
-}
-
-test "a few words are read as names and values" {
-    let all = rolling.script.said("left turn=20 path=\"0 left, 2 right\"  x='a b'")
-    assert [w.name.clone() for w in all] == ["", "turn", "path", "x"] && [w.value.clone() for w in all] == ["left", "20", "0 left, 2 right", "a b"]
-    assert rolling.script.said("").is_empty() && rolling.script.said("path=\"0 left").is_empty()
-}
-
-test "orders are read as JSON and as plain words" {
-    let o = rolling.control.read(std.json.encode(rolling.control.Order { what: "zoom", scale: 2.5, spot: true, x: 10.0, y: 20.0, track: true }))
-    assert o.what == "zoom" && o.scale == 2.5 && o.spot && o.track && o.y == 20.0
-    let z = rolling.control.read("zoom 2 3")
-    assert z.what == "zoom" && z.scale == 2.0 && z.seconds == 3.0
-    assert rolling.control.read("zoom out").what == "out" && rolling.control.read("say Hello there").text == "Hello there"
-    assert rolling.control.read("{broken").what == ""
-}
-
-fn limits() -> rolling.settings.Settings { rolling.settings.Settings { max_length: 600.0, idle_stop: 60.0, lock_stop: 30.0, keep_free: 1.0 } }
-
-test "a recording stops for each of its reasons, and for nothing else" {
-    let w = ""
-    let fine = rolling.guard.Facts { now: 101.0, wall: 1001, open: [true, true], free: 9_000_000_000.0 }
-    let g = rolling.guard.fresh(limits(), 100.0, 1000, 2, false)
-    assert g.judge(fine, mut w) == "" && w.is_empty()
-    // The wall went on by an hour while the Mac's own clock stood still.
-    g = rolling.guard.fresh(limits(), 100.0, 1000, 0, false)
-    assert g.judge(rolling.guard.Facts { now: 101.0, wall: 4600 }, mut w) == "the Mac went to sleep"
-    // Locked for a moment is fine; for longer than allowed isn't.
-    g = rolling.guard.fresh(limits(), 100.0, 1000, 0, false)
-    assert g.judge(rolling.guard.Facts { now: 120.0, wall: 1020, locked: true }, mut w) == ""
-    assert g.judge(rolling.guard.Facts { now: 131.0, wall: 1031, locked: true }, mut w) == "the screen was locked"
-    // One closed window of two ends it, though not for a blink.
-    g = rolling.guard.fresh(limits(), 100.0, 1000, 2, false)
-    assert g.judge(rolling.guard.Facts { now: 102.0, wall: 1002, open: [true, false] }, mut w) == ""
-    assert g.judge(rolling.guard.Facts { now: 103.5, wall: 1003, open: [true, false] }, mut w) == "one of the windows was closed"
-    g = rolling.guard.fresh(limits(), 100.0, 1000, 1, false)
-    assert g.judge(rolling.guard.Facts { now: 101.0, wall: 1001, open: [true], free: 500_000_000.0 }, mut w) == "the disk is nearly full"
-    assert g.judge(rolling.guard.Facts { now: 102.0, wall: 1002, open: [true], quit: true }, mut w) == "the app quit"
-}
-
-test "idleness is nobody touching the Mac and nothing being heard" {
-    let w = ""
-    let still = rolling.guard.Facts { now: 170.0, wall: 1070, untouched: 70.0 }
-    let g = rolling.guard.fresh(limits(), 100.0, 1000, 0, false)
-    assert g.judge(still, mut w) == "nobody touched the Mac for 1m"
-    g = rolling.guard.fresh(limits(), 100.0, 1000, 0, false)
-    assert g.judge(rolling.guard.Facts { now: 170.0, wall: 1070, untouched: 70.0, sounded: 150.0 }, mut w) == ""
-    // A script does the work itself.
-    g = rolling.guard.fresh(limits(), 100.0, 1000, 0, true)
-    assert g.judge(still, mut w) == ""
-}
-
-test "the longest a recording may be is said a minute ahead" {
-    let w = ""
-    let g = rolling.guard.fresh(limits(), 100.0, 1000, 0, true)
-    assert g.judge(rolling.guard.Facts { now: 645.0, wall: 1545 }, mut w) == "" && w == "Filming stops in a minute, at 10m."
-    w = ""
-    assert g.judge(rolling.guard.Facts { now: 650.0, wall: 1550 }, mut w) == "" && w.is_empty()
-    assert g.judge(rolling.guard.Facts { now: 700.0, wall: 1600 }, mut w) == "it reached 10m, the longest a recording may be"
-}
-
-test "times are read in any of the ways people write them" {
-    assert rolling.settings.seconds("1h30m")? == 5400.0 && rolling.settings.seconds("2m30s")? == 150.0 && rolling.settings.seconds("NEVER")? == 0.0
-    assert rolling.settings.measured("45", "m") == "45m" && rolling.settings.measured("45s", "m") == "45s"
-    let s = rolling.settings.Settings {}
-    s.set("lock-stop", "off")?
-    assert s.lock_stop == 0.0
-    s.set("lock-stop", "on")?
-    assert s.lock_stop == 30.0
-}
-
-test "a line waits for the ones it would talk over" {
-    let l = rolling.track.Line { t: 2.0, text: "a", seconds: 1.0 }
-    let m = rolling.track.Line { t: 3.4, text: "b", seconds: 1.0 }
-    let at = rolling.words.free_at([l.clone(), m.clone()], 2.5, 1.0)
-    assert std.f64.abs(at - 4.55) < 0.001
-    assert rolling.words.free_at([l, m], 0.5, 1.0) == 0.5
-}
-
-test "a take that was cut off agrees with its movie once mended" {
-    let t = rolling.track.Track {
-        app: "A", width: 100.0, height: 100.0, seconds: 8.0, captions: []
-        samples: [rolling.track.Sample { t: 1.0, x: 1.0, y: 1.0, down: false }, rolling.track.Sample { t: 5.0, x: 1.0, y: 1.0, down: true }, rolling.track.Sample { t: 7.0, x: 1.0, y: 1.0, down: true }]
-        zooms: [rolling.track.Zoom { start: 2.0, end: 9_000_000.0 }, rolling.track.Zoom { start: 7.5, end: 9_000_000.0 }]
-    }
-    rolling.take.mend(mut t, 6.0)
-    assert t.seconds == 6.0 && t.samples.len() == 2 && !t.samples[1].down && t.zooms.len() == 1 && t.zooms[0].end == 6.0
-}
-
-test "scrolling isn't a pause" {
-    let t = rolling.track.Track { app: "A", width: 100.0, height: 100.0, seconds: 10.0, samples: [], captions: [], turns: [4.0, 4.5, 5.0, 5.5] }
-    let p = rolling.clock.pauses(t, rolling.edit.Edit {}, 1.4)
-    assert p.len() == 2 && p[0].to < 4.0 && p[1].from > 5.5
-}
 
 test "a draft is known by who is making it" {
     assert rolling.export.draft("/a/Demo 1.mp4", 42) == "/a/.Demo 1.mp4.42.part"
     assert rolling.export.maker(".Demo 1.mp4.42.part", "/a/Demo 1.mp4") == 42
-    assert rolling.export.maker(".Demo 2.mp4.42.part", "/a/Demo 1.mp4") == 0 && rolling.export.maker("Demo 1.mp4", "/a/Demo 1.mp4") == 0
-}
-
-fn put(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    std.sys.Fs.make_dir_all(dir)?
-    rolling.take.save(dir, rolling.track.Track { app: "A", width: 100.0, height: 100.0, seconds: 3.0, samples: [], captions: [] })?
-}
-
-test "a rename takes the video and subtitles along, and replaces nothing" {
-    provide { std.sys.MemFs } {
-        put("/r/One.take")?
-        put("/r/Two.take")?
-        for f in ["One.mov", "One.srt", "One.vtt"] { std.sys.write_text("/r/$f", f)? }
-        std.sys.write_text("/r/Three.srt", "mine")?
-        let refused = try { let _ = rolling.library.rename("/r/One.take", "Two")?; false } catch { rolling.library.Refused { .. } => true }
-        assert refused
-        refused = try { let _ = rolling.library.rename("/r/One.take", "Three")?; false } catch { rolling.library.Refused { .. } => true }
-        assert refused && std.sys.Fs.read_text("/r/Three.srt")? == "mine" && std.sys.Fs.exists("/r/One.take/track.json")?
-        assert rolling.library.rename("/r/One.take", "Four")? == "/r/Four.take"
-        assert std.sys.Fs.read_text("/r/Four.mov")? == "One.mov" && std.sys.Fs.exists("/r/Four.vtt")? && !std.sys.Fs.exists("/r/One.srt")?
-        assert rolling.library.made("/r/Four.take") == "/r/Four.mov"
-    }
-}
-
-test "a recording that isn't finished is kept apart" {
-    provide { std.sys.MemFs } {
-        put("/r/One.take")?
-        put("/r/Two.take")?
-        rolling.take.started("/r/Two.take")?
-        assert rolling.library.list("/r", []).len() == 1 && rolling.library.unfinished("/r") == ["/r/Two.take"]
-        let refused = try { let _ = rolling.library.rename("/r/Two.take", "Three")?; false } catch { rolling.library.Refused { .. } => true }
-        assert refused
-        rolling.take.finished("/r/Two.take")
-        assert rolling.library.list("/r", []).len() == 2 && rolling.library.unfinished("/r").is_empty()
-    }
+    assert rolling.export.maker(".Demo 2.mp4.42.part", "/a/Demo 1.mp4") == 0
+        && rolling.export.maker("Demo 1.mp4", "/a/Demo 1.mp4") == 0
 }
 
 /// A red square on a grey ground with a little pattern, its middle at (`x`, `y`) in cells.
 fn picture(x: f64, y: f64, hidden: bool) -> rolling.follow.Patch {
     let cells: Vec<f64> = []
-    for cy in 0..80i64 { for cx in 0..120i64 {
-        let inside = !hidden && std.f64.abs(cx.to_f64() + 0.5 - x) <= 7.0 && std.f64.abs(cy.to_f64() + 0.5 - y) <= 7.0
-        let ground = 120.0 + ((cx * 7 + cy * 3) % 11).to_f64()
-        cells.push(if inside { 40.0 } else { ground })
-        cells.push(if inside { 50.0 } else { ground })
-        cells.push(if inside { 230.0 } else { ground })
-    } }
+    for cy in 0..80i64 {
+        for cx in 0..120i64 {
+            let inside = !hidden
+                && std.f64.abs(cx.to_f64() + 0.5 - x) <= 7.0
+                && std.f64.abs(cy.to_f64() + 0.5 - y) <= 7.0
+            let ground = 120.0 + ((cx * 7 + cy * 3) % 11).to_f64()
+            cells.push(if inside { 40.0 } else { ground })
+            cells.push(if inside { 50.0 } else { ground })
+            cells.push(if inside { 230.0 } else { ground })
+        }
+    }
     rolling.follow.Patch { x: 0, y: 0, w: 120, h: 80, cells }
 }
 
@@ -226,66 +39,44 @@ test "the camera's eye keeps up with a moving thing, and finds it after it was h
 test "the camera's eye gives up on what never comes back" {
     let h = rolling.follow.hunt(picture(20.0, 40.0, false), 20.0, 40.0, 0.0)
     let given_up = false
-    for i in 1..75u64 { if !h.look(picture(0.0, 0.0, true), i.to_f64() / 30.0) { given_up = true; break } }
+    for i in 1..75u64 {
+        if !h.look(picture(0.0, 0.0, true), i.to_f64() / 30.0) {
+            given_up = true
+            break
+        }
+    }
     assert given_up && h.at < 1.7
 }
 
-test "how late a line is heard can be measured" {
-    let piece: Vec<f32> = []
-    // Bursts of different lengths, as words are.
-    for i in 0..8000u64 { let on = i < 1200 || i > 2000 && i < 2600 || i > 4000 && i < 6800; piece.push(if on { if i % 8 < 4 { 0.5f32 } else { -0.5f32 } } else { 0.0f32 }) }
-    let whole: Vec<f32> = []
-    for _i in 0..16800u64 { whole.push(0.0f32) }
-    for p in piece { whole.push(p) }
-    for _i in 0..8000u64 { whole.push(0.0f32) }
-    let (off, like) = rolling.sound.lag(whole, piece, 2.0)
-    assert std.f64.abs(off - 0.1) < 0.011 && like > 0.95
-    // To the sample, not only to the hundredth.
-    let (close, _) = rolling.sound.lag(whole, piece, 2.0965)
-    assert std.f64.abs(close - 0.0035) < 0.0005
-    let (_, silent) = rolling.sound.lag([0.0f32 for _i in 0..30000u64], piece, 1.0)
-    assert silent == 0.0
-}
-
-test "a line that was cut out takes its caption with it" {
-    let t = rolling.track.Track { app: "A", width: 100.0, height: 100.0, seconds: 10.0, captions: [], samples: [at(0.0, false), at(10.0, false)] }
-    let e = rolling.edit.Edit {}
-    e.lines = [rolling.track.Line { t: 1.0, text: "One two", seconds: 1.0, file: "a.caf" }, rolling.track.Line { t: 5.0, text: "Three four", seconds: 2.0, file: "b.caf" }]
-    e.captions = [rolling.track.Caption { start: 1.0, end: 2.0, text: "One two", beats: [0.0, 0.5] }, rolling.track.Caption { start: 5.0, end: 7.0, text: "Three four", beats: [0.0, 0.5] }]
-    let look = rolling.look.Look {}
-    look.pauses = .Keep
-    assert rolling.words.cues(t, e, look).len() == 2
-    e.cut(4.5, 5.5, 10.0)
-    let cues = rolling.words.cues(t, e, look)
-    assert cues.len() == 1 && cues[0].2 == "One two"
-}
-
-test "shortcuts are read by any of their names, and drawn as the Mac draws them" {
-    assert rolling.keys.caps("Shift+Command+S") == ["⇧", "⌘", "S"]
-    for k in ["home", "end", "pageup", "pagedown", "f1", "f12", "forwarddelete", "[", "'", "\\", "="] { assert rolling.keys.chord(k).is_some() }
-    assert rolling.keys.written("Command+Enter") == rolling.keys.written("cmd+return")
-}
-
-test "help knows every command, and says when it doesn't know a word" {
-    for c in ["record", "run", "check", "stop", "status", "mark", "render", "sync", "cut", "zoom", "track", "clip", "split", "merge", "timeline", "change", "move", "copy", "remove", "clean", "add", "title", "caption", "music", "camera", "look", "edit", "undo", "redo", "say", "voices", "voice", "key", "list", "recover", "rename", "delete", "folder", "preset", "shader", "font", "settings", "install-cli", "uninstall-cli", "skill", "update", "windows", "displays", "elements", "all"] { assert rolling.help.knows(c) }
-    assert !rolling.help.knows("nonsense")
-    // Every look option is on its page.
-    let page = rolling.help.topic("look")
-    for p in (rolling.look.Look {}).pairs() { assert page.contains(p.0) }
-}
-
 test "the camera stays back while two pointers are at work" {
-    let t = rolling.track.Track { app: "A", width: 100.0, height: 100.0, seconds: 20.0, captions: [], samples: [at(1.0, false), at(2.0, true), at(2.1, false), at(12.0, true), at(12.1, false)] }
+    let t = rolling.track.Track {
+        app: "A"
+        width: 100.0
+        height: 100.0
+        seconds: 20.0
+        captions: []
+        samples: [at(1.0, false), at(2.0, true), at(2.1, false), at(12.0, true), at(12.1, false)]
+    }
     let e = rolling.edit.from(t)
     assert e.shots(t, rolling.look.Look {}).len() == 2
     t.others = [rolling.track.Hand { samples: [at(1.5, false), at(2.5, false)] }]
     let one = e.shots(t, rolling.look.Look {})
     assert one.len() == 1 && one[0].start > 10.0
 }
+
 fn at(t: f64, down: bool) -> rolling.track.Sample { rolling.track.Sample { t, x: 50.0, y: 50.0, down } }
 
 test "a zoom that was asked for takes only its own time from the ones for clicks" {
-    let t = rolling.track.Track { app: "A", width: 100.0, height: 100.0, seconds: 20.0, captions: [], samples: [at(1.0, false), at(2.0, true), at(2.1, false), at(4.0, true), at(4.1, false), at(6.0, true), at(6.1, false)] }
+    let t = rolling.track.Track {
+        app: "A"
+        width: 100.0
+        height: 100.0
+        seconds: 20.0
+        captions: []
+        samples: [
+            at(1.0, false), at(2.0, true), at(2.1, false), at(4.0, true), at(4.1, false), at(6.0, true), at(6.1, false)
+        ]
+    }
     let e = rolling.edit.from(t)
     let own = e.shots(t, rolling.look.Look {})
     e.zooms = [rolling.track.Zoom { start: 5.0, end: 12.0 }]
@@ -297,7 +88,9 @@ test "a zoom that was asked for takes only its own time from the ones for clicks
 }
 
 test "the camera stays after a click as long as it's told to" {
-    let clicks: Vec<rolling.track.Click> = [rolling.track.Click { t: 2.0, x: 1.0, y: 1.0 }, rolling.track.Click { t: 9.0, x: 1.0, y: 1.0 }]
+    let clicks: Vec<rolling.track.Click> = [
+        rolling.track.Click { t: 2.0, x: 1.0, y: 1.0 }, rolling.track.Click { t: 9.0, x: 1.0, y: 1.0 }
+    ]
     let brief = rolling.camera.shots(clicks, 20.0, 0.5, 1.0)
     assert brief.len() == 2 && brief[0].end == 3.0
     let long = rolling.camera.shots(clicks, 20.0, 0.5, 4.0)
@@ -306,157 +99,51 @@ test "the camera stays after a click as long as it's told to" {
     assert rolling.camera.shots(clicks, 20.0, 0.5, 6.0).len() == 1
 }
 
-test "a subtitle makes way for the next one" {
-    let t = rolling.track.Track { app: "A", width: 100.0, height: 100.0, seconds: 10.0, samples: [], captions: [
-        rolling.track.Caption { start: 1.0, end: 3.2, text: "one" }, rolling.track.Caption { start: 3.0, end: 5.0, text: "two" }, rolling.track.Caption { start: 6.0, end: 7.0, text: "three" }
-    ] }
-    let c = rolling.words.cues(t, rolling.edit.from(t), rolling.look.Look { pauses: .Keep })
-    assert c.len() == 3 && c[0].1 == c[1].0 && c[1].1 == 5.0 && c[2].1 == 7.0
-}
-
 /// A bright knob on a line, or the line alone, as when a slider's knob turns to glass.
 fn slider(x: f64, knob: bool) -> rolling.follow.Patch {
     let cells: Vec<f64> = []
-    for cy in 0..60i64 { for cx in 0..160i64 {
-        let on = knob && std.f64.hypot(cx.to_f64() + 0.5 - x, cy.to_f64() + 0.5 - 30.0) <= 4.5
-        let line = cy == 30 && cx > 10 && cx < 150
-        let v = if on { 230.0 } else if line { 110.0 } else { 30.0 }
-        for _k in 0..3u64 { cells.push(v) }
-    } }
+    for cy in 0..60i64 {
+        for cx in 0..160i64 {
+            let on = knob && std.f64.hypot(cx.to_f64() + 0.5 - x, cy.to_f64() + 0.5 - 30.0) <= 4.5
+            let line = cy == 30 && cx > 10 && cx < 150
+            let v = if on { 230.0 } else if line { 110.0 } else { 30.0 }
+            for _k in 0..3u64 { cells.push(v) }
+        }
+    }
     rolling.follow.Patch { x: 0, y: 0, w: 160, h: 60, cells }
 }
 
 test "a thing that turns see-through is out of sight, not somewhere along the line behind it" {
     let h = rolling.follow.hunt(slider(40.0, true), 40.0, 30.0, 0.0)
-    for i in 1..11u64 { let t = i.to_f64() / 30.0; assert h.look(slider(40.0 + t * 60.0, true), t) && std.f64.abs(h.x - 40.0 - t * 60.0) < 1.5 }
+    for i in 1..11u64 {
+        let t = i.to_f64() / 30.0
+        assert h.look(slider(40.0 + t * 60.0, true), t) && std.f64.abs(h.x - 40.0 - t * 60.0) < 1.5
+    }
     let last = h.seen
     for i in 11..21u64 { let _ = h.look(slider(0.0, false), i.to_f64() / 30.0) }
     assert h.seen == last
 }
 
-test "limits are said the way people write numbers" {
-    assert rolling.look.said(30.0) == "30" && rolling.look.said(0.08) == "0.08" && rolling.look.said(14.6613) == "14.66" && rolling.look.said(0.5) == "0.5"
-}
-
-test "a glass window's corners are believed when three of them agree" {
-    assert rolling.capture.agreed([10, 10, 10, 10]) == 10
-    assert rolling.capture.agreed([10, 11, 25, 10]) == 10
-    assert rolling.capture.agreed([10, 25, 0, 11]) == 0
-    assert rolling.capture.agreed([0, 0, 0, 0]) == 0
-}
-
-test "the quality can be a number, and switches can be true or false" {
-    let l = rolling.look.Look {}
-    rolling.cli.dress(mut l, "quality", "3")?
-    rolling.cli.dress(mut l, "window-buttons", "false")?
-    assert l.quality == 3 && !l.window_buttons
-}
-
-test "a window's top can't be cut off, and there is one name for each option" {
-    for name in ["title-bar", "trim", "aspect", "no-cursor", "cut-idle"] {
-        let l = rolling.look.Look {}
-        let refused = false
-        rolling.cli.dress(mut l, name, "off") catch { rolling.cli.Usage { .. } => refused = true }
-        assert refused
+test "frames close together on a sheet each say their own time, which leads back to them" {
+    assert rolling.export.stamp(80, 60.0, 90.0) == "1.3"
+    for fps in [24.0f64, 30.0, 60.0] {
+        let last = ""
+        for n in 0..200u64 {
+            let said = rolling.export.stamp(n, fps, 1.0)
+            assert said != last
+            last = said.clone()
+            assert std.f64.floor((rolling.numbers.parse(said) ?? -1.0) * fps + 0.001).to_u64() == n
+        }
     }
 }
 
-// ---- Kokoro ----
-
-fn as_said(text: str) -> str { std.text.join(rolling.phonemes.spoken(rolling.phonemes.written(text)), " ") }
-
-test "numbers, times and money are read as people say them" {
-    assert as_said("At 3:30 PM on May 5, 2024.") == "At three thirty P M on May fifth, twenty twenty four."
-    assert as_said("Call at 10:05, 9 a.m. or 5pm.") == "Call at ten oh five, nine A M or five P M."
-    assert as_said("$42.50, $5 million or £1.") == "forty two dollars fifty cents, five million dollars or one pound."
-    assert as_said("1,200 of 3.14 and 15%") == "one thousand two hundred of three point one four and fifteen percent"
-    assert as_said("The 1st, 22nd and 1990s") == "The first, twenty second and nineteen nineties"
-    assert as_said("5 km, 3.5MB, 72°F and 1 ft") == "five kilometers, three point five megabytes, seventy two degrees Fahrenheit and one foot"
-    assert rolling.phonemes.year(2005) == "two thousand five"
-    assert rolling.phonemes.year(1905) == "nineteen oh five"
-    assert rolling.phonemes.ordinal(120) == "one hundred twentieth"
-    assert rolling.phonemes.cardinal(1_000_015) == "one million fifteen"
-}
-
-test "short forms, links and signs are read out" {
-    assert as_said("Dr. Smith vs. Mr. Lee, e.g. tall & strong.") == "doctor Smith versus mister Lee, for example tall and strong."
-    assert as_said("Open example.com/docs and press Cmd+S.") == "Open example dot com slash docs and press command S."
-    assert as_said("He lives on 5th St. near St. Paul.") == "He lives on fifth street near saint Paul."
-    assert as_said("I said no. Then 1080p.") == "I said no. Then ten eighty p."
-    // One entry for each written word, so captions stay in step.
-    assert rolling.phonemes.spoken(rolling.phonemes.written("a  b\n1,200 — c")).len() == 5
-}
-
-test "a text is said a sentence at a time" {
-    let words = rolling.phonemes.written("Dr. Smith left. Version 2.0 is out! J. Lee, e.g. a friend, stayed? yes. The end.")
-    let parts = [std.text.join(words.slice(p.0, p.1), " ") for p in rolling.phonemes.sentences(words)]
-    assert parts == ["Dr. Smith left.", "Version 2.0 is out!", "J. Lee, e.g. a friend, stayed? yes.", "The end."]
-    assert rolling.phonemes.sentences([]).is_empty()
-}
-
-fn book() -> rolling.phonemes.Dictionary {
-    let d = rolling.phonemes.Dictionary {}
-    for w in [("hello", "həlˈO"), ("there", "ðɛɹ"), ("roll", "ɹˈOl"), ("boss", "bˈɔs"), ("bath", "bˈæθ")] { let _ = d.lower.insert(w.0.clone(), w.1.clone()) }
-    for w in [("A", "ˈA"), ("P", "pˈi"), ("I", "ˈI")] { let _ = d.cased.insert(w.0.clone(), w.1.clone()) }
-    d
-}
-
-/// The numbers of the sounds in `text`.
-fn sounds(text: str, british: bool = false) -> Vec<u32> {
-    let unknown: Vec<str> = []
-    rolling.phonemes.sounds(book(), rolling.phonemes.spoken(rolling.phonemes.written(text)), 0, british, mut unknown).ids
-}
-
-test "words become the numbers the voice knows sounds by" {
-    // h ə l ˈ O , and a space, then ð ɛ ɹ .
-    assert sounds("Hello, there.") == [50, 83, 54, 156, 31, 3, 16, 81, 86, 123, 4]
-    assert sounds("RollBoss") == sounds("roll boss")
-    assert sounds("API") == sounds("A P I")
-    assert sounds("APIs").len() == sounds("API").len() + 1
-    // An s after a hiss is a syllable of its own.
-    assert sounds("boss's").len() == sounds("boss").len() + 2
-    assert sounds("rolls").len() == sounds("roll").len() + 1
-    assert rolling.phonemes.british("bath", "bˈæθ") == "bˈɑːθ"
-    assert rolling.phonemes.british("water", "wˈɔɾəɹ") == "wˈɔːtə"
-    assert rolling.phonemes.british("new", "nˈu") == "njˈuː"
-    assert sounds("bath", true) != sounds("bath")
-}
-
-test "a word nobody knows is asked about once" {
-    let unknown: Vec<str> = []
-    let l = rolling.phonemes.sounds(book(), ["hello", "Zorblax", "zorblax."], 0, false, mut unknown)
-    assert unknown == ["zorblax"]
-    assert l.of[0] == 0
-}
-
-test "a line too long to say at once parts at a pause" {
-    let words = rolling.phonemes.written("hello there hello, there hello there hello")
-    let unknown: Vec<str> = []
-    let (a, b) = rolling.phonemes.halves(words, rolling.phonemes.sounds(book(), words, 0, false, mut unknown))
-    assert a.of[a.of.len() - 1] == 2
-    assert b.of[0] == 3
-}
-
-test "pieces of speech meet without a click" {
-    let all: Vec<f32> = Vec.filled(1000, 0.5f32)
-    assert rolling.kokoro.join(mut all, Vec.filled(1000, 0.5f32)) == 880
-    assert all.len() == 1880
-    for i in 1..all.len() { assert std.f32.abs(all[i] - all[i - 1]) < 0.02 }
-    let none: Vec<f32> = []
-    assert rolling.kokoro.join(mut none, [0.1f32, 0.2]) == 0
-    assert none.len() == 2
-}
-
-test "a word lights up when its sound starts" {
-    // Quiet, sound from 0.1 s to 0.2 s, quiet, and sound again from 0.3 s.
-    let s: Vec<f32> = []
-    for i in 0..9600u64 { s.push(if i >= 2400 && i < 4800 || i >= 7200 { 0.5f32 } else { 0.0 }) }
-    let w = rolling.kokoro.fitted(s, [(0u64, 6000u64), (7440u64, 9600u64)])
-    assert w == [(2400, 4800), (7200, 9600)]
-}
-
-test "Kokoro's voices have names people can read" {
-    assert rolling.kokoro.called("bm_george") == ("George", "British man")
-    assert rolling.kokoro.is_ours("af_heart")
-    assert !rolling.kokoro.is_ours("com.apple.voice.compact.en-US.Samantha")
+test "a title with no letters, or thousands in one word, still has a sheet a graphics card can hold" {
+    let none: Vec<rolling.letters.Piece> = []
+    let (w, h) = rolling.letters.packed(mut none, 30.0, 1.0)
+    assert w >= 1.0 && h >= 1.0
+    let long: Vec<rolling.letters.Piece> = [
+        rolling.letters.Piece { x: 0.0, y: 0.0, hx: 400_000.0, hy: 60.0, first: 0, last: 1, u: 0.0, v: 0.0 }
+    ]
+    let fine = rolling.letters.fitted(mut long, 30.0, 4.0)
+    assert fine.0 > 0.0 && fine.1 <= 8192.0 && fine.2 <= 8192.0
 }

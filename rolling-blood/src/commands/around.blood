@@ -1,0 +1,110 @@
+/// Looking around: the windows and displays that are open, what a script can name in an app, and what macOS allows.
+namespace rolling.cli
+
+pub fn windows(
+    mut w: Words
+) needs { rolling.mac.C, std.sys.Stdio, std.Unsafe } fails { Usage, rolling.capture.Failed } {
+    let json = w.has("json")
+    w.done()?
+    let parts: Vec<str> = []
+    for x in rolling.capture.windows()? {
+        if json {
+            parts.push(
+                "{\"id\":${x.id},\"app\":${std.json.encode(x.app)},\"title\":${std.json.encode(x.title)},\"width\":${x.width},\"height\":${x.height}}",
+            )
+        } else {
+            out("${x.id}\t${x.app}\t${x.title}\t${x.width.to_u64()}x${x.height.to_u64()}")
+        }
+    }
+    if json { out("[${std.text.join(parts, ",")}]") }
+}
+
+pub fn displays(mut w: Words) needs { rolling.mac.C, std.sys.Stdio, std.Unsafe } fails { Usage } {
+    let json = w.has("json")
+    w.done()?
+    let parts: Vec<str> = []
+    let n: u64 = 0
+    for d in rolling.capture.displays() {
+        n += 1
+        let main = d.0 == rolling.mac.C.main_display()
+        if json {
+            parts.push(
+                "{\"number\":$n,\"name\":${std.json.encode(d.1)},\"width\":${d.2.w},\"height\":${d.2.h},\"main\":$main}"
+            )
+        } else {
+            out("$n\t${d.1}\t${d.2.w.to_u64()}x${d.2.h.to_u64()}${if main { "\tmain" } else { "" }}")
+        }
+    }
+    if json { out("[${std.text.join(parts, ",")}]") }
+}
+
+/// Lists what a script can name in an app.
+pub fn elements(
+    mut w: Words
+) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails {
+    Usage, Oops, rolling.capture.Failed, rolling.direct.Lost
+} {
+    let role = w.take("role") ?? ""
+    let json = w.has("json")
+    let app = w.take("app") ?? if w.values.len() > 0 { w.values[0].clone() } else { "" }
+    let title = w.take("window") ?? ""
+    w.done()?
+    if app.is_empty() { fail Usage { why: "Use it like this: rolling elements APP [--window TITLE] [--role button]" } }
+    let setup = rolling.script.Setup { apps: [rolling.script.App { app, window: title }] }
+    let (windows, cast) = rolling.direct.gather(setup)?
+    let origin = rolling.capture.window_origin(windows[0].id, rolling.mac.Point { x: 0.0, y: 0.0 })
+    let parts: Vec<str> = []
+    // Chrome and apps made with it only show their page once something has looked for it.
+    let all = rolling.ax.list(cast[0].window)
+    for i in 0..6u64 {
+        let _ = rolling.mac.C.usleep(350_000)
+        let more = rolling.ax.list(cast[0].window)
+        let same = more.len() == all.len()
+        all = more
+        if same { break }
+    }
+    for t in all {
+        if !rolling.ax.role_fits("AX${t.role}", role) { continue }
+        let label = t.label.replace("\n", " ")
+        // Cut between letters, never inside one.
+        let short = if label.len() > 80 { "${label[0..label.floor_char_boundary(80)]}…" } else { move label }
+        let x = (t.place.x + t.place.w / 2.0 - origin.x).to_i64()
+        let y = (t.place.y + t.place.h / 2.0 - origin.y).to_i64()
+        if json {
+            parts.push(
+                "{\"role\":${std.json.encode(t.role)},\"label\":${std.json.encode(short)},\"id\":${std.json.encode(t.id)},\"x\":$x,\"y\":$y,\"width\":${t.place.w},\"height\":${t.place.h}}",
+            )
+        } else { out("${t.role}\t$short\t$x,$y${if t.id.is_empty() { "" } else { "\tid=${t.id}" }}") }
+    }
+    if json { out("[${std.text.join(parts, ",")}]") }
+}
+
+/// Says whether macOS lets Rolling film and work other apps, and asks for what is missing.
+pub fn check(w: Words) needs { rolling.mac.C, std.sys.Process, std.sys.Stdio, std.Unsafe } fails { Usage, Oops } {
+    w.done()?
+    let films = rolling.mac.C.may_record()
+    let works = rolling.mac.C.ax_trusted()
+    out("Screen Recording   ${if films { "on" } else { "off: needed to film anything" }}")
+    out("Accessibility      ${if works { "on" } else { "off: needed for scripts, and to size or place windows" }}")
+    if films && works { return }
+    // Asking is also what puts Rolling on the list there.
+    if !films { let _ = rolling.mac.C.ask_record() }
+    if !works {
+        let _ = rolling.mac.C.ax_ask(
+            rolling.mac.C.with2(
+                rolling.mac.C.class(c"NSDictionary"),
+                rolling.mac.C.sel(c"dictionaryWithObject:forKey:"),
+                rolling.mac.yes(),
+                rolling.mac.string("AXTrustedCheckOptionPrompt"),
+            ),
+        )
+    }
+    // An app's own command counts as the app, whatever it is run from. Any other counts as what runs it.
+    fail Oops {
+        why: if rolling.update.home().is_empty() {
+            "Turn on what is off in System Settings, Privacy & Security, for the app you run rolling from. Then open that app again."
+        } else {
+            "Turn on Rolling for what is off, in System Settings, Privacy & Security. Then run this again."
+        }
+    }
+}

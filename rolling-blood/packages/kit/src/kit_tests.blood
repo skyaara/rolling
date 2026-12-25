@@ -1,0 +1,520 @@
+/// What every part promises wherever it stands: it has a name that is read out, its words fit, and it sends
+/// what it should and nothing else. These draw parts for real, without a window, and press them.
+namespace kit
+
+/// What the parts here send.
+@derive(Copy, Eq, Show)
+enum Did { Pressed, Set(f64), Chose(u64), Steered(Steer), Hung, Typed, Over(bool), Back, Less, More, Pulled(f32, bool) }
+
+/// Letters that are drawn as wide as `measure_text` says they are where there is no Mac to ask.
+const LETTERS: ui.OutlineText = ui.OutlineText { advance: 7.8 }
+
+/// The window everything here is drawn in.
+const WIDE_BY: (f32, f32) = (900.0, 700.0)
+
+/// What is on show in it.
+enum Part {
+    /// One of every part that can be pressed.
+    Everything
+    /// The same button in each weight: its words, height and typeface, and whether it is off.
+    Weights(str, f32, u8, bool)
+    /// A row of choices with these names, without a name of its own and with one, this wide.
+    Choices(Vec<str>, f32)
+    /// Two buttons that share a row this wide, or don't.
+    Both(f32)
+    /// What is only as wide as its words.
+    Labels(Vec<str>)
+    Menu(Hung<Did>)
+    Slider(Slide)
+    /// Every kind of button that can be switched off, and whether it is.
+    Switched(bool)
+    AnEdge(Edge)
+    ABar
+}
+
+fn draw(on: Part, mut v: ui.View<Did>) {
+    // What is drawn first fills the window, whatever it asks for.
+    v.stack("window", ui.Box { h: .Fill }) { mut v => part(on, mut v) }
+}
+fn part(on: Part, mut v: ui.View<Did>) {
+    match on {
+        .Everything => v.row("all", ui.Box { h: .Fill }) { mut v => everything(mut v) }
+        .Weights(label, tall, letters, off) => v.col("all", ui.Box { gap: NEAR }) { mut v =>
+            weights(label, tall, letters, off, mut v)
+        }
+        .Choices(names, w) => v.col("all", ui.Box { gap: NEAR }) { mut v => choices(names, w, mut v) }
+        .Both(w) => sharing(w, mut v)
+        .Labels(all) => v.col("all", ui.Box { gap: NEAR }) { mut v => labels(all, mut v) }
+        .Menu(h) => hanging(mut v, h, WIDE_BY.0, WIDE_BY.1) { how => .Steered(how) }
+        .Slider(s) => slider(mut v, "s", "Glow", s) { x => .Set(x) }
+        .Switched(off) => v.col("all", ui.Box { gap: NEAR }) { mut v => switched(off, mut v) }
+        .AnEdge(way) => an_edge(way, mut v)
+        .ABar => a_bar(mut v)
+    }
+}
+
+/// It drawn. The second time, whatever slides has arrived.
+fn drawn(on: Part) -> ui.Scene<Did> {
+    let shell = ui.FakeShell {}
+    let w = ui.Scene.open<Did>(1024, WIDE_BY.0, WIDE_BY.1)
+    w.prefer(.Instant)
+    for _ in 0..2 { let _ = w.step_with(on, mut shell, LETTERS, draw) }
+    w
+}
+
+/// What is on show, and what it has sent.
+struct Heard { on: Part, got: Vec<Did> = [] }
+
+/// What comes of doing all this to it, one after the other.
+fn sent(on: Part, all: Vec<ui.Input>) -> Vec<Did> {
+    let w = drawn(on)
+    let p = Heard { on: on.clone() }
+    for i in all {
+        w.input_with(mut p, i, { p, mut v => draw(p.on, mut v) }, { mut p, move m, move c =>
+            p.got.push(m)
+            move c
+        })
+    }
+    p.got
+}
+
+fn says(w: ui.Scene<Did>, i: u64) -> str { said_by(w.slab.v.decl, i) }
+
+/// Which node the button called `name` is, or past the end.
+fn button_at(w: ui.Scene<Did>, name: str) -> u64 {
+    let d = w.slab.v.decl
+    for i in 0..d.len() { if d.kind[i] is .Button && says(w, i) == name { return i } }
+    std.u64.MAX
+}
+fn rect_at(w: ui.Scene<Did>, name: str) -> ui.Rect {
+    let i = button_at(w, name)
+    if i == std.u64.MAX { ui.Rect.zero() } else { w.slab.shown.presented[i] }
+}
+fn spoken(w: ui.Scene<Did>, name: str) -> str {
+    let i = button_at(w, name)
+    if i == std.u64.MAX { "" } else { w.a11y.speak(w.slab.v.decl.id[i]) }
+}
+
+/// A press in the middle of a place, by the pointer.
+fn click(r: ui.Rect) -> Vec<ui.Input> {
+    let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
+    [.Move { x, y }, .Down { x, y }, .Up { x, y }]
+}
+
+/// Words that don't fit where they are drawn, or nothing. The names a menu's button cuts short are let be.
+fn cut_off(on: Part) -> str {
+    let w = drawn(on)
+    let d = w.slab.v.decl
+    for i in 0..d.len() {
+        if d.text_len[i] == 0 || d.font[i].size_pt <= 0.0 || w.slab.shown.alpha[i] <= 0.02 { continue }
+        let r = w.slab.shown.presented[i]
+        let room = r.w - d.pad[i].left - d.pad[i].right
+        if ui.engine.TextSystem.line(LETTERS, d.font[i], d.bytes, d.text_at[i], d.text_len[
+            i
+        ]).w > room + 0.5 {
+            return "${says(w, i)} in $room"
+        }
+        if r.x < -0.5 || r.right() > WIDE_BY.0 + 0.5 { return "${says(w, i)} from ${r.x} to ${r.right()}" }
+    }
+    for f in ui.lint_layout(w, ui.LayoutLintConfig { row_align_tol_pt: 0.0 }) {
+        if f.rule is .ContentOverflow | .SiblingOverlap | .ZeroSizeInteractive {
+            return "${f.rule.slug()}: ${f.detail}, ${says(w, f.node.to_u64())}"
+        }
+    }
+    ""
+}
+
+const WEIGHTS: [Weight; 4] = [.Main(ACCENT), .Soft, .Bare, .Dried]
+const NAMED: [str; 32] = [
+    "Render video", "Add title", "New recording", "Speaking", "Stop rendering", "Rename", "Close", "Sound"
+    "example.org", "Glow", "Shadow", "Window", "Camera", "Folder", "Join", "Frame", "Lisbon", "Red", "Dusk", "Yours"
+    "Remove Yours", "Left", "Zoom", "Resize the list", "Name", "Hue", "Shade", "16:9", "Scene", "Files", "Undo", "Font"
+]
+
+/// One of every part that can be pressed.
+fn everything(mut v: ui.View<Did>) {
+    v.col("one", ui.Box { w: .Fixed(400.0) }) { mut v =>
+        beside(mut v, "buttons") { mut v =>
+            button(mut v, "a", "Render video", .Main(ACCENT), .Hug, false, .Pressed)
+            slim_button(mut v, "b", "Add title", .Soft, .Hug, false, .Pressed)
+            button_with(mut v, "c", "record.circle", "New recording", .Bare, .Hug, false, false, .Pressed)
+        }
+        beside(mut v, "work") { mut v =>
+            button_with(mut v, "d", "waveform", "Speaking", .Soft, .Hug, false, true, .Pressed)
+            making(mut v, "e", "Rendering", "Stop rendering", 0.4, 160.0, ACCENT, .Pressed)
+        }
+        beside(mut v, "icons") { mut v =>
+            icon(mut v, "f", "Rename", "pencil", .Bare, false, .Pressed)
+            icon(mut v, "g", "Undo", "arrow.uturn.backward", .Bare, true, .Pressed)
+            small_icon(mut v, "h", "Close", "xmark", .Bare, false, .Pressed)
+            choice_icon(mut v, "i", "Sound", "speaker.wave.2", .Bare, false, true, .Pressed)
+            link(mut v, "j", "example.org", ui.ImageId.none(), .Pressed)
+        }
+        knob(mut v, "Glow", "40%", Slide { value: 0.4 }) { x => .Set(x) }
+        toggle(mut v, "Shadow", true, .Pressed)
+        segments(mut v, "shape", "Shape", ["Window", "16:9"], 1, 200.0) { i => .Chose(i) }
+        pages(mut v, "pages", [("Scene", "photo"), ("Camera", "rotate.3d")], 0, 200.0) { i => .Chose(i) }
+        pages_down(mut v, "down", [("Files", "folder"), ("Folder", "folder")], 0) { i => .Chose(i) }
+        opener(mut v, "font", "Font", "Plain", "Edited", 200.0, false) { _at => .Hung }
+        choice(mut v, "join", "Join", ["None", "Fade", "Slide", "Zoom", "Spin", "Wipe"], 1, Room { w: 300.0 }, { i =>
+            .Chose(i)
+        }, { move _menu => .Hung })
+    }
+    v.col("two", ui.Box { w: .Fixed(400.0) }) { mut v =>
+        heading(mut v, "Frame", "Off", false, .Pressed)
+        line(mut v, "row", "Lisbon", true, TALL, .None, .Pressed) { mut v => about(mut v, "Lisbon", "0:14") }
+        beside(mut v, "samples") { mut v =>
+            swatch(mut v, "Red", ACCENT, ACCENT, true, 60.0, .Pressed)
+            thumb(mut v, "Dusk", ui.ImageId.none(), false, 60.0, ROW, .Pressed)
+        }
+        own_thumb(mut v, "Yours", ui.ImageId.none(), false, 96.0, 60.0, .Pressed, .Back)
+        tile(mut v, "Left", true, 72.0, .Pressed) { mut _v, _w, _h => }
+        layer(mut v, "layer", "Zoom", "2×", ZOOMS, true, true, false, true, 90.0, SLIM, .Pressed)
+        v.stack("edge", ui.Box { w: .Fixed(5.0), h: .Fixed(40.0) }) { mut v =>
+            grip(
+                mut v, "grip", "Resize the list", "240 points", .Upright, false, .Some((.Less, .More)), .None, .Back
+            ) { e => .Pulled(e.x, e.kind is .End) }
+        }
+        setting(mut v, "Name") { mut v =>
+            field(mut v, "name", "Name", ui.TextField {}, .Fixed(200.0)) { move _c => .Typed }
+        }
+        shades(mut v, 200.0, 352.0, 0.8, 0.8, ACCENT, { x, _y => .Set(x) }, { x => .Set(x) })
+    }
+}
+
+test "everything that can be pressed has a name that is read out, and says how it stands" {
+    let w = drawn(.Everything)
+    // The cross of a picture of your own only comes with the pointer.
+    let on = rect_at(w, "Yours")
+    let none: u64 = 0
+    w.input_with(
+        mut none,
+        ui.Input.Move { x: on.x + 20.0, y: on.y + 40.0 },
+        { _a, mut v => draw(.Everything, mut v) },
+        { mut _a, move _m, move c => move c },
+    )
+    let shell = ui.FakeShell {}
+    for _ in 0..2 { let _ = w.step_with(Part.Everything, mut shell, LETTERS, draw) }
+    let d = w.slab.v.decl
+    let count: u64 = 0
+    for i in 0..d.len() {
+        if !(d.kind[i] is .Button) { continue }
+        count += 1
+        assert !says(w, i).trim().is_empty()
+        assert w.a11y.speak(d.id[i]).contains(says(w, i))
+    }
+    assert count >= NAMED.len()
+    for x in NAMED {
+        if spoken(w, x).is_empty() { let _ = dbg("nothing is called $x") }
+        assert !spoken(w, x).is_empty()
+    }
+    for x in [
+        ("Undo", "dimmed"), ("Speaking", "dimmed"), ("Glow", "40%"), ("Font", "Plain, Edited"), ("Join", "Fade")
+        ("16:9", "Shape"), ("Frame", "Off"), ("Resize the list", "240 points")
+    ] {
+        if !spoken(w, x.0).contains(x.1) { let _ = dbg("${x.0} is told as ${spoken(w, x.0)}") }
+        assert spoken(w, x.0).contains(x.1)
+    }
+}
+
+fn weights(label: str, tall: f32, letters: u8, off: bool, mut v: ui.View<Did>) {
+    for i in 0..WEIGHTS.len() {
+        v.row_ix(i, ui.Box { h: .Fixed(tall) }) { mut v =>
+            button_in(mut v, "b", label, WEIGHTS[i], .Hug, tall, letters, off, .Pressed)
+        }
+    }
+}
+
+test "the words on a button are never cut off, at any height and in any typeface" {
+    for label in ["OK", "Cancel", "Render video", "Allow Screen Recording", "Move to Trash and delete"] {
+        for tall in [SLIM, ROW, HIGH, TALL] {
+            for letters in [ui.FACE_REGULAR, ui.FACE_MEDIUM, ui.FACE_SEMIBOLD] {
+                for off in [false, true] {
+                    let on = Part.Weights(label.clone(), tall, letters, off)
+                    assert cut_off(on) == ""
+                    let r = rect_at(drawn(on), label)
+                    assert r.h == tall && (tall <= SLIM || r.w >= STUB)
+                }
+            }
+        }
+    }
+}
+
+fn choices(names: Vec<str>, w: f32, mut v: ui.View<Did>) {
+    for name in ["", "Shape"] {
+        v.col("under $name", ui.Box { w: .Fixed(w) }) { mut v =>
+            choice(
+                mut v,
+                "c",
+                name,
+                names,
+                names.len() - 1,
+                Room { w },
+                { i => .Chose(i) },
+                { move _menu => .Hung },
+            )
+        }
+    }
+}
+
+/// Beside each other while they fit, as a screen lays them.
+fn sharing(w: f32, mut v: ui.View<Did>) {
+    let both: Vec<str> = ["Say all again", "Remove all"]
+    let tall = stacks(mut v, both, w)
+    v.col("both", ui.Box { w: .Fixed(w) }) { mut v =>
+        if tall {
+            for l in both { button(mut v, l, l, .Soft, .Fixed(w), false, .Pressed) }
+        } else {
+            beside(mut v, "row") { mut v =>
+                for l in both { button(mut v, l, l, .Soft, .Fixed(each(w, 2)), false, .Pressed) }
+            }
+        }
+    }
+}
+
+test "a row of choices is whole at every width, as a rail or as a menu, and so are buttons that share a row" {
+    let all: [Vec<str>; 4] = [
+        ["On", "Off"], ["Gradient", "Colour", "Picture"], ["Window", "16:9", "4:3", "1:1", "9:16"]
+        ["None", "Fade", "Slide", "Zoom", "Spin", "Wipe", "Flip"]
+    ]
+    for k in 0..56u64 {
+        let wide = LEAST + 8.0 * k.to_f32()
+        for names in all {
+            let bad = cut_off(.Choices(names.clone(), wide))
+            if !bad.is_empty() { let _ = dbg("$wide: $bad") }
+            assert bad.is_empty()
+        }
+        assert cut_off(.Both(wide)) == ""
+    }
+}
+
+fn labels(all: Vec<str>, mut v: ui.View<Did>) {
+    for t in all {
+        v.row(t, ui.Box { h: .Fixed(ROW), gap: NEAR }) { mut v =>
+            tag(mut v, t, .Soft)
+            let long = stamp_w(mut v, t)
+            stamp(mut v, "stamp", t, false, long, 1.0)
+            link(mut v, "link", t, ui.ImageId.none(), .Pressed)
+        }
+    }
+}
+
+test "tags, times and links are as wide as what they say" {
+    let on = Part.Labels(["New", "Sample", "0:07.2", "1:11:11.1"])
+    assert cut_off(on) == ""
+    // A time keeps its width while its digits change.
+    let w = drawn(on)
+    assert stamp_w(mut w.slab.v, "0:11.1") == stamp_w(mut w.slab.v, "0:48.9")
+}
+
+/// A menu with every kind of line in it, the second name in use.
+fn some_menu(at: ui.Rect) -> Hung<Did> {
+    let h: Hung<Did> = menu_at("some", at)
+    h.add("Clean", false, .Chose(0))
+    h.add_noted("Dusk", "Warm, with slow moves", true, .Chose(1))
+    h.part(.Pressed)
+    h.add("Save as new preset…", false, .Chose(3))
+    h.add_drop("Delete Dusk", .Chose(4))
+    h
+}
+const UNDER: ui.Rect = ui.Rect { x: 100.0, y: 80.0, w: 200.0, h: ROW }
+
+test "the keys go through a menu from the one in use, over its lines, and take, or leave" {
+    let h = some_menu(UNDER)
+    assert h.state.open && h.ticked == 1
+    assert h.steer(.Next).is_none() && h.state.highlighted == .Some(3)
+    assert h.steer(.Next).is_none() && h.state.highlighted == .Some(4)
+    assert h.steer(.Prev).is_none() && h.state.highlighted == .Some(3)
+    assert h.steer(.First).is_none() && h.state.highlighted == .Some(0)
+    assert h.steer(.Last).is_none() && h.state.highlighted == .Some(4)
+    assert h.steer(.Enter) == .Some(.Chose(4)) && !h.state.open
+    // Closed, it hears nothing more.
+    assert h.steer(.Take(0)).is_none() && h.steer(.Enter).is_none()
+    let p = some_menu(UNDER)
+    assert p.steer(.Point(0)).is_none() && p.state.open
+    assert p.steer(.Take(3)) == .Some(.Chose(3)) && !p.state.open
+    let q = some_menu(UNDER)
+    assert q.steer(.Away).is_none() && !q.state.open
+}
+
+test "an open menu says what the keys and the pointer ask of it" {
+    let m = Part.Menu(some_menu(UNDER))
+    assert cut_off(m) == ""
+    for x in [
+        (ui.KeyIn.Down, Steer.Next), (.Up, .Prev), (.Home, .First), (.End, .Last), (.Enter, .Enter), (.Escape, .Away)
+    ] {
+        assert sent(m, [.Key { key: x.0 }]) == [Did.Steered(x.1)]
+    }
+    let on = rect_at(drawn(m), "Clean")
+    let taken = sent(m, click(on))
+    assert taken.contains(.Steered(.Point(0))) && taken[taken.len() - 1] == .Steered(.Take(0))
+    assert sent(m, click(ui.Rect.new(700.0, 600.0, 10.0, 10.0))) == [Did.Steered(.Away)]
+}
+
+test "a long menu rolls no further than its ends, and keeps the line the keys are on in sight" {
+    let names: Vec<str> = ["Font ${i + 1}" for i in 0..40u64]
+    for y in [80.0f32, 340.0, 660.0] {
+        let m: Hung<Did> = menu_of("fonts", ui.Rect.new(100.0, y, 200.0, ROW), names, 6) { i => .Chose(i) }
+        let place = m.place(WIDE_BY.0, WIDE_BY.1)
+        let seen = m.seen(WIDE_BY.0, WIDE_BY.1)
+        assert place.y >= 0.0 && place.y + place.h <= WIDE_BY.1 && place.h <= LIST
+        m.roll(-5000.0, WIDE_BY.0, WIDE_BY.1)
+        assert m.from == 0.0
+        m.roll(5000.0, WIDE_BY.0, WIDE_BY.1)
+        assert m.from == 40.0 * ITEM - seen
+        m.bring(true, WIDE_BY.0, WIDE_BY.1)
+        for how in [Steer.Next, .Last, .Prev, .First, .Next, .Next, .Last, .First] {
+            assert m.steer(how).is_none()
+            m.bring(false, WIDE_BY.0, WIDE_BY.1)
+            let at = (m.state.highlighted ?? 0).to_f32() * ITEM
+            assert m.from <= at && at + ITEM <= m.from + seen
+        }
+    }
+}
+
+test "a slider keeps to its limits and its steps, however it is moved" {
+    for s in [
+        Slide { value: 0.4, step: 0.01, usual: .Some(0.4) }
+        Slide { value: -20.0, low: -60.0, high: 60.0, step: 1.0, usual: .Some(0.0) }, Slide {
+            value: 24.0, low: 24.0, high: 60.0, step: 6.0
+        }
+        Slide { value: 1.5, low: 0.0, high: 1.5 }
+    ] {
+        let on = Part.Slider(s.clone())
+        let rail = rect_at(drawn(on), "Glow")
+        let y = rail.y + rail.h / 2.0
+        let all: Vec<ui.Input> = [.Down { x: rail.x + 2.0, y }]
+        for x in [-400.0f32, 3.0, 40.0, 77.0, 120.0, 155.0, 900.0] { all.push(.Move { x: rail.x + x, y }) }
+        all.push(.Up { x: rail.x + 900.0, y })
+        let got = sent(on, all)
+        let (least, most) = (s.high, s.low)
+        for g in got {
+            let .Set(x) = g else { continue }
+            assert x >= s.low - 0.0001 && x <= s.high + 0.0001
+            if s.step > 0.0 {
+                let steps = (x - s.low) / s.step
+                assert std.f64.abs(steps - std.f64.round(steps)) < 0.001
+            }
+            least = std.f64.min(least, x)
+            most = std.f64.max(most, x)
+        }
+        // From one end to the other, unless it was there already, when nothing is sent.
+        assert least <= s.low + 0.0001 || s.value == s.low
+        assert most >= s.high - 0.0001 || s.value == s.high
+        let id = id_said(drawn(on), "Glow")
+        for k in [ui.KeyIn.Left, .Right, .Home, .End] {
+            let one = sent(on, [.Focus { id }, .Key { key: k }])
+            assert one.len() == 1
+            let .Set(x) = one[0] else {
+                assert false
+                return
+            }
+            assert x >= s.low - 0.0001 && x <= s.high + 0.0001
+            if k is .Home { assert x == s.low }
+            if k is .End { assert x == s.high }
+        }
+        // Clicked twice, it goes back to what it comes as.
+        if s.usual is .Some(u) {
+            let twice = click(rail)
+            for i in click(rail) { twice.push(i.clone()) }
+            assert sent(on, twice).contains(.Set(u))
+        }
+    }
+}
+fn id_said(w: ui.Scene<Did>, name: str) -> ui.Id {
+    let i = button_at(w, name)
+    if i == std.u64.MAX { ui.Id.none() } else { w.slab.v.decl.id[i] }
+}
+
+fn switched(off: bool, mut v: ui.View<Did>) {
+    for i in 0..WEIGHTS.len() {
+        v.row_ix(i, ui.Box { h: .Fixed(HIGH), gap: NEAR }) { mut v =>
+            button(mut v, "a", "Button $i", WEIGHTS[i], .Hug, off, .Pressed)
+            slim_button(mut v, "b", "Slim $i", WEIGHTS[i], .Hug, off, .Pressed)
+            button_with(mut v, "c", "plus", "With $i", WEIGHTS[i], .Hug, off, false, .Pressed)
+            button_with(mut v, "d", "plus", "Busy $i", WEIGHTS[i], .Hug, false, off, .Pressed)
+            icon(mut v, "e", "Icon $i", "plus", WEIGHTS[i], off, .Pressed)
+            small_icon(mut v, "f", "Small $i", "plus", WEIGHTS[i], off, .Pressed)
+            choice_icon(mut v, "g", "Choice $i", "plus", WEIGHTS[i], off, false, .Pressed)
+        }
+    }
+}
+
+test "what is switched off sends nothing, by the pointer or the keys, and what is on sends once" {
+    for off in [true, false] {
+        let on = Part.Switched(off)
+        let w = drawn(on)
+        for i in 0..WEIGHTS.len() {
+            for kind in ["Button", "Slim", "With", "Busy", "Icon", "Small", "Choice"] {
+                let name = "$kind $i"
+                let id = id_said(w, name)
+                assert !id.is_none() && spoken(w, name).contains("dimmed") == off
+                let want: Vec<Did> = if off { [] } else { [.Pressed] }
+                assert sent(on, click(rect_at(w, name))) == want
+                assert sent(on, [.Focus { id }, .Key { key: .Enter }]) == want
+                assert sent(on, [.Activate { id }]) == want
+            }
+        }
+    }
+}
+
+/// An edge in the middle of the window, as a screen puts one there.
+fn an_edge(way: Edge, mut v: ui.View<Did>) {
+    let (w, h) = if way is .Upright { (5.0f32, 300.0f32) } else { (300.0f32, 5.0f32) }
+    put_at(mut v, "edge", 200.0, 100.0, w, h, ui.Style {}) { mut v =>
+        grip(
+            mut v,
+            "grip",
+            "Resize the list",
+            "240 points",
+            way,
+            false,
+            .Some((.Less, .More)),
+            .Some((.Over(true), .Over(false))),
+            .Back,
+        ) { e => .Pulled(if way is .Upright { e.x } else { e.y }, e.kind is .End) }
+    }
+}
+
+test "an edge is dragged both ways, put back with two clicks or a key, and moved with the arrows" {
+    for way in [Edge.Upright, .Level, .Unseen] {
+        let on = Part.AnEdge(way)
+        let w = drawn(on)
+        let r = rect_at(w, "Resize the list")
+        let id = id_said(w, "Resize the list")
+        let upright = way is .Upright
+        // All of the box it was put in can be taken hold of.
+        assert r == ui.Rect.new(200.0, 100.0, if upright { 5.0 } else { 300.0 }, if upright { 300.0 } else { 5.0 })
+        assert spoken(w, "Resize the list").contains("240 points")
+        let (x, y) = (r.x + 2.0, r.y + 2.0)
+        let to: f32 = if upright { 320.0 } else { 330.0 }
+        let got = sent(on, [.Move { x, y }, .Down { x, y }, .Move { x: 320.0, y: 330.0 }, .Up { x: 320.0, y: 330.0 }])
+        assert got.contains(.Over(true)) && !got.contains(.Back)
+        assert got.contains(.Pulled(to, false)) && got.contains(.Pulled(to, true))
+        assert sent(on, [.Move { x, y }, .Move { x: 600.0, y: 600.0 }]).contains(.Over(false))
+        assert !sent(on, [.Down { x, y }, .Up { x, y }]).contains(.Back)
+        assert sent(on, [.Down { x, y }, .Up { x, y }, .Down { x, y }, .Up { x, y }]).contains(.Back)
+        let (less, more) = if upright { (ui.KeyIn.Left, ui.KeyIn.Right) } else { (ui.KeyIn.Up, ui.KeyIn.Down) }
+        for k in [(less, Did.Less), (more, Did.More), (ui.KeyIn.Enter, Did.Back)] {
+            assert sent(on, [.Focus { id }, .Key { key: k.0 }]) == [k.1]
+        }
+    }
+}
+
+fn a_bar(mut v: ui.View<Did>) {
+    v.col("pane", ui.Box { w: .Fixed(300.0) }) { mut v =>
+        bar(mut v, "bar", TIGHT, APART, NEAR) { mut v =>
+            icon(mut v, "first", "First", "plus", .Bare, false, .Pressed)
+            v.space()
+            icon(mut v, "last", "Last", "plus", .Bare, false, .Pressed)
+        }
+        button(mut v, "under", "Under", .Soft, .Hug, false, .Pressed)
+    }
+}
+
+test "a bar is as tall as the ones beside it, and what is in it keeps clear of its ends" {
+    let w = drawn(.ABar)
+    let (first, last) = (rect_at(w, "First"), rect_at(w, "Last"))
+    assert first.x == APART && last.right() == 300.0 - NEAR
+    assert first.y == (BAR - ROW) / 2.0 && last.y == first.y && rect_at(w, "Under").y == BAR
+}

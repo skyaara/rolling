@@ -1,0 +1,9 @@
+/// Written English turned into the sounds a voice says, as numbers Kokoro knows them by. The order words
+/// are looked up in follows KokoroEnglishFrontend, from kokoro-coreml (github.com/mattmireles/kokoro-coreml),
+/// which has it from FluidAudio (github.com/FluidInference/FluidAudio), both Apache License 2.0. The dictionary
+/// isn't here: whoever asks looks up the words that are `needed`. It can't reach files, the network or the Mac.
+Package {
+    name: "phonemes"
+    src: "src"
+    caps: []
+}

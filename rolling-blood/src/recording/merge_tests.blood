@@ -1,12 +1,25 @@
 /// Two hands on one recording: the Studio, and the command line, a script or a voice at the same time.
 namespace rolling.words
 
-fn a_title(text: str, at: f64) -> rolling.edit.Title { rolling.edit.Title { start: at, end: at + 2.0, text: text.clone() } }
-fn a_line(text: str, file: str, t: f64) -> rolling.track.Line { rolling.track.Line { t, text: text.clone(), voice: "v", file: file.clone(), seconds: 1.5 } }
-fn said(l: rolling.track.Line, place: str) -> rolling.track.Caption { rolling.track.Caption { start: l.t, end: l.t + l.seconds, text: l.text.clone(), beats: [0.1, 0.5], place: place.clone() } }
+fn a_title(text: str, at: f64) -> rolling.edit.Title {
+    rolling.edit.Title { start: at, end: at + 2.0, text: text.clone() }
+}
+fn a_line(text: str, file: str, t: f64) -> rolling.track.Line {
+    rolling.track.Line { t, text: text.clone(), voice: "v", file: file.clone(), seconds: 1.5 }
+}
+fn said(l: rolling.track.Line, place: str) -> rolling.track.Caption {
+    rolling.track.Caption {
+        start: l.t, end: l.t + l.seconds, text: l.text.clone(), beats: [0.1, 0.5], place: place.clone()
+    }
+}
 fn before() -> rolling.edit.Edit {
     let one = a_line("Hello there", "say-1.caf", 1.0)
-    rolling.edit.Edit { titles: [a_title("One", 0.0), a_title("Two", 4.0)], lines: [one.clone()], captions: [said(one, "")], zooms: [rolling.track.Zoom { start: 2.0, end: 3.0, scale: 2.0 }] }
+    rolling.edit.Edit {
+        titles: [a_title("One", 0.0), a_title("Two", 4.0)]
+        lines: [one.clone()]
+        captions: [said(one, "")]
+        zooms: [rolling.track.Zoom { start: 2.0, end: 3.0, scale: 2.0 }]
+    }
 }
 
 test "what is moved in the Studio stays when a new line comes back" {
@@ -74,7 +87,9 @@ test "a line's captions keep the place they were given" {
 test "an edit that can't be read is put aside, never saved over" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/r/One.take")?
-        let track = rolling.track.Track { app: "Orders", width: 100.0, height: 80.0, seconds: 5.0, captions: [], samples: [] }
+        let track = rolling.track.Track {
+            app: "Orders", width: 100.0, height: 80.0, seconds: 5.0, captions: [], samples: []
+        }
         for n in 0..2u64 {
             std.sys.write_text(rolling.take.changes("/r/One.take"), "{\"titles\": [half $n")?
             assert rolling.take.is_damaged("/r/One.take")
@@ -88,7 +103,9 @@ test "an edit that can't be read is put aside, never saved over" {
 }
 
 test "a film cut off while its window was drawn larger is known to be" {
-    let t = rolling.track.Track { app: "Orders", width: 300.0, height: 240.0, seconds: 5.0, captions: [], samples: [], drawn: 3.0 }
+    let t = rolling.track.Track {
+        app: "Orders", width: 300.0, height: 240.0, seconds: 5.0, captions: [], samples: [], drawn: 3.0
+    }
     let back = std.json.decode<rolling.track.Track>(std.json.encode(t))?
     back.denser(back.drawn)
     assert back.width == 100.0 && back.dense == 3.0 && back.drawn == 1.0

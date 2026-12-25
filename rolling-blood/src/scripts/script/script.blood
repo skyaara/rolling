@@ -1,0 +1,181 @@
+/// What a script has done, as `rolling.program` tells it: what to film, then what to do in it, one
+/// step after another.
+namespace rolling.script
+
+/// Something in the window: by its name, by where it is, or wherever the pointer already is.
+@derive(Eq, Show)
+pub struct Target {
+    pub what: rolling.ax.Wanted = rolling.ax.Wanted {}
+    pub spot: bool = false
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub pointer: bool = false
+    /// A nudge from the middle of what was found.
+    pub dx: f64 = 0.0
+    pub dy: f64 = 0.0
+}
+
+pub fn Target.is_empty(t: Target) -> bool {
+    !t.spot && !t.pointer && t.what.text.is_empty() && t.what.role.is_empty() && t.what.id.is_empty()
+}
+
+/// How to say which target couldn't be found.
+pub fn Target.name(t: Target) -> str {
+    if !t.what.text.is_empty() { return "called \"${t.what.text}\"" }
+    if !t.what.id.is_empty() { return "with the id ${t.what.id}" }
+    "with the role ${t.what.role}"
+}
+
+@derive(Copy, Eq, Show)
+pub enum Do { Pause, Move, Click, Type, Key, Scroll, Drag, Zoom, ZoomOut, Camera, Wait, Mark, Say, Caption, Together }
+
+@derive(Eq, Show)
+pub struct Step {
+    /// Which line of the script it is on, or 0 when that is in another file.
+    pub line: u64 = 0
+    pub does: Do = .Pause
+    /// The app to do it in, from here on. Empty stays where it was.
+    pub app: str = ""
+    pub at: Target = Target {}
+    /// Where a drag ends.
+    pub to: Target = Target {}
+    pub text: str = ""
+    /// How long it takes, or nothing for its usual time.
+    pub seconds: f64 = -1.0
+    pub curve: str = ""
+    pub right: bool = false
+    pub twice: bool = false
+    pub cps: f64 = 14.0
+    pub dx: f64 = 0.0
+    pub dy: f64 = 0.0
+    /// 0 is as far as the look zooms.
+    pub scale: f64 = 0.0
+    pub follow: bool = false
+    pub track: bool = false
+    /// About how big what is followed is, in points, when it is only a place.
+    pub box: f64 = 80.0
+    pub time: f64 = 0.0
+    pub timeout: f64 = 10.0
+    pub gone: bool = false
+    pub value: str = ""
+    pub voice: str = ""
+    pub pace: f64 = 0.0
+    pub overlap: bool = false
+    pub place: str = ""
+    /// What a camera step says, as `rolling.path` reads it.
+    pub words: Vec<rolling.path.Said> = []
+    /// Steps done at the same time as each other.
+    pub lists: Vec<Vec<Step>> = []
+}
+
+/// A shortcut as menus show it: `cmd+s` is ⌘S.
+fn pressed(keys: str) -> str {
+    let out = ""
+    for part in keys.split("+") {
+        let k = std.text.ascii_lower_str(part.trim())
+        out.push(
+            if k == "cmd" || k == "command" {
+                "⌘"
+            } else if k == "shift" {
+                "⇧"
+            } else if k == "opt" || k == "option" || k == "alt" {
+                "⌥"
+            } else if k == "ctrl" || k == "control" {
+                "⌃"
+            } else if k.len() == 1 {
+                std.text.ascii_upper_str(k)
+            } else {
+                k.clone()
+            },
+        )
+    }
+    out
+}
+
+/// What is going on while a step is done, in a few words. What is typed isn't told: it may be private.
+pub fn Step.doing(s: Step) -> str {
+    let what = if s.at.what.text.is_empty() { "" } else { " ${s.at.what.text}" }
+    match s.does {
+        .Pause => "Pausing"
+        .Move => if what.is_empty() { "Moving the pointer" } else { "Pointing at$what" }
+        .Click => "${if s.right { "Right-clicking" } else if s.twice { "Double-clicking" } else { "Clicking" }}$what"
+        .Type => "Typing"
+        .Key => "Pressing ${pressed(s.text)}"
+        .Scroll => "Scrolling"
+        .Drag => "Dragging$what"
+        .Zoom => "Zooming in"
+        .ZoomOut => "Zooming out"
+        .Camera => "Moving the camera"
+        .Wait => if what.is_empty() {
+            "Waiting"
+        } else if s.gone {
+            "Waiting for$what to go"
+        } else {
+            "Waiting for$what"
+        }
+        .Mark => "Adding a marker"
+        .Say => "Speaking"
+        .Caption => "Adding a caption"
+        .Together => "Doing several things"
+    }
+}
+
+/// One app in the picture.
+@derive(Eq, Show)
+pub struct App {
+    pub app: str
+    /// What steps call it, when not by its app's name.
+    pub name: str = ""
+    /// Part of the window's title.
+    pub window: str = ""
+    pub w: f64 = 0.0
+    pub h: f64 = 0.0
+    pub placed: bool = false
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+}
+
+pub fn App.called(a: App) -> str { if a.name.is_empty() { a.app.clone() } else { a.name.clone() } }
+
+@derive(Eq, Show)
+pub struct Setup {
+    pub apps: Vec<App> = []
+    pub layout: str = ""
+    pub gap: f64 = 32.0
+    pub w: f64 = 0.0
+    pub h: f64 = 0.0
+    pub fps: u64 = 60
+    pub codec: str = ""
+    pub capture: str = ""
+    pub display: str = ""
+    /// Film the window on a hidden display with twice the pixels.
+    pub sharp: bool = false
+    /// How many times larger than usual the app draws what is in its window, so that as many more
+    /// pixels are filmed of it.
+    pub dense: f64 = 1.0
+    pub sound: bool = true
+    pub sound_from: Vec<str> = []
+    pub preroll: f64 = 0.8
+    pub postroll: f64 = 1.2
+    pub seed: u64 = 1
+    pub speed: f64 = 1.0
+    /// `auto`, `real` to drive the Mac's own pointer throughout, or `quiet` never to touch it.
+    pub mouse: str = "auto"
+    /// `auto` hands keys to the app, wherever it is. `real` presses them as a keyboard does, for the
+    /// whole Mac, which needs the app in front.
+    pub keys: str = "auto"
+    pub voice: str = ""
+    pub pace: f64 = 1.0
+    /// Seconds kept after a line of narration.
+    pub tail: f64 = 0.35
+    pub render: Vec<(str, str)> = []
+}
+
+pub struct Script { pub setup: Setup, pub steps: Vec<Step> }
+
+@derive(Show)
+pub struct Bad { pub line: u64, pub why: str }
+
+/// A problem with one step, before its line is known.
+@derive(Show)
+struct Wrong { why: str }

@@ -1,0 +1,230 @@
+/// The kit's pages in windows of any size. These draw them for real, without a screen, and measure and press
+/// what comes out.
+namespace showcase
+
+/// Text about as wide as the Mac's own font sets it.
+@derive(Copy)
+struct Mac { plain: ui.OutlineText = ui.OutlineText {} }
+
+fn across_line(font: ui.Font, bytes: Vec<u8>, at: u32, len: u32) -> f32 {
+    let w: f32 = 0.0
+    for i in at.to_u64()..at.to_u64() + len.to_u64() {
+        let b = bytes[i]
+        w += if b >= 0x80 && b < 0xC0 {
+            0.0
+        } else if b == 'i' || b == 'l' || b == 'j' || b == '.' || b == ',' || b == ':' || b == '\'' || b == 'I' {
+            0.27
+        } else if b == ' ' || b == 't' || b == 'f' || b == 'r' {
+            0.36
+        } else if b == 'm' || b == 'w' || b == 'M' || b == 'W' {
+            0.86
+        } else if b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' {
+            0.65
+        } else {
+            0.56
+        }
+    }
+    w * font.effective_pt()
+}
+
+impl ui.engine.TextSystem for Mac {
+    fn line(t: Mac, font: ui.Font, bytes: Vec<u8>, at: u32, len: u32) -> ui.engine.GlyphMetrics {
+        let m = ui.engine.TextSystem.line(t.plain, font, bytes, at, len)
+        m.w = across_line(font, bytes, at, len)
+        m
+    }
+    fn wrap(t: Mac, font: ui.Font, bytes: Vec<u8>, at: u32, len: u32, width: f32) -> ui.engine.GlyphMetrics {
+        let m = ui.engine.TextSystem.line(t.plain, font, bytes, at, len)
+        let w = across_line(font, bytes, at, len)
+        if w > width { m.h = m.h * std.f32.ceil(w * 1.1 / std.f32.max(1.0, width)) }
+        m.w = std.f32.min(w, width)
+        m
+    }
+    fn empty(t: Mac, font: ui.Font) -> ui.engine.GlyphMetrics { ui.engine.TextSystem.empty(t.plain, font) }
+}
+
+fn some(mut t: std.Tape, low: i64, high: i64) -> f64 { t.int_span(low, high).to_f64() }
+
+/// The window at one of its pages, this large, with the sample on its timeline.
+fn opened(page: u64, w: f32, h: f32) -> Showcase {
+    let o = Showcase { page: rolling.studio.State {} }
+    o.page.w = w
+    o.page.h = h
+    o.tried.push(("page", page.to_f64()))
+    kit_sample(mut o.page)
+    o
+}
+
+fn drawn(o: Showcase) -> ui.Scene<rolling.studio.Msg> {
+    let shell = ui.FakeShell {}
+    let w = ui.Scene.open<rolling.studio.Msg>(1024, o.page.w, o.page.h)
+    w.prefer(.Instant)
+    // The second time, whatever slides has arrived.
+    for _ in 0..2 { let _ = w.step_with(o, mut shell, Mac {}, draw) }
+    w
+}
+
+fn says(d: ui.engine.Decl, i: u64) -> str {
+    std.text.from_utf8_lossy(d.bytes[d.text_at[i].to_u64()..d.text_at[i].to_u64() + d.text_len[i].to_u64()])
+}
+
+/// Names and notes of people's own end in an ellipsis when they are too long.
+fn named(words: str) -> bool {
+    for x in ["Lisbon", "joins the walk", "Warm, for videos"] { if words.contains(x) { return true } }
+    false
+}
+
+/// What is wrong with how this window is laid out, or nothing.
+fn wrong(o: Showcase) -> str {
+    let w = drawn(o)
+    let d = w.slab.v.decl
+    let all = w.slab.shown
+    for i in 0..d.len() {
+        if all.alpha[i] <= 0.02 || d.text_len[i] == 0 && !(d.kind[i] is .Button) { continue }
+        let r = all.presented[i]
+        let c = all.clip[i]
+        let free = ui.engine.is_no_clip(c)
+        // Scrolled all the way out of sight.
+        if !free && (c.w <= 0.0 || c.h <= 0.0) { continue }
+        let end = if free { o.page.w } else { std.f32.min(o.page.w, c.right()) }
+        let start = if free { 0.0 } else { std.f32.max(0.0, c.x) }
+        // What isn't in anything that scrolls has to be on the window.
+        if r.w > 0.5 && free && (r.y < -1.0 || r.y + r.h > o.page.h + 1.0) {
+            return "off the window at ${r.y}: ${says(d, i)}"
+        }
+        if r.w > 0.5 && r.y < o.page.h && (r.x < start - 1.0 || r.right() > end + 1.0) {
+            return "cut off at ${r.x} to ${r.right()} in $start to $end: ${says(d, i)}"
+        }
+    }
+    for f in ui.lint_layout(w, ui.LayoutLintConfig { row_align_tol_pt: 0.0 }) {
+        if f.rule is .ContentOverflow | .SiblingOverlap | .ZeroSizeInteractive {
+            let words = says(d, f.node.to_u64())
+            if named(words) { continue }
+            return "${f.rule.slug()}: ${f.detail}, $words ${f.measured} ${f.limit} at ${f.rect.x},${f.rect.y}"
+        }
+    }
+    ""
+}
+
+fn menu_of_kit(o: Showcase, key: str, at: ui.Rect) -> kit.Hung<rolling.studio.Msg> {
+    showcase.pages.menu(on_show(o), key, at)
+}
+
+/// What the pages' own messages set, or an empty name for any other.
+fn set_by(m: rolling.studio.Msg) -> (str, f64) {
+    if m is .Num(name, x) { if name.starts_with(SET) { return (name[SET.len()..name.len()].clone(), x) } }
+    ("", 0.0)
+}
+
+test "every page of the kit fits any window, with any menu open" {
+    verify.property(verify.TrialOptions { seed: 73, trials: 120, name: "kit" }) { mut t =>
+        let (wide, tall) = (some(mut t, 720, 2600).to_f32(), some(mut t, 520, 1500).to_f32())
+        let o = opened(t.pick(showcase.pages.PAGES.len()), wide, tall)
+        o.tried.push(("width", some(mut t, 200, 2600)))
+        // The panes on the page about widths, dragged anywhere.
+        for x in ["side", "upper", "row height"] { if t.bool() { o.tried.push((x.clone(), some(mut t, -100, 900))) } }
+        let floats = t.pick(3)
+        o.tried.push(("card", if floats == 1 { 1.0 } else { 0.0 }))
+        if floats == 2 {
+            let at = ui.Rect.new(
+                some(mut t, 0, 2600).to_f32(), some(mut t, 0, 1500).to_f32(), some(mut t, 60, 500).to_f32(), 32.0
+            )
+            o.page.hung = menu_of_kit(o, if t.bool() { "fonts" } else { "presets" }, at)
+            o.page.hung.bring(true, wide, tall)
+        }
+        let bad = wrong(o)
+        if !bad.is_empty() { let _ = dbg("$wide by $tall: $bad") }
+        bad.is_empty()
+    }
+}
+
+test "a long menu keeps the line the keys are on in sight" {
+    let (w, h) = (900.0f32, 600.0f32)
+    let m = menu_of_kit(opened(3, w, h), "fonts", ui.Rect.new(100.0, 80.0, 200.0, 32.0))
+    m.bring(true, w, h)
+    // The one in use is the seventh, which opens in the middle.
+    assert m.from > 0.0 && m.from < kit.ITEM * 6.0
+    for how in [kit.Steer.Last, .Next, .Prev, .First, .Prev, .Next] {
+        assert m.steer(how).is_none()
+        m.bring(false, w, h)
+        let y = (m.state.highlighted ?? 0).to_f32() * kit.ITEM
+        assert m.from <= y && y + kit.ITEM <= m.from + kit.LIST - 10.0
+    }
+    m.roll(-5000.0, w, h)
+    assert m.from == 0.0
+    m.roll(5000.0, w, h)
+    assert m.from == 40.0 * kit.ITEM - (kit.LIST - 10.0)
+}
+
+test "the keys move through an open menu, take from it and close it" {
+    let o = opened(3, 900.0, 600.0)
+    o.page.hung = menu_of_kit(o, "fonts", ui.Rect.new(100.0, 80.0, 200.0, 32.0))
+    let w = drawn(o)
+    for k in [ui.KeyIn.Down, .Down, .Enter] {
+        w.input_with(mut o, ui.Input.Key { key: k }, draw, { mut o, move msg, move c =>
+            if msg is .Steer(how) {
+                if o.page.hung.steer(how) is .Some(next) {
+                    let (name, x) = set_by(next)
+                    if !name.is_empty() { set(mut o, name, x) }
+                }
+            }
+            move c
+        })
+    }
+    assert showcase.pages.tried(on_show(o), "font", 0.0) == 8.0
+    assert !o.page.hung.state.open
+}
+
+test "the tick in the kit's menus follows what was taken" {
+    let o = opened(3, 900.0, 600.0)
+    for i in 0..3u32 {
+        let m = menu_of_kit(o, "presets", ui.Rect.zero())
+        let .Some(next) = m.steer(.Take(i)) else {
+            assert false
+            return
+        }
+        let (name, x) = set_by(next)
+        assert name == "preset" && x == i.to_f64()
+        o.tried = [("preset", x)]
+        assert menu_of_kit(o, "presets", ui.Rect.zero()).ticked == i.to_u64()
+    }
+}
+
+/// Where the button called `name` is.
+fn rect_of(w: ui.Scene<rolling.studio.Msg>, name: str) -> ui.Rect {
+    let d = w.slab.v.decl
+    for i in 0..d.len() { if d.kind[i] is .Button && says(d, i) == name { return w.slab.shown.presented[i] } }
+    ui.Rect.zero()
+}
+
+/// Does all this to the window, which keeps what the pages set.
+fn after(mut o: Showcase, all: Vec<ui.Input>) {
+    let w = drawn(o)
+    for i in all {
+        w.input_with(mut o, i, draw, { mut o, move msg, move c =>
+            let (name, x) = set_by(msg)
+            if !name.is_empty() { set(mut o, name, x) }
+            move c
+        })
+    }
+}
+
+test "the edges on the page about widths go with the pointer, and back with two clicks" {
+    for x in [
+        ("Resize the list", 30.0f32, 0.0f32), ("Resize the video", 0.0, 8.0), ("Resize the rows", 0.0, 6.0)
+    ] {
+        let o = opened(4, 1100.0, 2200.0)
+        let r = rect_of(drawn(o), x.0)
+        assert r.w > 0.0
+        let (a, b) = (r.x + 2.0, r.y + 2.0)
+        let (c, d) = (a + x.1, b + x.2)
+        after(mut o, [
+            ui.Input.Down { x: a, y: b }, .Move { x: a + x.1 / 2.0, y: b + x.2 / 2.0 }, .Move { x: c, y: d }
+            .Up { x: c, y: d }
+        ])
+        let now = rect_of(drawn(o), x.0)
+        assert std.f32.abs(now.x - r.x - x.1) < 0.6 && std.f32.abs(now.y - r.y - x.2) < 0.6
+        after(mut o, [ui.Input.Down { x: c, y: d }, .Up { x: c, y: d }, .Down { x: c, y: d }, .Up { x: c, y: d }])
+        assert rect_of(drawn(o), x.0) == r
+    }
+}

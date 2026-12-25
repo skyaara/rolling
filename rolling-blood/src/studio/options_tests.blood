@@ -1,0 +1,94 @@
+/// Tests for the panel of settings beside the video, and the presets at its top.
+namespace rolling.studio
+
+test "every page of settings starts with its groups closed" {
+    let s = busy(1410.0, 860.0)
+    s.settings.folds = []
+    for t in TABS {
+        s.tab = t.1
+        let w = drawn(s)
+        // Each page can be gone to by name, though only the open one shows it.
+        for x in TABS { assert said(w, x.0) }
+        if t.1 is .Camera { continue }
+        assert !said(w, "Type") && !said(w, "Padding") && !said(w, "Amount") && !said(w, "Voice") && !said(w, "Format")
+    }
+}
+
+test "the colour picker opens right under the colours it changes" {
+    let s = busy(1410.0, 1400.0)
+    s.look.ground = .Colors
+    s.settings.folds = ["Background"]
+    s.well = "start"
+    let w = drawn(s)
+    let wells = rect_said(w, "First colour")
+    let hex = rect_said(w, kit.hex_text(well_color(s)))
+    let angle = rect_said(w, "Angle")
+    assert wells.bottom() < hex.y && hex.y < angle.y && angle.y - wells.bottom() < 400.0
+}
+
+test "the preset stands over every page under its own name, and only for the whole video" {
+    let s = busy(1410.0, 1400.0)
+    s.presets = [rolling.look.preset_of("Other", "zoom 4\n"), rolling.look.preset_of("Mine", "zoom 3\n")]
+    s.look = s.presets[1].look.clone()
+    for t in TABS {
+        s.tab = t.1
+        let w = drawn(s)
+        assert said(w, "Preset") && said(w, s.presets[1].name) && !said(w, "Edited")
+        // The camera has a Reset of its own.
+        assert !said(w, "Reset") || t.1 is .Camera
+        assert rect_said(w, "Preset").y >= rect_said(w, "Hide settings").bottom()
+        assert rect_said(w, "Preset").bottom() <= rect_said(w, "Mine").y
+    }
+    s.look.padding = 0.21
+    let w = drawn(s)
+    assert said(w, s.presets[1].name) && said(w, "Reset") && said(w, "Edited")
+    // With none, it can still be put back to the usual look.
+    s.look.base = "One that is gone"
+    assert said(drawn(s), "None") && said(drawn(s), "Reset")
+    s.look = plain_look()
+    assert said(drawn(s), "None") && !said(drawn(s), "Reset")
+    // What was noted about it stands under its name.
+    s.presets[1].note = "For the documentation"
+    assert !said(drawn(s), "For the documentation")
+    s.look = s.presets[1].look.clone()
+    assert said(drawn(s), "For the documentation")
+    s.pick = .Title(0)
+    assert !said(drawn(s), "Preset")
+}
+
+/// What the menu of presets has under the list of them.
+fn offers(s: State) -> Vec<str> {
+    let h = unrolled(s, .Presets, ui.Rect.zero())
+    let out: Vec<str> = []
+    for i in s.presets.len() + 2..h.entries.len() {
+        if h.entries[i] is .Action { label, .. } { out.push(label.clone()) }
+    }
+    out
+}
+
+test "the menu of presets ticks the one in use and offers only what can be done to it" {
+    let s = busy(1410.0, 900.0)
+    s.presets = []
+    s.look = rolling.look.Look {}
+    assert unrolled(s, .Presets, ui.Rect.zero()).ticked == 0 && offers(s) == ["Save as new preset…"]
+    s.presets = [rolling.look.preset_of("Mine", "zoom 3\n"), rolling.look.preset_of("Other", "zoom 4\nnote Close up\n")]
+    s.look.padding = 0.2
+    assert unrolled(s, .Presets, ui.Rect.zero()).ticked == 0 && offers(s) == ["Save as new preset…"]
+    s.look = s.presets[1].look.clone()
+    assert unrolled(s, .Presets, ui.Rect.zero()).ticked == 2
+        && offers(s) == ["Save as new preset…", "Change the note…", "Delete Other"]
+    s.look = s.presets[0].look.clone()
+    assert unrolled(s, .Presets, ui.Rect.zero()).ticked == 1
+        && offers(s) == ["Save as new preset…", "Add a note to Mine…", "Delete Mine"]
+    s.look.padding = 0.2
+    assert offers(s) == ["Save changes to Mine", "Save as new preset…", "Add a note to Mine…", "Delete Mine"]
+    s.look.base = "Gone"
+    assert unrolled(s, .Presets, ui.Rect.zero()).ticked == 0 && offers(s) == ["Save as new preset…"]
+}
+
+test "asking for the export settings brings the panel with them open" {
+    let s = busy(1410.0, 860.0)
+    s.right = false
+    provide { std.sys.Host, rolling.mac.C, std.Unsafe, rolling.bar.Native } { on(mut s, .Exporting) }
+    assert s.right && s.settings.folds.contains(EXPORT)
+}

@@ -1,4 +1,4 @@
-/// Numbers as people write them.
+/// Numbers as people write them, and in order.
 namespace rolling.numbers
 
 /// Past anything a time, a place or a size can be, and well inside what a whole number holds.
@@ -10,4 +10,9 @@ pub fn parse(s: str) -> f64 fails { std.Malformed } {
     let v = std.num.parse_f64(s)?
     if !(v >= 0.0 - MOST && v <= MOST) { fail std.Malformed { at: 0 } }
     v
+}
+
+/// Which of two times or places comes first, for sorting.
+pub fn sooner(a: f64, b: f64) -> std.Ordering {
+    if a < b { .Less } else if a > b { .Greater } else { .Equal }
 }

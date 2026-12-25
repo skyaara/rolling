@@ -1,0 +1,226 @@
+/// What the window server knows of the windows and screens there are: which are open, whose they are, and where.
+/// Asking it is instant, and all but the lists need no permission.
+namespace rolling.capture
+
+pub struct Window {
+    pub id: u32
+    pub pid: i32
+    pub app: str
+    pub title: str
+    pub width: f64
+    pub height: f64
+}
+
+fn field(d: rolling.mac.Obj, key: str) -> rolling.mac.Obj needs { rolling.mac.C } {
+    rolling.mac.C.with(d, rolling.mac.C.sel(c"objectForKey:"), rolling.mac.string(key))
+}
+fn whole(d: rolling.mac.Obj, key: str) -> i64 needs { rolling.mac.C } {
+    let v = field(d, key)
+    if v.raw == 0 { 0 } else { rolling.mac.C.get_i64(v, rolling.mac.C.sel(c"longLongValue")) }
+}
+
+/// Ordinary windows on screen, frontmost first, leaving out this program's own.
+/// Asks the window server, which is instant; ScreenCaptureKit is slow to list and can stall.
+pub fn windows() -> Vec<Window> needs { rolling.mac.C, std.Unsafe } fails { Failed } { listed(false)? }
+
+/// A window under a spot, and where its corner is.
+@derive(Copy)
+pub struct Under { pub id: u32, pub x: f64, pub y: f64 }
+
+/// An app's own window at a spot: its menu or sheet when one is open there, whatever covers it.
+pub fn under(pid: i32, x: f64, y: f64) -> Option<Under> needs { rolling.mac.C, std.Unsafe } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let all = rolling.mac.C.window_info(17, 0)
+    if all.raw == 0 { return .None }
+    defer rolling.mac.C.cf_release(all)
+    let box = rolling.mac.C.calloc(1, 32)
+    defer rolling.mac.C.free(box)
+    // Front to back.
+    for i in 0..rolling.mac.count(all) {
+        let w = rolling.mac.item(all, i)
+        let bounds = field(w, "kCGWindowBounds")
+        if whole(w, "kCGWindowOwnerPID") != pid.to_i64() || bounds.raw == 0 || !rolling.mac.C.rect_from(bounds, box) {
+            continue
+        }
+        let f = rolling.mac.peek<rolling.mac.Rect>(box)
+        if x >= f.x && x < f.x + f.w && y >= f.y && y < f.y + f.h {
+            return .Some(Under { id: whole(w, "kCGWindowNumber").to_u32(), x: f.x, y: f.y })
+        }
+    }
+    .None
+}
+
+/// What macOS asks its own questions with. Nobody means to film those.
+const ASKING: [str; 5] = [
+    "universalAccessAuthWarn", "UserNotificationCenter", "CoreServicesUIAgent", "SecurityAgent", "loginwindow"
+]
+
+/// Floating panels on screen, such as a small player, for an app that has no ordinary window.
+pub fn panels() -> Vec<Window> needs { rolling.mac.C, std.Unsafe } fails { Failed } { listed(true)? }
+
+fn listed(floating: bool) -> Vec<Window> needs { rolling.mac.C, std.Unsafe } fails { Failed } {
+    allowed()?
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    // On screen only, without the desktop.
+    let all = rolling.mac.C.window_info(17, 0)
+    if all.raw == 0 { fail Failed { why: "macOS didn't list the open windows." } }
+    defer rolling.mac.C.cf_release(all)
+    let box = rolling.mac.C.calloc(1, 32)
+    defer rolling.mac.C.free(box)
+    let me = rolling.mac.C.my_pid().to_i64()
+    let out: Vec<Window> = []
+    for i in 0..rolling.mac.count(all) {
+        let w = rolling.mac.item(all, i)
+        let bounds = field(w, "kCGWindowBounds")
+        let pid = whole(w, "kCGWindowOwnerPID")
+        if bounds.raw == 0 || !rolling.mac.C.rect_from(bounds, box) || pid == me { continue }
+        // Menus and the screen saver are above 100. What sits in the menu bar is lower than 44.
+        let layer = whole(w, "kCGWindowLayer")
+        if if floating { layer <= 0 || layer >= 100 } else { layer != 0 } { continue }
+        let f = rolling.mac.peek<rolling.mac.Rect>(box)
+        if if floating { f.w < 80.0 || f.h < 44.0 } else { f.w < 120.0 || f.h < 120.0 } { continue }
+        // The line round a window another copy of Rolling is filming.
+        if rolling.mac.text(field(w, "kCGWindowName")) == "Rolling's border" { continue }
+        let app = rolling.mac.text(field(w, "kCGWindowOwnerName"))
+        let asks = false
+        for x in ASKING { if x == app { asks = true } }
+        if asks { continue }
+        out.push(Window {
+            id: whole(w, "kCGWindowNumber").to_u32()
+            pid: pid.to_i32()
+            app
+            title: rolling.mac.text(field(w, "kCGWindowName"))
+            width: f.w
+            height: f.h
+        })
+    }
+    out
+}
+
+/// Whether a window is open at all, seen or not. Many apps keep a window they have closed, off
+/// screen and wholly see-through; a minimised one, or one on another desktop, isn't see-through.
+pub fn exists(id: u32) -> bool needs { rolling.mac.C } {
+    let list = rolling.mac.C.window_info(8, id)
+    if list.raw == 0 { return false }
+    defer rolling.mac.C.cf_release(list)
+    if rolling.mac.count(list) == 0 { return false }
+    let w = rolling.mac.item(list, 0)
+    let alpha = field(w, "kCGWindowAlpha")
+    whole(w, "kCGWindowIsOnscreen") == 1
+        || alpha.raw == 0
+        || rolling.mac.C.get_f64(alpha, rolling.mac.C.sel(c"doubleValue")) > 0.0
+}
+
+/// Whether a window can be seen now, rather than being minimised or on another desktop.
+fn on_screen(id: u32) -> bool needs { rolling.mac.C } {
+    let list = rolling.mac.C.window_info(8, id)
+    if list.raw == 0 { return false }
+    let seen = rolling.mac.count(list) > 0 && whole(rolling.mac.item(list, 0), "kCGWindowIsOnscreen") == 1
+    rolling.mac.C.cf_release(list)
+    seen
+}
+
+/// The window's top left on screen now, or `last` if it can't be read.
+pub fn window_origin(id: u32, last: rolling.mac.Point) -> rolling.mac.Point needs { rolling.mac.C, std.Unsafe } {
+    let list = rolling.mac.C.window_info(8, id)
+    if list.raw == 0 { return last }
+    let out = rolling.mac.C.calloc(1, 32)
+    let found = last
+    if rolling.mac.count(list) > 0 {
+        let bounds = field(rolling.mac.item(list, 0), "kCGWindowBounds")
+        if bounds.raw != 0 && rolling.mac.C.rect_from(bounds, out) { found = rolling.mac.peek<rolling.mac.Point>(out) }
+    }
+    rolling.mac.C.free(out)
+    rolling.mac.C.cf_release(list)
+    found
+}
+
+/// Where a window is, from the top left of the main display, unless it can't be seen: minimised,
+/// hidden, or on another desktop.
+pub fn seen_at(id: u32) -> Option<rolling.mac.Rect> needs { rolling.mac.C, std.Unsafe } {
+    let list = rolling.mac.C.window_info(8, id)
+    if list.raw == 0 { return .None }
+    defer rolling.mac.C.cf_release(list)
+    if rolling.mac.count(list) == 0 { return .None }
+    let w = rolling.mac.item(list, 0)
+    let bounds = field(w, "kCGWindowBounds")
+    if whole(w, "kCGWindowIsOnscreen") == 0 || bounds.raw == 0 { return .None }
+    let out = rolling.mac.C.calloc(1, 32)
+    defer rolling.mac.C.free(out)
+    if rolling.mac.C.rect_from(bounds, out) { .Some(rolling.mac.peek<rolling.mac.Rect>(out)) } else { .None }
+}
+
+/// The number of the window right above another, or 0 when it is on top.
+pub fn just_above(id: u32) -> i64 needs { rolling.mac.C } {
+    let list = rolling.mac.C.window_info(2, id)
+    if list.raw == 0 { return 0 }
+    let n = rolling.mac.count(list)
+    let last = if n == 0 { 0 } else { whole(rolling.mac.item(list, n - 1), "kCGWindowNumber") }
+    rolling.mac.C.cf_release(list)
+    last
+}
+
+/// The box on screen that a plan films, measured from the top left of the main display.
+pub fn Plan.area(p: Plan) -> rolling.mac.Rect needs { rolling.mac.C, std.Unsafe } {
+    if p.kind is .Screen {
+        let all = displays()
+        for d in all { if d.0 == p.display { return d.2 } }
+        return if all.is_empty() { rolling.mac.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } } else { all[0].2 }
+    }
+    let out = rolling.mac.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    let box = rolling.mac.C.calloc(1, 32)
+    defer rolling.mac.C.free(box)
+    for id in p.windows {
+        let list = rolling.mac.C.window_info(8, id)
+        if list.raw == 0 { continue }
+        let bounds = if rolling.mac.count(list) > 0 {
+            field(rolling.mac.item(list, 0), "kCGWindowBounds")
+        } else {
+            rolling.mac.NIL
+        }
+        if bounds.raw != 0 && rolling.mac.C.rect_from(bounds, box) {
+            let f = rolling.mac.peek<rolling.mac.Rect>(box)
+            out = if out.w == 0.0 { f } else { rolling.mac.joined(out, f) }
+        }
+        rolling.mac.C.cf_release(list)
+    }
+    out
+}
+
+/// Whether a program has any window on the screen.
+pub fn is_showing(pid: i32) -> bool needs { rolling.mac.C } {
+    let all = rolling.mac.C.window_info(1, 0)
+    if all.raw == 0 { return false }
+    defer rolling.mac.C.cf_release(all)
+    for i in 0..rolling.mac.count(all) {
+        if whole(rolling.mac.item(all, i), "kCGWindowOwnerPID") == pid.to_i64() { return true }
+    }
+    false
+}
+
+/// The screens, each with its number and where it is.
+pub fn displays() -> Vec<(u32, str, rolling.mac.Rect)> needs { rolling.mac.C, std.Unsafe } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let out: Vec<(u32, str, rolling.mac.Rect)> = []
+    let all = rolling.mac.C.get(rolling.mac.C.class(c"NSScreen"), rolling.mac.C.sel(c"screens"))
+    let top: f64 = 0.0
+    for i in 0..rolling.mac.count(all) {
+        let s = rolling.mac.item(all, i)
+        let f = rolling.mac.C.get_rect(s, rolling.mac.C.sel(c"frame"))
+        // AppKit counts up from the bottom of the first screen.
+        if i == 0 { top = f.h }
+        let about = rolling.mac.C.get(s, rolling.mac.C.sel(c"deviceDescription"))
+        let id = rolling.mac.C.get_i64(field(about, "NSScreenNumber"), rolling.mac.C.sel(c"longLongValue"))
+        out.push(
+            (
+                id.to_u32(),
+                rolling.mac.text(rolling.mac.C.get(s, rolling.mac.C.sel(c"localizedName"))),
+                rolling.mac.Rect { x: f.x, y: top - f.y - f.h, w: f.w, h: f.h },
+            ),
+        )
+    }
+    out
+}

@@ -1,0 +1,158 @@
+/// Every change a command can make to a recording, and making one of them. Times are seconds into the
+/// video as it plays now, and things go by their number, counted from 1.
+namespace rolling.cli
+
+/// Every change, how many words it needs after its name, how many it can have at most, where 0 is any number, and
+/// how it is written.
+const EDITS: [(str, u64, u64, str); 18] = [
+    ("cut", 1, 3, "cut TAKE FROM TO, or cut TAKE --start S --end S, or cut TAKE --clear")
+    ("split", 2, 2, "split TAKE AT")
+    ("merge", 2, 2, "merge TAKE NUMBER, which makes that clip and the next one clip again")
+    (
+        "add",
+        2,
+        2,
+        "add TAKE FILE [--at SECONDS] [--for 3] [--over 4-7] [--fill], with card for FILE for a plain background, or another recording's name",
+    )
+    ("zoom", 1, 1, "zoom TAKE --from S --to S [--scale 2] [--x X --y Y]")
+    ("track", 1, 1, "track TAKE --at SECONDS --x X --y Y [--for 6] [--scale 2.2] [--box 80]")
+    (
+        "camera",
+        1,
+        1,
+        "camera TAKE --from S --to S [--angle left] [--turn -28] [--tilt 8] [--size 1], or --path \"0 left, 2 turn=10 tilt=20, 4 front\"",
+    )
+    ("title", 1, 0, "title TAKE \"Text\" --at SECONDS [--for 3] [--place 0.5,0.5]")
+    (
+        "caption",
+        1,
+        0,
+        "caption TAKE \"Text\" --at SECONDS [--for 3] [--place top], or caption TAKE --from-sound --with elevenlabs",
+    )
+    ("say", 1, 0, "say TAKE \"Text\" --at SECONDS, or say TAKE --revoice VOICE")
+    ("music", 1, 2, "music TAKE FILE [--at 0] [--from 0] [--for S] [--volume 0.5] [--fade off]")
+    (
+        "beat",
+        1,
+        1,
+        "beat TAKE [--json], with --snap all or cuts titles cameras zooms [--every 1], or --bpm 120 [--first 0]",
+    )
+    ("look", 1, 1, "look TAKE [look options], such as look last --background aura --bloom 0.4")
+    ("change", 3, 0, "change TAKE title 2 [\"New words\"] [the options it was made with]")
+    ("move", 3, 3, "move TAKE title 2 --at 5, or --by -0.5, or move TAKE clip 3 --to 1")
+    ("copy", 3, 3, "copy TAKE title 2 [--at 5]")
+    ("remove", 3, 3, "remove TAKE title 2, or 2,4-6, or all")
+    ("clip", 2, 2, "change TAKE clip NUMBER [--speed 2] [--volume 0] [--join dissolve] [--from S --to S] [--for S]")
+]
+
+pub fn is_edit(verb: str) -> bool {
+    for e in EDITS { if e.0 == verb { return true } }
+    false
+}
+
+/// Makes sure a change has as many words after its name as it takes.
+fn enough(verb: str, w: Words) fails { Usage } {
+    for e in EDITS {
+        if e.0 == verb {
+            need(w, e.1, e.3)?
+            if e.2 > 0 { most(w, e.2, e.3)? }
+        }
+    }
+}
+
+/// Makes one change, and says how long the video is once it has made one.
+pub fn change_one(
+    verb: str, mut w: Words
+) needs {
+    std.sys.Process
+    rolling.mac.C
+    rolling.control.Signals
+    rolling.follow.Pixels
+    std.sys.Env
+    std.sys.Fs
+    std.sys.Stdio
+    std.Unsafe
+} fails { Usage, Oops, rolling.voice.Mute, std.sys.IoError } {
+    enough(verb, w)?
+    let dir = take(w.values[0])?
+    let turn = alone(dir)?
+    defer let_in(move turn)
+    let was = step_of(dir)
+    let o = opened(dir)?
+    o.name_all()
+    let heard = o.voiced()
+    change(verb, mut o, mut w)?
+    o.hushed(heard)
+    if done(dir, o.save(was)?) { o.tell_length() }
+}
+
+/// Makes a change to what is open. Nothing is written yet.
+fn change(
+    verb: str, mut o: Open, mut w: Words
+) needs {
+    std.sys.Process
+    rolling.mac.C
+    rolling.control.Signals
+    rolling.follow.Pixels
+    std.sys.Env
+    std.sys.Fs
+    std.sys.Stdio
+    std.Unsafe
+} fails { Usage, Oops, rolling.voice.Mute, std.sys.IoError } {
+    enough(verb, w)?
+    meant(mut w, o.trial)?
+    timed(o, mut w)?
+    // These two say when without an option.
+    if (verb == "cut" || verb == "split") && w.values.len() > 1 {
+        let when = Words { values: [], options: [("at", x.clone()) for x in w.values.slice(1, w.values.len())] }
+        timed(o, mut when)?
+        for i in 1..w.values.len() { w.values[i] = when.options[i - 1].1.clone() }
+    }
+    let was = if o.ids.is_empty() { rolling.edit.Edit {} } else { o.edit.clone() }
+    if verb == "cut" {
+        cut(mut o, mut w)?
+    } else if verb == "split" {
+        split(mut o, mut w)?
+    } else if verb == "merge" {
+        merge(mut o, w)?
+    } else if verb == "add" {
+        add(mut o, mut w)?
+    } else if verb == "zoom" {
+        zoom(mut o, mut w)?
+    } else if verb == "track" {
+        track(mut o, mut w)?
+    } else if verb == "camera" {
+        camera(mut o, mut w)?
+    } else if verb == "title" {
+        title(mut o, mut w)?
+    } else if verb == "caption" {
+        caption(mut o, mut w)?
+    } else if verb == "music" {
+        music(mut o, mut w)?
+    } else if verb == "beat" {
+        beat(mut o, mut w)?
+    } else if verb == "say" {
+        narrate(mut o, mut w)?
+    } else if verb == "clip" {
+        clip(mut o, mut w)?
+    } else if verb == "look" {
+        dressed(mut o, mut w)?
+    } else {
+        each(verb, mut o, w)?
+        return
+    }
+    o.recount(was)
+}
+
+/// Shows a take's look, or changes it for good. `render` with the same options changes one video.
+fn dressed(
+    mut o: Open, mut w: Words
+) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Usage, Oops, std.sys.IoError } {
+    if w.options.is_empty() {
+        for p in o.look.pairs() { out("${p.0}\t${p.1}") }
+        return
+    }
+    o.look = w.look(o.look)?
+    o.dressed = true
+    o.time = rolling.clock.of(o.track, o.edit, o.look)
+}

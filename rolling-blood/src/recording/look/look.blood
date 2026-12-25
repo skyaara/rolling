@@ -1,0 +1,278 @@
+/// How a finished video looks. Every setting has a default, so a take exports well untouched.
+namespace rolling.look
+
+/// What fills the space around the window.
+@derive(Copy, Eq, Show)
+pub enum Ground { Preset, Colors, Shader, Picture, Wallpaper, Nothing }
+
+/// The video's proportions. `Fit` takes the window's own.
+@derive(Copy, Eq, Show)
+pub enum Shape { Wide, Classic, Square, Tall, Cinema, Fit }
+
+/// What becomes of the stretches where nothing happens: left in, cut, or played quickly.
+@derive(Copy, Eq, Show)
+pub enum Pauses { Keep, Cut, Hurry }
+
+/// How the camera gets from one place to another.
+@derive(Copy, Eq, Show)
+pub enum Curve { Smooth, Snap, Spring, Natural, Linear, EaseIn, EaseOut, Jump }
+
+/// Where captions sit: inside the frame, beside the window, or at a chosen spot.
+@derive(Copy, Eq, Show)
+pub enum Place { Bottom, Top, Below, Above, Spot }
+
+/// The colour of the whole picture.
+@derive(Copy, Eq, Show)
+pub enum Tone { Plain, Warm, Cool, Rich, Soft, Mono }
+
+/// How the video is stored.
+@derive(Copy, Eq, Show)
+pub enum Codec { Hevc, H264, Prores }
+
+/// A shader's own setting, as written.
+@derive(Eq, std.Json)
+pub struct Setting { pub name: str, pub value: str }
+
+@derive(Eq)
+pub struct Look {
+    /// The preset it was made from, by name. What it is like now is in the rest.
+    pub base: str = ""
+    pub shape: Shape = .Wide
+    /// The video's shorter side, in pixels.
+    pub side: u64 = 1080
+    /// An exact size instead, when both are set.
+    pub width: u64 = 0
+    pub height: u64 = 0
+    pub fps: u64 = 60
+    pub ground: Ground = .Preset
+    /// Which of `PRESETS`.
+    pub preset: u64 = 8
+    pub start: u64 = 0x0E4D64
+    pub end: u64 = 0x7FC8B8
+    /// A colour between them, or `NONE`.
+    pub middle: u64 = 0x1000000
+    /// Soft lights over a gradient, from none to strong.
+    pub glow: f64 = 0.35
+    /// Which way the colours run, in degrees clockwise from up.
+    pub angle: f64 = 135.0
+    pub picture: str = ""
+    /// A moving background: one that comes with Rolling, or a `.wgsl` file's path.
+    pub shader: str = "aura"
+    /// What has been changed from the shader's own settings.
+    pub tuned: Vec<Setting> = []
+    /// Softens a picture, as a share of the shorter side.
+    pub blur: f64 = 0.0
+    pub dim: f64 = 0.0
+    /// Space around the window, as a share of the shorter side.
+    pub padding: f64 = 0.08
+    /// Corner radius in window points.
+    pub corners: f64 = 14.0
+    pub shadow: f64 = 0.5
+    /// How far the shadow spreads, as a share of the video's height.
+    pub softness: f64 = 0.026
+    /// How bright the fine line round the window's edge is. It sets a dark window off from a dark scene.
+    pub rim: f64 = 0.0
+    /// How far in the camera goes on a click. 1 turns zooming off.
+    pub zoom: f64 = 1.7
+    pub curve: Curve = .Smooth
+    /// Seconds a camera move takes.
+    pub move_time: f64 = 1.4
+    /// Seconds the camera stays in after a click.
+    pub stay: f64 = 1.8
+    /// How much a fast camera move smears, as a real one does. 0 keeps every frame sharp.
+    pub smear: f64 = 0.4
+    /// Where the 3D camera stands when the edit doesn't send it anywhere.
+    pub pose: rolling.space.Pose = rolling.space.Pose {}
+    /// Effects over the whole picture, each from 0 to 1.
+    pub tone: Tone = .Plain
+    pub bloom: f64 = 0.0
+    pub sweep: f64 = 0.0
+    pub edge_blur: f64 = 0.0
+    pub vignette: f64 = 0.0
+    pub grain: f64 = 0.0
+    /// A shader over the whole picture, by its name or its file's path, or none, and what has been
+    /// changed from its own settings.
+    pub effect: str = ""
+    pub effect_tuned: Vec<Setting> = []
+    pub pauses: Pauses = .Keep
+    /// How long nothing must happen, in seconds, to count as a pause.
+    pub pause_over: f64 = 1.4
+    /// How fast the whole video runs.
+    pub speed: f64 = 1.0
+    /// Whether the close, minimise and zoom buttons are shown.
+    pub window_buttons: bool = true
+    /// Pointer size against the real one. 0 hides it.
+    pub pointer: f64 = 1.6
+    /// How far the drawn pointer trails the real one, evening it out. 0 follows it exactly.
+    pub smoothing: f64 = 0.24
+    /// Whether the pointer goes away while it rests.
+    pub resting: bool = true
+    pub clicks: bool = true
+    /// Whether shortcuts are shown as they are pressed.
+    pub keys: bool = true
+    /// Their height, as a share of the shorter side.
+    pub key_size: f64 = 0.036
+    pub captions: bool = true
+    /// Caption text height, as a share of the shorter side.
+    pub caption_size: f64 = 0.044
+    pub caption_place: Place = .Below
+    /// The middle of the caption at a chosen spot, as shares of the frame from its top left.
+    pub caption_x: f64 = 0.5
+    pub caption_y: f64 = 0.85
+    /// A font family, one of the Mac's own by its kind, or empty for the plainest of those.
+    pub caption_font: str = "serif"
+    /// Which of `WEIGHTS`.
+    pub caption_weight: u64 = 1
+    pub caption_color: u64 = 0xF6F0EC
+    /// The word being said, and how faint the ones still to come are.
+    pub caption_lit: u64 = 0xFFD9A0
+    pub caption_ahead: f64 = 0.45
+    pub caption_plate: u64 = 0x0F1214
+    /// How solid the plate behind the words is. At 0 there is none, and they lie on a soft shade.
+    pub caption_solid: f64 = 0.0
+    /// Whether the app's own sound is kept, and how loud it and the narration are.
+    pub sound: bool = true
+    pub sound_level: f64 = 1.0
+    pub voice: bool = true
+    pub voice_level: f64 = 1.0
+    /// How loud the app is while someone speaks.
+    pub under: f64 = 0.35
+    pub codec: Codec = .Hevc
+    /// 1 smallest, 2 normal, 3 best.
+    pub quality: u64 = 2
+}
+
+/// Named backgrounds: top left and bottom right colours.
+pub const PRESETS: [(str, u64, u64); 16] = [
+    ("Dark", 0x2A2B30, 0x101114), ("Light", 0xFFFFFF, 0xDCDFE4), ("Slate", 0x4A5668, 0x1B222D), (
+        "Sand", 0xF1E6D2, 0xC9B08A
+    )
+    ("Ink", 0x3A3936, 0x151412), ("Midnight", 0x1C2F7A, 0x070B22), ("Ember", 0xA33E17, 0x2A0F08), (
+        "Brass", 0xD9BC7A, 0x6E5526
+    )
+    ("Sea", 0x0E4D64, 0x7FC8B8), ("Rose", 0xE98A9A, 0x8E2A4C), ("Sunset", 0xF2A06B, 0x8A3E8F), (
+        "Plum", 0x7B4B94, 0x2A1838
+    )
+    ("Ocean", 0x5FA8E6, 0x173A78), ("Cobalt", 0x3F66E0, 0x15246B), ("Mint", 0xA6E8CF, 0x2F8F78), (
+        "Forest", 0x7FB45A, 0x1F4A2A
+    )
+]
+
+pub const SHAPES: [(str, Shape); 6] = [
+    ("16:9", .Wide), ("4:3", .Classic), ("1:1", .Square), ("9:16", .Tall), ("21:9", .Cinema), ("Fit", .Fit)
+]
+
+pub const PAUSES: [(str, Pauses); 3] = [("Keep", .Keep), ("Cut", .Cut), ("Fast", .Hurry)]
+pub const CURVES: [(str, Curve); 8] = [
+    ("Smooth", .Smooth), ("Snap", .Snap), ("Spring", .Spring), ("Natural", .Natural), ("Linear", .Linear), (
+        "Ease in", .EaseIn
+    ), ("Ease out", .EaseOut), ("Cut", .Jump)
+]
+pub const PLACES: [(str, Place); 5] = [
+    ("Bottom", .Bottom), ("Top", .Top), ("Below", .Below), ("Above", .Above), ("Spot", .Spot)
+]
+pub const TONES: [(str, Tone); 6] = [
+    ("Plain", .Plain), ("Warm", .Warm), ("Cool", .Cool), ("Rich", .Rich), ("Soft", .Soft), ("Mono", .Mono)
+]
+pub const CODECS: [(str, Codec); 3] = [("HEVC", .Hevc), ("H264", .H264), ("ProRes", .Prores)]
+pub const QUALITIES: [(str, u64); 3] = [("Small", 1), ("Normal", 2), ("Best", 3)]
+/// Names for how heavy letters are, and what macOS calls that weight.
+pub const WEIGHTS: [(str, f64); 5] = [
+    ("Regular", 0.0), ("Medium", 0.23), ("Semibold", 0.3), ("Bold", 0.4), ("Heavy", 0.56)
+]
+
+/// How a name from one of these lists is written in a file: `Ease in` is `ease-in`.
+pub fn plain(name: str) -> str { std.text.ascii_lower_str(name).replace(" ", "-") }
+
+/// Where a curve is in `CURVES`, counted from 1, or 0 for one that isn't there.
+pub fn curve_number(name: str) -> u64 {
+    let want = rolling.script.curve(name)
+    for i in 0..CURVES.len() { if plain(CURVES[i].0) == want { return i + 1 } }
+    0
+}
+
+/// A word with its first letter made a capital. One outside the English alphabet stays as it is.
+pub fn capital(word: str) -> str {
+    let first = word.floor_char_boundary(1)
+    "${std.text.ascii_upper_str(word[0..first].clone())}${word[first..word.len()]}"
+}
+
+/// The two colours a gradient runs between, whichever way they were chosen.
+pub fn Look.colors(l: Look) -> (u64, u64) {
+    if l.ground is .Colors {
+        (l.start, l.end)
+    } else {
+        let p = PRESETS[l.preset]
+        (p.1, p.2)
+    }
+}
+
+/// Stands for no colour at all.
+pub const NONE: u64 = 0x1000000
+
+pub fn Look.has_middle(l: Look) -> bool { l.ground is .Colors && l.middle != NONE }
+
+/// A lighter version of a colour, for the light it would give off.
+pub fn lifted(v: u64) -> u64 {
+    let (h, s, b) = kit.to_hsb(kit.rgb(v))
+    kit.packed(kit.from_hsb(h, s * 0.85, std.f64.min(1.0, b * 1.12 + 0.06)))
+}
+
+fn even(v: f64) -> u64 { std.f64.round(v / 2.0).to_u64() * 2 }
+
+/// The video's size in pixels, for a window of `window_w` by `window_h`.
+pub fn Look.size(l: Look, window_w: f64, window_h: f64) -> (u64, u64) {
+    if l.width > 0 && l.height > 0 { return (l.width, l.height) }
+    let (w, h): (f64, f64) = match l.shape {
+        .Wide => (16.0, 9.0), .Classic => (4.0, 3.0), .Square => (1.0, 1.0)
+        .Tall => (9.0, 16.0), .Cinema => (21.0, 9.0), .Fit => (window_w, window_h)
+    }
+    let k = l.side.to_f64() / std.f64.min(w, h)
+    (even(w * k), even(h * k))
+}
+
+pub fn named(name: str) -> Option<u64> {
+    for i in 0..PRESETS.len() { if std.text.eq_ignore_ascii_case(PRESETS[i].0, name) { return .Some(i) } }
+    .None
+}
+
+fn tuned_to(all: Vec<Setting>, name: str) -> Option<str> {
+    for t in all { if t.name == name { return .Some(t.value.clone()) } }
+    .None
+}
+fn tune_in(mut all: Vec<Setting>, name: str, v: str) {
+    for i in 0..all.len() {
+        if all[i].name == name {
+            all[i].value = v.clone()
+            return
+        }
+    }
+    all.push(Setting { name: name.clone(), value: v.clone() })
+}
+
+/// What a shader's setting has been changed to, if it has.
+pub fn Look.tuning(l: Look, name: str) -> Option<str> { tuned_to(l.tuned, name) }
+pub fn Look.tune(mut l: Look, name: str, v: str) { tune_in(mut l.tuned, name, v) }
+
+/// The same two for the shader over the whole picture.
+pub fn Look.effect_tuning(l: Look, name: str) -> Option<str> { tuned_to(l.effect_tuned, name) }
+pub fn Look.effect_tune(mut l: Look, name: str, v: str) { tune_in(mut l.effect_tuned, name, v) }
+
+/// Takes on a shader over the whole picture, with its own settings untouched. Empty takes it off.
+pub fn Look.lay(mut l: Look, id: str) {
+    if l.effect != id { l.effect_tuned = [] }
+    l.effect = id.clone()
+}
+
+/// Takes on a shader, with its own settings untouched.
+pub fn Look.shade(mut l: Look, id: str) {
+    if l.shader != id { l.tuned = [] }
+    l.shader = id.clone()
+    l.ground = .Shader
+}
+
+/// Whether what is around the window is left see-through.
+pub fn Look.is_clear(l: Look) -> bool { l.ground is .Nothing }
+
+/// The kind of file this look needs. Only a QuickTime movie can be see-through or ProRes.
+pub fn Look.ending(l: Look) -> str { if l.is_clear() || l.codec is .Prores { "mov" } else { "mp4" } }
