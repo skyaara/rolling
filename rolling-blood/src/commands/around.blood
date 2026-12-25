@@ -38,6 +38,9 @@ pub fn displays(mut w: Words) needs { rolling.mac.C, std.sys.Stdio, std.Unsafe }
     if json { out("[${std.text.join(parts, ",")}]") }
 }
 
+/// Which places `elements` tells. It can't know what a script is going to say.
+const PLACES: str = "Places are counted from the window's top left. For a script that sets `zoomed: 2`, halve them."
+
 /// Lists what a script can name in an app.
 pub fn elements(
     mut w: Words
@@ -75,6 +78,7 @@ pub fn elements(
         } else { out("${t.role}\t$short\t$x,$y${if t.id.is_empty() { "" } else { "\tid=${t.id}" }}") }
     }
     if json { out("[${std.text.join(parts, ",")}]") }
+    if !all.is_empty() { say(PLACES) }
 }
 
 /// Says whether macOS lets Rolling film and work other apps, and asks for what is missing.

@@ -61,6 +61,11 @@ test "only filming is asked for by the same name in every command" {
     }
 }
 
+test "it is said how places are counted when an app is drawn larger" {
+    assert PLACES.contains("`zoomed: 2`, halve them")
+    assert rolling.help.topic("elements").contains("`zoomed: 2`, halve them")
+}
+
 test "pictures are asked for the same way of a video and of changes to it" {
     provide { std.sys.Host } {
         assert !asked(["last"])?.any()

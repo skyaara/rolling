@@ -179,7 +179,8 @@ What a step points at:
   'cursor'                                   wherever the pointer is
   { text: 'Save', dx: 10, dy: -4 }           a nudge from what was found
 
-`rolling elements APP` lists the labels, roles and places.
+`rolling elements APP` lists the labels, roles and places. A place is the middle of a thing, counted from the
+window's top left. For a script that sets `zoomed: 2`, halve them; `find` in a script gives them right already.
 
 """
 
