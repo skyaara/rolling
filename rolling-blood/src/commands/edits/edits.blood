@@ -80,6 +80,7 @@ pub fn change_one(
     defer let_in(move turn)
     let was = step_of(dir)
     let o = opened(dir)?
+    o.status = w.status.clone()
     o.name_all()
     let heard = o.voiced()
     let first = o.next

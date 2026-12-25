@@ -15,6 +15,8 @@ pub struct Words {
     pub options: Vec<(str, str)>
     /// The options something looked for, to say which one a mistyped one may have been.
     pub asked: Vec<str> = []
+    /// The file the Studio reads what is worth saying from, when it is the one that asked.
+    pub status: str = ""
 }
 
 /// Options that mean something just by being there.

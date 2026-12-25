@@ -132,6 +132,11 @@ fn hear_changer(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
     std.sys.Fs.remove(change_file(s)) ?? ()
     if job.worked() {
         tell(mut s, s.changing.clone(), "")
+        // Done, with something to know about it. How to change it from a terminal is of no use here.
+        if word.starts_with("~") {
+            s.note.text = word[1..word.find(" `rolling ") ?? word.len()].clone()
+            s.note.until = s.now + 12.0
+        }
     } else {
         s.due = .Nothing
         blame(

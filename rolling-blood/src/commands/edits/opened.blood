@@ -22,10 +22,18 @@ struct Open {
     strict: bool = false
     /// Whether the changes are only being tried, so that nothing may be left behind.
     trial: bool = false
+    /// The file the Studio hears from, when it is the one that asked.
+    status: str = ""
 }
 
 /// Says something about a change on the way.
 fn Open.told(o: Open, what: str) needs { std.sys.Stdio } { if o.strict { say(what) } else { out(what) } }
+
+/// Says something that whoever asked should know, in the Studio too.
+fn Open.warned(o: Open, what: str) needs { std.sys.Fs, std.sys.Stdio } {
+    o.told(what)
+    rolling.control.report(o.status, "~$what")
+}
 
 /// The names of the spoken lines that are heard.
 fn Open.voiced(o: Open) -> Vec<u64> {

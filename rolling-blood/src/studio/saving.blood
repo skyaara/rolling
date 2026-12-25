@@ -123,12 +123,17 @@ fn take_in(mut s: State) needs { std.sys.Process, std.sys.Env, rolling.mac.C, st
     let look = s.look.clone()
     let edit = s.edit.clone()
     meet(mut s)
-    if look == s.look && edit == s.edit { return }
+    // Finding a label's thing again is part of moving the label, and undoes with that.
+    let found = s.due is .Found
+    if look == s.look && edit == s.edit {
+        if found { s.due = .Nothing }
+        return
+    }
     // It may be in a font that was only just added.
     rolling.fonts.ready(rolling.library.root())
     let new_look = std.mem.replace(mut s.look, look)
     let new_edit = std.mem.replace(mut s.edit, edit.clone())
-    remember(mut s, "from outside ${s.now}")
+    if !found { remember(mut s, "from outside ${s.now}") }
     if has_other_ground(s.look, new_look) { s.fade = true }
     s.look = new_look
     s.edit = new_edit

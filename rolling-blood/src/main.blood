@@ -64,6 +64,7 @@ pub fn main() -> u8 {
             }
             rolling.waiting.watch()
             let w = rolling.cli.read(rest)?
+            w.status = status.clone()
             if draws(verb, w) { rolling.fonts.ready(rolling.cli.home()) }
             if w.has("help") {
                 std.sys.Stdio.write_out(rolling.help.topic(verb))?

@@ -81,7 +81,7 @@ fn note(
     }
     let hidden = rolling.scene.unseen(o.track, o.edit, o.look, n)
     if hidden is .Some((from, to)) {
-        o.told(
+        o.warned(
             "The camera is in close from ${round2(from)} to ${round2(to)} seconds, and what the label is on is outside the picture, so it can't be seen then.",
         )
     }
@@ -233,7 +233,7 @@ fn Open.pursue(
     // By its looks alone a button that lights up can't be told from one that went away, unless it was going.
     if last < n.end - 0.25 && (moves || !n.on.is_empty()) {
         n.end = std.f64.min(n.end, std.f64.max(n.start + 0.3, last))
-        o.told("It goes out of sight at ${round2(o.time.video(last))} seconds, so the label ends there.")
+        o.warned("It goes out of sight at ${round2(o.time.video(last))} seconds, so the label ends there.")
     }
     if !moves { return }
     o.track.paths.push(rolling.track.Path { samples: path })
@@ -361,5 +361,5 @@ fn Open.reattach(
     // What it could be on instead is a long list, and more than was asked for.
     let end = said.find(" What does:") ?? said.len()
     let short = said[0..end].clone()
-    o.told("$short The label stays where it was. `rolling change TAKE note ${i + 1} --on` puts it on something else.")
+    o.warned("$short The label stays where it was. `rolling change TAKE note ${i + 1} --on` puts it on something else.")
 }

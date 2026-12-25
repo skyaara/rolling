@@ -9,7 +9,7 @@ enum Aim { Nothing, Fresh, Chosen }
 
 /// What a command that runs beside the window is putting in, to be chosen once it is there.
 @derive(Copy, Eq)
-enum Due { Nothing, Label, Moved, Laid }
+enum Due { Nothing, Label, Moved, Found, Laid }
 
 const ASKS: str = "Click what the label is about"
 
@@ -133,9 +133,11 @@ fn pointed_at(mut s: State, x: f64, y: f64) -> Option<str> {
 
 /// Has a label find its thing again, after it was put at another time.
 fn find_label(mut s: State, i: u64) needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.Unsafe } {
-    if !is_open(s) || s.changer.is_some() || i >= s.edit.notes.len() || s.edit.notes[i].on.is_empty() { return }
+    if !is_open(s) || s.changer.is_some() || i >= s.edit.notes.len() { return }
+    // One that stays where it is, on a place alone, is as right there as before.
+    if s.edit.notes[i].on.is_empty() && s.edit.notes[i].path == 0 { return }
     let .Some(at) = starts(s, i) else { return }
-    s.due = .Moved
+    s.due = .Found
     let words: Vec<str> = ["move", s.chosen.clone(), "note", "${i + 1}", "--at", rolling.look.short(at - 0.001)]
     have_changed(
         mut s,

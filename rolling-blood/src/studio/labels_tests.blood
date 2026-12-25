@@ -134,6 +134,12 @@ test "a label goes on what was pressed, is written on at once, and can be dragge
         assert run_here(mut s, label_words(s, .Chosen, "$there,60,30")) == ""
         assert (s.edit.notes[0].x != was.x || s.edit.notes[0].y != was.y) && s.pick == Pick.Note(0)
         assert s.typing is .Nothing
+        // Its thing found again after it was moved undoes with the moving.
+        let steps = s.past.len()
+        s.due = .Found
+        assert run_here(mut s, ["move", s.chosen.clone(), "note", "1", "--at", "13"]) == ""
+        assert s.past.len() == steps && s.due is .Nothing && s.pick == Pick.Note(0)
+        assert std.f64.abs((starts(s, 0) ?? 0.0) - 13.0) < 0.05
         // Taken off, and brought back.
         remove(mut s)
         assert s.edit.notes.is_empty() && s.pick is .Nothing
