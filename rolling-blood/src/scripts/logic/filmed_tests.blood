@@ -53,6 +53,12 @@ test "the pill says why filming stopped without saying it twice" {
     assert rolling.cli.brief(0.0, "you stopped it").is_empty()
 }
 
+test "once filming is over it says what there is to wait for" {
+    assert rolling.cli.waiting_for("saving") == "Filming is over. Saving the recording."
+    assert rolling.cli.waiting_for("rendering") == "Making the video."
+    assert rolling.cli.waiting_for("filming").is_empty() && rolling.cli.waiting_for("starting").is_empty()
+}
+
 test "the border hugs a window, and moves inside one that fills the screen" {
     let screen = rolling.mac.Rect { x: 0.0, y: 0.0, w: 1470.0, h: 956.0 }
     let (a, inside) = rolling.ring.outside(rolling.mac.Rect { x: 200.0, y: 100.0, w: 900.0, h: 600.0 }, screen)

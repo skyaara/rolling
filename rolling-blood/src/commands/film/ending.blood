@@ -3,6 +3,12 @@ namespace rolling.cli
 
 const BY_YOU: str = "you stopped it"
 
+/// What there is to wait for once filming is over, or empty.
+pub fn waiting_for(phase: str) -> str {
+    if phase == "saving" { return "Filming is over. Saving the recording." }
+    if phase == "rendering" { "Making the video." } else { "" }
+}
+
 /// What went wrong with a take that was still saved, or empty.
 fn caveat(away: f64, ended: str) -> str {
     if !ended.is_empty() && ended != BY_YOU { return "Filming stopped by itself: $ended. What was filmed is saved." }
@@ -26,6 +32,8 @@ fn finish(
 ) needs {
     rolling.mac.C, rolling.follow.Pixels, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
 } fails { rolling.capture.Failed, std.sys.IoError } {
+    // Closing the movie and listening to all of it takes a while on a busy Mac.
+    say(waiting_for("saving"))
     rolling.control.reached("saving")
     let asked = std.mem.replace(mut r.asked, [])
     let chases = r.chases.clone()
