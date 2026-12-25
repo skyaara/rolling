@@ -11,6 +11,7 @@ pub fn main() -> u8 {
         rolling.mac.C
         rolling.capture.Callbacks
         rolling.control.Signals
+        rolling.waiting.Watch
         rolling.follow.Pixels
         rolling.bar.Native
         rolling.pill.Native
@@ -60,6 +61,7 @@ pub fn main() -> u8 {
                 std.sys.Stdio.write_out("Rolling $VERSION\n")?
                 return 0
             }
+            rolling.waiting.watch()
             let w = rolling.cli.read(rest)?
             if draws(verb, w) { rolling.fonts.ready(rolling.cli.home()) }
             if w.has("help") {

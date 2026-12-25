@@ -59,7 +59,7 @@ It looks as the site does:
 - Lines: `LINE` between groups, `EDGE` round controls, `EDGE_OVER` under the pointer.
 - The name of the recording, over its video, is in OpenMono.
 - Captions in a video are in New York, warm white, with the word being said in the headings' light gold and the
-  ones to come faint. They lie on dark glass, which can't be seen over something dark and turns into a plate over something light. A
+  ones to come faint. They lie on dark glass, which is a plate over whatever is in the video and all but gone over black. A
   sentence too long for one breaks after a comma where it can, and never leaves a word by itself.
 - Words: `INK` matters, `SOFT` names things, `DIM` and `FAINT` step back.
 - What is chosen is light with dark words, in a rail and in a menu alike. A menu has no ticks.

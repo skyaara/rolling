@@ -40,12 +40,25 @@ film() {
   mv "$work/$name-$at.take" "$raw/$name.take"
 }
 
+# Waits for an app's window, and prints its number.
+shown() {
+  local n window
+  for n in $(seq 120); do
+    sleep 0.25
+    window=$("$rolling" windows --json 2>/dev/null | python3 -I -c 'import json,sys
+for w in json.load(sys.stdin):
+    if w["app"] == sys.argv[1]: print(w["id"]); break' "$1" || true)
+    [ -z "$window" ] || { echo "$window"; return; }
+  done
+  echo "$1 didn't open" >&2; return 1
+}
+
 # Films a script in Longway, opened anew for it.
 longway() {
   # Larger than usual, as the scripts say, so that what is gone in close to stays sharp.
   [ "$work/app/Longway" -nt "$here/Longway.swift" ] || swiftc -O -swift-version 5 -module-name Longway "$here/Longway.swift" -o "$work/app/Longway"
   Z=1.4 "$work/app/Longway" & walked=$!; trap 'kill $walked 2>/dev/null || true' EXIT
-  sleep 2; film "$1"
+  shown Longway >/dev/null; sleep 1.5; film "$1"
   kill $walked; trap - EXIT
 }
 
@@ -59,10 +72,7 @@ studio() (
   "$rolling" edit "$take" --do "const from = Math.max(0.1, video().clicks[0].at - 1.9); cut(from + 10.6, video().seconds); cut(0, from); zoom({ clicks: 'off' }); zoom({ from: 1.6, to: 4.4, scale: 1.8, x: 240, y: 300 }); look({ shader: 'blood', padding: 0.12 })" >/dev/null
   "$rolling" studio >/dev/null 2>&1 & open=$!
   agent=""; trap 'kill $open $agent 2>/dev/null || true' EXIT
-  window=""; for n in $(seq 40); do sleep 0.25; window=$("$rolling" windows --json 2>/dev/null | python3 -I -c 'import json,sys
-for w in json.load(sys.stdin):
-    if w["app"] == sys.argv[1]: print(w["id"]); break' "$(basename "$rolling")" || true); [ -n "$window" ] && break; done
-  [ -n "$window" ] || { echo "the Studio didn't open" >&2; exit 1; }
+  window=$(shown "$(basename "$rolling")")
   sleep 1.5
   said() { grep -rq contours "$take" --include='*.txt' --include='*.json'; }
   ( until said; do sleep 0.05; done; while said; do sleep 0.05; done

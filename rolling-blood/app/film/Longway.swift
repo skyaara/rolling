@@ -976,7 +976,8 @@ func clock(_ s: Double, hours: Bool = true) -> String { let n = Int(s.rounded())
 struct Glide {
     var now: Double, to: Double, quick: Double, speed = 0.0
     init(_ v: Double, _ q: Double) { now = v; to = v; quick = q }
-    mutating func step(_ dt: Double) { let a = quick * quick * (to - now) - 2 * quick * speed; speed += a * dt; now += speed * dt; if abs(to - now) < 1e-5, abs(speed) < 1e-4 { now = to; speed = 0 } }
+    // Worked out exactly, so that it is steady however quick it is.
+    mutating func step(_ dt: Double) { let e = now - to, c = (speed + quick * e) * dt, d = exp(-quick * dt); now = to + (e + c) * d; speed = (speed - quick * c) * d; if abs(to - now) < 1e-5, abs(speed) < 1e-4 { now = to; speed = 0 } }
     var still: Bool { now == to && speed == 0 }
 }
 /// The same, and slow to start as well.
@@ -1008,7 +1009,7 @@ final class Longway {
     private var east = Sail(5000, 6.4), south = Sail(3600, 6.4), scale = Sail(log(6), 6.4)
     private var began = -9.0, before: (Int, Double)?, dim = 0.0, dark = 0.0, wasStill = false
     var isNight = false, shared = false
-    var pos = Glide(0, 26), scrub = Glide(0, 9), side = P(0, 0), bubble = [Glide(0, 9), Glide(-1, 9)]
+    var pos = Glide(0, 80), scrub = Glide(0, 9), side = P(0, 0), bubble = [Glide(0, 9), Glide(-1, 9)]
     private var segment = Glide(0, 16), mode = Glide(0, 16), card = Glide(0, 8.5), tick = -9.0, rows: [Glide], seen: [Glide], pick: [Glide]
     private var figures: [Double] = [0, 0, 0, 0], from: [Double] = [0, 0, 0, 0], profile: [Double], old: [Double]
     var hover: Thing?, held: Thing?, glow: [String: Double] = [:]
@@ -1219,8 +1220,8 @@ final class Longway {
     }
 
     private func sharing() {
-        let k = card.now, r = Place.card, w = Place.window, a = active, f = Float(ease(k * 1.4)); desk.box(CGRect(x: SIDE, y: 0, width: WIDE - SIDE, height: HIGH), 0, F4(0.05, 0.06, 0.08, Float(0.34 + 0.12 * dark) * Float(min(max(k, 0), 1))))
-        desk.shift = P(0, (1 - k) * 90); desk.fade = f; desk.shade(r, 18, 34, F4(0, 0, 0, 0.36), down: 14); desk.box(r, 18, paper); desk.picture(w, 10, small: nil, 0); desk.edge(w, 10, 0.75, F4(0, 0, 0, 0.10))
+        let k = card.now, r = Place.card, w = Place.window, a = active, f = Float(ease(k * 1.4)); desk.box(CGRect(x: SIDE, y: 0, width: WIDE - SIDE, height: HIGH), 0, F4(0.05, 0.06, 0.08, Float(0.34 + 0.28 * dark) * Float(min(max(k, 0), 1))))
+        desk.shift = P(0, (1 - k) * 90); desk.fade = f; desk.shade(r, 18, 34, F4(0, 0, 0, 0.36), down: 14); desk.box(r, 18, hue(0xFFFFFF, 0x2B313D)); desk.edge(r, 18, 1, F4(1, 1, 1, Float(0.14 * dark))); desk.picture(w, 10, small: nil, 0); desk.edge(w, 10, 0.75, F4(0, 0, 0, 0.10))
         let x = r.minX + 24; desk.text(a.name, Longway.title, x, w.maxY + 36, ink); desk.text(a.when, Face(size: 13, even: true), x, w.maxY + 56, soft)
         for (i, s) in [(String(format: "%.1f", a.km), "km", "Distance"), (clock(a.seconds), "", "Time"), (a.ride ? String(format: "%.1f", a.speed) : clock(a.speed), a.ride ? "km/h" : "/km", a.ride ? "Speed" : "Pace")].enumerated() { let q = x + Double(i) * 112, n = desk.text(s.0, Face(size: 22, weight: .semibold, even: true), q, w.maxY + 92, ink); desk.text(s.1, Face(size: 13, weight: .medium), q + n + 3, w.maxY + 92, soft); desk.text(s.2, Face(size: 12.5), q, w.maxY + 110, soft) }
         desk.box(CGRect(x: x, y: w.maxY + 126, width: r.width - 48, height: 1), 0, hair)

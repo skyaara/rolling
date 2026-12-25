@@ -142,7 +142,8 @@ fn grain(p: vec2f) -> f32 { return fract(52.9829189 * fract(dot(floor(p), vec2f(
     // Seen through glass. The lighter it is the more of its light is taken, or for light glass the darker.
     var seen = sum.rgb / max(sum.a, 0.0001);
     if (l.d.x > 0.5) { seen = 1.0 - seen; }
-    seen *= min(1.0, 0.045 / (max(seen.r, max(seen.g, seen.b)) + 0.035));
+    let most = max(seen.r, max(seen.g, seen.b));
+    seen *= 0.046 * most / (most * most + 0.00006);
     if (l.d.x > 0.5) { seen = 1.0 - seen; }
     c = vec4f(seen, 1.0);
   }

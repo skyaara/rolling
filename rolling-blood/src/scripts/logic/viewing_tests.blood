@@ -17,6 +17,22 @@ test "the camera never shows past the canvas" (seed: u64, mut random: std.Tape) 
     assert v.x + v.w <= 1920.0001 && v.y + v.h <= 1080.0001
 }
 
+test "a close view is filled by the window, and not by what is behind it" {
+    let s = rolling.camera.stage(1120.0, 720.0, 1920.0, 1080.0, 0.05, 0.0, 200.0)
+    for x in [0.0f64, 300.0, 960.0, 1700.0, 1920.0] {
+        let (cx, cy) = rolling.camera.filled(x, 1000.0, 1.6, s, 1920.0, 1080.0)
+        let v = rolling.camera.frame(cx, cy, 1.6, 1920.0, 1080.0)
+        assert s.x - v.x <= v.w * 0.0601 && v.x + v.w - s.x - s.w <= v.w * 0.0601
+        // As much below as from further away, where a caption is.
+        assert v.y + v.h - s.y - s.h <= (1080.0 - s.y - s.h) / 1.6 + 0.01
+    }
+    // Where there is room round what is looked at, it stays in the middle.
+    assert near(rolling.camera.filled(960.0, 430.0, 3.0, s, 1920.0, 1080.0).0, 960.0, 0.01)
+    // One narrower than the view is in the middle of it.
+    let tall = rolling.camera.stage(400.0, 900.0, 1920.0, 1080.0, 0.05)
+    assert near(rolling.camera.filled(800.0, 500.0, 1.5, tall, 1920.0, 1080.0).0, tall.x + tall.w / 2.0, 0.01)
+}
+
 test "any window fits the canvas centred, with its shape kept" (seed: u64, mut random: std.Tape) {
     let w = 200.0 + random.pick(3000).to_f64()
     let h = 200.0 + random.pick(2000).to_f64()

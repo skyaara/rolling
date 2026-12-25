@@ -1,0 +1,8 @@
+/// Which windows are a question from macOS that a command waits for.
+namespace rolling.waiting
+
+test "only what asks for macOS is a question, and only one large enough to be read" {
+    assert is_question("UserNotificationCenter", 260.0, 220.0) && is_question("SecurityAgent", 460.0, 180.0)
+    assert !is_question("UserNotificationCenter", 10.0, 10.0)
+    assert !is_question("Longway", 1120.0, 720.0) && !is_question("universalAccessAuthWarn", 461.0, 181.0)
+}
