@@ -1,0 +1,36 @@
+/// Tests of trying a shader of your own.
+namespace rolling.cli
+
+/// What is said about a cut whose colour is worked out like this.
+fn tried(
+    mut card: rolling.shade.Card, file: str, code: str
+) -> str needs { rolling.mac.C, std.sys.Fs, std.Unsafe } fails { std.sys.IoError, rolling.shade.Broken } {
+    std.sys.write_text(file, "fn shade(uv: vec2f, px: vec2f) -> vec4f { return $code; }")?
+    let s = card.shade(file, [], 160, 90)?
+    defer s.close()
+    at_ends(card, mut s, rolling.shade.subject(160.0, 90.0), rolling.shade.after(160.0, 90.0), 160.0, 90.0)
+}
+
+test "a cut that doesn't begin as the old picture or end as the new one is told so" {
+    provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
+        let pool = rolling.mac.C.pool_push()
+        defer rolling.mac.C.pool_pop(pool)
+        let card = rolling.shade.Card.open()
+        defer card.close()
+        if card.device.raw != 0 {
+            let room = std.r#test.TempDir.with_prefix("cuts")?
+            defer room.close() ?? ()
+            let at = room.path()
+            assert tried(mut card, "$at/a.wgsl", "mix(before(uv), after(uv), progress())")? == ""
+            let both = tried(mut card, "$at/b.wgsl", "mix(before(uv), after(uv), 0.5)")?
+            assert both.contains("at the start") && both.contains("at the end")
+            let late = tried(mut card, "$at/c.wgsl", "mix(before(uv), after(uv), progress() * 0.8)")?
+            assert late.starts_with("at the end ") && !late.contains("start")
+            let early = tried(mut card, "$at/d.wgsl", "mix(before(uv), after(uv), 0.2 + progress() * 0.8)")?
+            assert early.starts_with("at the start ") && !early.contains("at the end")
+        }
+    }
+    assert ends_off(0.009, 0.0) == ""
+    assert ends_off(0.845, 1.0)
+    == "at the start 84% of the picture isn't the old one, and at the end 100% of it isn't the new one, so a video would jump there"
+}
