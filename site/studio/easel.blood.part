@@ -706,6 +706,8 @@ pub fn number(o: rolling.mac.Obj) -> u32 { index(o).to_u32() }
 // What the page asks of it.
 
 pub fn between(at: u64) { with<()>(at, (), |mut e| { e.sweep(); e.turn += 1 }) }
+/// The same picture once more. The video may have gone on since, and that is no second place in the recording.
+pub fn anew(at: u64) { with<()>(at, (), |mut e| { e.turn += 1 }) }
 pub fn take_words(at: u64, mut out: [u32]) -> u32 {
     with<u32>(at, 0, |mut e| {
         if e.words.len() > out.len() { return e.words.len().to_u32() }
