@@ -200,3 +200,20 @@ test "a stretch to go in place of" {
         assert !fine
     }
 }
+
+fn pressed(t: f64, x: f64) -> Vec<rolling.track.Sample> {
+    [rolling.track.Sample { t, x, y: 20.5, down: true }, rolling.track.Sample { t: t + 0.1, x, y: 20.5, down: false }]
+}
+
+test "clicks in JSON say which app they were in and what they were on, from every pointer" {
+    let o = bench(rolling.edit.Edit {})
+    o.track.app = "Notes, Orders"
+    o.track.samples = pressed(1.5, 10.5)
+    o.track.presses = [rolling.track.Press { t: 1.5, app: "Notes", label: "Say \"hi\"", role: "Button" }]
+    o.track.others = [
+        rolling.track.Hand { samples: pressed(2.5, 500.5), presses: [rolling.track.Press { t: 2.5, app: "Orders" }] }
+    ]
+    assert done_json(o).starts_with(
+        "\"clicks\":[{\"at\":1.5,\"x\":10.5,\"y\":20.5,\"app\":\"Notes\",\"label\":\"Say \\\"hi\\\"\",\"role\":\"Button\"},{\"at\":2.5,\"x\":500.5,\"y\":20.5,\"app\":\"Orders\"}]",
+    )
+}

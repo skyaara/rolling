@@ -62,3 +62,43 @@ test "the picture showing is the newest that has started" {
     assert rolling.reel.showing(starts, 3.9) == 2
     assert rolling.reel.showing(starts, 99.0) == 3
 }
+
+test "every pointer's clicks are told, in order, each with its app and what it was on" {
+    let t = track([sample(1.0, 5.0, true), sample(1.1, 5.0, false), sample(5.0, 6.0, true), sample(5.1, 6.0, false)])
+    t.app = "Notes, Orders"
+    // Pressing takes a moment, so what is pressed is noted a little before the button counts as down.
+    t.presses = [
+        rolling.track.Press { t: 0.8, app: "Notes", label: "Save", role: "Button" }
+        rolling.track.Press { t: 4.99, app: "Notes", label: "Done" }
+    ]
+    t.others = [
+        rolling.track.Hand {
+            samples: [
+                sample(2.0, 70.0, true), sample(2.1, 70.0, false), sample(2.2, 70.0, true), sample(2.3, 70.0, false)
+                sample(3.0, 500.0, true), sample(3.1, 500.0, false)
+            ]
+            presses: [
+                rolling.track.Press { t: 1.99, app: "Orders", label: "Day 2" }
+                rolling.track.Press { t: 2.19, app: "Orders", label: "Day 1" }
+            ]
+        }
+    ]
+    let all = rolling.track.every_click(t)
+    assert [c.click.t for c in all] == [1.0, 2.0, 2.2, 5.0]
+    assert [c.on.app.clone() for c in all] == ["Notes", "Orders", "Orders", "Notes"]
+    assert [c.on.label.clone() for c in all] == ["Save", "Day 2", "Day 1", "Done"]
+    // Zooms on clicks still go by the first pointer alone.
+    assert rolling.track.clicks(t).len() == 2
+    let back = std.json.decode<rolling.track.Track>(std.json.encode(t))?
+    assert back.presses == t.presses && back.others[0].presses == t.others[0].presses
+}
+
+test "a click nothing was noted about has the only app there was, and none when there were several" {
+    let t = track([sample(1.0, 5.0, true), sample(1.1, 5.0, false)])
+    assert rolling.track.every_click(t)[0].on.app == "Notes"
+    t.app = "Notes, Orders"
+    // What was pressed long before is no longer what this one is on.
+    t.presses = [rolling.track.Press { t: -3.0, app: "Orders", label: "Old" }]
+    let on = rolling.track.every_click(t)[0].on.clone()
+    assert on.app.is_empty() && on.label.is_empty()
+}
