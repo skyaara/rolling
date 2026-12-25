@@ -48,7 +48,7 @@ rolling record APP [APP...]        film an app by name, or a window by its numbe
   --size WxH                       size the window first
   --layout row|column|grid|free    how several windows are placed; --gap N between them
   --for 30s                        stop after this long
-  --no-render                      only film; otherwise the video is made once you stop
+  --no-video                       only film; otherwise the video is made once you stop
   --video FILE, --force            where the video goes, and to replace one there
   --sound off, --sound-from A,B    leave the sound out, or hear other apps instead
   --fps N, --codec hevc|prores     how it is recorded

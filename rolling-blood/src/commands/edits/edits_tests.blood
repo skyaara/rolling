@@ -44,6 +44,23 @@ fn asked(args: Vec<str>) -> Shots needs { std.sys.Env } fails { Usage } {
     s
 }
 
+test "only filming is asked for by the same name in every command" {
+    provide { std.sys.Host } {
+        for verb in ["record", "run"] {
+            let w = read([verb.clone(), "Notes", "--no-video"])?
+            assert !video_of(mut w)?.make
+            assert rolling.help.topic(verb).contains("--no-video")
+        }
+        let plain = read(["Notes"])?
+        assert video_of(mut plain)?.make
+        assert !rolling.help.topic("all").contains("--no-render")
+        // The name it once had means nothing, and isn't passed over.
+        let left = read(["Notes", "--no-render", "on"])?
+        let _ = video_of(mut left)?
+        assert (try left.done()).is_err()
+    }
+}
+
 test "pictures are asked for the same way of a video and of changes to it" {
     provide { std.sys.Host } {
         assert !asked(["last"])?.any()
