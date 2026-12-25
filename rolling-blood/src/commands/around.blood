@@ -65,9 +65,7 @@ pub fn elements(
     }
     for t in all {
         if !rolling.ax.role_fits("AX${t.role}", role) { continue }
-        let label = t.label.replace("\n", " ")
-        // Cut between letters, never inside one.
-        let short = if label.len() > 80 { "${label[0..label.floor_char_boundary(80)]}…" } else { move label }
+        let short = rolling.ax.brief(t.label)
         let x = (t.place.x + t.place.w / 2.0 - origin.x).to_i64()
         let y = (t.place.y + t.place.h / 2.0 - origin.y).to_i64()
         if json {

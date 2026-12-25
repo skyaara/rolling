@@ -225,8 +225,13 @@ fn clicked(t: Track, samples: Vec<Sample>, notes: Vec<Press>) -> Vec<Clicked> {
     let out: Vec<Clicked> = []
     for c in presses(t, samples) {
         // The app is known anyway when there is only one.
-        let on = Press { t: c.t, app: if t.app.contains(", ") { "" } else { t.app.clone() } }
-        for n in notes { if n.t <= c.t && n.t > c.t - PRESSING { on = n.clone() } }
+        let on = Press { t: c.t, app: if t.whole || t.app.contains(", ") { "" } else { t.app.clone() } }
+        for n in notes {
+            if n.t > c.t || n.t <= c.t - PRESSING { continue }
+            let app = if n.app.is_empty() { on.app.clone() } else { n.app.clone() }
+            on = n.clone()
+            on.app = app
+        }
         out.push(Clicked { click: c, on })
     }
     out

@@ -161,6 +161,7 @@ video() is what `rolling edit TAKE --json` tells, as the changes so far have lef
 cameras, titles, captions, lines, music, clicks and more. What is on its lists can be changed the same way:
 
     for (const c of video().clicks) zoom({ from: c.at - 0.3, to: c.at + 1, x: c.x, y: c.y, scale: 2 })
+    const save = video().clicks.find(c => c.label === 'Save')     // each has its app, label and role too
     for (const t of video().titles) if (t.to - t.from < 1) t.change({ for: 1 })
 
 print(...) shows something in the terminal. A program can open only the scripts and .json files it

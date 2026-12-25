@@ -82,6 +82,17 @@ fn in_front(r: Recorder) -> bool needs { rolling.mac.C } {
     false
 }
 
+/// Which of the windows is at a spot on the screen.
+pub fn window_at(windows: Vec<Window>, corners: Vec<rolling.mac.Point>, p: rolling.mac.Point) -> Option<u64> {
+    for i in 0..windows.len() {
+        let c = corners[i]
+        if p.x >= c.x && p.y >= c.y && p.x <= c.x + windows[i].width && p.y <= c.y + windows[i].height {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
 /// Notes where the pointer is, and any shortcut being pressed. Of typing only the moment is
 /// kept, never the letter.
 pub fn Recorder.tick(mut r: Recorder) needs { rolling.mac.C, std.Unsafe } {
@@ -91,9 +102,13 @@ pub fn Recorder.tick(mut r: Recorder) needs { rolling.mac.C, std.Unsafe } {
     let e = rolling.mac.C.event_new(0)
     let p = rolling.mac.C.event_at(e)
     rolling.mac.C.cf_release(e)
-    r.track.samples.push(rolling.track.Sample {
-        t, x: p.x - r.origin.x, y: p.y - r.origin.y, down: rolling.mac.C.button_down(0, 0)
-    })
+    let down = rolling.mac.C.button_down(0, 0)
+    let n = r.track.samples.len()
+    if down && (n == 0 || !r.track.samples[n - 1].down) {
+        let app = if window_at(r.windows, r.corners, p) is .Some(i) { r.windows[i].app.clone() } else { "" }
+        r.track.presses.push(rolling.track.Press { t, app })
+    }
+    r.track.samples.push(rolling.track.Sample { t, x: p.x - r.origin.x, y: p.y - r.origin.y, down })
     if r.listens {
         let now: Vec<u16> = []
         for code in 0..127u16 {

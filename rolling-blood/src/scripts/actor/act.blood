@@ -47,6 +47,8 @@ pub struct Act {
     end: Hand
     long: f64
     found: Vec<rolling.ax.Found>
+    /// What is being pressed.
+    on: rolling.ax.Named
     letters: Vec<u32>
     typed: u64
     scrolled: Hand
@@ -69,7 +71,7 @@ pub fn act(steps: Vec<rolling.script.Step>, lane: u64, who: u64, x: f64, y: f64)
     let h = Hand { x, y }
     Act {
         steps: steps.clone(), next: 0, step: rolling.script.Step {}, parts: [], at: 0, began: -1.0, looked: -9.0, hand: h, from: h, bend: h, to: h, end: h, long: 0.0
-        found: [], letters: [], typed: 0, scrolled: Hand {
+        found: [], on: rolling.ax.Named { role: "", label: "" }, letters: [], typed: 0, scrolled: Hand {
             x: 0.0, y: 0.0
         }, quiet: false, straight: .None, holding: .None, presses: 0, down: false, who, lane, done: false, told: 0
     }
@@ -153,7 +155,7 @@ fn work(
         .FindEnd => seek(s, mut a, false, t)?
         .Glide => glide(mut s, mut a, false, fresh, age)
         .Carry => glide(mut s, mut a, true, fresh, age)
-        .Down => press_down(mut s, mut a, fresh)?
+        .Down => press_noted(mut s, mut a, fresh)?
         .Up => let_go(mut s, mut a)
         .Front => before_typing(mut s, mut a, t, fresh, age)?
         .Letters => type_on(mut s, mut a, t, fresh, age)?
