@@ -30,3 +30,18 @@ test "a moment past the end is answered in plain words" {
         assert refusal("cut", mut o, ["One", "5", "20.005"]).is_empty() && o.time.seconds == 5.0
     }
 }
+
+test "a merge that can't be made says which can" {
+    provide { std.sys.Host } {
+        let o = bench(rolling.edit.Edit {})
+        assert refusal("merge", mut o, ["One", "1"]).ends_with("No two clips here can be merged.")
+        // Something is left out after the second, so only the first two belong together.
+        assert refusal("split", mut o, ["One", "4"]).is_empty()
+        assert refusal("cut", mut o, ["One", "8", "10"]).is_empty()
+        assert refusal("merge", mut o, ["One", "2"]).ends_with("between them. Clips 1 and 2 are.")
+        assert refusal("split", mut o, ["One", "12"]).is_empty()
+        assert refusal("merge", mut o, ["One", "2"]).ends_with("Clips 1 and 2, and 3 and 4 are.")
+        assert refusal("merge", mut o, ["One", "4"]).ends_with("Clips 1 and 2, and 3 and 4 can be merged.")
+        assert refusal("merge", mut o, ["One", "3"]).is_empty() && o.time.clips.len() == 3
+    }
+}

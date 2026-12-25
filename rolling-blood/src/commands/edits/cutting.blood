@@ -50,6 +50,13 @@ fn split(
     o.moved()
 }
 
+/// Which clips are two halves of one, to go on from "Clips 3 and 4 aren't": "Clips 1 and 2 are."
+fn Open.halves(o: Open, are: str) -> str {
+    let all = o.time.clips
+    let pairs: Vec<str> = ["${i + 1} and ${i + 2}" for i in 0..all.len() if rolling.arrange.meets(all, i)]
+    if pairs.is_empty() { "No two clips here $are." } else { "Clips ${std.text.join(pairs, ", and ")} $are." }
+}
+
 /// Makes a clip and the one after it one again.
 fn merge(mut o: Open, w: Words) fails { Usage, Oops } {
     w.done()?
@@ -57,11 +64,13 @@ fn merge(mut o: Open, w: Words) fails { Usage, Oops } {
     if picks.len() != 1 { fail Usage { why: "One at a time: the number of the first of the two." } }
     let i = picks[0]
     if i + 1 >= o.time.clips.len() {
-        fail Oops { why: "Clip ${i + 1} is the last one, so there's nothing after it to merge it with." }
+        fail Oops {
+            why: "Clip ${i + 1} is the last one, so there's nothing after it to merge it with. ${o.halves("can be merged")}"
+        }
     }
     if !rolling.arrange.merge(mut o.edit, i, o.track.seconds) {
         fail Oops {
-            why: "Clips ${i + 1} and ${i + 2} aren't two halves of one clip with nothing left out between them."
+            why: "Clips ${i + 1} and ${i + 2} aren't two halves of one clip with nothing left out between them. ${o.halves("are")}"
         }
     }
     o.moved()
