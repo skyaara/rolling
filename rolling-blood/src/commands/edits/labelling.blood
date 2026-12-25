@@ -35,7 +35,7 @@ fn note(
             why: "Say what it is on: --on \"Share\" for what says that, or --on 240,300 for a place, in points from the window's top left."
         }
     }
-    let was = n.start
+    let was = (n.start, n.end)
     let (a, b) = o.moments(mut w, if at.is_some() { .Some((n.start, n.end)) } else { .None }, 3.0, "it")?
     n.start = a
     n.end = b
@@ -62,12 +62,12 @@ fn note(
         }
     }
     w.done()?
-    // At another time what it is on may be somewhere else.
-    let moved = std.f64.abs(n.start - was) > 0.02
+    // At another time what it is on may be somewhere else, and may move later on.
+    let moved = std.f64.abs(n.start - was.0) > 0.02 || n.end > was.1 + 0.02
     if on is .Some(what) {
         o.attach(mut n, what)?
-    } else if moved && !n.on.is_empty() {
-        let same = n.on.clone()
+    } else if at.is_some() && moved {
+        let same = whereabouts(n)
         o.attach(mut n, same)?
     }
     // A place alone gets a dot, unless something is to go round it.
@@ -339,14 +339,19 @@ fn Open.reads(
     out
 }
 
+/// What a label is on, as `--on` takes it.
+fn whereabouts(n: rolling.edit.Note) -> str {
+    if !n.on.is_empty() { n.on.clone() } else if n.w > 0.0 {
+        "${n.x - n.w / 2.0},${n.y - n.h / 2.0},${n.w},${n.h}"
+    } else { "${n.x},${n.y}" }
+}
+
 /// Has a label that was put at another time find its thing again, where that is still there.
 fn Open.reattach(
     mut o: Open, i: u64
 ) needs { rolling.mac.C, rolling.follow.Pixels, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } {
     let n = o.edit.notes[i].clone()
-    let what = if !n.on.is_empty() { n.on.clone() } else if n.w > 0.0 {
-        "${n.x - n.w / 2.0},${n.y - n.h / 2.0},${n.w},${n.h}"
-    } else { "${n.x},${n.y}" }
+    let what = whereabouts(n)
     let said = ""
     try {
         o.attach(mut n, what)?

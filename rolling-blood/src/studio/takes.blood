@@ -78,6 +78,7 @@ fn close_take(mut s: State) needs { std.Unsafe, rolling.mac.C, std.sys.Fs } {
     s.staged = .Nothing
     unaim(mut s)
     s.due = .Nothing
+    s.again = false
     s.staging = false
     s.orbit = .None
     s.past = []

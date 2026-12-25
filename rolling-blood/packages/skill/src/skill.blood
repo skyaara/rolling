@@ -60,7 +60,7 @@ its video.
 
 # Look
 
-- `rolling render TAKE --sheet all.png` puts its titles, joins, captions and clicks on one picture, then frames
+- `rolling render TAKE --sheet all.png` puts its titles, labels, joins, captions and clicks on one picture, then frames
   evenly between, each with its time. Read that picture. With more than it has room for, ask for more with
   `--frames 24`, or look closer at one part: `--from 4 --to 7`.
 - `rolling render TAKE --frame 3 --output f.png` is one moment in full. Check small text and every title this way.

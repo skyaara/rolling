@@ -149,6 +149,26 @@ test "a label goes on a box, is changed, moved, copied and taken off, and undone
     }
 }
 
+test "a label that a card parts in two keeps both parts when its thing is looked for again" {
+    provide { std.sys.Host, rolling.mac.C, rolling.control.Signals, rolling.follow.Pixels, std.Unsafe } {
+        let room = std.r#test.TempDir.with_prefix("parted")?
+        defer room.close() ?? ()
+        let dir = a_take(room.path())?
+        let on: Vec<str> = [dir.clone(), "Here", "--on", "200,100,120,40", "--at", "2", "--for", "2"]
+        assert commanded("note", on).is_empty()
+        let n = opened(dir)?.edit.notes[0].clone()
+        assert commanded("add", [dir.clone(), "card", "--at", "2.2", "--for", "1"]).is_empty()
+        let o = opened(dir)?
+        assert o.time.shown(n.start, n.end).len() == 2
+        assert commanded("move", [dir.clone(), "note", "1", "--at", "2"]).is_empty()
+        assert opened(dir)?.edit.notes[0].end == n.end && opened(dir)?.edit.notes[0].start == n.start
+        // Longer, it is looked for again too, and the way it went before isn't kept.
+        assert commanded("change", [dir.clone(), "note", "1", "--at", "0.5", "--for", "1"]).is_empty()
+        o = opened(dir)?
+        assert o.edit.notes[0].start == 0.5 && o.edit.notes[0].path != 1 || o.track.paths.is_empty()
+    }
+}
+
 test "a label without words needs something to see" {
     provide { std.sys.Host, rolling.mac.C, rolling.control.Signals, rolling.follow.Pixels, std.Unsafe } {
         let room = std.r#test.TempDir.with_prefix("wordless")?

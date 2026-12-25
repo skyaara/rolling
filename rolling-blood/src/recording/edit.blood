@@ -39,6 +39,56 @@ fn both<T: std.Clone + std.Eq>(ours: Vec<T>, base: Vec<T>, theirs: Vec<T>) -> Ve
     out
 }
 
+/// Whether one label is another with only its words and looks changed, or only when and on what it is.
+fn Note.is_kin(a: Note, b: Note) -> bool { a.at_place_of(b) == a || b.at_place_of(a) == a }
+
+/// A label with the time and the thing of another.
+fn Note.at_place_of(a: Note, b: Note) -> Note {
+    Note { start: b.start, end: b.end, x: b.x, y: b.y, w: b.w, h: b.h, on: b.on.clone(), path: b.path, ..a.clone() }
+}
+
+/// One label changed in two places since it was `was`. When and on what it is go together, and are ours where we
+/// changed them.
+fn Note.joined(ours: Note, was: Note, theirs: Note) -> Note {
+    let n = if ours.at_place_of(was) == ours { ours.at_place_of(theirs) } else { ours.clone() }
+    if ours.text == was.text { n.text = theirs.text.clone() }
+    if ours.mark == was.mark { n.mark = theirs.mark }
+    if ours.dim == was.dim { n.dim = theirs.dim }
+    if ours.color == was.color { n.color = theirs.color }
+    if ours.size == was.size { n.size = theirs.size }
+    if ours.at_x == was.at_x && ours.at_y == was.at_y {
+        n.at_x = theirs.at_x
+        n.at_y = theirs.at_y
+    }
+    n
+}
+
+/// The same for labels. One is looked for on the screen beside the window, which takes a while, and may be written on,
+/// moved or taken out meanwhile. It is still one label then, and one that was taken out is gone.
+fn labels(ours: Vec<Note>, base: Vec<Note>, theirs: Vec<Note>) -> Vec<Note> {
+    let (a, b) = (ours.clone(), theirs.clone())
+    for n in base {
+        if ours.contains(n) || theirs.contains(n) { continue }
+        let (i, k) = (kin_of(a, base, n), kin_of(b, base, n))
+        if i < a.len() && k < b.len() {
+            let one = a[i].joined(n, b[k])
+            a[i] = one.clone()
+            b[k] = one
+        } else if i < a.len() {
+            a = a.filter { x => x != a[i] }
+        } else if k < b.len() {
+            b = b.filter { x => x != b[k] }
+        }
+    }
+    both(a, base, b)
+}
+
+/// The first label that isn't in `base` and is `n` changed.
+fn kin_of(all: Vec<Note>, base: Vec<Note>, n: Note) -> u64 {
+    for i in 0..all.len() { if !base.contains(all[i]) && all[i].is_kin(n) { return i } }
+    all.len()
+}
+
 /// Brings together two edits that were both made from `base`. Where they changed the very same thing,
 /// ours stays, except for a line that was spoken again.
 pub fn Edit.merged(ours: Edit, base: Edit, theirs: Edit) -> Edit {
@@ -54,7 +104,8 @@ pub fn Edit.merged(ours: Edit, base: Edit, theirs: Edit) -> Edit {
     e.zooms = both(ours.zooms, base.zooms, theirs.zooms)
     e.cams = both(ours.cams, base.cams, theirs.cams)
     e.titles = both(ours.titles, base.titles, theirs.titles)
-    e.notes = both(ours.notes, base.notes, theirs.notes)
+    e.notes = labels(ours.notes, base.notes, theirs.notes)
+    e.notes.sort_by { a, b => rolling.numbers.sooner(a.start, b.start) }
     e.overlays = both(ours.overlays, base.overlays, theirs.overlays)
     e.music = both(ours.music, base.music, theirs.music)
     let captions = ours.captions.clone()

@@ -332,7 +332,10 @@ fn place_any(
                 why: "Say where it goes: --at SECONDS, or --by how much later. --by -1 is a second earlier."
             }
         }
-        rolling.arrange.move_to(mut o.edit, o.time, what, k, t)
+        // Moved to where it is, it is only looked for again. One that a card parts in two keeps both its parts.
+        let there = false
+        if rolling.arrange.place(o.edit, o.time, what, k) is .Some(s) { there = std.f64.abs(s.from - t) < 0.002 }
+        if !there { rolling.arrange.move_to(mut o.edit, o.time, what, k, t) }
         if what is .Note { o.reattach(k) }
     } else {
         if t < 0.0 { t = rolling.arrange.after(o.edit, o.time, what, k) }

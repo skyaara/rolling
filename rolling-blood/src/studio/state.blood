@@ -213,6 +213,8 @@ struct State {
     /// Whether the next press on the video says what a label is on, and what a command is putting in meanwhile.
     aiming: Aim = .Nothing
     due: Due = .Nothing
+    /// The chosen label was moved again while its thing was being found, which is done once more after that.
+    again: bool = false
     /// Whether there is an ElevenLabs key, and whether its voices are in the list.
     eleven: bool = false
     theirs: bool = false

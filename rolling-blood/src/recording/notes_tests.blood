@@ -194,3 +194,31 @@ test "labels up at the same time take rows of their own" {
     for i in 0..3u64 { if rolling.arrange.place(e, time, .Note, i) is .Some(s) { spans.push(s) } }
     assert rolling.arrange.rows(spans) == [0, 1, 0]
 }
+
+test "a label found again beside the window, while it is changed in it, is still one" {
+    let was = Note { x: 10.0, y: 20.0, w: 30.0, h: 10.0, on: "Share", path: 1, ..labelled(3.0, 6.0, "a") }
+    let base = Edit { notes: [was.clone(), labelled(8.0, 9.0, "b")] }
+    let found = base.clone()
+    found.notes[0].x = 50.0
+    found.notes[0].path = 2
+    found.notes[0].end = 5.5
+    // Written on and coloured meanwhile: that, and where it was found.
+    let ours = base.clone()
+    ours.notes[0].text = "Send it"
+    ours.notes[0].color = 0x123456
+    let one = Note { text: "Send it", color: 0x123456, ..found.notes[0].clone() }
+    for e in [ours.merged(base, found), found.merged(base, ours)] {
+        assert e.notes == [one.clone(), base.notes[1].clone()]
+    }
+    // Moved or taken back meanwhile: where it was found is of no use there.
+    ours = base.clone()
+    ours.notes[0].start = 1.0
+    ours.notes[0].end = 2.0
+    let moved = ours.notes[0].clone()
+    assert ours.merged(base, found).notes == [moved, base.notes[1].clone()]
+    // Taken out meanwhile, it stays out, and what was put in stays in.
+    ours.notes = [base.notes[1].clone(), labelled(12.0, 13.0, "c")]
+    for e in [ours.merged(base, found), found.merged(base, ours)] {
+        assert [n.text.clone() for n in e.notes] == ["b", "c"]
+    }
+}

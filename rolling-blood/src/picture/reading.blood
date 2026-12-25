@@ -40,7 +40,7 @@ pub fn answers(said: str, wanted: str) -> u64 {
         let after = end >= a.len() || !is_letter(a.byte(end))
         if before && after { return WORDS }
         out = INSIDE
-        from = at + 1
+        from = end
     }
     if out == NOT && b.len() >= 5 && rolling.numbers.apart(a, b) * 5 <= b.len() { NEARLY } else { out }
 }

@@ -108,6 +108,7 @@ fn refresh_clip(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.sys.Process
 fn have_changed(
     mut s: State, words: Vec<str>, saying: str, said: str
 ) needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    unaim(mut s)
     keep(mut s)
     s.changes_in = s.chosen.clone()
     std.sys.write_text(change_file(s), "") ?? ()
@@ -139,6 +140,7 @@ fn hear_changer(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
         }
     } else {
         s.due = .Nothing
+        s.again = false
         blame(
             mut s,
             if word.starts_with("!") {

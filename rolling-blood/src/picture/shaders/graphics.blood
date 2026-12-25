@@ -252,7 +252,7 @@ fn Card.takes(
     defer rolling.mac.C.pool_pop(pool)
     let least: f64 = std.f64.INFINITY
     // A graphics card that had nothing to do is up to four times slower at first, and other work can get in between:
-    // a slow one has more goes, unless it is hopeless.
+    // a slow one has more goes, and one that seems hopeless a second, in case all of that was something else's.
     for i in 0..TRIES {
         let work = rolling.mac.C.get(s.queue, rolling.mac.C.sel(c"commandBuffer"))
         s.drawn_by(work, i, 2.0 + i.to_f64(), s.under)
@@ -263,7 +263,7 @@ fn Card.takes(
         let long = rolling.mac.C.get_f64(work, rolling.mac.C.sel(c"GPUEndTime"))
             - rolling.mac.C.get_f64(work, rolling.mac.C.sel(c"GPUStartTime"))
         least = std.f64.min(least, long * 1920.0 * 1080.0 / (w * h).to_f64())
-        if least < most || least > most * HOPELESS { break }
+        if least < most || i > 0 && least > most * HOPELESS { break }
     }
     least
 }

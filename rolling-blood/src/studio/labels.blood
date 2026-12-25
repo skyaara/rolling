@@ -75,6 +75,7 @@ fn room_at(s: State) -> f64 { std.f64.max(0.0, std.f64.min(s.at, s.seconds - 0.3
 fn land(mut s: State, x: f64, y: f64) -> bool needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.Unsafe } {
     let how = s.aiming
     if how is .Nothing { return false }
+    if must_wait(mut s) { return true }
     if how is .Chosen && !(s.pick is .Note(_)) {
         unaim(mut s)
         return false
@@ -133,9 +134,14 @@ fn pointed_at(mut s: State, x: f64, y: f64) -> Option<str> {
 
 /// Has a label find its thing again, after it was put at another time.
 fn find_label(mut s: State, i: u64) needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.Unsafe } {
-    if !is_open(s) || s.changer.is_some() || i >= s.edit.notes.len() { return }
+    if !is_open(s) || i >= s.edit.notes.len() { return }
     // One that stays where it is, on a place alone, is as right there as before.
     if s.edit.notes[i].on.is_empty() && s.edit.notes[i].path == 0 { return }
+    if s.changer.is_some() {
+        s.again = true
+        return
+    }
+    s.again = false
     let .Some(at) = starts(s, i) else { return }
     s.due = .Found
     let words: Vec<str> = ["move", s.chosen.clone(), "note", "${i + 1}", "--at", rolling.look.short(at - 0.001)]

@@ -18,6 +18,11 @@ test "words that are there on their own count, also after some they are inside o
     assert answers("Unsaved: save", "save") == WORDS
 }
 
+test "letters of more than a byte are looked through too" {
+    assert answers("詳細設定", "設定") == INSIDE && answers("詳細 設定", "設定") == WORDS
+    assert answers("été été", "té") == INSIDE && answers("😀😀", "😀") == INSIDE && answers("設", "設定") == NOT
+}
+
 test "a letter misread in a longer name is still that name, and in a short one it isn't" {
     assert answers("Sunday hiils", "Sunday hills") == NEARLY && answers("Expart", "Export") == NEARLY
     assert answers("Setilnqs", "Settings") == NOT && answers("Sane", "Save") == NOT

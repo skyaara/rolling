@@ -126,7 +126,8 @@ fn take_in(mut s: State) needs { std.sys.Process, std.sys.Env, rolling.mac.C, st
     // Finding a label's thing again is part of moving the label, and undoes with that.
     let found = s.due is .Found
     if look == s.look && edit == s.edit {
-        if found { s.due = .Nothing }
+        s.due = .Nothing
+        find_once_more(mut s)
         return
     }
     // It may be in a font that was only just added.
@@ -141,6 +142,13 @@ fn take_in(mut s: State) needs { std.sys.Process, std.sys.Env, rolling.mac.C, st
     settle(mut s)
     choose_due(mut s, edit, true)
     read_well(mut s)
+    find_once_more(mut s)
+}
+
+fn find_once_more(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    if !s.again { return }
+    s.again = false
+    if s.pick is .Note(i) { find_label(mut s, i) }
 }
 
 fn keep_settings(mut s: State) needs { std.sys.Env, std.sys.Fs } {

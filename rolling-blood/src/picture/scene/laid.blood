@@ -5,6 +5,9 @@ namespace rolling.scene
 const LAID_IN: motion.Spring = motion.Spring { duration: 0.42, bounce: 0.12 }
 const LAID_OUT: f64 = 0.24
 
+/// How tall one is drawn at most, in pixels.
+const MOST: f64 = 8192.0
+
 /// What an overlay is made of, worked out once: its picture when it keeps still, the shape a video is cut to, and its
 /// shadow, which starts `room` further out on every side.
 @derive(Copy)
@@ -19,6 +22,7 @@ fn Scene.kept(
     s: Scene, i: rolling.mac.Obj, w: f64, h: f64
 ) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } {
     let b = new_buffer(std.f64.max(1.0, w).to_u64(), std.f64.max(1.0, h).to_u64())
+    if b.raw == 0 { return b }
     paint_with(s.context, s.space, i, b, w, h)
     let now = rolling.mac.C.retain(rolling.image.from_buffer(b))
     rolling.mac.C.cf_release(b)
@@ -42,6 +46,11 @@ fn Scene.laying(
     for l in s.laid { if l.0 == name { return l.1 } }
     let w = std.f64.max(2.0, std.f64.round(o.size * s.w))
     let h = std.f64.max(2.0, std.f64.round(w * e.h / std.f64.max(1.0, e.w)))
+    // A picture of a long page would be larger than the graphics card can take.
+    if h > MOST {
+        w = std.f64.max(2.0, std.f64.round(w * MOST / h))
+        h = MOST
+    }
     let round = std.f64.min(s.look.corners * s.stage.scale, std.f64.min(w, h) * 0.12)
     let white = kit.rgb(0xFFFFFF)
     let mask = rolling.image.block(0.0, 0.0, w, h, round, white)

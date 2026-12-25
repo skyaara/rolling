@@ -245,7 +245,7 @@ How the video looks. Use these with render, run, record and preset save:
 
 rolling render [TAKE] [VIDEO] [--force]               the newest recording when none is named
 rolling render TAKE --frame 3 --output frame.png     one moment as a picture
-rolling render TAKE --sheet all.png [--frames 12] [--from 4 --to 7]     its titles, joins, captions and
+rolling render TAKE --sheet all.png [--frames 12] [--from 4 --to 7]     its titles, labels, joins, captions and
                                                      clicks, or one part's, on one picture
 
 """
@@ -456,7 +456,7 @@ Every time is in seconds into the video as it plays now, so cuts and speed count
 points from the window's top left, as `clicks` in `rolling edit --json` gives them; --place is shares
 of the picture.
 
-To see it as it is: `rolling render TAKE --sheet all.png` puts every title, join, caption and click it has room
+To see it as it is: `rolling render TAKE --sheet all.png` puts every title, label, join, caption and click it has room
 for on one picture, then frames evenly between, each with its time. --frames 12 is how many, and --from 4 --to 7
 looks closer at one part.
 `--frame 3 --output f.png` is one moment in full.

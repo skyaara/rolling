@@ -5,7 +5,7 @@ namespace rolling.export
 @derive(Eq, Show)
 struct Moment { n: u64, what: str, rank: u64 }
 
-/// All that happens in the video: titles, one clip taking over from another, captions and clicks, each when
+/// All that happens in the video: titles, labels, what is laid on top, one clip taking over from another, captions and clicks, each when
 /// there is the most to see of it.
 fn moments(
     track: rolling.track.Track, edit: rolling.edit.Edit, look: rolling.look.Look, time: rolling.clock.Clock
@@ -15,6 +15,16 @@ fn moments(
     for i in 0..edit.titles.len() {
         for s in time.shown(edit.titles[i].start, edit.titles[i].end) {
             out.push(Moment { n: frame_at((s.from + s.to) / 2.0, fps), what: "title ${i + 1}", rank: 0 })
+        }
+    }
+    for i in 0..edit.notes.len() {
+        for s in time.shown(edit.notes[i].start, edit.notes[i].end) {
+            out.push(Moment { n: frame_at((s.from + s.to) / 2.0, fps), what: "note ${i + 1}", rank: 0 })
+        }
+    }
+    for i in 0..edit.overlays.len() {
+        for s in time.shown(edit.overlays[i].start, edit.overlays[i].end) {
+            out.push(Moment { n: frame_at((s.from + s.to) / 2.0, fps), what: "overlay ${i + 1}", rank: 0 })
         }
     }
     for i in 1..time.clips.len() {
