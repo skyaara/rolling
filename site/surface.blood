@@ -11,7 +11,7 @@ pub struct Open { page: Page, window: ui.web.Surface<Msg> }
 
 @export("open_surface")
 pub fn open_surface(w: f32, h: f32, still: u32) -> u64 {
-    std.hot.box_new(Open { page: Page { w, h, still: still != 0, mould: mould(HOME_WORDS), glass: [], sparks: [], shards: [], flecks: [], patches: [], laid: nothing_laid() }, window: ui.web.Surface.open<Msg>(w, h, still != 0) })
+    std.hot.box_new(Open { page: Page { w, h, still: still != 0, mould: mould(HOME_WORDS, no_mould()), glass: [], sparks: [], shards: [], flecks: [], patches: [], laid: nothing_laid() }, window: ui.web.Surface.open<Msg>(w, h, still != 0) })
 }
 
 @export("close_surface")
@@ -162,6 +162,15 @@ pub fn page_look(at: u64, now: f64, sharp: f32, mut out: [f32]) -> u32 {
     n
 }
 
+/// How much there is to see of the page while the streetlight starts, from 0 to 1. See lights.blood.
+@export("page_seen")
+pub fn page_seen(at: u64, now: f64) -> f32 {
+    let o = std.hot.box_take<Open>(at)
+    let much = seen(o.page, now)
+    std.hot.box_put(at, move o)
+    much
+}
+
 /// What the pointer does by the scrollbar. See tube.blood.
 @export("page_tube")
 pub fn page_tube(at: u64, what: u32, x: f32, y: f32) -> f32 {
@@ -224,7 +233,7 @@ pub fn page_show(at: u64, what: u32) -> u32 {
     let o = std.hot.box_take<Open>(at)
     o.page.view = if what == PAGES + 1 { .Cli } else if what == PAGES + 2 { .Scripting } else if what == PAGES + 3 { .Terms } else if what == PAGES + 4 { .Privacy } else { .Home }
     let more = o.page.view != .Home && o.page.mould.casts.len() < HEADINGS.len()
-    if more { o.page.mould = mould(HEADINGS.len()) }
+    if more { o.page.mould = mould(HEADINGS.len(), o.page.mould) }
     o.page.laid = nothing_laid()
     // A broken tube stays broken.
     o.page.smash = Smash { ago: o.page.smash.ago, end: o.page.smash.end }
@@ -254,7 +263,7 @@ pub fn page_words(at: u64, what: u32, mut out: [u8]) -> u32 {
     let words = ""
     if what == 0 { words = shader() }
     if what == 7 && o.page.view != .Home { words = markdown(o.page.view) }
-    if what == 8 { words = match o.page.view { .Home => "Rolling: an agent-first CLI for Mac app demos", .Cli => "Rolling: CLI docs", .Scripting => "Rolling: scripting docs", .Terms => "Rolling: terms", .Privacy => "Rolling: privacy" } }
+    if what == 8 { words = match o.page.view { .Home => "Rolling: an agent-first CLI for producing Mac app videos", .Cli => "Rolling: CLI docs", .Scripting => "Rolling: scripting docs", .Terms => "Rolling: terms", .Privacy => "Rolling: privacy" } }
     if what == COPY { words = REQUEST.clone() }
     if what == PAGES + 1 { words = "cli" }
     if what == PAGES + 2 { words = "scripting" }

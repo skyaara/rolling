@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Rolling Studio</title>
+<meta name="description" content="Open Rolling's Studio in your browser and edit a recording: cut it, zoom in, turn it in 3D, and change its background, titles and captions.">
+<meta name="theme-color" content="#0e0d0e">
+<link rel="icon" href="mark.png">
+<link rel="preload" href="studio/studio.wasm" as="fetch" type="application/wasm" crossorigin>
+<!-- The app's own Studio, built from its Blood code. See studio/ in the site's folder. -->
+<style>
+@font-face { font-family: OpenMono; src: url(OpenMono.woff2) format("woff2") }
+@font-face { font-family: "Chainsaw Carnage"; src: url(studio/chainsaw.ttf) format("truetype") }
+html { background: #0e0d0e; color-scheme: dark }
+body { margin: 0; position: fixed; inset: 0; overflow: hidden; font: 13px/1.5 OpenMono, ui-monospace, monospace; color: #d8d4d0 }
+#surface { position: absolute; inset: 0; outline: none; opacity: 0; -webkit-user-select: none; user-select: none; touch-action: none }
+#surface > canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none }
+.open #surface { opacity: 1 }
+#why { position: absolute; inset: 0; margin: auto; width: min(26em, 80vw); height: fit-content; text-align: center }
+.open #why { display: none }
+#why a { display: block; width: fit-content; margin: 20px auto 0; color: inherit }
+#why a[hidden] { display: none }
+</style>
+</head>
+<body>
+<p id="why" role="status">Opening the Studio<a id="home" href="/" hidden>Back to Rolling</a></p>
+<div id="surface"><canvas id="back"></canvas><canvas id="labels"></canvas><div id="access"></div></div>
+<script type="module" src="studio/main.js"></script>
+</body>
+</html>

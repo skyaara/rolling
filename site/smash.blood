@@ -53,18 +53,18 @@ fn shatter(mut s: Page, p: Plan, way: f32, came: f32) {
         // Most of it goes in over the page, and back the way it came.
         let vx = (0.0 - 40.0 - 460.0 * chance(mut s)) * hard
         let vy = (0.0 - way) * (60.0 + 420.0 * chance(mut s)) * hard - 90.0
-        s.shards.push(Bit { x: x + (chance(mut s) - 0.5) * 6.0, y, vx, vy, turn: chance(mut s) * ROUND, spin: (chance(mut s) - 0.5) * 30.0, size: 3.0 + 5.0 * chance(mut s), left, long: left })
+        s.shards.push(Bit { x: x + (chance(mut s) - 0.5) * 6.0, y, vx, vy, turn: chance(mut s) * ROUND, spin: (chance(mut s) - 0.5) * 30.0, size: 3.0 + 5.0 * chance(mut s), left, long: left, vz: (chance(mut s) - 0.6) * 300.0 * hard })
     }
     let at = if way > 0.0 { from + long - 4.0 } else { from + 4.0 }
-    for _ in 0..FLECKS { fleck(mut s, x, at, 520.0 * hard) }
+    for _ in 0..FLECKS { fleck(mut s, x, at, 1250.0 * hard) }
 }
 
 fn fleck(mut s: Page, x: f32, y: f32, most: f32) {
     if s.flecks.len() >= FLECKS + 12 { return }
     let way = chance(mut s) * ROUND
     let speed = most * (0.2 + 0.8 * chance(mut s))
-    let long = 0.4 + 0.7 * chance(mut s)
-    s.flecks.push(Bit { x, y, vx: 0.0 - std.f32.abs(cos(way)) * speed, vy: sin(way) * speed - most * 0.25, turn: 0.0, spin: 0.0, size: if most < 200.0 { 0.6 } else { 1.0 }, left: long, long })
+    let (left, long) = burns(mut s)
+    s.flecks.push(Bit { x, y, vx: 0.0 - std.f32.abs(cos(way)) * speed, vy: sin(way) * speed - most * 0.12, turn: 0.0, spin: 0.0, size: 1.0, left, long, vz: (chance(mut s) - 0.6) * speed })
 }
 
 /// How bright the gas is once the tube is broken: a flare as it goes, and then it sputters and is out.
@@ -91,8 +91,8 @@ fn glows(ago: f32) -> f32 {
 /// Takes the pieces on, and says how bright the tube's gas and its filament are. It is as long as before, since
 /// it is still the scrollbar, but for the teeth at the end that broke.
 fn broken(mut s: Page, p: Plan, dt: f32) -> (f32, f32) {
-    s.shards = fly(s.shards, p, dt, 1.0, 0.36)
-    s.flecks = fly(s.flecks, p, dt, 1.4, 0.45)
+    s.shards = fly(s.shards, p, dt, 1.0, 0.36, 0.6)
+    s.flecks = fly(s.flecks, p, dt, 0.8, 0.45, 6.0)
     let ago = s.smash.ago
     s.tube.jag = 0.0
     if ago < 0.0 { return (1.0, 0.0) }
@@ -100,12 +100,12 @@ fn broken(mut s: Page, p: Plan, dt: f32) -> (f32, f32) {
     s.tube.jag = s.smash.end
     let now = sputters(ago)
     // Each time it tries, a few more sparks come off the broken end.
-    if now > 0.0 && ago > 0.40 && chance(mut s) < 0.4 { fleck(mut s, s.w - TUBE_IN, s.down + (if s.smash.end > 0.0 { s.tube.top + long } else { s.tube.top }), 190.0) }
+    if now > 0.0 && ago > 0.40 && chance(mut s) < 0.4 { fleck(mut s, s.w - TUBE_IN, s.down + (if s.smash.end > 0.0 { s.tube.top + long } else { s.tube.top }), 520.0) }
     // The filament spits as well: a spark on its own, or a few.
     if ago > 1.3 {
         let at = s.down + (if s.smash.end > 0.0 { s.tube.top + 5.0 } else { s.tube.top + long - 5.0 })
-        if chance(mut s) < dt * 2.2 { fleck(mut s, s.w - TUBE_IN, at, 90.0) }
-        if chance(mut s) < dt * 0.9 { for _ in 0..5 { fleck(mut s, s.w - TUBE_IN, at, 170.0) } }
+        if chance(mut s) < dt * 4.0 { fleck(mut s, s.w - TUBE_IN, at, 300.0) }
+        if chance(mut s) < dt * 1.8 { for _ in 0..5 { fleck(mut s, s.w - TUBE_IN, at, 520.0) } }
     }
     (now, glows(ago))
 }
@@ -167,18 +167,19 @@ fn paint_shard(b: Bit, i: u64, ago: f32, x: f32, y: f32, a: Patch, w: u64, sharp
 /// A spark, with its tail behind it. It cools from white to the tube's green.
 fn paint_fleck(b: Bit, x: f32, y: f32, a: Patch, w: u64, sharp: f32, mut out: [u8]) {
     let heat = b.left / b.long
-    let tx = 0.0 - b.vx * 0.022
-    let ty = 0.0 - b.vy * 0.022
+    let tx = 0.0 - b.vx * tail_of(b)
+    let ty = 0.0 - b.vy * tail_of(b)
     let long = std.f32.max(tx * tx + ty * ty, 0.01)
     for j in a.y0..a.y1 {
         for k in a.x0..a.x1 {
             let dx = (k.to_f32() + 0.5) / sharp - x
             let dy = (j.to_f32() + 0.5) / sharp - y
             let h = std.f32.clamp((dx * tx + dy * ty) / long, 0.0, 1.0)
-            let d = std.f32.hypot(dx - tx * h, dy - ty * h) / b.size
-            if d > 7.0 { continue }
-            let core = 1.0 - soft(0.4, 1.5, d)
-            let much = soft(0.0, 0.25, heat) * (1.0 - 0.75 * h) * std.f32.min(1.0, core + 0.30 * std.f32.exp(0.0 - d / 2.4) * (1.0 - soft(4.0, 7.0, d)))
+            let d = std.f32.hypot(dx - tx * h, dy - ty * h)
+            if d > 6.0 { continue }
+            let thin = (0.38 + 0.42 * heat) * (1.0 - 0.80 * h)
+            let core = std.f32.clamp(0.5 + (thin - d) * sharp, 0.0, 1.0)
+            let much = soft(0.0, 0.18, heat) * (1.0 - h * h) * std.f32.min(1.0, core + 0.10 * heat * std.f32.exp(0.0 - d / 1.5) * (1.0 - soft(3.0, 6.0, d)))
             let hot = core * heat
             lay_over(mut out, (j * w + k) * 4, (between(GAS.0, 1.0, hot), 1.0, between(GAS.2, 0.92, hot), much))
         }
@@ -207,7 +208,7 @@ pub fn paint_bits(mut s: Page, w: u64, h: u64, sharp: f32, mut out: [u8], mut ne
     for b in s.flecks {
         let x = b.x - left
         let y = b.y - s.down
-        if patch(x, y, 8.0 + 0.022 * std.f32.hypot(b.vx, b.vy), w, h, sharp) is .Some(a) { paint_fleck(b, x, y, a, w, sharp, mut out); kept.push(a); all = both(all, a) }
+        if patch(x, y, 7.0 + tail_of(b) * std.f32.hypot(b.vx, b.vy), w, h, sharp) is .Some(a) { paint_fleck(b, x, y, a, w, sharp, mut out); kept.push(a); all = both(all, a) }
     }
     s.patches = move kept
     if all.x1 <= all.x0 || all.y1 <= all.y0 { return 0 }

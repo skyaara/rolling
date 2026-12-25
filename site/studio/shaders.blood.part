@@ -1,0 +1,514 @@
+/// The passes of the app's own, in the language a browser's graphics card is given: the same sums as
+/// the app's, line for line. What every pass is handed is always in the same places.
+namespace rolling.easel
+
+/// Lays one thing over a picture: a colour, a block, a texture, the recording, a ramp or a light. A
+/// texture's colours are kept as they are written, and mixed as light is.
+pub const LEAF: str = """
+struct Leaf { m: vec4f, rect: vec4f, clip: vec4f, mask: vec4f, more: vec4f, a: vec4f, b: vec4f, c: vec4f, d: vec4f, size: vec4f }
+@group(0) @binding(0) var<uniform> l: Leaf;
+@group(0) @binding(3) var near_by: sampler;
+@group(0) @binding(4) var t0: texture_2d<f32>;
+
+@vertex fn leaf_vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  let p = l.rect.xy * l.m.xy + l.m.zw;
+  let q = l.rect.zw * l.m.xy + l.m.zw;
+  let from_ = clamp(min(p, q) - 1.0, l.clip.xy, l.clip.zw);
+  let to = clamp(max(p, q) + 1.0, l.clip.xy, l.clip.zw);
+  let at = mix(from_, to, vec2f(f32(i & 1u), f32(i >> 1u)));
+  return vec4f(at.x * 2.0 / l.size.x - 1.0, 1.0 - at.y * 2.0 / l.size.y, 0.0, 1.0);
+}
+
+fn to_light(c: vec3f) -> vec3f { return select(pow((c + 0.055) / 1.055, vec3f(2.4)), c / 12.92, c <= vec3f(0.04045)); }
+fn to_paint(c: vec3f) -> vec3f { return select(1.055 * pow(max(c, vec3f(0.0)), vec3f(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3f(0.0031308)); }
+fn lit(c: vec4f, mixed: f32) -> vec4f {
+  if (mixed > 0.5) { return c; }
+  if (c.a <= 0.0) { return vec4f(0.0); }
+  return vec4f(to_light(min(c.rgb / c.a, vec3f(1.0))) * c.a, c.a);
+}
+// How far outside a block with round corners a point is.
+fn outside(p: vec2f, half: vec2f, round: f32) -> f32 {
+  let r = min(round, min(half.x, half.y));
+  let q = abs(p) - half + r;
+  return length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - r;
+}
+fn erf2(x: vec2f) -> vec2f {
+  let s = sign(x); let a = abs(x);
+  var y = 1.0 + (0.278393 + (0.230389 + 0.078108 * (a * a)) * a) * a;
+  y *= y;
+  return s - s / (y * y);
+}
+fn shade_row(x: f32, y: f32, soft: f32, round: f32, half: vec2f) -> f32 {
+  let d = min(half.y - round - abs(y), 0.0);
+  let curved = half.x - round + sqrt(max(0.0, round * round - d * d));
+  let whole = 0.5 + 0.5 * erf2((x + vec2f(-curved, curved)) * (0.70710678 / soft));
+  return whole.y - whole.x;
+}
+// The shadow of a block, softened by `soft`.
+fn shade(p: vec2f, half: vec2f, round: f32, soft: f32) -> f32 {
+  let low = p.y - half.y; let high = p.y + half.y;
+  let from_ = clamp(-3.0 * soft, low, high); let to = clamp(3.0 * soft, low, high);
+  let step = (to - from_) / 8.0;
+  var y = from_ + step * 0.5; var sum = 0.0;
+  for (var i = 0; i < 8; i++) {
+    sum += shade_row(p.x, p.y - y, soft, round, half) * exp(-(y * y) / (2.0 * soft * soft)) / (2.50662827 * soft) * step;
+    y += step;
+  }
+  return clamp(sum, 0.0, 1.0);
+}
+// A texture at `uv`, averaged over all that comes down to one pixel. `foot` is how many of its own that is.
+fn taken(uv: vec2f, foot: f32, one: vec2f, mixed: f32) -> vec4f {
+  let n = i32(clamp(ceil(foot * 0.72), 1.0, 5.0));
+  if (n == 1) { return lit(textureSampleLevel(t0, near_by, uv, 0.0), mixed); }
+  var sum = vec4f(0.0);
+  for (var y = 0; y < n; y++) { for (var x = 0; x < n; x++) {
+    let off = (vec2f(f32(x), f32(y)) + 0.5) / f32(n) - 0.5;
+    sum += lit(textureSampleLevel(t0, near_by, uv + off * foot * one, 0.0), mixed);
+  } }
+  return sum / f32(n * n);
+}
+fn grain(p: vec2f) -> f32 { return fract(52.9829189 * fract(dot(floor(p), vec2f(0.06711056, 0.00583715)))) - 0.5; }
+
+@fragment fn leaf_fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  let at = pos.xy;
+  let p = (at - l.m.zw) / l.m.xy;
+  let scale = abs(l.m.x);
+  let kind = l.more.z;
+  var c = vec4f(0.0);
+  var cover = l.more.y;
+  if (kind < 0.5) {
+    c = vec4f(to_light(l.a.rgb) * l.a.a, l.a.a);
+  } else if (kind < 1.5) {
+    let half = (l.a.zw - l.a.xy) * 0.5; let q = p - (l.a.xy + l.a.zw) * 0.5;
+    var full = 0.0;
+    if (l.c.z > 0.0) { full = shade(q, half, l.c.x, l.c.z); } else {
+      full = clamp(0.5 - outside(q, half, l.c.x) * scale, 0.0, 1.0);
+      if (l.c.y > 0.0) { full *= 1.0 - clamp(0.5 - outside(q, half - l.c.y, max(l.c.x - l.c.y, 0.0)) * scale, 0.0, 1.0); }
+    }
+    c = vec4f(to_light(l.b.rgb), 1.0) * l.b.a * full;
+  } else if (kind < 2.5) {
+    let uv = vec2f(p.x / l.a.x, 1.0 - p.y / l.a.y) * l.a.zw;
+    c = taken(uv, 1.0 / scale * l.c.x * l.a.z / l.a.x, 1.0 / l.c.xy, l.c.z);
+  } else if (kind < 3.5) {
+    var q = p; let r = l.c.z; let size = l.a.xy;
+    // Each row carries on outwards with what is just inside the curve.
+    let up = min(q.y, size.y - q.y);
+    if (r > 0.0 && up < r) {
+      let d = r - max(up, 0.0);
+      let in = r - sqrt(max(r * r - d * d, 0.0)) + 2.0;
+      q.x = clamp(q.x, in, size.x - in);
+    }
+    if (l.b.z > 0.0 && q.x >= l.b.x && q.x < l.b.x + l.b.z && q.y >= l.b.y && q.y < l.b.y + l.b.w) { q.x = l.b.x; }
+    let have = vec2f(textureDimensions(t0));
+    c = taken(vec2f(q.x / size.x, 1.0 - q.y / size.y), 1.0 / scale * have.x / size.x, 1.0 / have, 0.0);
+    c = vec4f(c.rgb, 1.0);
+  } else if (kind < 4.5) {
+    let way = l.a.zw - l.a.xy;
+    var u = clamp(dot(p - l.a.xy, way) / max(dot(way, way), 0.0001), 0.0, 1.0);
+    if (l.d.x > 0.5) { u = u * u * (3.0 - 2.0 * u); }
+    let a = vec4f(to_light(l.b.rgb) * l.b.a, l.b.a); let b = vec4f(to_light(l.c.rgb) * l.c.a, l.c.a);
+    c = mix(a, b, u);
+    let seen = to_paint(c.rgb / max(c.a, 0.0001)) + grain(at) / 255.0;
+    c = vec4f(to_light(seen) * c.a, c.a);
+  } else if (kind < 5.5) {
+    let far = clamp(length(p - l.a.xy) / l.a.z, 0.0, 1.0);
+    let left = exp(-far * far * 3.4) * (1.0 - far * far);
+    c = vec4f(to_light(l.b.rgb), 1.0) * l.b.a * left;
+  } else if (kind < 7.5) {
+    let q = vec3f(dot(l.a.xyz, vec3f(at, 1.0)), dot(l.b.xyz, vec3f(at, 1.0)), dot(l.c.xyz, vec3f(at, 1.0)));
+    let uv = q.xy / q.z;
+    if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return vec4f(0.0); }
+    // How many of its pixels go to one here, from how the place changes to the next one.
+    let near = vec3f(dot(l.a.xyz, vec3f(at + vec2f(1.0, 0.0), 1.0)), dot(l.b.xyz, vec3f(at + vec2f(1.0, 0.0), 1.0)), dot(l.c.xyz, vec3f(at + vec2f(1.0, 0.0), 1.0)));
+    let have = vec2f(l.a.w, l.b.w);
+    let foot = length((near.xy / near.z - uv) * have * l.d.xy);
+    c = taken(uv * have, foot, 1.0 / l.d.xy, l.c.w);
+  } else {
+    // Softened one way at a time.
+    let uv = vec2f(p.x / l.a.x, 1.0 - p.y / l.a.y) * l.a.zw;
+    let soft = max(l.b.z, 0.3); let n = i32(ceil(soft * 3.0));
+    var much = 1.0;
+    var sum = textureSampleLevel(t0, near_by, uv, 0.0);
+    for (var i = 1; i <= n; i += 2) {
+      let x = f32(i); let u = exp(-x * x / (2.0 * soft * soft)); let v = exp(-(x + 1.0) * (x + 1.0) / (2.0 * soft * soft)); let w = u + v;
+      let off = l.b.xy * (x + v / w);
+      // Nothing is past the edge of what was drawn.
+      let one = uv + off; let two = uv - off;
+      if (all(one <= l.a.zw) && all(one >= vec2f(0.0))) { sum += w * textureSampleLevel(t0, near_by, one, 0.0); }
+      if (all(two <= l.a.zw) && all(two >= vec2f(0.0))) { sum += w * textureSampleLevel(t0, near_by, two, 0.0); }
+      much += 2.0 * w;
+    }
+    if (kind < 8.5) { return sum / much * cover; }
+    // Seen through glass. The lighter it is the more of its light is taken, or for light glass the darker.
+    var seen = sum.rgb / max(sum.a, 0.0001);
+    if (l.d.x > 0.5) { seen = 1.0 - seen; }
+    seen *= min(1.0, 0.045 / (max(seen.r, max(seen.g, seen.b)) + 0.035));
+    if (l.d.x > 0.5) { seen = 1.0 - seen; }
+    c = vec4f(seen, 1.0);
+  }
+  // The edge of a texture falls between pixels.
+  if (kind > 1.5 && kind < 3.5) {
+    let e0 = min(l.rect.xy * l.m.xy, l.rect.zw * l.m.xy) + l.m.zw; let e1 = max(l.rect.xy * l.m.xy, l.rect.zw * l.m.xy) + l.m.zw;
+    let e = clamp(min(at - e0, e1 - at) + 0.5, vec2f(0.0), vec2f(1.0));
+    cover *= e.x * e.y;
+  }
+  if (l.more.x > 0.0 || l.mask.x > -0.5) {
+    let half = (l.mask.zw - l.mask.xy) * 0.5;
+    cover *= clamp(0.5 - outside(at - (l.mask.xy + l.mask.zw) * 0.5, half, l.more.x), 0.0, 1.0);
+  }
+  c *= cover;
+  if (l.more.w > 0.5) { return vec4f(to_paint(c.rgb / max(c.a, 0.00001)) * c.a, c.a); }
+  return c;
+}
+"""
+
+/// What liquid metal mirrors.
+pub const METAL: str = """
+fn lane(x: f32, a: f32, b: f32, s: f32, one: f32) -> f32 {
+  let e = max(s, one);
+  return smoothstep(a - e, a + e, x) * (1.0 - smoothstep(b - e, b + e, x));
+}
+fn polished(ink: vec3f, s: f32, out: vec2f, sure: f32, far: f32, least: f32, one: f32, power: f32) -> vec3f {
+  let low = sure * pow(max(0.5 - 0.5 * out.y, 0.0), 2.2);
+  let lean = pow(max(1.0 - s, 0.0), 1.7); let a = 3.1416 * lean;
+  let blur = 5.3 * pow(max(1.0 - s, 0.0), 0.7) * one;
+  let turn = 0.5 + 0.5 * sure * sin(atan2(out.y, out.x + 0.00001) * 2.0 + 0.9);
+  let lamp = 0.5 + 0.5 * sin(far * 1.9);
+  var v = mix(least, 0.94, lamp * lamp * (3.0 - 2.0 * lamp));
+  let side = smoothstep(-0.1, 0.3, cos(far * 1.9));
+  v = mix(v, least, side * (1.0 - smoothstep(0.42, 0.50, sin(far * 1.9))) * 0.75);
+  v += 0.42 * side * lane(sin(far * 1.9), 0.52, 0.60, 0.030, 0.0);
+  v = mix(v, 0.035, lane(a, 0.62, 9.0, 0.24, blur));
+  v += (0.12 + 0.30 * turn + 1.75 * low) * lane(a, 0.94 - 0.05 * low, 1.03 + 0.30 * low, 0.034, blur);
+  v += (0.10 + 0.34 * low) * lane(a, 1.22, 1.50, 0.12, blur);
+  v += (0.95 * (1.0 - low) * turn + 0.18) * lane(a, 1.60, 1.70, 0.030, blur);
+  v += (0.16 + 0.22 * turn) * lane(a, 1.98, 2.46, 0.20, blur);
+  v += (0.30 + 0.50 * turn * turn) * lane(a, 2.62, 2.72, 0.030, blur);
+  let to = vec3f(-0.473, 0.273, 0.838);
+  let n = normalize(vec3f(out * sure * sin(1.5708 * lean) + 0.16 * s * vec2f(sin(far * 1.9), cos(far * 1.3)), cos(1.5708 * lean) + 0.02));
+  let faces = dot(n, to);
+  v *= mix(0.58, 1.14, smoothstep(0.10, 0.98, faces)) * (0.10 + 0.90 * power);
+  let hot = clamp((v - 1.06) * 0.95, 0.0, 1.0) + 0.95 * pow(max(2.0 * n.z * faces - to.z, 0.0), 22.0) * smoothstep(0.015, 0.10, lean) * sure * power;
+  let skin = mix(ink * min(v, 1.06), mix(ink * 1.15, vec3f(1.0, 0.831, 0.478), 0.30), smoothstep(0.0, 0.30, hot));
+  return mix(skin, vec3f(1.0, 0.831, 0.478), smoothstep(0.18, 0.72, hot));
+}
+fn spot(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453); }
+"""
+
+pub const ALL_OF_IT: str = """
+@group(0) @binding(3) var near_by: sampler;
+@group(0) @binding(4) var t0: texture_2d<f32>;
+@group(0) @binding(5) var t1: texture_2d<f32>;
+@group(0) @binding(6) var t2: texture_2d<f32>;
+@group(0) @binding(7) var t3: texture_2d<f32>;
+@vertex fn shader_vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  return vec4f(vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0, 0.0, 1.0);
+}
+fn a_at(uv: vec2f) -> vec4f { return textureSampleLevel(t0, near_by, uv, 0.0); }
+fn b_at(uv: vec2f) -> vec4f { return textureSampleLevel(t1, near_by, uv, 0.0); }
+fn c_at(uv: vec2f) -> vec4f { return textureSampleLevel(t2, near_by, uv, 0.0); }
+fn d_at(uv: vec2f) -> vec4f { return textureSampleLevel(t3, near_by, uv, 0.0); }
+"""
+
+/// How one clip pours, dives or whips into the next.
+pub const CROSSING: str = """
+struct Turn { size: vec2f, u: f32, kind: f32, ink: vec4f }
+@group(0) @binding(0) var<uniform> t: Turn;
+fn ease(x: f32) -> f32 { return x * x * x * (x * (x * 6.0 - 15.0) + 10.0); }
+fn deep(p: vec2f, front: f32, back: f32, u: f32, wide: f32) -> f32 {
+  var s = (p.x + 0.38 * p.y) / (wide + 0.38);
+  let w = p.y + 0.10 * sin(p.x * 4.3 + u * 3.0);
+  let run = sin(w * 5.3 + u * 2.6 + 0.6) + 0.6 * sin(w * 9.1 - u * 3.4 + 2.0);
+  s -= 0.066 * run;
+  var d = min(front - s, s - back) * wide;
+  let g = p / 0.19;
+  for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) {
+    let c = floor(g) + vec2f(f32(x), f32(y));
+    let q = (c + 0.2 + 0.6 * vec2f(spot(c), spot(c + 31.0))) * 0.19;
+    let qs = (q.x + 0.38 * q.y) / (wide + 0.38);
+    let ahead = max(qs - front, back - qs) * wide;
+    let size = 0.066 * spot(c + 7.0) * (1.0 - smoothstep(0.02, 0.40, ahead)) * step(-0.20, ahead);
+    if (size < 0.004) { continue; }
+    let e = p - q;
+    let along = (e.x + 0.38 * e.y) / 1.07;
+    let b = size - 0.05 * (1.0 - smoothstep(0.0, 0.022, size)) - sqrt(max(dot(e, e) - 0.45 * along * along, 0.0));
+    let k = 0.10; let h = max(k - abs(d - b), 0.0) / k;
+    d = max(d, b) + h * h * h * k / 6.0;
+  } }
+  return d;
+}
+@fragment fn crossing(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  let uv = pos.xy / t.size;
+  let wide = t.size.x / t.size.y;
+  if (t.kind < 0.5) {
+    let p = vec2f(uv.x * wide, uv.y);
+    let front = mix(-0.22, 1.64, 1.0 - pow(max(1.0 - t.u, 0.0), 1.7)); let back = mix(-0.64, 1.24, pow(max(t.u, 0.0), 1.7));
+    let at = deep(p, front, back, t.u, wide);
+    let after = (p.x + 0.38 * p.y) / (wide + 0.38) < (back + front) * 0.5;
+    var bare = select(a_at(uv), b_at(uv), after);
+    let one = 1.0 / t.size.y;
+    if (at < -0.03) { return bare; }
+    let e = 0.002;
+    let up = vec2f(deep(p + vec2f(e, 0.0), front, back, t.u, wide) - deep(p - vec2f(e, 0.0), front, back, t.u, wide),
+                   deep(p + vec2f(0.0, e), front, back, t.u, wide) - deep(p - vec2f(0.0, e), front, back, t.u, wide)) / (2.0 * e);
+    let steep = length(up); let climb = sqrt(steep * steep + 0.05);
+    let out = vec2f(-up.x, up.y) / max(steep, 0.0001);
+    let deep_in = at / climb; let rim = 0.062;
+    bare = vec4f(bare.rgb * (1.0 - 0.45 * exp(-max(-deep_in, 0.0) * 90.0)), bare.a);
+    if (deep_in < -one * 1.5) { return bare; }
+    var v = p + 0.20 * vec2f(sin(p.y * 3.1), sin(p.x * 2.7));
+    v += 0.09 * vec2f(sin(v.y * 6.3), sin(v.x * 5.9));
+    let far = v.x * 3.4 - v.y * 2.6;
+    let full = vec4f(polished(t.ink.rgb, clamp(deep_in / rim, 0.0, 1.0), out, steep / climb, far, 0.16, one / rim, 1.0), 1.0);
+    return clamp(mix(bare, full, smoothstep(-one, one, deep_in)), vec4f(0.0), vec4f(1.0));
+  }
+  if (t.kind < 1.5) {
+    let u = ease(t.u);
+    let q = uv - 0.5;
+    let turned = smoothstep(0.36, 0.60, t.u);
+    let pace = sin(3.14159265 * t.u);
+    let grain = spot(pos.xy) - 0.5;
+    var a = vec4f(0.0); var b = vec4f(0.0);
+    let near = mix(1.0, 4.2, u * u); let far = mix(0.32, 1.0, 1.0 - (1.0 - u) * (1.0 - u));
+    for (var i = 0; i < 14; i++) {
+      let k = 1.0 + ((f32(i) + grain) / 13.0 - 0.5) * 0.34 * pace;
+      a += a_at(0.5 + q / (near * k));
+      b += b_at(0.5 + q / (far * k));
+    }
+    let away = (length(q * vec2f(wide, 1.0)) - turned * 0.9) / 0.22;
+    let ring = exp(-away * away) * pace;
+    var c = mix(a, b, turned) / 14.0;
+    c = vec4f(c.rgb + t.ink.rgb * ring * 0.34 * c.a, c.a);
+    return clamp(c, vec4f(0.0), vec4f(1.0));
+  }
+  let x = ease(t.u); let half = sin(3.14159265 * t.u); let pace = half * half;
+  let grain = spot(pos.xy) - 0.5;
+  var c = vec4f(0.0);
+  for (var i = 0; i < 20; i++) {
+    let at = uv.x + x + ((f32(i) + grain) / 19.0 - 0.5) * 0.42 * pace;
+    if (at < 1.0) { c += a_at(vec2f(at, uv.y)); } else { c += b_at(vec2f(at - 1.0, uv.y)); }
+  }
+  return c / 20.0;
+}
+"""
+
+/// What a moving camera leaves on a frame.
+pub const SMEARING: str = """
+struct Move { size: vec2f, by: vec2f, grow: f32, taps: f32, spare: vec2f }
+@group(0) @binding(0) var<uniform> m: Move;
+@fragment fn smear(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  let way = m.by + m.grow * (pos.xy - m.size * 0.5);
+  if (dot(way, way) < 0.5) { return textureLoad(t0, vec2i(pos.xy), 0); }
+  let off = fract(52.9829189 * fract(dot(floor(pos.xy), vec2f(0.06711056, 0.00583715))));
+  let n = i32(m.taps);
+  var sum = vec4f(0.0); var all = 0.0;
+  for (var i = 0; i < n; i++) {
+    let u = (f32(i) + off) / f32(n) * 2.0 - 1.0;
+    let k = exp(-2.0 * u * u);
+    let c = a_at((pos.xy + way * u) / m.size);
+    sum += vec4f(c.rgb * c.rgb, c.a) * k;
+    all += k;
+  }
+  sum /= all;
+  return vec4f(sqrt(sum.rgb), sum.a);
+}
+"""
+
+/// Soft edges, a glow, colour, a passing light, darker corners and grain.
+pub const FINISHING: str = """
+struct Look { size: vec2f, edges: f32, bloom: f32, tone: vec4f, more: vec4f, rest: vec4f }
+@group(0) @binding(0) var<uniform> l: Look;
+@fragment fn shrink(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  let one = 1.0 / vec2f(textureDimensions(t0));
+  let at = pos.xy * 4.0 * one;
+  return 0.25 * (a_at(at + one * vec2f(-1.0, -1.0)) + a_at(at + one * vec2f(1.0, -1.0)) + a_at(at + one * vec2f(-1.0, 1.0)) + a_at(at + one * vec2f(1.0, 1.0)));
+}
+@fragment fn blur(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  let at = pos.xy / vec2f(textureDimensions(t0));
+  let sigma = l.edges;
+  let k = -0.5 / (sigma * sigma);
+  var sum = a_at(at); var all = 1.0;
+  for (var i = 1; i < 16; i += 2) {
+    if (f32(i) > sigma * 3.0 + 1.0) { break; }
+    let x = f32(i); let u = exp(k * x * x); let v = exp(k * (x + 1.0) * (x + 1.0)); let w = u + v;
+    let off = l.size * (x + v / w);
+    sum += w * (a_at(at + off) + a_at(at - off));
+    all += 2.0 * w;
+  }
+  return sum / all;
+}
+@fragment fn finish(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  let uv = pos.xy / l.size;
+  var p = textureLoad(t0, vec2i(pos.xy), 0);
+  let d = vec2f(pos.x, l.size.y - pos.y);
+  if (l.edges > 0.0) {
+    let small = min(l.size.x, l.size.y) * 0.42;
+    let m = clamp((length(d - l.size * 0.5) - small) / (length(l.size) * 0.52 - small), 0.0, 1.0);
+    var soft = mix(b_at(uv), c_at(uv), clamp((m - 0.4) / 0.6, 0.0, 1.0));
+    if (m < 0.4) { soft = mix(p, b_at(uv), m * 2.5); }
+    p = mix(p, soft, min(1.0, l.edges * 3.0));
+  }
+  if (l.bloom > 0.0) {
+    let s = clamp((d_at(uv).rgb - 0.3) / 0.7, vec3f(0.0), vec3f(1.0));
+    p = vec4f(p.rgb + (1.0 - p.rgb) * s * s * l.bloom * 0.6, p.a);
+  }
+  let alpha = max(p.a, 0.0001);
+  var c = p.rgb / alpha;
+  c = mix(vec3f(dot(c, vec3f(0.2126, 0.7152, 0.0722))), c, l.tone.y);
+  c = (c - 0.5) * l.tone.z + 0.5;
+  c *= 1.0 + l.tone.x * vec3f(0.075, 0.015, -0.11);
+  c = mix(c, c * 0.86 + 0.085, l.tone.w);
+  let band = ((d.x + pos.y * 0.45) / (l.size.x + l.size.y * 0.45) - l.more.y) / 0.085;
+  c += (1.0 - c) * exp(-band * band) * l.more.x * 0.34;
+  c *= 1.0 - l.more.z * 0.75 * smoothstep(0.28, 0.72, length((d / l.size - 0.5) * vec2f(1.0, 0.92)));
+  let n = fract(sin(dot(floor(d) + l.rest.x, vec2f(12.9898, 78.233))) * 43758.5453) - 0.5;
+  c += n * l.more.w * 0.16;
+  return vec4f(clamp(c, vec3f(0.0), vec3f(1.0)) * p.a, p.a);
+}
+"""
+
+/// Titles, letter by letter.
+pub const LETTERS: str = """
+struct Part { place: vec4f, cell: vec4f, turns: vec4f, looks: vec4f, smear: vec4f }
+struct Parts { all: array<Part, 48> }
+struct Page { size: vec4f, h0: vec4f, h1: vec4f, h2: vec4f, shadow: vec4f, block: vec4f, kind: vec4f }
+struct Seen { @builtin(position) at: vec4f, @location(0) uv: vec2f, @location(1) @interpolate(flat) looks: vec4f, @location(2) @interpolate(flat) smear: vec4f, @location(3) @interpolate(flat) cell: vec4f }
+@group(0) @binding(0) var<uniform> g: Page;
+@group(0) @binding(2) var<uniform> parts: Parts;
+
+@vertex fn letter_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) n: u32) -> Seen {
+  let p = parts.all[n];
+  let k = vec2f(f32(v & 1u), f32(v >> 1u)) * 2.0 - 1.0;
+  let more = 1.0 + abs(p.smear.xy) * 2.0;
+  let b = k * p.place.zw * more * p.turns.w;
+  let s = sin(p.turns.xyz); let c = cos(p.turns.xyz);
+  var q = vec3f(b.x * c.z - b.y * s.z, b.x * s.z + b.y * c.z, 0.0);
+  q = vec3f(q.x, q.y * c.x, q.y * s.x);
+  q = vec3f(q.x * c.y + q.z * s.y, q.y, q.z * c.y - q.x * s.y);
+  let w = max(0.05, 1.0 - q.z / g.size.z);
+  let at = vec3f((p.place.xy + g.shadow.xy) * w + q.xy, w);
+  let o = vec3f(dot(g.h0.xyz, at), dot(g.h1.xyz, at), dot(g.h2.xyz, at));
+  var out: Seen;
+  out.at = vec4f(o.x * 2.0 / g.size.x - o.z, o.y * 2.0 / g.size.y - o.z, 0.0, o.z);
+  let u = 0.5 + 0.5 * k * more;
+  out.uv = vec2f(mix(p.cell.x, p.cell.z, u.x), mix(p.cell.w, p.cell.y, u.y));
+  out.looks = p.looks; out.smear = p.smear; out.cell = p.cell;
+  return out;
+}
+fn grit(p: vec2f) -> f32 {
+  let i = floor(p); let f = p - i;
+  return mix(mix(spot(i), spot(i + vec2f(1.0, 0.0)), f.x), mix(spot(i + vec2f(0.0, 1.0)), spot(i + 1.0), f.x), f.y);
+}
+fn out_of(uv: vec2f, cell: vec4f) -> bool { return uv.x < cell.x || uv.x > cell.z || uv.y < cell.y || uv.y > cell.w; }
+fn sharp(uv: vec2f, cell: vec4f) -> vec4f { if (out_of(uv, cell)) { return vec4f(0.0); } return a_at(uv); }
+fn soft(uv: vec2f, cell: vec4f) -> vec4f { if (out_of(uv, cell)) { return vec4f(0.0); } return b_at(uv); }
+fn inside(x: f32) -> f32 { let a = clamp(x, 0.0015, 0.9985); return log(a / (1.0 - a)) / 1.702; }
+
+@fragment fn letter_fs(s: Seen) -> @location(0) vec4f {
+  let alpha = s.looks.x; let blur = s.looks.y; let melt = s.looks.z; let rough = s.looks.w;
+  let one = g.kind.yz;
+  var uv = s.uv;
+  let px = uv / one;
+  let cloth = px / g.size.w + s.smear.zw;
+  if (rough > 0.0) {
+    let tear = vec2f(grit(cloth * 9.0) + 0.5 * grit(cloth * 23.0), grit(cloth * 9.0 + 40.0) + 0.5 * grit(cloth * 23.0 + 70.0)) - 0.75;
+    uv += tear * rough * 0.075 * g.size.w * one;
+  }
+  if (g.kind.x > 1.5) {
+    let d = min(uv - s.cell.xy, s.cell.zw - uv) / one / g.size.w - vec2f(0.24, 0.46);
+    let on = smoothstep(vec2f(0.0), vec2f(1.5 / g.size.w), d);
+    return vec4f(g.block.rgb, 1.0) * on.x * on.y * alpha * g.block.a;
+  }
+  if (g.kind.x > 0.5) { return vec4f(0.0, 0.0, 0.0, min(soft(uv, s.cell).a * g.shadow.z * alpha * (1.0 - melt), 1.0)); }
+  let metal = g.h1.w * (1.0 - clamp(blur * 1.4 + length(s.smear.xy) * 5.0, 0.0, 1.0));
+  var c = vec4f(0.0);
+  if (metal <= 0.999) {
+    if (dot(s.smear.xy, s.smear.xy) > 0.000001) {
+      let along = s.smear.xy * (s.cell.zw - s.cell.xy);
+      for (var i = 0; i < 12; i++) { c += sharp(uv + along * (f32(i) / 11.0 - 0.5), s.cell); }
+      c /= 12.0;
+    } else { c = sharp(uv, s.cell); }
+  }
+  if (blur > 0.0) { c = mix(c, soft(uv, s.cell), clamp(blur * 1.4, 0.0, 1.0)); }
+  if (melt > 0.0 && metal <= 0.999) {
+    let n = grit(cloth * 2.6) * 0.65 + grit(cloth * 6.0) * 0.35;
+    let run = vec2f(0.0, -melt * (0.15 + 0.9 * grit(vec2f(cloth.x * 5.0, 3.0))) * 0.6 * g.size.w * one.y);
+    let thick = soft(uv + run, s.cell);
+    let bar = mix(0.36, 1.05, melt) + (n - 0.5) * 0.8 * melt;
+    let a = smoothstep(bar - 0.05, bar + 0.05, thick.a);
+    var wet = vec4f(0.0, 0.0, 0.0, a);
+    if (thick.a > 0.002) { wet = vec4f(thick.rgb / thick.a, 1.0) * a; }
+    c = mix(c, wet, smoothstep(0.0, 0.25, melt));
+  }
+  if (metal > 0.0) {
+    let now = g.h0.w;
+    let sway = vec2f(sin(cloth.y * 5.0 + now * 0.9) + 0.5 * sin(cloth.y * 11.0 - now * 1.3), sin(cloth.x * 4.3 - now * 0.8) + 0.5 * sin(cloth.x * 9.0 + now * 1.1));
+    var at = uv + sway * 0.0065 * g.size.w * one;
+    let n = 0.5 + 0.25 * (sin(cloth.x * 5.1 + 1.0) + sin(cloth.y * 3.7 + cloth.x * 2.3));
+    at.y -= melt * (0.10 + 0.45 * n) * 0.5 * g.size.w * one.y;
+    let soft_by = 0.022; let bar = inside(mix(0.30, 0.985, melt)) + (n - 0.5) * 2.0 * melt * (1.0 - melt);
+    let step = one * 0.008 * g.size.w;
+    let mid = soft(at, s.cell);
+    if (metal > 0.999 && mid.a < 0.002) { return vec4f(0.0); }
+    let left = inside(soft(at - vec2f(step.x, 0.0), s.cell).a); let right = inside(soft(at + vec2f(step.x, 0.0), s.cell).a);
+    let above = inside(soft(at - vec2f(0.0, step.y), s.cell).a); let below = inside(soft(at + vec2f(0.0, step.y), s.cell).a);
+    let up = vec2f(right - left, below - above) * soft_by / 0.016;
+    let steep = length(up); let climb = sqrt(steep * steep + 0.03);
+    let deep = (inside(mid.a) - bar) * soft_by / max(climb, 0.5); let rim = 0.044; let fine = max(1.0 / g.size.w, 0.0006);
+    if (metal > 0.999 && deep <= -fine) { return vec4f(0.0); }
+    let out = vec2f(-up.x, up.y) / max(steep, 0.0001);
+    var ink = mid.rgb / max(mid.a, 0.002);
+    if (g.shadow.w > 0.5) { ink = c_at(s.at.xy / g.size.xy).rgb; }
+    let span = s.at.xy / g.size.w;
+    let far = span.x * 1.35 - span.y * 2.0 + 0.35 * sin(cloth.x * 2.0);
+    let poured = vec4f(clamp(polished(ink, 1.0 - pow(max(1.0 - clamp(deep / rim, 0.0, 1.0), 0.0), 1.4), out, steep / climb, far, 0.66, fine / rim, g.kind.w), vec3f(0.0), vec3f(1.0)), 1.0) * smoothstep(-fine, fine, deep);
+    c = mix(c, poured, metal);
+    if (metal > 0.999) { return c * alpha; }
+  }
+  if (g.shadow.w > 0.5) { c = vec4f(c_at(s.at.xy / g.size.xy).rgb, 1.0) * c.a; }
+  return c * alpha;
+}
+"""
+
+// ---- Round a shader of Rolling's or of yours ----
+
+/// Where a part of a background starts, for a close-up, and the textures a shader can read.
+pub const READING: str = """
+
+@group(0) @binding(2) var<uniform> starting: vec4f;
+@group(0) @binding(3) var near_by: sampler;
+@group(0) @binding(4) var t0: texture_2d<f32>;
+@group(0) @binding(5) var t1: texture_2d<f32>;
+fn read_at(c: vec4f) -> vec4f { if (c.a > 0.0) { return vec4f(c.rgb / c.a, c.a); } return vec4f(0.0); }
+"""
+pub const PICTURE: str = """
+fn picture(uv: vec2f) -> vec4f { return read_at(textureSampleLevel(t0, near_by, uv, 0.0)); }
+"""
+pub const PICTURES: str = """
+fn before(uv: vec2f) -> vec4f { return read_at(textureSampleLevel(t0, near_by, uv, 0.0)); }
+fn after(uv: vec2f) -> vec4f { return read_at(textureSampleLevel(t1, near_by, uv, 0.0)); }
+fn progress() -> f32 { return frame.pointer.x; }
+"""
+/// The same grid as on the Mac: 276 points down the shorter side.
+pub const GRID: str = """
+fn field(px: vec2f) -> vec4f {
+  let q = (px - starting.xy) * (276.0 / min(starting.z, starting.w));
+  let i = vec2i(q); let w = q - vec2f(i);
+  return mix(mix(textureLoad(t0, i, 0), textureLoad(t0, i + vec2i(1, 0), 0), w.x), mix(textureLoad(t0, i + vec2i(0, 1), 0), textureLoad(t0, i + vec2i(1, 1), 0), w.x), w.y);
+}
+"""
+pub const STRIP: str = """
+fn once(k: i32) -> vec4f { return textureLoad(t0, vec2i(clamp(k, 0, 28), 0), 0); }
+"""
+pub const FIELD_OUT: str = """
+@fragment fn shader_field(@builtin(position) at: vec4f) -> @location(0) vec4f {
+  _ = params;
+  return field(floor(at.xy) * (min(starting.z, starting.w) / 276.0) + starting.xy);
+}
+"""
+pub const ONCE_OUT: str = """
+@fragment fn shader_once(@builtin(position) at: vec4f) -> @location(0) vec4f {
+  _ = params;
+  return once(i32(at.x));
+}
+"""

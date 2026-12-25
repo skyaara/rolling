@@ -6,13 +6,13 @@ namespace site
 pub struct Pour { at: f32 = 0.0, rate: f32 = 0.0, on: bool = false }
 
 /// How many numbers the shader is told, and where each part of them starts.
-pub const TOLD: u64 = 884
+pub const TOLD: u64 = 1048
 const WORDS: u64 = 16
 const LEVELS: u64 = 28
 const BUTTONS: u64 = 40
 const CARDS: u64 = 44
-/// The last two cards, for which there is no room by the rest.
-const SPARE: u64 = 876
+/// The last three cards, for which there is no room by the rest.
+const SPARE: u64 = 1036
 const POOLS: u64 = 84
 const STREAMS: u64 = 196
 const OPENS: u64 = 484
@@ -30,12 +30,15 @@ fn nearing(dt: f32, rate: f32) -> f32 { 1.0 - std.f32.exp(0.0 - dt * rate) }
 /// How far down the page a heading lets go: when the next is in sight, to be seen filling.
 fn lets_go(p: Plan, i: u64, h: f32) -> f32 { std.f32.max(p.tops[i], p.tops[i + 1] - h * 0.9) }
 
-/// Takes a pour on. Scrolling only sets it off: then it runs by itself, in one go, for about two
-/// seconds. A little way back up the page it returns, and quicker.
-fn poured(mut o: Pour, down: f32, from: f32, h: f32, dt: f32) {
+/// Takes a pour on. Scrolling only sets it off: then it runs by itself, in one go. For a heading that is only just
+/// coming in at the foot of the window that takes about two seconds, and the further in the heading already is, the
+/// less, as someone is waiting to read it: `next` is how far down the window that is, from 0 to 1. A little way back up
+/// the page it returns, and quicker.
+fn poured(mut o: Pour, down: f32, from: f32, next: f32, h: f32, dt: f32) {
     if down > from { o.on = true }
     if down < std.f32.max(from - h * 0.05, from * 0.5) { o.on = false }
-    o.rate += ((if o.on { 0.52 } else { -1.1 }) - o.rate) * nearing(dt, 5.0)
+    let hurry = 1.0 - part(next, 0.55, 0.88)
+    o.rate += ((if o.on { 0.52 + 1.28 * hurry } else { -1.1 }) - o.rate) * nearing(dt, 5.0 + 7.0 * hurry)
     o.at += o.rate * dt
     if o.at <= 0.0 || o.at >= 1.0 { o.at = std.f32.clamp(o.at, 0.0, 1.0); o.rate = 0.0 }
 }
@@ -81,8 +84,11 @@ pub fn look(mut s: Page, now: f64, sharp: f32, mut out: [f32]) -> u32 {
     if s.since < 0.0 {
         s.since = now
         s.last = now
+        s.struck = s.down < p.clips[0].y
         for i in 0..2 { if s.down > lets_go(p, i, s.h) { s.pours[i] = Pour { at: 1.0, on: true } } }
     }
+    // Once it has caught, or is out of sight, the rest of the page has nothing more to do with it.
+    if s.struck && (started(s, now) >= 1.0 || s.down > p.clips[0].y) { s.struck = false }
     let dt = std.f64.clamp(now - s.last, 0.0, 0.05).to_f32()
     // A pour keeps up with the page however few frames there are.
     let real = std.f64.clamp(now - s.last, 0.0, 0.5).to_f32()
@@ -90,7 +96,7 @@ pub fn look(mut s: Page, now: f64, sharp: f32, mut out: [f32]) -> u32 {
     if !s.still { s.flow += dt }
     for i in 0..TOLD { out[i] = 0.0 }
 
-    for i in 0..2 { poured(mut s.pours[i], s.down, lets_go(p, i, s.h), s.h, real) }
+    for i in 0..2 { poured(mut s.pours[i], s.down, lets_go(p, i, s.h), (p.tops[i + 1] - s.down) / s.h, s.h, real) }
     let a = s.pours[0].at
     let b = s.pours[1].at
     // Asked for less motion, each heading is simply there.
@@ -102,7 +108,9 @@ pub fn look(mut s: Page, now: f64, sharp: f32, mut out: [f32]) -> u32 {
     // To the right of the name, so that it is never behind the words. The less room, the smaller.
     let words = (p.brim + std.f32.max(if s.view == .Home { 470.0 } else { 640.0 }, p.sizes[0] * (s.mould.casts[word_of(s, 0)].wide + 0.1))) / least - edge
     let large = std.f32.clamp((edge - words) * 1.6, 0.6, 1.2)
-    let aside = std.f32.clamp(words + large * 0.52, 0.42, 1.0)
+    // By the last heading, which is short, they come further in and lie under the bulbs.
+    let last = soft(1.0, 0.55, (p.tops[2] - s.down) / s.h)
+    let aside = std.f32.clamp(words + large * 0.52, 0.42, 1.0) - (if s.view == .Home && s.w >= 700.0 { 0.25 * last } else { 0.0 })
     let lit = started(s, now)
     out[0] = s.w * sharp
     out[1] = s.h * sharp
@@ -110,6 +118,8 @@ pub fn look(mut s: Page, now: f64, sharp: f32, mut out: [f32]) -> u32 {
     out[4] = aside
     out[5] = large
     out[6] = sharp
+    // With the streetlight off there is no light at all, and so neither blood nor shadows. Each flash shows all of it.
+    out[7] = soft(0.0, 0.5, seen(s, now))
     out[8] = p.brim
     out[9] = s.mould.w.to_f32()
     out[10] = s.mould.h.to_f32()
@@ -126,6 +136,7 @@ pub fn look(mut s: Page, now: f64, sharp: f32, mut out: [f32]) -> u32 {
     }
     lights(mut s, p, now, dt, mut out)
     neon(mut s, p, now, real, mut out)
+    switched(mut s, real, mut out)
     let opening = s.mould.casts[OPENING]
     out[OPENS] = opening.top.to_f32()
     out[OPENS + 1] = opening.w.to_f32()
@@ -135,11 +146,13 @@ pub fn look(mut s: Page, now: f64, sharp: f32, mut out: [f32]) -> u32 {
     out[BUTTONS + 1] = p.get.y - s.down
     out[BUTTONS + 2] = p.get.w
     out[BUTTONS + 3] = p.get.h
-    // The clips, then the cards, and the footer. There is nothing to draw under them.
-    for i in 0..12 {
-        let c = if i < 8 { p.clips[i] } else if i < 11 { p.steps[i - 8] } else { p.foot }
+    // The clips, then the cards, and the footer. There is nothing to draw under the cards.
+    for i in 0..CLIPS.len() + 4 {
+        let c = if i < CLIPS.len() { p.clips[i] } else if i < CLIPS.len() + 3 { p.steps[i - CLIPS.len()] } else { p.foot }
         let y = c.y - s.down
-        if y > s.h || y + c.h < 0.0 { continue }
+        // Each has a say past its edges: a shadow, or a pool along its top. And the footer's is as wide as the page, and swells
+        // what comes near it, so that is always told of.
+        if i < CLIPS.len() + 3 && (y > s.h + 160.0 || y + c.h < -60.0) { continue }
         let at = if i < 10 { CARDS + i * 4 } else { SPARE + (i - 10) * 4 }
         out[at] = c.x
         out[at + 1] = y

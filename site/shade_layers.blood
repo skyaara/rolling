@@ -1,0 +1,407 @@
+/// The site taken apart, for the GPU. The metal's own shader draws the wall and the liquid flat, and says how high
+/// each place is. Here a way is followed from the eye through all of the layers to what it meets first.
+namespace site
+
+const TAKEN_APART: str = r#"
+// The eye, how it is turned, and where the layers are: see layers.blood.
+@group(0) @binding(4) var<uniform> v: array<vec4f, VIEWED>;
+@group(0) @binding(5) var skin: texture_2d<f32>;
+@group(0) @binding(6) var wall: texture_2d<f32>;
+@group(0) @binding(7) var relief: texture_2d<f32>;
+@group(0) @binding(8) var face: texture_2d<f32>;
+@group(0) @binding(9) var gleam: texture_2d<f32>;
+// What has come loose of the bulbs and of the tube: see layers_loose.
+@group(0) @binding(10) var<uniform> loose: array<vec4f, LOOSE>;
+const FAR = 1e6;
+// Whether a part is there, by its number in layers.blood: 0 the cards, 1 the tube, 2 the streetlight, 3 the studio lamp,
+// 4 the metal, 5 the letters, 6 the wall, 7 the bulbs.
+fn there(i: u32) -> bool { return ((u32(v[18].x) >> i) & 1u) == 1u; }
+const BUTTON_HIGH = 5.58;
+
+// How high the pools are at a place, the letters, and the button. Outside of them it is how far off they are, less than nothing.
+@fragment fn heights(@builtin(position) at: vec4f) -> @location(0) vec4f {
+  let px = at.xy; let g = px / u[1].z;
+  let pool = roughly(px, 0);
+  let off = pool.x * inverseSqrt(dot(pool.yz, pool.yz) + 11.0) * min(u[0].x, u[0].y) * u[1].y / u[1].z;
+  var a = -off; if (off < 0.0) { a = POOL_HIGH * rises(-off, 30.0); }
+  thick = 1.0;
+  var d = roughly(px, 1).w; if (d < NEAR) { d = liquid(g); }
+  var rim = max(thick, 0.1);
+  var db = roughly(px, 2).w; if (db < NEAR) { db = button(g); }
+  // The button is out with the cards, and not of the letters.
+  var e = -db; if (db < 0.0) { e = BUTTON_HIGH * rises(-db / 9.0, 1.0); }
+  var b = -d; if (d < 0.0) { b = min(rim * 0.62, WORD_HIGH) * rises(-d / rim, 1.0); }
+  return vec4f(max(vec3f(a, b, e), vec3f(-90.0)), 1.0);
+}
+
+// Where a way goes into a box, and where out of it.
+fn through(o: vec3f, d: vec3f, lo: vec3f, hi: vec3f) -> vec2f {
+  let a = (lo - o) / d; let b = (hi - o) / d; let l = min(a, b); let h = max(a, b);
+  return vec2f(max(l.x, max(l.y, l.z)), min(h.x, min(h.y, h.z)));
+}
+fn on_page(t: texture_2d<f32>, p: vec2f) -> vec4f { return textureSampleLevel(t, smooth_, p / v[5].xy, 0.0); }
+// The words and the cards' faces. Seen from the side many places come together in one pixel, and it takes some of each.
+fn on_face(p: vec2f, d: vec3f, t: f32) -> vec4f {
+  let wide = t / v[0].w / max(abs(d.z), 0.02); let n = i32(clamp(ceil(wide * 0.8), 1.0, 14.0));
+  let way = normalize(d.xy + vec2f(1e-5, 0.0)) * wide; var c = vec4f(0.0);
+  for (var i = 0; i < n; i++) { c += on_page(face, p + way * ((f32(i) + 0.5) / f32(n) - 0.5)); }
+  return c / f32(n);
+}
+// Where a way first meets the liquid that lies from `base` up, and whether it goes in where the page ends.
+fn meets(o: vec3f, d: vec3f, which: i32, base: f32, top: f32, from_: f32, to: f32) -> vec2f {
+  let r = through(o, d, vec3f(0.0, 0.0, base), vec3f(v[5].xy, base + top));
+  let a = max(r.x, from_); let b = min(r.y, to);
+  if (a >= b) { return vec2f(FAR, 0.0); }
+  // Nothing is met where the nearest of it is further off than the way goes across. Each step is a point or so across.
+  let long = (b - a) * length(d.xy); var low = a;
+  if (on_page(relief, (o + d * a).xy)[which] < -1.4 * long - 3.0) { return vec2f(FAR, 0.0); }
+  let n = i32(clamp(ceil(long / 1.2), 5.0, 44.0));
+  for (var i = 0; i <= n; i++) {
+    let t = mix(a, b, f32(i) / f32(n)); let p = o + d * t; let high = on_page(relief, p.xy)[which];
+    if (high > 0.0 && p.z - base < high) {
+      if (i == 0) { return vec2f(t, 1.0); }
+      var hi = t;
+      for (var j = 0; j < 6; j++) {
+        let m = 0.5 * (low + hi); let q = o + d * m; let h = on_page(relief, q.xy)[which];
+        if (h > 0.0 && q.z - base < h) { hi = m; } else { low = m; }
+      }
+      return vec2f(hi, 0.0);
+    }
+    low = t;
+  }
+  return vec2f(FAR, 0.0);
+}
+
+fn rod3(p: vec3f, a: vec3f, b: vec3f, ra: f32, rb: f32) -> f32 {
+  let l = b - a; let h = clamp(dot(p - a, l) / max(dot(l, l), 0.001), 0.0, 1.0);
+  return length(p - a - l * h) - mix(ra, rb, h);
+}
+fn slab3(p: vec3f, half: vec3f, r: f32) -> f32 {
+  let q = abs(p) - half + r;
+  return length(max(q, vec3f(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0) - r;
+}
+// How far the film light's beam comes in to the wall for each point along it, which its box is tilted by as well.
+fn falls() -> f32 {
+  let l = lamp(FILM); let aim = own(FILM).xy;
+  // As far as the middle of the heading it comes down to the letters.
+  let long = max((l.x - u[2].x - u[8].w * 6.0 * u[5].w * 0.42) / max(-aim.x, 0.3), 60.0);
+  return (LIGHT_HIGH * l.w + v[4].z - v[4].x - 14.0) / long;
+}
+// What a way has come to of the lights: 1 iron, 2 the streetlight's glass, 3 the film light's, 4 a bulb's, 5 the tube.
+var<private> stuff: i32;
+fn nearer(a: f32, b: f32, what: i32) -> f32 { if (b < a) { stuff = what; return b; } return a; }
+// How far a place is from the lights and what they stand on. They are as fixtures() draws them, each as deep as it is wide.
+// Which of them the way that is being followed comes by at all, by their numbers. The others need no measuring.
+var<private> by_way: u32;
+fn of_way(i: u32) -> bool { return ((by_way >> i) & 1u) == 1u; }
+// Finds that out, and from where to where along it they are.
+fn come_by(o: vec3f, d: vec3f) -> vec2f {
+  by_way = 0u; var all = vec2f(FAR, -FAR); let foot = v[5].y;
+  let s = lamp(STREET); let m = s.w; let so = own(STREET);
+  if (there(2u) && so.y > 0.0 && s.y < foot + 40.0) {
+    let r = through(o, d, vec3f(min(s.x, so.x) - 16.0 * m, s.y - 16.0 * m, (POLE_HIGH - 6.0) * m), vec3f(max(s.x, so.x) + 16.0 * m, max(min(so.y, foot), s.y + 16.0 * m) + 6.0 * m, (LIGHT_HIGH + 16.0) * m));
+    if (r.x < r.y) { by_way |= 4u; all = vec2f(min(all.x, r.x), max(all.y, r.y)); }
+  }
+  let l = lamp(FILM); let k = l.w; let end = own(FILM).z;
+  if (there(3u) && max(l.y, end) > -60.0 && min(l.y, end) < foot + 60.0) {
+    let e = clamp(end, 0.0, foot);
+    let r = through(o, d, vec3f(l.x - 56.0 * k, min(l.y - 56.0 * k, e - 4.0 * k), (LIGHT_HIGH - 56.0) * k), vec3f(l.x + 56.0 * k, max(l.y + 56.0 * k, e + 4.0 * k), (LIGHT_HIGH + 56.0) * k));
+    if (r.x < r.y) { by_way |= 8u; all = vec2f(min(all.x, r.x), max(all.y, r.y)); }
+  }
+  if (there(7u)) {
+    var lo = vec3f(FAR); var hi = vec3f(-FAR);
+    for (var j = 0; j < 3; j++) {
+      let b = u[AT_BULBS + j * 2]; let h = u[AT_BULBS + 1 + j * 2]; let n = h.z;
+      if (b.w < 0.0 || b.y < -40.0 || h.y > foot + 40.0) { continue; }
+      lo = min(lo, vec3f(min(b.xy, h.xy) - 14.0 * n - 1.0, (LIGHT_HIGH - 14.0) * n)); hi = max(hi, vec3f(max(b.xy, h.xy) + 14.0 * n + 1.0, (LIGHT_HIGH + 14.0) * n));
+    }
+    if (lo.x < hi.x) { let r = through(o, d, lo, hi); if (r.x < r.y) { by_way |= 128u; all = vec2f(min(all.x, r.x), max(all.y, r.y)); } }
+  }
+  let t = u[3]; let w = v[2].w + 1.0;
+  if (there(1u) && t.x > 0.0) {
+    let r = through(o, d, vec3f(t.x - w, t.y - 32.0, v[6].x - w), vec3f(t.x + w, t.z + 32.0, v[6].x + w));
+    if (r.x < r.y) { by_way |= 2u; all = vec2f(min(all.x, r.x), max(all.y, r.y)); }
+  }
+  return all;
+}
+fn hardware(p: vec3f) -> f32 {
+  var d = FAR; stuff = 0; let foot = v[5].y;
+  let s = lamp(STREET); let m = s.w; let o = own(STREET);
+  if (of_way(2u) && o.y > 0.0 && s.y < foot + 40.0) {
+    let c = vec3f(s.xy, LIGHT_HIGH * m); let top = vec3f(o.x, s.y + 6.0 * m, POLE_HIGH * m); let w = p - c;
+    let r = mix(1.9, 3.4, clamp((p.y - s.y) / m / 420.0, 0.0, 1.0)) * m;
+    d = nearer(d, rod3(p, top, vec3f(o.x, max(min(o.y, foot), top.y + 1.0), top.z), r, r), 1);
+    d = nearer(d, rod3(p, top, c - vec3f(o.zw, 0.0) * 9.0 * m, 1.9 * m, 1.9 * m), 1);
+    let q = vec3f(dot(w.xy, vec2f(o.w, -o.z)), dot(w.xy, o.zw), w.z) / m;
+    d = nearer(d, max(length(q * vec3f(1.0, 1.15, 1.0)) - 13.0, q.y + 1.5) * m * 0.85, 1);
+    d = nearer(d, max(length(q * vec3f(1.0, 1.25, 1.0)) - 11.0, -1.5 - q.y) * m * 0.8, 2);
+  }
+  let l = lamp(FILM); let k = l.w; let aim = own(FILM).xy; let end = own(FILM).z;
+  if (of_way(3u) && max(l.y, end) > -60.0 && min(l.y, end) < foot + 60.0) {
+    let w = p - vec3f(l.xy, LIGHT_HIGH * k); let in_ = normalize(vec2f(1.0, falls())); let along = dot(w.xy, aim);
+    let q = vec3f(along * in_.x - w.z * in_.y, dot(w.xy, vec2f(-aim.y, aim.x)), w.z * in_.x + along * in_.y) / k;
+    let hold = vec3f(l.xy - aim * 20.0 * k * in_.x, LIGHT_HIGH * k + 20.0 * k * in_.y);
+    d = nearer(d, rod3(p, hold, vec3f(hold.x, clamp(end, 0.0, foot), hold.z), 1.7 * k, 2.3 * k), 1);
+    d = nearer(d, slab3(q + vec3f(21.0, 0.0, 0.0), vec3f(17.0, 15.0, 15.0), 5.0) * k, 1);
+    d = nearer(d, slab3(q + vec3f(40.0, 0.0, 0.0), vec3f(4.0, 9.0, 9.0), 2.0) * k, 1);
+    d = nearer(d, slab3(q + vec3f(4.0, 0.0, 0.0), vec3f(3.0, 17.5, 17.5), 1.5) * k, 1);
+    // Four flaps, each wider at its end.
+    let wider = mix(15.5, 20.5, clamp(q.x / 18.0, 0.0, 1.0));
+    d = nearer(d, max(rod(vec2f(q.x, abs(q.y)), vec2f(0.0, 15.8), vec2f(18.0, 21.0), 0.7, 0.5), abs(q.z) - wider) * k, 1);
+    d = nearer(d, max(rod(q.xz, vec2f(0.0, -15.8), vec2f(18.0, -21.0), 0.7, 0.5), abs(q.y) - wider) * k, 1);
+    d = nearer(d, max(rod(q.xz, vec2f(0.0, 15.8), vec2f(18.0, 21.0), 0.7, 0.5), abs(q.y) - mix(15.5, 20.5, clamp(q.x / 18.0, 0.0, 1.0))) * k, 1);
+    d = nearer(d, slab3(q - vec3f(0.5, 0.0, 0.0), vec3f(2.4, 14.5, 14.5), 2.2) * k, 3);
+  }
+  for (var j = 0; j < 3 && of_way(7u); j++) {
+    let b = u[AT_BULBS + j * 2]; let h = u[AT_BULBS + 1 + j * 2]; let n = h.z;
+    if (b.w < 0.0 || b.y < -40.0 || h.y > foot + 40.0) { continue; }
+    let z = LIGHT_HIGH * n; let up = normalize(h.xy - b.xy); let w = p - vec3f(b.xy, z);
+    let q = vec3f(dot(w.xy, vec2f(-up.y, up.x)), dot(w.xy, up), w.z) / n; let round_ = length(q.xz);
+    d = nearer(d, rod3(p, vec3f(b.xy + up * 20.0 * n, z), vec3f(h.xy, z), 0.9, 0.9), 1);
+    d = nearer(d, slab(vec2f(round_, q.y - 17.0), vec2f(4.6, 6.0), 1.5) * n, 1);
+    var glass = length(vec2f(round_, q.y - clamp(q.y, 0.0, 9.0))) - mix(9.5, 4.2, smoothstep(0.0, 10.0, q.y));
+    // A broken one has only its collar left.
+    if (b.w < 0.5) { glass = max(glass, 6.0 - q.y); }
+    d = nearer(d, glass * n * 0.8, select(6, 4 + 10 * j, b.w > 0.5));
+  }
+  let t = u[3]; let r = v[2].w;
+  if (of_way(1u) && t.x > 0.0) {
+    // Where it is broken off it goes on to its teeth.
+    let jag = loose[5].x; let teeth = 9.0 * abs(fract((p.x - t.x) * 0.19 + 0.35) - 0.5) + 5.0 * abs(fract((p.x - t.x) * 0.47 + 0.10) - 0.5);
+    var glass = rod3(p, vec3f(t.x, t.y + r - 30.0 * max(-jag, 0.0), v[6].x), vec3f(t.x, t.z - r + 30.0 * max(jag, 0.0), v[6].x), r, r);
+    if (jag > 0.0) { glass = max(glass, (p.y - t.z + teeth) * 0.6); }
+    if (jag < 0.0) { glass = max(glass, (t.y + teeth - p.y) * 0.6); }
+    d = nearer(d, glass, 5);
+  }
+  return d;
+}
+// The film light's beam in the round. It leaves the glass out in front, and comes in over the letters to the wall. It
+// opens as on the site, but less in depth, or it would lie over the cards.
+fn beamed(o: vec3f, d: vec3f, from_: f32, to: f32) -> f32 {
+  let l = lamp(FILM); let k = l.w; let aim = own(FILM).xy;
+  if (l.z <= 0.0 || l.y < 0.0) { return 0.0; }
+  let start = vec3f(l.xy, LIGHT_HIGH * k + v[4].z);
+  let fall_ = falls();
+  let r = through(o, d, vec3f(0.0, 0.0, 0.0), vec3f(l.x + 20.0, v[5].y, start.z + 40.0));
+  let a = max(r.x, from_); let b = min(r.y, to);
+  if (a >= b) { return 0.0; }
+  var all = 0.0; let n = 32; let some = hash12(before_glass(o.xy + d.xy * a) * 7.0); let step_ = (b - a) / f32(n);
+  for (var i = 0; i < n; i++) {
+    let p = o + d * (a + step_ * (f32(i) + some)); let q = before_glass(p.xy);
+    if (q.x <= 0.0) { continue; }
+    let much = film(p.xy);
+    if (much <= 0.0) { continue; }
+    // It is as square in depth as it is across.
+    let deep = (GLASS * k + q.x * 0.07) * sqrt(1.0 + fall_ * fall_); let z = abs(p.z - start.z + fall_ * q.x);
+    let within = 1.0 - smoothstep(deep * 0.92 - 0.02 * q.x, deep * 1.04 + 0.04 * q.x, z);
+    if (within <= 0.0) { continue; }
+    all += much * rays(p.xy) * (0.24 + 0.46 * exp(-q.x / k / 40.0)) * within / deep;
+  }
+  // Seen from before it, it comes to what it is on the site.
+  return all * step_ * 0.38 * l.z;
+}
+// How near a way comes to a place, and how far along it.
+fn passes(o: vec3f, d: vec3f, c: vec3f) -> vec2f { let t = dot(c - o, d); return vec2f(length(o + d * t - c), t); }
+
+// The filament of a broken tube is by the end that is whole.
+fn filament() -> vec3f { let t = u[3]; return vec3f(t.x, select(t.z - 7.0, t.y + 7.0, loose[5].x > 0.0), v[6].x); }
+// Whether a way comes by what is loose, which is in the box that starts at `i`.
+fn by_loose(o: vec3f, d: vec3f, i: i32, base: f32, from_: f32, to: f32) -> bool {
+  let out_ = vec3f(0.0, 0.0, base); let r = through(o, d, loose[i].xyz + out_ - 24.0, loose[i + 1].xyz + out_ + 24.0);
+  return max(r.x, from_) < min(r.y, to);
+}
+// A piece of glass: three corners, no two alike, that tumbles. How solid it is there, and its colour.
+fn shard3(o: vec3f, d: vec3f, i: i32, base: f32, of_tube: bool, from_: f32, to: f32) -> vec4f {
+  let g = loose[PIECE + i * 2]; let how = loose[PIECE + 1 + i * 2]; let c = vec3f(g.xy, g.z + base); let size = max(g.w, 0.01);
+  let past = passes(o, d, c);
+  if (past.x > size * 2.1 + 1.0 || past.y < from_ || past.y > to || c.y < 0.0) { return vec4f(0.0); }
+  let n = how.y; let lean = how.x * 1.3 + n * 1.9;
+  let ax = vec3f(cos(how.x), sin(how.x), 0.0); let ay = vec3f(-ax.y * cos(lean), ax.x * cos(lean), sin(lean)); let flat_ = cross(ax, ay);
+  let faces = dot(d, flat_);
+  if (abs(faces) < 0.06) { return vec4f(0.0); }
+  let w = o + d * (dot(c - o, flat_) / faces) - c; let q = vec2f(dot(w, ax), dot(w, ay)) / size;
+  let long = select(vec3f(1.0, -0.55, -0.45), vec3f(1.7, -1.2, -0.9), of_tube);
+  let k0 = vec2f(long.x, 0.25 * sin(n * 2.4)); let k1 = vec2f(long.y, 0.40 + 0.35 * fract(n * 0.618)); let k2 = vec2f(long.z - 0.4 * fract(n * 0.377), -0.45);
+  let e0 = k1 - k0; let e1 = k2 - k1; let e2 = k0 - k2;
+  let off = size * max((e0.y * (q.x - k0.x) - e0.x * (q.y - k0.y)) / length(e0), max((e1.y * (q.x - k1.x) - e1.x * (q.y - k1.y)) / length(e1), (e2.y * (q.x - k2.x) - e2.x * (q.y - k2.y)) / length(e2)));
+  let one = past.y / v[0].w; let solid = clamp(0.5 - off * abs(faces) / one, 0.0, 1.0);
+  if (solid <= 0.0) { return vec4f(0.0); }
+  let across = 0.5 + 0.5 * clamp(q.x * 0.8 + q.y * 0.9, -1.0, 1.0); let edge = smoothstep(-0.9, -0.2, off) * across;
+  let glint = pow(abs(sin(how.x * 1.7 + n)), 10.0);
+  if (of_tube) { return vec4f(vec3f(0.05 + 0.13 * across + 0.40 * glint + 0.20 * edge) + mix(GAS, vec3f(0.84, 1.0, 0.78), how.z * edge) * (0.10 + how.z * (0.45 + 0.55 * edge)), solid * 0.94); }
+  let lit = hue(BULB) * lamp(BULB).z * fall(length(c.xy - lamp(BULB).xy), 150.0) + hue(FLASH) * lamp(FLASH).z * fall(length(c.xy - lamp(FLASH).xy), 110.0);
+  return vec4f((vec3f(0.09, 0.09, 0.10) + lit) * (0.34 + 0.50 * across + 0.30 * (1.0 - abs(faces)) + 1.3 * glint + 0.35 * edge), solid * 0.88);
+}
+// A spark with its tail behind it. It cools as it goes: a bulb's to a dull red, and the tube's to its green.
+fn spark3(o: vec3f, d: vec3f, i: i32, base: f32, of_tube: bool, from_: f32, to: f32) -> vec3f {
+  let g = loose[PIECE + i * 2]; let how = loose[PIECE + 1 + i * 2]; let a = vec3f(g.xy, g.z + base);
+  let l = -how.xyz; let w = o - a; let b = dot(d, l); let ll = max(dot(l, l), 0.01);
+  let h = clamp((dot(l, w) - b * dot(d, w)) / max(ll - b * b, 0.01), 0.0, 1.0);
+  let past = passes(o, d, a + l * h);
+  // From afar it is never finer than what can be seen.
+  let one = past.y / v[0].w; let fine = max(1.0, 1.3 * one); let off = past.x / fine;
+  if (off > 9.0 || past.y < from_ || past.y > to || a.y < 0.0) { return vec3f(0.0); }
+  let c = ember(how.w, h, off, 0.5 * one / fine);
+  if (of_tube) { return mix(GAS, vec3f(1.0, 1.0, 0.92), smoothstep(0.9, 0.4, off) * how.w) * c.r; }
+  return c;
+}
+// An arc between two places, as crooked from wherever it is seen: how far off it is, and how far along the way.
+fn arc3(o: vec3f, d: vec3f, a: vec3f, b: vec3f, seed: f32) -> vec2f {
+  let l = b - a; let long = max(length(l), 1.0); let way = l / long; let side = cross(way, d); let much = length(side); let w = o - a;
+  if (much < 0.02) { return vec2f(FAR); }
+  let k = dot(d, way); let there = (k * dot(way, w) - dot(d, w)) / (much * much); let along = (dot(way, w) - k * dot(d, w)) / (much * much) / long;
+  let t = clamp(along, 0.0, 1.0);
+  let bend = ((vnoise(vec2f(t * 6.0, seed * 13.7)) - 0.5) * 0.42 + (vnoise(vec2f(t * 19.0, seed * 7.1 + 40.0)) - 0.5) * 0.20) * long * sqrt(max(4.0 * t * (1.0 - t), 0.0));
+  return vec2f(length(vec2f((dot(w, side) / much - bend) * 0.72, (along - t) * long)), there);
+}
+// The arcs at the broken bulbs, and all the sparks.
+fn sparks3(o: vec3f, d: vec3f, off: f32, from_: f32, to: f32) -> vec3f {
+  var c = vec3f(0.0); let many = vec4i(loose[0]); let high = LIGHT_HIGH * u[AT_BULBS + 1].z + off;
+  for (var i = 0; i < 2; i++) {
+    let e = u[AT_BOLTS + i * 2]; let k = u[AT_BOLTS + 1 + i * 2]; let long = length(e.zw - e.xy);
+    if (k.x <= 0.0 || min(e.y, e.w) < 0.0 || passes(o, d, vec3f(0.5 * (e.xy + e.zw), high)).x > 0.6 * long + 90.0) { continue; }
+    let one = arc3(o, d, vec3f(e.xy, high), vec3f(e.zw, high), k.y); let two = arc3(o, d, vec3f(e.xy, high), vec3f(e.zw + vec2f(-0.22, 0.30) * long, high), k.y + 9.0);
+    if (one.y > to || one.y < from_) { continue; }
+    let fine = max(1.0, one.y / v[0].w); let near = one.x / fine; let other = two.x / fine;
+    c += k.x * (vec3f(1.3) * exp(-near * near / 0.9) + vec3f(0.42, 0.62, 1.0) * (0.60 * exp(-one.x / 4.0) + 0.14 * exp(-one.x / 20.0)) + vec3f(0.60, 0.76, 1.0) * 0.55 * exp(-other * other / 0.35));
+  }
+  if (many.y > 0 && by_loose(o, d, 1, high, from_, to)) { for (var i = 0; i < many.y; i++) { c += spark3(o, d, many.x + i, high, false, from_, to); } }
+  if (many.w > 0 && by_loose(o, d, 3, v[6].x + off, from_, to)) { for (var i = 0; i < many.w; i++) { c += spark3(o, d, many.x + many.y + many.z + i, v[6].x + off, true, from_, to); } }
+  return min(c, vec3f(1.0));
+}
+
+fn modelled(at: vec2f) -> vec3f {
+  let across = at - v[6].zw; let to_eye = v[3].xyz; let page = v[5].xy;
+  let o = v[0].xyz;
+  // No part of it is ever just nothing, or the boxes would be divided by that.
+  var d = normalize(v[1].xyz * across.x + v[2].xyz * across.y - to_eye * v[0].w);
+  d = select(d, vec3f(1e-5), abs(d) < vec3f(1e-5));
+  let from_ = 0.0;
+  var near = FAR; var c = DARK; var lit_ = false;
+  let off = v[4];
+
+  // The wall.
+  if (there(6u)) { let r = through(o, d, vec3f(0.0, 0.0, -v[6].y), vec3f(page, 0.0)); let t = max(r.x, from_);
+    if (t < min(r.y, near)) { near = t; let p = o + d * t; c = vec3f(0.115, 0.098, 0.105); if (p.z > -0.02) { c = on_page(wall, p.xy).rgb; lit_ = true; } } }
+  // The cards, before all that they hide.
+  let front = off.w + v[5].z; let plane = (front - o.z) / d.z;
+  var words = vec4f(0.0); var read = false;
+  for (var i = 0; i < CARDS; i++) {
+    let b = card_at(i);
+    if (b.w <= 0.0) { continue; }
+    let r = through(o, d, vec3f(b.xy, front - v[5].w), vec3f(b.xy + b.zw, front)); let t = max(r.x, from_); let end = min(r.y, near);
+    if (t >= end) { continue; }
+    // Only its corners are round, so it is met where the box is, or a little further in.
+    for (var j = 0; j <= 6; j++) {
+      let s = mix(t, end, f32(j) / 6.0); let p = o + d * s;
+      if (in_card(p.xy, b).z < -0.01 || any(p.xy > page) || any(p.xy < vec2f(0.0))) { continue; }
+      near = s; lit_ = false; c = vec3f(0.17, 0.145, 0.155);
+      if (abs(p.z - front) < 0.05) { let f = on_face(p.xy, d, s); words = f; read = true; c = f.rgb + vec3f(0.035, 0.030, 0.033) * (1.0 - f.a); let g = on_page(gleam, p.xy); c = c * (1.0 - g.a) + g.rgb; }
+      break;
+    }
+  }
+  // The liquid: the letters, and the pools. Where the page ends it shows what it is made of.
+  // The button lies on the cards' own layer, right under its words.
+  let bases = vec3f(off.y, off.x, off.w + v[5].z - BUTTON_HIGH - 0.1); let tops = vec3f(POOL_HIGH, WORD_HIGH, BUTTON_HIGH) + 0.3;
+  for (var i = 0; i < 3; i++) {
+    // The pools, the letters and the button.
+    if (!there(select(select(0u, 5u, i == 1), 4u, i == 0))) { continue; }
+    let hit = meets(o, d, i, bases[i], tops[i], from_, near);
+    if (hit.x < near) { near = hit.x; let p = o + d * hit.x; c = on_page(skin, p.xy).rgb; lit_ = hit.y < 0.5 && i < 2; if (hit.y > 0.5) { c = RED * 0.78; } }
+  }
+  // The cards throw their shadow on both while they are near.
+  if (lit_) {
+    let p = (o + d * near).xy; var way = vec2f(0.0);
+    for (var i = 0; i < 4; i++) { let l = lamp(i); let w = l.xy - p; way += w / max(length(w), 60.0) * l.z * fall(length(w), 420.0); }
+    c *= 1.0 - 0.62 * under_cards(p, way / max(length(way), 1.0)) * (1.0 - smoothstep(0.0, 0.35, v[1].w));
+  }
+  // The lights and what they stand on.
+  { let r = through(o, d, vec3f(-40.0, -40.0, off.z), vec3f(page + 40.0, off.z + 100.0)); let shift = vec3f(0.0, 0.0, off.z); let by = come_by(o - shift, d);
+    var t = max(max(r.x, from_), by.x); let end = min(min(r.y, by.y), near);
+    for (var i = 0; i < 90 && t < end; i++) {
+      let p = o + d * t - shift; let far = hardware(p);
+      if (far < 0.08) {
+        near = t; lit_ = false; let what = stuff;
+        let e = vec2f(0.12, -0.12);
+        let n = normalize(e.xyy * hardware(p + e.xyy) + e.yyx * hardware(p + e.yyx) + e.yxy * hardware(p + e.yxy) + e.xxx * hardware(p + e.xxx));
+        let faces = max(dot(n, to_eye), 0.0);
+        if (what == 1 || what == 6) {
+          c = vec3f(0.050, 0.046, 0.050) + vec3f(0.13, 0.125, 0.135) * pow(max(dot(n, normalize(to_eye + vec3f(-0.5, -0.9, 0.2))), 0.0), 2.0);
+          for (var j = 0; j < 4; j++) { let l = lamp(j); let w = vec3f(l.xy, LIGHT_HIGH * l.w) - p; let long = length(w); c += hue(j) * 0.55 * l.z * max(dot(n, w / max(long, 1.0)), 0.0) * fall(long, 70.0); }
+        }
+        else if (what == 2) { c = mix(vec3f(0.12, 0.095, 0.07), vec3f(1.0, 0.98, 0.86), min(lamp(STREET).z, 1.0)); }
+        else if (what == 3) { c = mix(vec3f(0.10, 0.11, 0.13), vec3f(0.96, 0.99, 1.0), min(lamp(FILM).z, 1.0)); }
+        else if (what == 5) {
+          let wire = loose[5].y; let gas = max(u[3].w - wire * WIRE, 0.0);
+          c = mix(vec3f(0.10), mix(GAS, vec3f(0.84, 1.0, 0.78), faces * faces * faces), min(gas, 1.0));
+          // Broken, there is a dull green in it, and the filament.
+          if (wire > 0.0) {
+            let past = max(abs(p.y - filament().y) - 1.0, 0.0); let heat = sqrt(min(wire, 1.0));
+            c = mix(c, GAS * 0.55, 0.55 * min(wire, 1.0)); c = mix(c, vec3f(0.40, 1.0, 0.22), heat * exp(-past / 11.0)); c = mix(c, vec3f(0.90, 1.0, 0.82), heat * exp(-past * past / 49.0));
+          }
+        }
+        else { c = mix(vec3f(0.12, 0.10, 0.09), vec3f(1.0, 0.90, 0.66), min(u[AT_BULBS + (what - 4) / 5].z, 1.0)); }
+        break;
+      }
+      t += max(far * 0.92, 0.10);
+    } }
+  // The words and buttons are on the plane of the cards' faces.
+  if (there(0u) && plane > from_ && plane < near + 0.02) {
+    let p = (o + d * plane).xy;
+    if (all(p > vec2f(0.0)) && all(p < page)) { var f = words; if (!read) { f = on_face(p, d, plane); } c = c * (1.0 - f.a) + f.rgb; }
+  }
+
+  // The glass that has come off, and falls.
+  let bulbs = LIGHT_HIGH * u[AT_BULBS + 1].z + off.z; let many = vec4i(loose[0]);
+  if (there(7u) && many.x > 0 && by_loose(o, d, 1, bulbs, from_, near)) { for (var i = 0; i < many.x; i++) { let g = shard3(o, d, i, bulbs, false, from_, near); c = mix(c, g.rgb, g.a); } }
+  if (there(1u) && many.z > 0 && by_loose(o, d, 3, v[6].x + off.z, from_, near)) { for (var i = 0; i < many.z; i++) { let g = shard3(o, d, many.x + many.y + i, v[6].x + off.z, true, from_, near); c = mix(c, g.rgb, g.a); } }
+
+  // What shines into the eye lies over all of it, but for what is before the lamp.
+  var dim = 1.0 - sparks3(o, d, off.z, from_, near);
+  for (var i = 0; i < 4; i++) {
+    let l = lamp(i);
+    // The flash is there once the bulbs have broken.
+    if (l.z <= 0.0 || (i == FLASH && own(FLASH).x <= 0.0) || l.y < 0.0 || l.y > page.y + 20.0) { continue; }
+    let turn = select(vec2f(0.0), own(STREET).zw * 3.0 * l.w, i == STREET);
+    let one = passes(o, d, vec3f(l.xy + turn, LIGHT_HIGH * l.w + off.z)); let far = one.x / l.w;
+    let seen = select(1.0, 0.12, near < one.y - 16.0);
+    if (i == STREET) {
+      // From all of the glass, and kept from what is behind the hood, as on the site.
+      let by = o + d * one.y - vec3f(l.xy, LIGHT_HIGH * l.w + off.z); let past = max(far - 8.0, 0.0);
+      let open = mix(0.12, 1.0, smoothstep(-0.80, 0.30, dot(by.xy, own(STREET).zw) / max(length(by), l.w)));
+      dim *= 1.0 - min(sodium((0.90 * exp(-past / 8.5) + 0.43 * exp(-past / 27.0)) * open * l.z * smoothstep(180.0, 110.0, past)) * seen, vec3f(1.0));
+    }
+    else if (i == FLASH) { dim *= 1.0 - min(mix(hue(i), vec3f(1.0), 0.35) * l.z * (0.62 * exp(-far / 15.0) + 0.12 * exp(-far / 70.0)) * smoothstep(420.0, 240.0, far) * seen, vec3f(1.0)); }
+    else { dim *= 1.0 - min(hue(i) * l.z * (0.40 * exp(-far / 15.0) + 0.08 * exp(-far / 60.0)) * smoothstep(300.0, 160.0, far) * seen, vec3f(1.0)); }
+  }
+  dim *= 1.0 - min(hue(FILM) * beamed(o, d, from_, near), vec3f(0.92));
+  let t = u[3];
+  if (t.x > 0.0 && t.z > 0.0) {
+    // It is long, so what counts is how near the way comes to it across, and then how far past its ends.
+    let k = (t.x - o.x) * d.x + (v[6].x + off.z - o.z) * d.z; let s = k / (d.x * d.x + d.z * d.z); let p = o + d * s;
+    let far = length(vec3f(p.x - t.x, max(max(max(t.y, 0.0) - p.y, p.y - t.z), 0.0), p.z - v[6].x - off.z));
+    let wire = loose[5].y;
+    if (wire > 0.0 && filament().y > 0.0) { let one = passes(o, d, filament() + vec3f(0.0, 0.0, off.z)); dim *= 1.0 - min(GAS * sqrt(min(wire, 1.0)) * (0.62 * exp(-one.x / 7.0) + 0.10 * exp(-one.x / 30.0)) * select(1.0, 0.12, near < one.y - 12.0), vec3f(1.0)); }
+    dim *= 1.0 - min(GAS * max(t.w - wire * WIRE * 0.7, 0.0) * (0.34 * exp(-far / 9.0) + 0.10 * exp(-far / 45.0)) * smoothstep(220.0, 120.0, far) * select(1.0, 0.12, near < s - 12.0), vec3f(1.0));
+  }
+  c = mix(c, 1.0 - (1.0 - min(c, vec3f(1.0))) * dim, u[1].w);
+  return clamp(c, vec3f(0.0), vec3f(1.0));
+}
+@fragment fn apart(@builtin(position) at: vec4f) -> @location(0) vec4f {
+  var c = modelled(at.xy);
+  // A line from each name to what it is of, with a dot there. The names are laid over this: see around in layers.blood.
+  let one = v[17].y;
+  // It fades out over the buttons, which could not be read before it.
+  c = mix(c, DARK, 0.94 * smoothstep(v[17].w - 34.0 * one, v[17].w + 6.0 * one, at.y));
+  if (v[17].z > 0.0) { for (var i = 0; i < 10; i++) {
+    let a = v[7 + i];
+    if (a.z == 0.0) { continue; }
+    // Those at the left start as far from the middle as those at the right.
+    let from_ = select(v[17].x, 2.0 * v[6].z - v[17].x, a.z < 0.0);
+    let bend = vec2f(from_ - 18.0 * one * a.z, a.w); let far = min(rod(at.xy, a.xy, bend, 0.0, 0.0), rod(at.xy, bend, vec2f(from_, a.w), 0.0, 0.0));
+    c = mix(c, vec3f(0.553, 0.498, 0.518), clamp(0.5 + 0.5 * one - far, 0.0, 1.0) * v[17].z);
+    c = mix(c, vec3f(0.941, 0.929, 0.933), clamp(0.5 + 2.5 * one - length(at.xy - a.xy), 0.0, 1.0) * v[17].z);
+  } }
+  return vec4f(c + (hash12(at.xy) - 0.5) / 255.0, 1.0);
+}
+"#

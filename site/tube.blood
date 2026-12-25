@@ -163,18 +163,20 @@ pub fn paint_tube(mut s: Page, w: u64, h: u64, sharp: f32, mut out: [u8]) -> boo
     let same = now[0] == s.painted.tube[0] && now[1] == s.painted.tube[1] && std.f32.abs(now[2] - s.painted.tube[2]) < 0.004 && now[3] == s.painted.tube[3] && now[4] == s.painted.tube[4] && std.f32.abs(now[5] - s.painted.tube[5]) < 0.004
     if out.len() < w * h * 4 || same { return false }
     s.painted.tube = now
-    if t.long <= 0.0 { for i in 0..w * h * 4 { out[i] = 0 }; return true }
+    std.slice.fill(mut out, 0)
+    if t.long <= 0.0 { return true }
     let wide = w * 4
     // Well away from its ends each row is like the last such one, so that is worked out once.
     let like: Option<u64> = .None
     for j in 0..h {
         let y = (j.to_f32() + 0.5) / sharp
         let to = j * wide
-        if y < t.top - 34.0 || y > t.top + t.long + 34.0 { for i in 0..wide { out[to + i] = 0 }; continue }
+        if y < t.top - 34.0 || y > t.top + t.long + 34.0 { continue }
         let inside = t.jag == 0.0 && y > t.top + 14.0 && y < t.top + t.long - 14.0
-        if inside && like is .Some(row) { for i in 0..wide { out[to + i] = out[row * wide + i] }; continue }
-        for i in 0..w { lay_down(mut out, to + i * 4, painted(t, (i.to_f32() + 0.5) / sharp - (TUBE_STRIP - TUBE_IN), y, sharp)) }
-        if inside { like = .Some(j) }
+        if inside && like is .Some(row) { std.slice.copy_within(mut out, to, row, wide); continue }
+        let at = to
+        for i in 0..w { lay_down(mut out, at, painted(t, (i.to_f32() + 0.5) / sharp - (TUBE_STRIP - TUBE_IN), y, sharp)); at += 4 }
+        if inside { like = .Some(to) }
     }
     true
 }
@@ -212,6 +214,7 @@ fn cast_on(t: Tube, s: Page, box_: Spot, r: f32, mut out: [u8]) {
     let fades: Vec<f32> = [1.0 - soft(180.0, 285.0, tube_x - i.to_f32() - 0.5) for i in 0..x1]
     let face: Vec<f32> = [0.25 * falls(tube_x - i.to_f32() - 0.5, 76.0) * fades[i] for i in 0..x1]
     for j in y0..y1.to_u64() {
+        let row = j * CAST.to_u64()
         let y = j.to_f32() + 0.5
         let dy = std.f32.max(std.f32.max(t.top - y, y - t.top - t.long), 0.0)
         for i in x0..x1 {
@@ -251,7 +254,7 @@ fn cast_on(t: Tube, s: Page, box_: Spot, r: f32, mut out: [u8]) {
                 }
                 much += faces * (2.8 * std.f32.clamp(1.6 - in_, 0.0, 1.0) + 0.75 * std.f32.exp(0.0 - in_ / 7.0)) * fades_
             }
-            let at = (j * CAST.to_u64() + i) * 4
+            let at = (row + i) << 2
             out[at] = hue[0]
             out[at + 1] = hue[1]
             out[at + 2] = hue[2]
@@ -270,15 +273,12 @@ pub fn paint_cast(mut s: Page, h: u64, mut out: [u8]) -> bool {
     for i in 0..6 { if std.f32.abs(now[i] - s.painted.cast[i]) > (if i == 2 { 0.008 } else { 0.0 }) { same = false } }
     if same || out.len() < w * h * 4 { return false }
     s.painted.cast = now
-    for i in 0..w * h * 4 { out[i] = 0 }
+    std.slice.fill(mut out, 0)
     if t.long <= 0.0 || t.lit <= 0.0 { return true }
     let p = plan_of(s)
     for c in p.clips { cast_on(t, s, Spot { y: c.y - s.down, ..c }, 10.0, mut out) }
     for c in p.steps { cast_on(t, s, Spot { y: c.y - s.down, ..c }, 10.0, mut out) }
     cast_on(t, s, Spot { y: 24.0 - s.down, ..download_at(s, p) }, 8.0, mut out)
-    cast_on(t, s, Spot { y: p.foot.y - s.down, ..p.foot }, 0.0, mut out)
-    // It floats over the rest, so its own light is instead of theirs.
-    cast_on(t, s, builder_at(s), 8.0, mut out)
     true
 }
 

@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Rolling: an agent-first CLI for Mac app demos</title>
-<meta name="description" content="An agent-first CLI for Mac app demos. Ask your agent for a demo and it writes a short script, which Rolling plays out in the real app while it films the window. Most of it can be changed afterwards without filming again.">
+<title>Rolling: an agent-first CLI for producing Mac app videos</title>
+<meta name="description" content="An agent-first CLI for producing Mac app videos. Record multiple real app windows in real time with HiDPI support, then cut, zoom and add titles, narration and music from the same command line, without recording again.">
 <meta name="theme-color" content="#090708">
 <link rel="canonical" href="https://rolling.aakashreddy.com/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Rolling">
-<meta property="og:title" content="Rolling: an agent-first CLI for Mac app demos">
-<meta property="og:description" content="Ask your agent for a demo and it writes a short script, which Rolling plays out in the real app while it films the window.">
+<meta property="og:title" content="Rolling: an agent-first CLI for producing Mac app videos">
+<meta property="og:description" content="Record multiple real app windows in real time with HiDPI support, then cut, zoom and add titles, narration and music from the same command line, without recording again.">
 <meta property="og:url" content="https://rolling.aakashreddy.com/">
 <meta property="og:image" content="https://rolling.aakashreddy.com/card.jpg">
 <meta property="og:image:width" content="1200">
@@ -30,6 +30,11 @@
 <link rel="modulepreload" href="ui/trap.js">
 <link rel="modulepreload" href="ui/editor.js">
 <link rel="modulepreload" href="liquid.js">
+<script>
+// The article is the page for whatever can't run it. Until it is known whether this can, there is only the dark.
+document.documentElement.classList.add('waits')
+setTimeout(() => document.documentElement.classList.remove('waits'), 12000)
+</script>
 <style>
 @font-face { font-family: OpenMono; src: url(OpenMono.woff2) format("woff2"); font-display: swap }
 html { background: #090708; color: #f0edee; color-scheme: dark; scrollbar-color: #373135 #090708 }
@@ -42,6 +47,8 @@ body { margin: 0; font: 16px/1.5 system-ui, sans-serif }
 #page { position: fixed; inset: 0; overflow: hidden; visibility: hidden; touch-action: manipulation; -webkit-user-select: none; user-select: none }
 #page > canvas, #clips, #access { position: absolute; inset: 0; width: 100%; height: 100% }
 #page > canvas, #clips { pointer-events: none }
+/* The metal is not in the page, which is seen by the streetlight alone while that starts. */
+#behind { position: fixed; inset: 0; width: 100%; height: 100%; visibility: hidden; pointer-events: none }
 #clips > div { position: absolute; border-radius: 10px; overflow: hidden; background: #0b0909 }
 #clips > div::after { content: ""; position: absolute; inset: 0; border: 1px solid #2c2023; border-radius: 10px }
 /* The recording has room for words at its foot, of another shade: only the picture is shown. */
@@ -52,47 +59,51 @@ body { margin: 0; font: 16px/1.5 system-ui, sans-serif }
 #clips video { display: block; width: 100%; height: auto; clip-path: inset(0 0 calc(100% * 90 / 370)) }
 article { overflow-wrap: anywhere; max-width: 640px; margin: 0 auto; padding: 48px 24px }
 article a { color: inherit }
-.runs #page { visibility: visible }
+article a[href^=http] { text-decoration: underline dotted }
+.runs :is(#page, #behind) { visibility: visible }
 /* Still there for a screen reader, which can't read the headings off a picture. */
-.runs article { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%) }
+/* It is not shown while the page is still on its way. */
+:is(.runs, .waits) article { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%) }
 </style>
 </head>
 <body>
 <article>
 <h1>Rolling</h1>
-<p>An agent-first CLI for Mac app demos. Ask your agent for a demo and it writes a short script, which Rolling plays out in the real app while it films the window. Most of it can be changed afterwards without filming again.</p>
+<p>An agent-first CLI for producing Mac app videos. Record multiple real app windows in real time with HiDPI support, then cut, zoom and add titles, narration and music from the same command line, without recording again.</p>
 <p><a href="https://github.com/skyaara/rolling/releases/latest">Download for Mac</a></p>
 <h2>What it can do</h2>
 <ul>
-<li>Agent-first CLI. Your agent can film, edit and check a whole demo from the terminal, because every edit is a command and the timeline reads back as JSON.</li>
-<li>Studio. When you'd rather edit by hand, the same timeline opens in a window, where you can also watch your agent's changes appear as it works.</li>
-<li>Zoom on every click. The camera moves in when something is clicked, and it can follow things as they move.</li>
-<li>3D camera. Turn the window to one of eight angles, or send the camera on a path between them.</li>
-<li>Animated titles. Titles can melt, type or slam in, all at once or a letter at a time.</li>
-<li>Moving backgrounds. Put one of ten shaders behind the window, or write your own in WGSL.</li>
-<li>Custom cuts. Join clips with a dissolve, a whip or a pour of liquid, for as long as you like.</li>
-<li>Scripts in <a href="https://github.com/anomalyco/psychoscript">Psychoscript</a>. A script clicks, types and talks its way through your app, reading what's on screen as it goes, and it films the same way every time.</li>
+<li>Agent-first CLI. Record, edit and review an entire video from the terminal, with a whole batch of edits in one script and a timeline your agent can read back as JSON.</li>
+<li><a href="studio">Studio</a>. Edit the same timeline by hand, and watch the changes your agent makes appear as it works. You can open it here in your browser and try it on a sample recording.</li>
+<li>Zoom on every click. The camera moves in on each click, and can follow an element as it moves across the window.</li>
+<li>Visual feedback. Get a sheet of frames back with every batch of edits, or try them first without saving.</li>
+<li>3D camera. Present the window from one of eight angles, or move the camera along a path of your own.</li>
+<li>Animated titles. Titles can melt, type or slam into place, either as a whole or one letter at a time.</li>
+<li>Custom backgrounds. Set the window against one of ten animated shaders, a picture or a plain colour, or write your own in WGSL.</li>
+<li>Custom cuts. Join clips with a whip, a dive, a burn or a pour of liquid metal, or write a cut of your own in WGSL.</li>
+<li>Scripts in <a href="https://github.com/anomalyco/psychoscript">Psychoscript</a>. Click, type and narrate your way through an app with a script that can read what is on screen and follows the same steps on every take.</li>
 </ul>
 <h2>Set it up</h2>
 <ul>
-<li>Let your agent set it up. Paste the prompt into your agent. It will read our <a href="setup.md">setup guide</a>, install Rolling and film a first demo for you. You need an Apple silicon Mac with macOS 15 or later. “Read https://rolling.aakashreddy.com/setup.md and follow it to set up Rolling on this Mac, then film a short demo of Calculator adding two numbers.”</li>
-<li>Works with Claude, Codex, OpenCode, Grok Build, Cursor and any other AI agent that can run commands and execute scripts.</li>
-<li>Read the docs for the <a href="cli.md">command line</a> and for <a href="scripting.md">scripts</a>. If your agent is the one reading, send it to <a href="llms.txt">llms.txt</a>.</li>
+<li>Set up with your agent. Paste this prompt into your agent to install Rolling and record a first video, on any Apple silicon Mac with macOS 15 or later. It follows the <a href="setup.md">setup guide</a>. “Read https://rolling.aakashreddy.com/setup.md and follow it to set up Rolling on this Mac, then record a short video of Calculator adding two numbers.”</li>
+<li>Rolling works with Claude, Codex, OpenCode, Grok Build, Cursor and any other AI agent that can run commands and execute scripts.</li>
+<li>Read about every <a href="cli.md">command</a> and the full <a href="scripting.md">scripting language</a>, or point your agent to the same pages as plain text at <a href="llms.txt">llms.txt</a>.</li>
 </ul>
-<p><a href="terms.md">Terms</a>, <a href="privacy.md">Privacy</a>, <a href="https://github.com/skyaara/rolling">GitHub</a>, <a href="https://blood-lang.org">Made with Blood</a></p>
-<p>© 2026 Kondampally Aakash Reddy. Built by <a href="https://x.com/aak4shreddy">@aak4shreddy</a></p>
+<p><a href="terms.md">Terms</a>, <a href="privacy.md">Privacy</a>, <a href="https://github.com/skyaara/rolling">GitHub</a>, <a href="layers">Site layers</a>, <a href="https://blood-lang.org">Made with Blood</a></p>
+<p>© 2026 Rolling. Built by <a href="https://x.com/aak4shreddy">Aakash Reddy</a></p>
 </article>
-<div id="page">
 <canvas id="behind" aria-hidden="true"></canvas>
+<div id="page">
 <div id="clips" aria-hidden="true"></div>
 <canvas id="back"></canvas>
 <canvas id="labels"></canvas>
 <div id="marks" aria-hidden="true"></div>
 <div id="access"></div>
+<canvas id="shine" aria-hidden="true"></canvas>
 <canvas id="cast" aria-hidden="true"></canvas>
 <canvas id="neon" aria-hidden="true"></canvas>
 <canvas id="bits" width="0" aria-hidden="true"></canvas>
 </div>
-<script type="module" src="main.js"></script>
+<script type="module" src="main.js" onerror="document.documentElement.classList.remove('waits')"></script>
 </body>
 </html>

@@ -1,0 +1,558 @@
+/// The site taken apart, at /layers: what lies how far out from the wall, how thick it is, and the eye that
+/// goes round it, with the names, the buttons and what a hand does. It is the page itself that is shown, from the
+/// same numbers and by the same shader. The shader's part is in shade_layers.blood, and web/layers.js only hands
+/// things over between the browser and here.
+namespace site
+
+/// The cards and the words are only said to be nearest of all, so how far out they are and how thick is made up
+/// here, as is how thick the wall is. All the rest is as the shader has it: see shade_depth.blood.
+const CARD_HIGH: f32 = 84.0
+const CARD_THICK: f32 = 4.0
+const WALL_THICK: f32 = 6.0
+/// The tube is this far before the metal it shines in, and as thick as it is painted.
+const TUBE_HIGH: f32 = 60.0
+const LIGHT_HIGH: f32 = 64.0
+const POLE_HIGH: f32 = 42.0
+const POOL_HIGH: f32 = 26.0
+const WORD_HIGH: f32 = 7.0
+/// How far apart the layers can be pulled, one from the next.
+const GAP: f32 = 190.0
+/// How far off the eye is.
+const OFF: f32 = 3400.0
+
+/// How many numbers the shader is told of the view, and how many layers have a name. The page's own numbers come
+/// after them, twice: as they are, and with no cards, to see what is under those.
+const VIEWED: u64 = 76
+const ANCHORS: u64 = 28
+const NAMED_: u64 = 10
+/// Where the shader is told how the names lie, and which parts there are to see.
+const LAID: u64 = 68
+/// The names from the top down, first those at the left of the model and then those at the right, so that in the
+/// first view no two of their lines cross.
+const ORDER: [u64; 10] = [WALL, HEADING, SHEETS, AMBIENT, SCROLLBAR, STREETLIGHT, STUDIO, HUNG, SPARKLES, METAL]
+const LEFT: u64 = 4
+/// The parts, by the numbers the shader has for them too.
+const SHEETS: u64 = 0
+const SCROLLBAR: u64 = 1
+const STREETLIGHT: u64 = 2
+const STUDIO: u64 = 3
+const METAL: u64 = 4
+const HEADING: u64 = 5
+const WALL: u64 = 6
+const HUNG: u64 = 7
+const SPARKLES: u64 = 8
+const AMBIENT: u64 = 9
+/// The parts that shine, in the order of their bits in Page.switches.
+const LIT: [u64; 6] = [STREETLIGHT, STUDIO, HUNG, SCROLLBAR, AMBIENT, SPARKLES]
+/// How far off a hidden part is put, in points.
+const AWAY_: f32 = 4000.0
+/// How many pixels to a point the page's own surfaces are drawn with for this.
+const SKIN: f32 = 1.5
+
+/// One on the model, by the browser's number for it, and where it is.
+@derive(Copy)
+struct Finger { id: u32 = 0, x: f32 = 0.0, y: f32 = 0.0 }
+
+/// Which way it is turned, up and round, how far it is pulled apart and how near it is, and
+/// what each is on its way to.
+pub struct Model {
+    at: [f32; 4] = [0.0, 0.0, 0.0, 1.0]
+    to: [f32; 4] = [-0.72, 0.36, 0.55, 1.0]
+    last: f64 = -1.0
+    /// How large the streetlight is, the studio lamp and the bulbs, and how thick the letters are.
+    street: f32 = 1.0
+    studio: f32 = 1.0
+    bulb: f32 = 1.0
+    letters: f32 = 0.0
+    /// Which of the names point to something in sight, and how much there is to see of them all, which is nothing until the model is there.
+    sight: [bool; 10] = [false, false, false, false, false, false, false, false, false, false]
+    shown: f32 = 0.0
+    /// What the names were last drawn from.
+    drawn: [f32; 16] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    /// The fingers on it, by the browser's numbers for them, and where they are.
+    held: [Finger; 2] = [Finger {}, Finger {}]
+    /// Which parts are switched on. One that is off is not there at all, and neither is its light.
+    has: [bool; 10] = [true, true, true, true, true, true, true, true, true, true]
+    /// Whether the browser can't show it.
+    fault: bool = false
+}
+
+/// Sets one of the four. A turn stops short of the edge, where there would be nothing to see.
+fn Model.set(mut m: Model, which: u64, x: f32) {
+    let least: [f32; 4] = [-1.48, -1.2, 0.0, 0.5]
+    let most: [f32; 4] = [1.48, 1.2, 1.0, 6.0]
+    if which < 4 { m.to[which] = std.f32.clamp(x, least[which], most[which]) }
+}
+
+/// How far each layer is moved out by: the letters, the metal, the lights, and the page before them.
+fn moved(apart: f32) -> [f32; 4] { [GAP * apart, GAP * apart * 2.0, GAP * apart * 3.0, GAP * apart * 4.0] }
+
+/// Whether there is a card before a place on the page, or nearly.
+fn covered(told: [f32], x: f32, y: f32) -> bool {
+    for i in 0..CLIPS.len() + 3 {
+        let c = if i < 10 { CARDS + i * 4 } else { SPARE + (i - 10) * 4 }
+        if told[c + 3] > 0.0 && x > told[c] - 20.0 && x < told[c] + told[c + 2] + 20.0 && y > told[c + 1] - 60.0 && y < told[c + 1] + told[c + 3] + 20.0 { return true }
+    }
+    false
+}
+
+/// The camera, for a picture `w` by `h` pixels, and where on it each layer's name points to. Says whether the
+/// names are to be drawn again.
+fn eyed(mut s: Page, now: f64, w: f32, h: f32, told: [f32], mut out: [f32]) -> bool {
+    let m = std.mem.replace(mut s.model, Model {})
+    let each = w / s.w
+    let dt = if m.last < 0.0 { 0.0 } else { std.f64.clamp(now - m.last, 0.0, 0.1).to_f32() }
+    m.last = now
+    for i in 0..4 { m.at[i] += (m.to[i] - m.at[i]) * nearing(dt, if i < 2 { 9.0 } else { 7.0 }) }
+    for i in 0..VIEWED { out[i] = 0.0 }
+
+    let sharp = told[6]
+    let wide = told[0] / sharp
+    let tall = told[1] / sharp
+    let off = moved(m.at[2])
+    let (sy, cy, sp, cp) = (std.f32.sin(m.at[0]), std.f32.cos(m.at[0]), std.f32.sin(m.at[1]), std.f32.cos(m.at[1]))
+    // Across the picture, down it, and out of it to the eye. The page's own way down is down.
+    let right: [f32; 3] = [cy, 0.0, 0.0 - sy]
+    let down: [f32; 3] = [sy * sp, cp, cy * sp]
+    let to_eye: [f32; 3] = [sy * cp, 0.0 - sp, cy * cp]
+    let shown: f32 = if m.to[3] > 1.2 { 0.0 } else { 1.0 }
+    // Close to, the names would only be in the way.
+    m.shown += (shown - m.shown) * nearing(dt, 14.0)
+    if std.f32.abs(shown - m.shown) < 0.01 { m.shown = shown }
+    let beside = is_beside(s)
+    let names = names_of(s, m)
+    let fits = if beside { std.f32.min((names.x[1] - names.x[0] - names.room - 72.0) * each / wide, h * 0.68 / tall) } else { std.f32.min(w * 0.86 / wide, names.top * each * 0.64 / tall) }
+    // Pulled apart it takes more room.
+    let long = fits * m.at[3] * OFF / (1.0 + 0.30 * m.at[2])
+    let mid: [f32; 3] = [wide * 0.5, tall * 0.5, (off[3] + CARD_HIGH) * 0.5]
+    let middle: (f32, f32) = if beside { (w * 0.5, h * 0.49) } else { (w * 0.5, std.f32.min(h * 0.32, names.top * each * 0.5)) }
+    for i in 0..3 {
+        out[i] = mid[i] + to_eye[i] * OFF
+        out[4 + i] = right[i]
+        out[8 + i] = down[i]
+        out[12 + i] = to_eye[i]
+    }
+    out[3] = long
+    out[7] = m.at[2]
+    out[11] = GLASS_R
+    for i in 0..4 { out[16 + i] = off[i] }
+    out[20] = wide
+    out[21] = tall
+    out[22] = CARD_HIGH
+    out[23] = CARD_THICK
+    out[24] = TUBE_HIGH
+    out[25] = WALL_THICK
+    out[26] = middle.0
+    out[27] = middle.1
+
+    let street = LAMPS + STREET * 8
+    let studio = LAMPS + FILM * 8
+    m.street = told[street + 3]
+    m.studio = told[studio + 3]
+    m.bulb = told[BULBS + 6]
+    // The heading that is in sight.
+    let head: u64 = 0
+    for i in 0..3 { if told[LEVELS + i * 4] < tall * 0.8 { head = i } }
+    let size = told[WORDS + head * 4 + 3]
+    m.letters = std.f32.min(size * 0.040 * 0.62, WORD_HIGH)
+
+    // What each name points to: the place, and whether it is in sight.
+    let none: (f32, f32, f32, bool) = (0.0, 0.0, 0.0, false)
+    let points: [(f32, f32, f32, bool); 10] = [none, none, none, none, none, none, none, none, none, none]
+    points[SCROLLBAR] = (told[TUBE], (told[TUBE + 1] + told[TUBE + 2]) * 0.5, off[2] + TUBE_HIGH, told[TUBE] > 0.0)
+    points[STREETLIGHT] = (told[street], told[street + 1], off[2] + LIGHT_HIGH * m.street, true)
+    points[STUDIO] = (told[studio], told[studio + 1], off[2] + LIGHT_HIGH * m.studio, true)
+    // The bulb that stays whole, and the one that is struck, which is what throws the most.
+    points[HUNG] = (told[BULBS], told[BULBS + 1], off[2] + LIGHT_HIGH * m.bulb, true)
+    points[SPARKLES] = (told[BULBS + 8], told[BULBS + 9], off[2] + LIGHT_HIGH * m.bulb, told[BULBS + 11] < 0.5 && m.has[HUNG])
+    points[HEADING] = (told[8] + size * 0.10, told[LEVELS + head * 4] + size * 0.45, off[0] + m.letters, true)
+    points[WALL] = (0.0, tall * 0.02, 0.0, true)
+    // The furthest left of the cards, as far up it as is in sight.
+    for i in 0..CLIPS.len() + 3 {
+        let c = if i < 10 { CARDS + i * 4 } else { SPARE + (i - 10) * 4 }
+        let y = std.f32.max(told[c + 1], 0.0) + 14.0
+        if told[c + 3] <= 0.0 || y > std.f32.min(told[c + 1] + told[c + 3], tall) - 4.0 { continue }
+        if !points[SHEETS].3 || told[c] < points[SHEETS].0 { points[SHEETS] = (told[c], y, off[3] + CARD_HIGH, true) }
+    }
+    // The middle of a pool that is in sight, and best of one that no card is before.
+    let least = std.f32.min(wide, tall)
+    let clear = false
+    for i in 0..16 {
+        let b = POOLS + i * 4
+        let x = (told[b] * told[5] + told[4]) * least + wide * 0.5
+        let y = tall * 0.5 - told[b + 1] * told[5] * least
+        if x < wide * 0.5 || x > wide - 60.0 || y < tall * 0.1 || y > tall * 0.9 { continue }
+        let free = !covered(told, x, y)
+        if (free && !clear) || (free == clear && y > points[METAL].1) { points[METAL] = (x, y, off[1] + POOL_HIGH, true); clear = free }
+    }
+    for i in 0..NAMED_ {
+        let p = points[i]
+        let v: [f32; 3] = [p.0 - out[0], p.1 - out[1], p.2 - out[2]]
+        let deep = 0.0 - (v[0] * to_eye[0] + v[1] * to_eye[1] + v[2] * to_eye[2])
+        out[ANCHORS + i * 4] = middle.0 + long * (v[0] * right[0] + v[1] * right[1] + v[2] * right[2]) / deep
+        out[ANCHORS + i * 4 + 1] = middle.1 + long * (v[0] * down[0] + v[1] * down[1] + v[2] * down[2]) / deep
+        m.sight[i] = p.3 && p.1 > 0.0 && p.1 < tall && m.has[i]
+        if m.has[i] { out[LAID + 4] += (1u32 << i.to_u32()).to_f32() }
+        out[ANCHORS + i * 4 + 2] = if m.sight[i] { 1.0 } else { 0.0 }
+        out[ANCHORS + i * 4 + 3] = (names.tops[i] + names.title * 0.76) * each
+    }
+    // Those at the left are told by being less than nothing. The two sides are alike.
+    for i in 0..LEFT { out[ANCHORS + ORDER[i] * 4 + 2] *= -1.0 }
+    out[LAID] = (names.x[1] - 10.0) * each
+    out[LAID + 1] = each
+    out[LAID + 2] = if beside { m.shown } else { 0.0 }
+    out[LAID + 3] = h - foot_of(s.w) * each
+
+    for n in 0..2 {
+        let to = VIEWED + n * TOLD
+        for i in 0..TOLD { out[to + i] = told[i] }
+        out[to] = std.f32.round(wide * SKIN)
+        out[to + 1] = std.f32.round(tall * SKIN)
+        out[to + 6] = SKIN
+    }
+    let bare = VIEWED + TOLD
+    for i in 0..CLIPS.len() + 3 { out[bare + (if i < 10 { CARDS + i * 4 } else { SPARE + (i - 10) * 4 }) + 3] = 0.0 }
+    // What is hidden throws no shadow either: it is put far out of the picture, or has no size.
+    if !m.has[SHEETS] {
+        for i in 0..CLIPS.len() + 3 { out[VIEWED + (if i < 10 { CARDS + i * 4 } else { SPARE + (i - 10) * 4 }) + 3] = 0.0 }
+        out[bare + BUTTONS + 1] = 0.0 - AWAY_
+    }
+    if !m.has[METAL] { for i in 0..16 { out[bare + POOLS + i * 4] = 60.0; out[bare + POOLS + 96 + i] = 0.0 }; out[bare + SPARE + 11] = 0.0 }
+    if !m.has[HEADING] { for i in 0..3 { out[bare + LEVELS + i * 4] = 0.0 - AWAY_ }; out[bare + 11] = 0.0 }
+    let drawn: [f32; 16] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let of_all: [f32; 6] = [m.shown, m.street, m.studio, m.bulb, std.f32.round(m.letters * 10.0), m.to[2]]
+    for i in 0..6 { drawn[i] = of_all[i] }
+    for i in 0..NAMED_ { drawn[6 + i] = if m.sight[i] { 1.0 } else { 0.0 } }
+    let new = false
+    for i in 0..16 { if drawn[i] != m.drawn[i] { new = true } }
+    m.drawn = drawn
+    s.model = move m
+    new
+}
+
+/// One number after the point, and none where that is nothing.
+fn short(x: f32) -> str {
+    let tenths = std.f32.round(x * 10.0).to_u32()
+    if tenths % 10 == 0 { "${tenths / 10}" } else { "${tenths / 10}.${tenths % 10}" }
+}
+
+/// What a layer is called, and on the next line how thick it is and how far out.
+fn says(m: Model, which: u32) -> str {
+    match which.to_u64() {
+        SHEETS => "Cards and buttons\n${short(CARD_HIGH)} pt from the wall, ${short(CARD_THICK)} pt thick. Both are chosen for this model"
+        SCROLLBAR => "Scrollbar\n${short(TUBE_HIGH)} pt from the wall, ${short(GLASS_R * 2.0)} pt thick"
+        STREETLIGHT => "Streetlight\nIts lamp is ${short(LIGHT_HIGH * m.street)} pt from the wall and its pole ${short(POLE_HIGH * m.street)} pt"
+        STUDIO => "Studio lamp\n${short(LIGHT_HIGH * m.studio)} pt from the wall, with a front ${short(35.0 * m.studio)} pt tall"
+        METAL => "Liquid metal\nOn the wall, up to ${short(POOL_HIGH)} pt thick"
+        HEADING => "Heading letters\nOn the wall, up to ${short(m.letters)} pt thick"
+        WALL => "Wall\nEverything is measured from here"
+        HUNG => "Bulbs\n${short(LIGHT_HIGH * m.bulb)} pt from the wall, ${short(19.0 * m.bulb)} pt wide"
+        SPARKLES => "Sparks\nUp to $HOT at once from the bulbs, each gone within a second"
+        AMBIENT => "Ambient light\nA little light from far off, with no lamp"
+        _ => ""
+    }
+}
+
+/// The names: how large they are written, where those at the left start and those at the right, and how far down each
+/// is. Where there is little room they say less.
+struct Names { x: [f32; 2], room: f32, top: f32, tops: [f32; 10], title: f32, size: f32, lead: f32, level: u64 }
+
+/// What is said under a name, in lines.
+fn under(m: Model, i: u64, level: u64, size: f32, room: f32) -> Vec<str> {
+    if level > 2 { return [] }
+    let all = says(m, i.to_u32())
+    let from = (all.find("\n") catch { std.NotFound { .. } => 0 }) + 1
+    let to = if level == 2 { all.find(". ") catch { std.NotFound { .. } => all.len() } } else { all.len() }
+    lines(all[from..to].clone(), size, 0.61, room)
+}
+
+/// Whether there is room for the names at both sides of the model. Otherwise they are under it, side by side.
+fn is_beside(s: Page) -> bool { s.w > s.h * 1.05 && s.w >= 640.0 }
+
+fn names_of(s: Page, m: Model) -> Names {
+    let beside = is_beside(s)
+    let foot = foot_of(s.w)
+    let in_ = edge(s.w)
+    let room = if beside { std.f32.clamp(s.w * 0.20, 148.0, 256.0) } else { (s.w - in_ * 2.0 - 16.0) * 0.5 }
+    let most = if beside { s.h - foot - 60.0 } else { s.h * 0.52 - foot }
+    let n = Names { x: [in_, s.w - in_ - room], room, top: 0.0, tops: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], title: 13.0, size: 11.0, lead: 16.0, level: 0 }
+    for level in 0..4 {
+        n.level = level
+        let gap: f32 = 26.0
+        if level > 0 { n.title = 11.0; n.lead = 14.0; gap = 8.0 }
+        // The longest of them is 17 letters.
+        n.title = std.f32.min(n.title, (room - TRACK_W - 8.0) / (17.0 * EACH))
+        let long: [f32; 2] = [0.0, 0.0]
+        for k in 0..NAMED_ {
+            let to = if k < LEFT { 0 } else { 1 }
+            n.tops[ORDER[k]] = long[to]
+            long[to] += n.title * 1.5 + under(m, ORDER[k], level, n.size, room - TRACK_W - 8.0).len().to_f32() * n.lead + gap
+        }
+        let tall = std.f32.max(long[0], long[1]) - gap
+        if tall > most && level < 3 { continue }
+        n.top = s.h - foot - 14.0 - tall
+        for k in 0..NAMED_ {
+            // Each side has its own middle, but never comes down on the buttons.
+            let own = if k < LEFT { long[0] } else { long[1] }
+            n.tops[ORDER[k]] += if beside { std.f32.min((s.h - own + gap) * 0.5, s.h - foot - 14.0 - own + gap) } else { n.top }
+        }
+        break
+    }
+    n
+}
+
+/// Where the slider and the buttons no longer go beside each other.
+const NARROW: f32 = 520.0
+/// How much of the window's foot the buttons have. In a narrow one they are in two rows.
+fn foot_of(w: f32) -> f32 { if w < NARROW { 92.0 } else { 60.0 } }
+/// How far in from the side they start, and the names under the model.
+fn edge(w: f32) -> f32 { if w < 700.0 { 20.0 } else { 32.0 } }
+
+fn word(mut v: ui.View<Msg>, key: str, text: str, at: Spot, size: f32, rgb: u32, much: f32, side: ui.TextAlign) {
+    put(mut v, key, at, ui.Style {}) { mut v =>
+        v.text_box("words", text, .Fill, .Fill, v.style(ui.Style { font: ui.Font.aligned(size, MONO, side), color: .Some(ui.Color.from_rgb(rgb, much)) }))
+    }
+}
+
+/// All that is round the model.
+fn around(mut v: ui.View<Msg>, s: Page) {
+    let m = s.model
+    v.stack("window", ui.Box { h: .Fill }) { mut v =>
+        if m.fault {
+            let all = lines("This model needs a browser with WebGPU, such as a current Chrome, Edge or Safari.", SMALL, 0.61, std.f32.min(s.w - 40.0, 460.0))
+            let _ = say(mut v, "fault", all, std.f32.max((s.w - 460.0) * 0.5, 20.0), s.h * 0.5 - all.len().to_f32() * LEAD * 0.5, std.f32.min(s.w - 40.0, 460.0), SMALL, MONO, INK, LEAD)
+            return
+        }
+        let n = names_of(s, m)
+        // Close to, only the switches stay, and those only where they are not over the model.
+        let stays: f32 = if is_beside(s) { 1.0 } else { m.shown }
+        if stays > 0.0 { for k in 0..NAMED_ {
+            let i = ORDER[k]
+            let x = n.x[if k < LEFT { 0 } else { 1 }]
+            // At the left they end where their lines start. Its switch is between a name and its line.
+            let left = k < LEFT && is_beside(s)
+            let side: ui.TextAlign = if left { .Right } else { .Left }
+            // What is out of sight, or off, is said more quietly. The far light is nowhere to be pointed to.
+            let much = m.shown * (if m.sight[i] || i == AMBIENT && m.has[i] { 1.0 } else { 0.6 })
+            let all = says(m, i.to_u32())
+            let tall = n.title * 1.5
+            let title = all[0..(all.find("\n") catch { std.NotFound { .. } => 0 })].clone()
+            a_switch(mut v, "name $i", title, Spot { x, y: n.tops[i] - 2.0, w: n.room, h: tall + 4.0 }, m.has[i], Msg.Part(i.to_u32()), n.title, side, stays)
+            if m.shown <= 0.0 { continue }
+            let rest = under(m, i, n.level, n.size, n.room - TRACK_W - 8.0)
+            for j in 0..rest.len() { word(mut v, "name $i $j", rest[j], Spot { x: if left { x } else { x + TRACK_W + 8.0 }, y: n.tops[i] + tall + j.to_f32() * n.lead, w: n.room - TRACK_W - 8.0, h: n.lead }, n.size, SOFTER, much * 0.86, side) }
+        } }
+
+        // The slider with its name, and the three views, in the middle.
+        let small = s.w < NARROW
+        let y = s.h - (if small { 84.0 } else { 55.0 })
+        let (name, long, views_w): (f32, f32, f32) = (88.0, 130.0, 214.0)
+        let x = (s.w - name - long - (if small { 0.0 } else { 28.0 + views_w })) * 0.5
+        word(mut v, "pull", "Pull apart", Spot { x, y: y + 2.0, w: name, h: 20.0 }, 12.0, SOFTER, 1.0, .Left)
+        slide(mut v, "apart", "Pull apart", Spot { x: x + name, y, w: long, h: 24.0 }, m.to[2], 2)
+        let views: [(str, f32, f32); 3] = [("Angle", -0.72, 0.36), ("Side", -1.45, 0.06), ("Front", 0.0, 0.0)]
+        let to = if small { (s.w - views_w) * 0.5 } else { x + name + long + 28.0 }
+        for i in 0..3 {
+            put(mut v, "view $i", Spot { x: to + i.to_f32() * 74.0, y: if small { s.h - 50.0 } else { y - 5.0 }, w: 66.0, h: 34.0 }, ui.Style {}) { mut v =>
+                v.button_box("press", views[i].0, .Fill, .Fill, v.style(ui.Style {
+                    font: ui.Font.aligned(12.0, MONO, .Center), color: .Some(ink(INK)), radius: 8.0
+                    bg: .Some(ink(DRIED)), hover_bg: .Some(ink(WET)), pressed_bg: .Some(ink(EDGE)), border_w: 1.0, border: .Some(ink(EDGE))
+                }), Msg.Turn(views[i].1, views[i].2))
+            }
+        }
+        if is_beside(s) && s.w > 800.0 && m.shown > 0.0 { word(mut v, "how", "Drag to turn, scroll to move down the page, pinch to zoom", Spot { x: s.w * 0.5 - 240.0, y: 18.0, w: 480.0, h: 20.0 }, 11.0, SOFTER, m.shown, .Center) }
+    }
+}
+
+const TRACK_W: f32 = 24.0
+const TRACK_H: f32 = 14.0
+
+/// A switch with its name after it, or before it where that is written up to the right. What there is to see of it
+/// lies over what is pressed.
+fn a_switch(mut v: ui.View<Msg>, key: str, label: str, at: Spot, on: bool, move msg: Msg, size: f32, side: ui.TextAlign, much: f32) {
+    let owner = v.scope_id().child(key).child("box").child("press")
+    let before = side is .Right
+    let beside: f32 = TRACK_W + 8.0
+    put(mut v, key, at, ui.Style {}) { mut v =>
+        v.button_box("press", label, .Fill, .Fill, v.style(ui.Style {
+            pad: ui.Insets { left: if before { 0.0 } else { beside }, top: 0.0, right: if before { beside } else { 0.0 }, bottom: 0.0 }
+            font: ui.Font.aligned(size, MONO, side), color: .Some(ui.Color.from_rgb(if on { INK } else { SOFTER }, much)), bg: .Some(ui.Color.clear()), radius: 6.0
+        }), move msg)
+        v.describe_switch(on)
+    }
+    let x = if before { at.x + at.w - TRACK_W } else { at.x }
+    let y = at.y + (at.h - TRACK_H) * 0.5
+    put(mut v, "$key track", Spot { x, y, w: TRACK_W, h: TRACK_H }, ui.Style { blocks_input: false, radius: TRACK_H * 0.5, bg: .Some((if on { kit.ink(kit.ACCENT) } else { ink(EDGE) }).with_alpha(much)), focus_for: owner }) { _ => () }
+    put(mut v, "$key thumb", Spot { x: x + (if on { TRACK_W - TRACK_H + 2.0 } else { 2.0 }), y: y + 2.0, w: TRACK_H - 4.0, h: TRACK_H - 4.0 }, ui.Style { blocks_input: false, radius: TRACK_H * 0.5 - 2.0, bg: .Some(ui.Color.from_rgb(if on { WHITE } else { SOFTER }, much)) }) { _ => () }
+}
+
+const THUMB: f32 = 14.0
+fn set_to(which: u32, x: f32) -> Msg { Msg.Set(which, std.f32.clamp(x, 0.0, 1.0)) }
+/// Where a drag on a slider takes it.
+fn dragged(ev: ui.DragEvent, which: u32) -> Option<Msg> {
+    if ev.kind is .Cancel { return .None }
+    .Some(set_to(which, (ev.x - ev.rect.x - THUMB * 0.5) / (ev.rect.w - THUMB)))
+}
+
+fn pulls(mut v: ui.View<Msg>, label: str, now: f32, which: u32) {
+    v.button_box("press", label, .Fill, .Fill, v.style(ui.Style { font: ui.Font.sized(0.0, MONO), bg: .Some(ui.Color.clear()), radius: 8.0 }), set_to(which, now + 0.05))
+    v.describe_u64(0u8, std.f32.round(now * 100.0).to_u64())
+    v.on_drag { ev => dragged(ev, which) }
+    v.on_key(.Left, ui.Mods {}, set_to(which, now - 0.05))
+    v.on_key(.Down, ui.Mods {}, set_to(which, now - 0.05))
+    v.on_key(.Right, ui.Mods {}, set_to(which, now + 0.05))
+    v.on_key(.Up, ui.Mods {}, set_to(which, now + 0.05))
+    v.on_key(.Home, ui.Mods {}, set_to(which, 0.0))
+    v.on_key(.End, ui.Mods {}, set_to(which, 1.0))
+}
+
+/// A slider for one of the four, from 0 to 1. What there is to see of it lies over what is pressed.
+fn slide(mut v: ui.View<Msg>, key: str, label: str, at: Spot, now: f32, which: u32) {
+    let owner = v.scope_id().child(key).child("box").child("press")
+    put(mut v, key, at, ui.Style {}) { mut v => pulls(mut v, label, now, which) }
+    let along = (at.w - THUMB) * now
+    let bar = Spot { x: at.x, y: at.y + at.h * 0.5 - 2.0, w: at.w, h: 4.0 }
+    put(mut v, "$key track", bar, ui.Style { blocks_input: false, radius: 2.0, bg: .Some(ink(EDGE)) }) { _ => () }
+    put(mut v, "$key full", Spot { w: along + THUMB * 0.5, ..bar }, ui.Style { blocks_input: false, radius: 2.0, bg: .Some(kit.ink(kit.ACCENT)) }) { _ => () }
+    put(mut v, "$key thumb", Spot { x: at.x + along, y: at.y + (at.h - THUMB) * 0.5, w: THUMB, h: THUMB }, ui.Style { blocks_input: false, radius: THUMB * 0.5, bg: .Some(ink(INK)), focus_for: owner }) { _ => () }
+}
+
+/// All that has come loose, for the model: the glass and sparks of the bulbs, and those of the tube. First how many
+/// there are of each, then the box the bulbs' are in and the box the tube's are in, each from corner to corner, then
+/// which end of the tube is broken off and how bright its filament is. Each piece has eight numbers after that.
+const LOOSE: u64 = 1272
+const PIECE: u64 = 24
+
+/// Adds pieces to it. A spark has its tail and its heat, and a piece of glass how it is turned and how it still glows.
+fn add(all: [Bit], down: f32, hot: bool, warm: f32, fades: f32, box: u64, mut n: u64, mut out: [f32]) {
+    for i in 0..all.len() {
+        let b = all[i]
+        let to = PIECE + n * 8
+        if to + 8 > LOOSE { return }
+        let at: [f32; 3] = [b.x, b.y - down, b.z]
+        for j in 0..3 {
+            out[to + j] = at[j]
+            out[box + j] = std.f32.min(out[box + j], at[j])
+            out[box + 4 + j] = std.f32.max(out[box + 4 + j], at[j])
+        }
+        let tail = tail_of(b)
+        let rest: [f32; 5] = if hot { [b.size, b.vx * tail, b.vy * tail, b.vz * tail, b.left / b.long] } else { [b.size * std.f32.min(1.0, b.left * fades), b.turn, i.to_f32(), warm, 0.0] }
+        for j in 0..5 { out[to + 3 + j] = rest[j] }
+        n += 1
+    }
+}
+
+@export("layers_loose")
+pub fn layers_loose(at: u64, mut out: [f32]) -> u32 {
+    if out.len() < LOOSE { return 0 }
+    let o = std.hot.box_take<Open>(at)
+    for i in 0..LOOSE { out[i] = 0.0 }
+    for box in [4u64, 12] { for j in 0..3 { out[box + j] = 1.0e6; out[box + 4 + j] = -1.0e6 } }
+    let s = o.page
+    out[0] = s.glass.len().to_f32()
+    out[1] = s.sparks.len().to_f32()
+    out[2] = s.shards.len().to_f32()
+    out[3] = s.flecks.len().to_f32()
+    out[20] = s.tube.jag
+    out[21] = s.tube.wire
+    let warm = if s.smash.ago >= 0.0 { s.glow[3] * std.f32.exp(0.0 - s.smash.ago / 0.80) } else { 0.0 }
+    let n: u64 = 0
+    add(s.glass, s.down, false, 0.0, 1.0, 4, mut n, mut out)
+    if s.glow[2] * s.glow[5] < 0.5 { out[1] = 0.0 } else { add(s.sparks, s.down, true, 0.0, 1.0, 4, mut n, mut out) }
+    add(s.shards, s.down, false, warm, 1.6, 12, mut n, mut out)
+    if s.glow[3] * s.glow[5] < 0.5 { out[3] = 0.0 } else { add(s.flecks, s.down, true, 0.0, 1.0, 12, mut n, mut out) }
+    o.page = move s
+    std.hot.box_put(at, move o)
+    1
+}
+
+/// Which of the parts that shine are switched on, one bit to each, for the page itself, which runs beside this.
+@export("layers_switches")
+pub fn layers_switches(at: u64) -> u32 {
+    let o = std.hot.box_take<Open>(at)
+    let all: u32 = 0
+    for i in 0..LIT.len() { if o.page.model.has[LIT[i]] { all += 1u32 << i.to_u32() } }
+    std.hot.box_put(at, move o)
+    all
+}
+
+/// Has the page's lights be as the model's switches are.
+@export("page_switches")
+pub fn page_switches(at: u64, all: u32) {
+    let o = std.hot.box_take<Open>(at)
+    o.page.switches = all
+    std.hot.box_put(at, move o)
+}
+
+/// Has the window be the model's and not the page's. With `fault` it says that it can't be shown.
+@export("layers_open")
+pub fn layers_open(at: u64, fault: u32) {
+    let o = std.hot.box_take<Open>(at)
+    o.page.apart = true
+    o.page.model.fault = fault != 0
+    o.window.win.invalidate()
+    std.hot.box_put(at, move o)
+}
+
+/// The camera for a moment, and the page's numbers for the shader: see eyed. 2 when there is also something new
+/// to draw round it.
+@export("layers_look")
+pub fn layers_look(at: u64, now: f64, w: f32, h: f32, told: [f32], mut out: [f32]) -> u32 {
+    if told.len() < TOLD || out.len() < VIEWED + TOLD * 2 { return 0 }
+    let o = std.hot.box_take<Open>(at)
+    let new = o.page.w > 0.0 && eyed(mut o.page, now, w, h, told, mut out)
+    if new { o.window.win.invalidate() }
+    std.hot.box_put(at, move o)
+    if new { 2 } else { 1 }
+}
+
+/// What a hand does on the model: a finger or the button goes down (1), moves (0) or goes up (2). One turns it.
+/// Two zoom as they part, and move the page as they go up or down together: how far that is, is the answer.
+@export("layers_hand")
+pub fn layers_hand(at: u64, what: u32, finger: u32, x: f32, y: f32) -> f32 {
+    let o = std.hot.box_take<Open>(at)
+    let on_buttons = y > o.page.h - foot_of(o.page.w)
+    let far: f32 = 0.0
+    let m = std.mem.replace(mut o.page.model, Model {})
+    let id = finger + 1
+    if what == 1 && !on_buttons {
+        for i in 0..2 { if m.held[i].id == 0 { m.held[i] = Finger { id, x, y }; break } }
+    }
+    for i in 0..2 {
+        if m.held[i].id != id { continue }
+        if what == 2 { m.held[i] = Finger {}; continue }
+        let (dx, dy) = (x - m.held[i].x, y - m.held[i].y)
+        let other = m.held[1 - i]
+        m.held[i] = Finger { id, x, y }
+        if other.id == 0 {
+            m.set(0, m.to[0] - dx * 0.006)
+            m.set(1, m.to[1] + dy * 0.006)
+        } else {
+            let (ax, ay) = (x - other.x, y - other.y)
+            let was = std.f32.sqrt((ax - dx) * (ax - dx) + (ay - dy) * (ay - dy))
+            m.set(3, m.to[3] * std.f32.sqrt(ax * ax + ay * ay) / std.f32.max(was, 1.0))
+            far = 0.0 - dy
+        }
+    }
+    o.page.model = move m
+    std.hot.box_put(at, move o)
+    far
+}
+
+/// A pinch on a trackpad.
+@export("layers_pinch")
+pub fn layers_pinch(at: u64, much: f32) {
+    let o = std.hot.box_take<Open>(at)
+    let near = o.page.model.to[3] * std.f32.exp(0.0 - much * 0.01)
+    o.page.model.set(3, near)
+    std.hot.box_put(at, move o)
+}
+
+/// The model's shader.
+@export("layers_shader")
+pub fn layers_shader(mut out: [u8]) -> u32 {
+    let words = std.text.join([shader(), "const VIEWED = ${VIEWED / 4}; const LOOSE = ${LOOSE / 4}; const PIECE = ${PIECE / 4}; const WIRE = $WIRE;", TAKEN_APART], "\n")
+    let n = words.len()
+    if out.len() >= n { for i in 0..n { out[i] = words.byte(i) } }
+    n.to_u32()
+}

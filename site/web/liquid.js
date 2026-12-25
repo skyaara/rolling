@@ -1,14 +1,15 @@
 // Draws the liquid with WebGPU, or the headings flat without it. What to draw, and with which of the lights
 // in each strip of the window, is Blood's to say (look.blood, bands.blood), and so is the shader (shader.blood).
-const BANDS = 824, STRIPS = 828, EVERY = 15, LAYERS = 4
+const BANDS = 984, STRIPS = 988, EVERY = 15, LAYERS = 4, LAMPS = 488, CARDS = 44, MORE = 1036
 
-export async function liquid(blood, behind, plain = false) {
+export async function liquid(blood, behind, shine, plain = false) {
+  shine.hidden = plain
   if (plain) return flat(blood, behind)
-  try { return await poured(blood, behind) }
-  catch (err) { console.info('The headings are drawn flat:', err.message); return flat(blood, behind) }
+  try { return await poured(blood, behind, shine) }
+  catch (err) { console.info('The headings are drawn flat:', err.message); shine.hidden = true; return flat(blood, behind) }
 }
 
-async function poured(blood, behind) {
+async function poured(blood, behind, shine) {
   const adapter = await navigator.gpu?.requestAdapter()
   if (!adapter) throw Error('no WebGPU here')
   const device = await adapter.requestDevice()
@@ -19,9 +20,9 @@ async function poured(blood, behind) {
   const given = [{ binding: 0, visibility: 3, buffer: {} }, { binding: 1, visibility: 2, texture: {} }, { binding: 2, visibility: 2, sampler: {} }]
   const first = device.createBindGroupLayout({ entries: given })
   const second = device.createBindGroupLayout({ entries: [...given, { binding: 3, visibility: 2, texture: { viewDimension: '2d-array' } }] })
-  const pipe = (layout, entryPoint, targets, constants) => device.createRenderPipelineAsync({
+  const pipe = (layout, entryPoint, targets, constants, corners = 'corner') => device.createRenderPipelineAsync({
     layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
-    vertex: { module, entryPoint: 'corner' }, fragment: { module, entryPoint, targets, constants },
+    vertex: { module, entryPoint: corners }, fragment: { module, entryPoint, targets, constants },
   })
   // One for each set of lights that is met with, made as it is first needed.
   const backs = new Map()
@@ -32,9 +33,10 @@ async function poured(blood, behind) {
     }
     return backs.get(lights) ?? every
   }
-  const [field, every] = await Promise.all([
+  const [field, every, shines] = await Promise.all([
     pipe(first, 'field', Array(LAYERS).fill({ format: 'rgba16float' })),
     pipe(second, 'behind', [{ format }]),
+    pipe(first, 'shines', [{ format }], undefined, 'pane'),
   ])
   backs.set(EVERY, every)
   const told = device.createBuffer({ size: blood.told * 4, usage: 72 })
@@ -59,6 +61,41 @@ async function poured(blood, behind) {
   }
   const canvas = behind.getContext('webgpu')
   canvas.configure({ device, format, alphaMode: 'opaque' })
+  // What the lights do on the cards, over them. It is the same from one picture to the next unless the page moves
+  // or a light does, and is then left as it is.
+  const glass = shine.getContext('webgpu')
+  glass.configure({ device, format, alphaMode: 'premultiplied' })
+  let before = ''
+  const panes = (run, look) => {
+    const sharp = look[6], cards = [...look.subarray(CARDS, CARDS + 40), ...look.subarray(MORE, MORE + 8)]
+    // Only the lamps that are lit: the bulbs always swing, but mostly in the dark.
+    const lit = [0, 1, 2, 3].map(i => look.subarray(LAMPS + i * 8, LAMPS + i * 8 + 8)).map(lamp => lamp[2] > 0 ? lamp.join() : '')
+    const now = [shine.width, shine.height, ...cards, ...lit].join()
+    if (now === before) return
+    before = now
+    const p = run.beginRenderPass({ colorAttachments: [{ view: glass.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store' }] })
+    p.setPipeline(shines); p.setBindGroup(0, alone)
+    for (let i = 0; i < 12; i++) {
+      const [x, y, w, h] = cards.slice(i * 4), left = Math.max(0, Math.floor(x * sharp)), top = Math.max(0, Math.floor(y * sharp))
+      const right = Math.min(shine.width, Math.ceil((x + w) * sharp)), foot = Math.min(shine.height, Math.ceil((y + h) * sharp))
+      if (h <= 0 || right <= left || foot <= top) continue
+      // On the docs' pages one card is told of twice.
+      if (i && x === cards[0] && y === cards[1] && w === cards[2] && h === cards[3]) continue
+      p.setScissorRect(left, top, right - left, foot - top); p.draw(3, 1, 0, i)
+    }
+    p.end()
+  }
+  // A graphics card only gets a shader ready the first time it draws with it. So all three are drawn with once, where
+  // nobody sees it, and the lights wait for that: or the words would flash by themselves, with the metal behind them.
+  const unseen = device.createTexture({ size: [1, 1], format, usage: 16 }), warm = device.createCommandEncoder()
+  sized(1, 1)
+  for (const [pipeline, group, attached] of [[field, alone, layers], [every, both], [shines, alone]]) {
+    const p = warm.beginRenderPass({ colorAttachments: attached ?? [{ view: unseen.createView(), loadOp: 'clear', storeOp: 'store' }] })
+    p.setPipeline(pipeline); p.setBindGroup(0, group); p.draw(3); p.end()
+  }
+  device.queue.submit([warm.finish()])
+  await device.queue.onSubmittedWorkDone()
+  unseen.destroy()
   let lost = false
   device.lost.then(() => { lost = true })
   return {
@@ -79,6 +116,7 @@ async function poured(blood, behind) {
         p.setPipeline(back(lights)); p.setScissorRect(0, top, behind.width, foot - top); p.draw(3)
       }
       p.end()
+      panes(run, look)
       device.queue.submit([run.finish()])
     },
   }
@@ -88,8 +126,9 @@ function flat(blood, behind) {
   // A canvas that was asked for WebGPU can't be drawn on any other way.
   const canvas = behind.cloneNode(); behind.replaceWith(canvas)
   const ink = canvas.getContext('2d')
-  let words
+  let words, before = ''
   const cast = () => {
+    before = ''
     const { width, height, solid } = blood.letters()
     words = new OffscreenCanvas(width, height)
     const on = words.getContext('2d'), picture = on.createImageData(width, height)
@@ -101,6 +140,10 @@ function flat(blood, behind) {
     kind: 'flat', lost: false, cast,
     draw(look) {
       const w = Math.round(look[0]), h = Math.round(look[1]), sharp = look[6]
+      // Nothing here moves but with the page. A canvas that was given a size is empty.
+      const now = [w, h, sharp, look[8], ...look.subarray(16, 44)].join()
+      if (now === before && canvas.width === w && canvas.height === h) return
+      before = now
       if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h }
       ink.fillStyle = '#090708'; ink.fillRect(0, 0, w, h)
       const [x, y, wide, tall] = look.subarray(40)

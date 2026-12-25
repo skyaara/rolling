@@ -1,0 +1,733 @@
+/// What stands in for Core Image, Core Graphics and Metal in a browser. The app's own drawing code asks
+/// for the same things as on the Mac; here they are noted down as pictures made of other pictures, and
+/// when one is wanted it becomes a short list of passes that the browser's graphics card runs.
+///
+/// Pictures count up from the bottom left, as Core Image does. Textures keep their top row first.
+namespace rolling.easel
+
+/// What an `Obj` is, by the upper half of its number. Pictures are the ones below all of these.
+const KIND: u64 = 0x1_0000_0000
+const TEXTURE: u64 = 1
+const SHEET: u64 = 2
+const LINE: u64 = 3
+const COLOR: u64 = 4
+const PATH: u64 = 5
+const FACE: u64 = 6
+const PIPE: u64 = 7
+const THING: u64 = 8
+
+/// Something that only has to be there: the graphics card, its queue.
+pub const SOMETHING: rolling.mac.Obj = rolling.mac.Obj { raw: 0x8_0000_0001 }
+
+/// The type a browser on most computers has, and the two that come with the page.
+pub const FAMILIES: [str; 9] = ["OpenMono", "Chainsaw Carnage", "Arial", "Courier New", "Georgia", "Impact", "Times New Roman", "Trebuchet MS", "Verdana"]
+
+const EMPTY: u32 = 0
+const OVER: u32 = 1
+const PLACE: u32 = 2
+const CROP: u32 = 3
+const FADE: u32 = 4
+const MASKED: u32 = 5
+const BLUR: u32 = 6
+const SEEN: u32 = 7
+const SOLID: u32 = 8
+const ROUNDED: u32 = 9
+const DRAWN: u32 = 10
+const FILMED: u32 = 11
+const SLOPE: u32 = 12
+const LIGHT: u32 = 13
+const GLASS: u32 = 14
+
+@derive(Copy)
+struct Node { kind: u32, kept: u32, a: u64, b: u64, c: u64, v: [f64; 12] }
+@derive(Copy)
+struct Room { w: u64, h: u64, kind: u64, kept: u32, mixed: bool }
+struct Pipe { code: str, corners: str, name: str, mixed: bool }
+struct Face { css: str, size: f64 }
+struct Line { text: str, face: u64, r: f64, g: f64, b: f64, a: f64 }
+/// How wide some words run and what they fill, for type 1000 pixels tall.
+@derive(Copy)
+struct Told { w: f64, left: f64, right: f64, up: f64, down: f64 }
+
+pub struct Easel {
+    nodes: Vec<Node> = []
+    spare: Vec<u64> = []
+    rooms: Vec<Room> = []
+    gone: Vec<u64> = []
+    /// Rooms for pictures on the way to others, and whether each is taken this frame.
+    scratch: Vec<(u64, bool)> = []
+    pipes: Vec<Pipe> = []
+    faces: Vec<Face> = []
+    lines: Vec<Line> = []
+    colors: Vec<[f64; 4]> = []
+    paths: Vec<[f64; 5]> = []
+    /// What is drawn by hand: each sheet's size and its strokes.
+    sheets: Vec<(u64, u64, Vec<u32>)> = []
+    told: Map<str, Told> = Map.new()
+    asks: Vec<str> = []
+    /// What the browser is to do, and what those steps read.
+    pub words: Vec<u32> = []
+    pub bytes: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// Where in the recording the frame is that each of the two film textures is to hold, and when it was last wanted.
+    pub film: [f64; 2] = [0.0, -100.0]
+    pub wanted: [u64; 2] = [0, 0]
+    pub turn: u64 = 1
+    pub film_w: u64 = 3136
+    pub film_h: u64 = 2016
+}
+
+const NONE: [f64; 12] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+
+pub fn new() -> Easel {
+    let e = Easel {}
+    for _ in 0..2u64 { e.rooms.push(Room { w: e.film_w, h: e.film_h, kind: 80, kept: 1, mixed: false }) }
+    e.pipes.push(Pipe { code: LEAF, corners: "leaf_vs", name: "leaf_fs", mixed: true })
+    e.pipes.push(Pipe { code: LEAF, corners: "leaf_vs", name: "leaf_fs", mixed: false })
+    e.pipe_out(0)
+    e.pipe_out(1)
+    e
+}
+
+/// Has `f` done to the easel at `at`, if there is one.
+fn with<T>(at: u64, move none: T, f: |mut Easel| -> T) -> T {
+    if at == 0 { return none }
+    let e = std.hot.box_take<Easel>(at)
+    let out = f(mut e)
+    std.hot.box_put(at, move e)
+    out
+}
+
+fn obj(kind: u64, i: u64) -> rolling.mac.Obj { rolling.mac.Obj { raw: kind * KIND + i } }
+fn is(o: rolling.mac.Obj, kind: u64) -> bool { o.raw / KIND == kind }
+fn index(o: rolling.mac.Obj) -> u64 { o.raw % KIND }
+
+// ---- Pictures ----
+
+fn Easel.node(mut e: Easel, n: Node) -> rolling.mac.Obj {
+    if !e.spare.is_empty() { let i = e.spare.pop() ?? 0; e.nodes[i] = n; return rolling.mac.Obj { raw: i + 1 } }
+    e.nodes.push(n)
+    rolling.mac.Obj { raw: e.nodes.len() }
+}
+
+fn made(at: u64, kind: u32, a: u64, b: u64, c: u64, v: [f64; 12]) -> rolling.mac.Obj {
+    with<rolling.mac.Obj>(at, rolling.mac.NIL, |mut e| { e.node(Node { kind, kept: 0, a, b, c, v }) })
+}
+
+fn four(a: f64, b: f64, c: f64, d: f64) -> [f64; 12] { [a, b, c, d, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] }
+
+pub fn blank(at: u64) -> rolling.mac.Obj { made(at, EMPTY, 0, 0, 0, NONE) }
+pub fn over(at: u64, top: rolling.mac.Obj, under: rolling.mac.Obj) -> rolling.mac.Obj { made(at, OVER, top.raw, under.raw, 0, NONE) }
+pub fn place(at: u64, i: rolling.mac.Obj, k: f64, x: f64, y: f64) -> rolling.mac.Obj { made(at, PLACE, i.raw, 0, 0, four(k, x, y, 0.0)) }
+pub fn crop(at: u64, i: rolling.mac.Obj, x: f64, y: f64, w: f64, h: f64) -> rolling.mac.Obj { made(at, CROP, i.raw, 0, 0, four(x, y, w, h)) }
+pub fn fade(at: u64, i: rolling.mac.Obj, alpha: f64) -> rolling.mac.Obj { made(at, FADE, i.raw, 0, 0, four(alpha, 0.0, 0.0, 0.0)) }
+pub fn masked(at: u64, top: rolling.mac.Obj, under: rolling.mac.Obj, mask: rolling.mac.Obj) -> rolling.mac.Obj { made(at, MASKED, top.raw, under.raw, mask.raw, NONE) }
+pub fn blur(at: u64, i: rolling.mac.Obj, by: f64) -> rolling.mac.Obj { made(at, BLUR, i.raw, 0, 0, four(by, 0.0, 0.0, 0.0)) }
+/// A picture seen through dark or light glass, which softens it.
+pub fn glass(at: u64, i: rolling.mac.Obj, by: f64, dark: bool) -> rolling.mac.Obj { made(at, GLASS, i.raw, 0, 0, four(by, if dark { 0.0 } else { 1.0 }, 0.0, 0.0)) }
+/// One colour going on for ever.
+pub fn flood(at: u64, c: [f64; 4]) -> rolling.mac.Obj { made(at, SOLID, 0, 0, 0, four(c[0], c[1], c[2], c[3])) }
+/// A round-cornered block, or only its edge when `thin` is more than nothing.
+pub fn rounded(at: u64, x: f64, y: f64, w: f64, h: f64, r: f64, thin: f64, c: [f64; 4]) -> rolling.mac.Obj { made(at, ROUNDED, 0, 0, 0, [x, y, w, h, r, thin, c[0], c[1], c[2], c[3], 0.0, 0.0]) }
+/// What is in a texture, `w` by `h`. `on` has its edges go on for ever.
+pub fn drawn(at: u64, t: rolling.mac.Obj, on: bool) -> rolling.mac.Obj {
+    with<rolling.mac.Obj>(at, rolling.mac.NIL, |mut e| {
+        if !is(t, TEXTURE) { return rolling.mac.NIL }
+        let r = e.rooms[index(t)]
+        e.node(Node { kind: DRAWN, kept: 0, a: t.raw, b: 0, c: 0, v: four(r.w.to_f64(), r.h.to_f64(), if on { 1.0 } else { 0.0 }, 0.0) })
+    })
+}
+/// The recording with its round corners filled in, and with a part of its title bar (`x`, `y`, `w`, `h`) wiped when that is wider than nothing.
+pub fn filmed(at: u64, film: rolling.mac.Obj, round: f64, x: f64, y: f64, w: f64, h: f64) -> rolling.mac.Obj {
+    with<rolling.mac.Obj>(at, rolling.mac.NIL, |mut e| { e.node(Node { kind: FILMED, kept: 0, a: film.raw, b: 0, c: 0, v: [e.film_w.to_f64(), e.film_h.to_f64(), round, x, y, w, h, 0.0, 0.0, 0.0, 0.0, 0.0] }) })
+}
+/// A change from one colour into another between two points, evenly or gently.
+pub fn slope(at: u64, soft: bool, from: (f64, f64), to: (f64, f64), a: [f64; 4], b: [f64; 4]) -> rolling.mac.Obj {
+    // The colours of one node don't fit beside its points, so each is a picture of its own.
+    let (first, last) = (flood(at, a), flood(at, b))
+    made(at, SLOPE, first.raw, last.raw, 0, [from.0, from.1, to.0, to.1, if soft { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+}
+pub fn light(at: u64, x: f64, y: f64, reach: f64, c: [f64; 4]) -> rolling.mac.Obj { made(at, LIGHT, 0, 0, 0, [x, y, reach, c[0], c[1], c[2], c[3], 0.0, 0.0, 0.0, 0.0, 0.0]) }
+/// A part of a picture (`x`, `y`, `w`, `h`), with its corners taken to four other places: top left,
+/// top right, bottom right, bottom left. It is drawn `fine` times as large on the way.
+pub fn seen(at: u64, i: rolling.mac.Obj, part: [f64; 4], fine: f64, to: [f64; 8]) -> rolling.mac.Obj {
+    let all = flood(at, [part[0], part[1], part[2], part[3]])
+    made(at, SEEN, i.raw, all.raw, 0, [fine, to[0], to[1], to[2], to[3], to[4], to[5], to[6], to[7], 0.0, 0.0, 0.0])
+}
+
+pub fn extent(at: u64, i: rolling.mac.Obj) -> rolling.mac.Rect {
+    with<rolling.mac.Rect>(at, rolling.mac.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, |mut e| { e.size(i.raw) })
+}
+
+fn Easel.size(e: Easel, i: u64) -> rolling.mac.Rect {
+    if i == 0 || i >= KIND { return rolling.mac.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } }
+    let n = e.nodes[i - 1]
+    if n.kind == CROP { return rolling.mac.Rect { x: n.v[0], y: n.v[1], w: n.v[2], h: n.v[3] } }
+    if n.kind == PLACE { let r = e.size(n.a); return rolling.mac.Rect { x: r.x * n.v[0] + n.v[1], y: r.y * n.v[0] + n.v[2], w: r.w * n.v[0], h: r.h * n.v[0] } }
+    if n.kind == DRAWN || n.kind == FILMED { return rolling.mac.Rect { x: 0.0, y: 0.0, w: n.v[0], h: n.v[1] } }
+    if n.kind == FADE || n.kind == BLUR { return e.size(n.a) }
+    if n.kind == OVER { return e.size(n.b) }
+    rolling.mac.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+}
+
+pub fn keep(at: u64, o: rolling.mac.Obj) -> rolling.mac.Obj {
+    with<()>(at, (), |mut e| {
+        if o.raw == 0 { return }
+        if o.raw < KIND { e.nodes[o.raw - 1].kept += 1 } else if is(o, TEXTURE) { e.rooms[index(o)].kept += 1 }
+    })
+    o
+}
+
+pub fn drop(at: u64, o: rolling.mac.Obj) {
+    with<()>(at, (), |mut e| {
+        if o.raw == 0 { return }
+        if o.raw < KIND { let k = e.nodes[o.raw - 1].kept; if k > 0 { e.nodes[o.raw - 1].kept = k - 1 } } else if is(o, TEXTURE) { e.let_go(index(o)) }
+    })
+}
+
+fn Easel.let_go(mut e: Easel, i: u64) {
+    if e.rooms[i].kept == 0 { return }
+    e.rooms[i].kept -= 1
+    if e.rooms[i].kept > 0 { return }
+    for w in [2u32, i.to_u32()] { e.words.push(w) }
+    e.gone.push(i)
+}
+
+/// Forgets every picture that nothing holds any more. Called between frames.
+pub fn Easel.sweep(mut e: Easel) {
+    let seen = Vec.zeroed_u8(e.nodes.len())
+    let next: Vec<u64> = []
+    for i in 0..e.nodes.len() { if e.nodes[i].kept > 0 { next.push(i + 1) } }
+    while !next.is_empty() {
+        let o = next.pop() ?? 0
+        if o == 0 || o >= KIND || seen[o - 1] != 0 { continue }
+        seen[o - 1] = 1
+        let n = e.nodes[o - 1]
+        next.push(n.a)
+        next.push(n.b)
+        next.push(n.c)
+    }
+    e.spare.clear()
+    for i in 0..seen.len() { if seen[i] == 0 { e.spare.push(i) } }
+    e.lines.clear()
+    e.colors.clear()
+    e.paths.clear()
+    e.sheets.clear()
+    for s in mut e.scratch { s.1 = false }
+}
+
+// ---- Textures and passes ----
+
+fn Easel.room(mut e: Easel, w: u64, h: u64, kind: u64) -> u64 {
+    let r = Room { w: std.num.max(1u64, w), h: std.num.max(1u64, h), kind, kept: 1, mixed: false }
+    let i = e.rooms.len()
+    if !e.gone.is_empty() { i = e.gone.pop() ?? 0; e.rooms[i] = r } else { e.rooms.push(r) }
+    for x in [1u32, i.to_u32(), r.w.to_u32(), r.h.to_u32(), kind.to_u32()] { e.words.push(x) }
+    i
+}
+pub fn room(at: u64, w: u64, h: u64, kind: u64) -> rolling.mac.Obj { with<rolling.mac.Obj>(at, rolling.mac.NIL, |mut e| { obj(TEXTURE, e.room(w, h, kind)) }) }
+
+/// Somewhere to draw a picture that only this frame needs, at least `w` by `h`.
+fn Easel.borrow(mut e: Easel, w: u64, h: u64, kind: u64) -> u64 {
+    for s in mut e.scratch {
+        let r = e.rooms[s.0]
+        if !s.1 && r.kind == kind && r.w >= w && r.h >= h && r.w <= w + 512 && r.h <= h + 512 { s.1 = true; return s.0 }
+    }
+    // One nobody has use for now makes way for it.
+    if e.scratch.len() > 6 { for k in 0..e.scratch.len() { if !e.scratch[k].1 { let old = e.scratch[k].0; e.scratch = e.scratch.filter { s => s.0 != old }; e.let_go(old); break } } }
+    let i = e.room((w + 255) / 256 * 256, (h + 255) / 256 * 256, kind)
+    e.scratch.push((i, true))
+    i
+}
+
+fn Easel.text(mut e: Easel, s: str) -> (u32, u32) {
+    let from = e.bytes.len()
+    e.bytes.push_str(s)
+    let n = s.len()
+    while e.bytes.len() % 4 != 0 { e.bytes.push_byte(0) }
+    (from.to_u32(), n.to_u32())
+}
+
+/// Has the browser make a pass ready.
+fn Easel.pipe_out(mut e: Easel, i: u64) {
+    let p = Pipe { code: e.pipes[i].code.clone(), corners: e.pipes[i].corners.clone(), name: e.pipes[i].name.clone(), mixed: e.pipes[i].mixed }
+    let (a, b, c) = (e.text(p.code), e.text(p.corners), e.text(p.name))
+    for x in [3u32, i.to_u32(), if p.mixed { 1 } else { 0 }, a.0, a.1, b.0, b.1, c.0, c.1] { e.words.push(x) }
+}
+
+pub fn pipe(at: u64, code: str, corners: str, name: str, mixed: bool) -> rolling.mac.Obj {
+    with<rolling.mac.Obj>(at, rolling.mac.NIL, |mut e| {
+        for i in 0..e.pipes.len() { if e.pipes[i].name == name && e.pipes[i].code == code { return obj(PIPE, i) } }
+        e.pipes.push(Pipe { code: code.clone(), corners: corners.clone(), name: name.clone(), mixed })
+        let i = e.pipes.len() - 1
+        e.pipe_out(i)
+        obj(PIPE, i)
+    })
+}
+
+/// Runs a pass over `to`, `count` corners `times` times. `keep` leaves what is there already.
+fn Easel.pass(mut e: Easel, pipe: u64, to: u64, linear: bool, keep: bool, w: u64, h: u64, count: u32, times: u32, reads: [(u32, u32); 3], from: [u32; 4]) {
+    for x in [4u32, pipe.to_u32(), to.to_u32(), if linear { 1 } else { 0 } + if keep { 2 } else { 0 }, w.to_u32(), h.to_u32(), count, times] { e.words.push(x) }
+    for r in reads { e.words.push(r.0); e.words.push(r.1) }
+    for t in from { e.words.push(t) }
+}
+
+const NOTHING: u32 = 0xFFFF_FFFF
+
+fn Easel.block(mut e: Easel, b: [u8]) -> (u32, u32) {
+    if b.is_empty() { return (0, 0) }
+    // What a pass reads starts at a whole number of these.
+    while e.bytes.len() % 256 != 0 { e.bytes.push_byte(0) }
+    let from = e.bytes.len()
+    e.bytes.push_bytes(b)
+    (from.to_u32(), b.len().to_u32())
+}
+
+/// One pass of the app's own, over all of `to`.
+pub fn pass(at: u64, pipe: rolling.mac.Obj, to: rolling.mac.Obj, from: Vec<rolling.mac.Obj>, first: [u8], second: [u8], third: [u8]) {
+    with<()>(at, (), |mut e| {
+        if !is(pipe, PIPE) || !is(to, TEXTURE) { return }
+        let reads = [e.block(first), e.block(second), e.block(third)]
+        let all: [u32; 4] = [NOTHING, NOTHING, NOTHING, NOTHING]
+        for i in 0..std.num.min(4u64, from.len()) { if is(from[i], TEXTURE) { all[i] = index(from[i]).to_u32() } }
+        let r = e.rooms[index(to)]
+        e.rooms[index(to)].mixed = false
+        e.pass(index(pipe), index(to), false, false, r.w, r.h, 3, 1, reads, all)
+    })
+}
+
+/// Makes `to` empty.
+pub fn wipe(at: u64, to: rolling.mac.Obj) {
+    with<()>(at, (), |mut e| { let r = e.rooms[index(to)]; e.rooms[index(to)].mixed = false; e.pass(0, index(to), false, false, r.w, r.h, 0, 0, [(0, 0), (0, 0), (0, 0)], [NOTHING, NOTHING, NOTHING, NOTHING]) })
+}
+
+/// Lays `times` letters over what is in `to`.
+pub fn letters(at: u64, pipe: rolling.mac.Obj, to: rolling.mac.Obj, from: [rolling.mac.Obj; 3], page: [u8], parts: [u8], times: u64) {
+    with<()>(at, (), |mut e| {
+        // The browser wants room for as many as there can be, however many there are.
+        let all = std.bytes.Bytes.with_capacity(3840)
+        all.push_bytes(parts)
+        while all.len() < 3840 { all.push_byte(0) }
+        let reads = [e.block(page), (0u32, 0u32), e.block(all.view_of())]
+        let r = e.rooms[index(to)]
+        e.pass(index(pipe), index(to), false, true, r.w, r.h, 4, times.to_u32(), reads, [index(from[0]).to_u32(), index(from[1]).to_u32(), index(from[2]).to_u32(), NOTHING])
+    })
+}
+
+// ---- From pictures to passes ----
+
+/// Where a picture lands: how it is scaled and moved, what of it shows, and how much.
+@derive(Copy)
+struct At { sx: f64, sy: f64, tx: f64, ty: f64, x0: f64, y0: f64, x1: f64, y1: f64, mask: [f64; 4], round: f64, alpha: f64, w: f64, h: f64 }
+
+/// One thing drawn: its numbers, and the texture it reads.
+@derive(Copy)
+struct Leaf { v: [f64; 40], from: u32 }
+
+fn plain(w: f64, h: f64) -> At { At { sx: 1.0, sy: -1.0, tx: 0.0, ty: h, x0: 0.0, y0: 0.0, x1: w, y1: h, mask: [-1.0, -1.0, w + 1.0, h + 1.0], round: 0.0, alpha: 1.0, w, h } }
+
+/// Paints a picture on all of a texture, or on as much of it as `w` by `h` is.
+pub fn paint(at: u64, i: rolling.mac.Obj, to: rolling.mac.Obj, w: u64, h: u64) {
+    with<()>(at, (), |mut e| { if is(to, TEXTURE) { e.paint(i.raw, index(to), plain(w.to_f64(), h.to_f64())) } })
+}
+
+fn Easel.paint(mut e: Easel, i: u64, to: u64, at: At) { e.paint_as(i, to, at, false) }
+
+/// The same. `light` keeps the colours as light even of a single thing.
+fn Easel.paint_as(mut e: Easel, i: u64, to: u64, at: At, light: bool) {
+    let all: Vec<Leaf> = []
+    e.gather(i, at, mut all)
+    // A single thing keeps its colours as they are written. Several are mixed as light is.
+    let alone = all.len() == 1 && !light
+    let deep = e.rooms[to].kind != 80
+    e.rooms[to].mixed = !alone && !deep
+    let none: [(u32, u32); 3] = [(0, 0), (0, 0), (0, 0)]
+    if all.is_empty() { e.pass(0, to, false, false, at.w.to_u64(), at.h.to_u64(), 0, 0, none, [NOTHING, NOTHING, NOTHING, NOTHING]) }
+    for k in 0..all.len() {
+        let l = all[k]
+        let b = std.bytes.Bytes.with_capacity(160)
+        l.v[19] = if alone { 1.0 } else { 0.0 }
+        for x in l.v { b.push_u32_le(std.f32.to_bits(x.to_f32())) }
+        let read = e.block(b.view_of())
+        e.pass(if alone { 1 } else { 0 }, to, !alone && !deep, k > 0, at.w.to_u64(), at.h.to_u64(), 4, 1, [read, (0, 0), (0, 0)], [l.from, NOTHING, NOTHING, NOTHING])
+    }
+}
+
+/// The numbers of one thing, which covers (`x0`, `y0`) to (`x1`, `y1`) of the picture it is in.
+fn leaf(at: At, kind: f64, x0: f64, y0: f64, x1: f64, y1: f64, a: [f64; 16], from: u32) -> Leaf {
+    Leaf {
+        v: [
+            at.sx, at.sy, at.tx, at.ty, x0, y0, x1, y1, at.x0, at.y0, at.x1, at.y1, at.mask[0], at.mask[1], at.mask[2], at.mask[3], at.round, at.alpha, kind, 0.0
+            a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10], a[11], a[12], a[13], a[14], a[15], at.w, at.h, 0.0, 0.0
+        ]
+        from
+    }
+}
+
+const FAR: f64 = 1000000.0
+
+fn Easel.is_single(e: Easel, i: u64) -> bool {
+    if i == 0 || i >= KIND { return true }
+    let n = e.nodes[i - 1]
+    if n.kind == PLACE || n.kind == CROP || n.kind == FADE { return e.is_single(n.a) }
+    n.kind != OVER && n.kind != MASKED
+}
+
+/// Whether a texture is read as mixed light, which is marked on its number.
+fn Easel.read(e: Easel, t: u64) -> u32 { if e.rooms[t].mixed { t.to_u32() + 0x8000_0000 } else { t.to_u32() } }
+
+fn Easel.gather(mut e: Easel, i: u64, at: At, mut all: Vec<Leaf>) {
+    if i == 0 || i >= KIND || at.alpha <= 0.0 || at.x1 <= at.x0 || at.y1 <= at.y0 { return }
+    let n = e.nodes[i - 1]
+    let v = n.v
+    if n.kind == EMPTY { return }
+    if n.kind == OVER { e.gather(n.b, at, mut all); e.gather(n.a, at, mut all); return }
+    if n.kind == PLACE {
+        let to = at
+        to.tx += at.sx * v[1]
+        to.ty += at.sy * v[2]
+        to.sx *= v[0]
+        to.sy *= v[0]
+        e.gather(n.a, to, mut all)
+        return
+    }
+    if n.kind == CROP {
+        let to = at
+        to.x0 = std.f64.max(at.x0, at.sx * v[0] + at.tx)
+        to.x1 = std.f64.min(at.x1, at.sx * (v[0] + v[2]) + at.tx)
+        to.y0 = std.f64.max(at.y0, at.sy * (v[1] + v[3]) + at.ty)
+        to.y1 = std.f64.min(at.y1, at.sy * v[1] + at.ty)
+        e.gather(n.a, to, mut all)
+        return
+    }
+    if n.kind == FADE {
+        let to = at
+        to.alpha *= v[0]
+        if to.alpha <= 0.0 { return }
+        if e.is_single(n.a) { e.gather(n.a, to, mut all); return }
+        // Things that lie over each other fade as one, so they are drawn together first.
+        let (w, h) = (at.w.to_u64(), at.h.to_u64())
+        let room = e.borrow(w, h, 80)
+        let whole = at
+        whole.alpha = 1.0
+        whole.mask = [-1.0, -1.0, at.w + 1.0, at.h + 1.0]
+        whole.round = 0.0
+        e.paint(n.a, room, whole)
+        let flat = plain(at.w, at.h)
+        flat.x0 = at.x0; flat.y0 = at.y0; flat.x1 = at.x1; flat.y1 = at.y1
+        flat.mask = at.mask; flat.round = at.round; flat.alpha = to.alpha
+        all.push(e.sheet(flat, room, at.w, at.h))
+        return
+    }
+    if n.kind == MASKED {
+        e.gather(n.b, at, mut all)
+        let to = at
+        if n.c > 0 && n.c < KIND {
+            let m = e.nodes[n.c - 1]
+            if m.kind == ROUNDED {
+                to.mask = [at.sx * m.v[0] + at.tx, at.sy * (m.v[1] + m.v[3]) + at.ty, at.sx * (m.v[0] + m.v[2]) + at.tx, at.sy * m.v[1] + at.ty]
+                to.round = m.v[4] * at.sx
+                to.x0 = std.f64.max(at.x0, std.f64.floor(to.mask[0]) - 1.0)
+                to.y0 = std.f64.max(at.y0, std.f64.floor(to.mask[1]) - 1.0)
+                to.x1 = std.f64.min(at.x1, std.f64.ceil(to.mask[2]) + 1.0)
+                to.y1 = std.f64.min(at.y1, std.f64.ceil(to.mask[3]) + 1.0)
+            }
+        }
+        e.gather(n.a, to, mut all)
+        return
+    }
+    if n.kind == BLUR {
+        let m = if n.a > 0 && n.a < KIND { e.nodes[n.a - 1] } else { return }
+        let soft = v[0] * at.sx
+        if m.kind == ROUNDED { all.push(block(at, m.v, v[0])); return }
+        // Across, then down.
+        let (w, h) = (at.w.to_u64(), at.h.to_u64())
+        let first = e.borrow(w, h, 115)
+        let second = e.borrow(w, h, 115)
+        let whole = plain(at.w, at.h)
+        whole.sx = at.sx; whole.sy = at.sy; whole.tx = at.tx; whole.ty = at.ty
+        e.paint(n.a, first, whole)
+        let r = e.rooms[first]
+        let one = e.sheet(plain(at.w, at.h), first, at.w, at.h)
+        one.v[18] = 8.0
+        one.v[24] = 1.0 / r.w.to_f64()
+        one.v[25] = 0.0
+        one.v[26] = soft
+        let b = std.bytes.Bytes.with_capacity(160)
+        one.v[19] = 1.0
+        for x in one.v { b.push_u32_le(std.f32.to_bits(x.to_f32())) }
+        let read = e.block(b.view_of())
+        e.rooms[second].mixed = false
+        e.pass(1, second, false, false, w, h, 4, 1, [read, (0, 0), (0, 0)], [first.to_u32(), NOTHING, NOTHING, NOTHING])
+        let two = e.sheet(plain(at.w, at.h), second, at.w, at.h)
+        two.v[17] = at.alpha
+        two.v[18] = 8.0
+        two.v[24] = 0.0
+        two.v[25] = 1.0 / r.h.to_f64()
+        two.v[26] = soft
+        all.push(two)
+        return
+    }
+    if n.kind == GLASS { e.through(n, at, mut all); return }
+    if n.kind == SEEN { e.turned(n, at, mut all); return }
+    if n.kind == SOLID { all.push(leaf(at, 0.0, 0.0 - FAR, 0.0 - FAR, FAR, FAR, [v[0], v[1], v[2], v[3], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], NOTHING)); return }
+    if n.kind == ROUNDED { all.push(block(at, v, 0.0)); return }
+    if n.kind == DRAWN {
+        let t = n.a % KIND
+        let (x0, y0, x1, y1): (f64, f64, f64, f64) = if v[2] > 0.0 { (0.0 - FAR, 0.0 - FAR, FAR, FAR) } else { (0.0, 0.0, v[0], v[1]) }
+        let r = e.rooms[t]
+        all.push(leaf(at, 2.0, x0, y0, x1, y1, [v[0], v[1], v[0] / r.w.to_f64(), v[1] / r.h.to_f64(), 0.0, 0.0, 0.0, 0.0, r.w.to_f64(), r.h.to_f64(), if r.mixed { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0, 0.0, 0.0], e.read(t)))
+        return
+    }
+    if n.kind == FILMED {
+        all.push(leaf(at, 3.0, 0.0, 0.0, v[0], v[1], [v[0], v[1], 1.0, 1.0, v[3], v[4], v[5], v[6], e.film_w.to_f64(), e.film_h.to_f64(), v[2], 0.0, 0.0, 0.0, 0.0, 0.0], (n.a % KIND).to_u32()))
+        return
+    }
+    if n.kind == SLOPE {
+        let (a, b) = (e.nodes[n.a - 1].v, e.nodes[n.b - 1].v)
+        all.push(leaf(at, 4.0, 0.0 - FAR, 0.0 - FAR, FAR, FAR, [v[0], v[1], v[2], v[3], a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3], v[4], 0.0, 0.0, 0.0], NOTHING))
+        return
+    }
+    if n.kind == LIGHT { all.push(leaf(at, 5.0, 0.0 - FAR, 0.0 - FAR, FAR, FAR, [v[0], v[1], v[2], 0.0, v[3], v[4], v[5], v[6], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], NOTHING)) }
+}
+
+/// A block with round corners, its edge, or its shadow.
+fn block(at: At, v: [f64; 12], soft: f64) -> Leaf {
+    let more = soft * 3.2 + 2.0 / at.sx
+    leaf(at, 1.0, v[0] - more, v[1] - more, v[0] + v[2] + more, v[1] + v[3] + more, [v[0], v[1], v[0] + v[2], v[1] + v[3], v[6], v[7], v[8], v[9], v[4], v[5], soft, 0.0, 0.0, 0.0, 0.0, 0.0], NOTHING)
+}
+
+/// All of a texture that `w` by `h` of was drawn on.
+fn Easel.sheet(e: Easel, at: At, t: u64, w: f64, h: f64) -> Leaf {
+    let r = e.rooms[t]
+    leaf(at, 2.0, 0.0, 0.0, w, h, [w, h, w / r.w.to_f64(), h / r.h.to_f64(), 0.0, 0.0, 0.0, 0.0, r.w.to_f64(), r.h.to_f64(), if r.mixed { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0, 0.0, 0.0], e.read(t))
+}
+
+/// What the 3D camera sees of a flat picture.
+/// What shows of a picture through glass: only the part of it that is needed is drawn, and softened across and then down.
+fn Easel.through(mut e: Easel, n: Node, at: At, mut all: Vec<Leaf>) {
+    let (w, h) = (at.w.to_u64(), at.h.to_u64())
+    let first = e.borrow(w, h, 115)
+    let second = e.borrow(w, h, 115)
+    let soft = n.v[0] * at.sx
+    let far = std.f64.ceil(soft * 3.0) + 2.0
+    let near = plain(at.w, at.h)
+    near.x0 = std.f64.max(0.0, at.x0 - far); near.x1 = std.f64.min(at.w, at.x1 + far)
+    near.y0 = std.f64.max(0.0, at.y0 - far); near.y1 = std.f64.min(at.h, at.y1 + far)
+    let whole = near
+    whole.sx = at.sx; whole.sy = at.sy; whole.tx = at.tx; whole.ty = at.ty
+    e.paint_as(n.a, first, whole, true)
+    let r = e.rooms[first]
+    let one = e.sheet(near, first, at.w, at.h)
+    one.v[18] = 8.0
+    one.v[24] = 1.0 / r.w.to_f64()
+    one.v[26] = soft
+    let b = std.bytes.Bytes.with_capacity(160)
+    for x in one.v { b.push_u32_le(std.f32.to_bits(x.to_f32())) }
+    let read = e.block(b.view_of())
+    e.rooms[second].mixed = false
+    e.pass(1, second, false, false, w, h, 4, 1, [read, (0, 0), (0, 0)], [first.to_u32(), NOTHING, NOTHING, NOTHING])
+    let r = e.rooms[second]
+    let flat = plain(at.w, at.h)
+    flat.x0 = at.x0; flat.y0 = at.y0; flat.x1 = at.x1; flat.y1 = at.y1
+    flat.mask = at.mask; flat.round = at.round; flat.alpha = at.alpha
+    let two = e.sheet(flat, second, at.w, at.h)
+    two.v[18] = 9.0
+    two.v[25] = 1.0 / r.h.to_f64()
+    two.v[26] = soft
+    two.v[32] = n.v[1]
+    all.push(two)
+}
+fn Easel.turned(mut e: Easel, n: Node, at: At, mut all: Vec<Leaf>) {
+    let p = e.nodes[n.b - 1].v
+    let k = std.f64.min(n.v[0], std.f64.min(4096.0 / p[2], 4096.0 / p[3]))
+    let (w, h) = (std.f64.ceil(p[2] * k), std.f64.ceil(p[3] * k))
+    if w < 1.0 || h < 1.0 { return }
+    let room = e.borrow(w.to_u64(), h.to_u64(), 80)
+    let flat = plain(w, h)
+    flat.sx = k
+    flat.sy = 0.0 - k
+    flat.tx = 0.0 - p[0] * k
+    flat.ty = (p[1] + p[3]) * k
+    e.paint(n.a, room, flat)
+    let r = e.rooms[room]
+    // Its corners on the frame, from the top left round.
+    let x: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    let y: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    for i in 0..4u64 { x[i] = at.sx * n.v[1 + i * 2] + at.tx; y[i] = at.sy * n.v[2 + i * 2] + at.ty }
+    // The square from 0 to 1 onto those corners, and back.
+    let (dx1, dy1, dx2, dy2) = (x[1] - x[2], y[1] - y[2], x[3] - x[2], y[3] - y[2])
+    let (sx, sy) = (x[0] - x[1] + x[2] - x[3], y[0] - y[1] + y[2] - y[3])
+    let all_of = dx1 * dy2 - dx2 * dy1
+    if std.f64.abs(all_of) < 0.000001 { return }
+    let g = (sx * dy2 - dx2 * sy) / all_of
+    let q = (dx1 * sy - sx * dy1) / all_of
+    let m: [f64; 9] = [x[1] - x[0] + g * x[1], x[3] - x[0] + q * x[3], x[0], y[1] - y[0] + g * y[1], y[3] - y[0] + q * y[3], y[0], g, q, 1.0]
+    let back: [f64; 9] = [
+        m[4] * m[8] - m[5] * m[7], m[2] * m[7] - m[1] * m[8], m[1] * m[5] - m[2] * m[4]
+        m[5] * m[6] - m[3] * m[8], m[0] * m[8] - m[2] * m[6], m[2] * m[3] - m[0] * m[5]
+        m[3] * m[7] - m[4] * m[6], m[1] * m[6] - m[0] * m[7], m[0] * m[4] - m[1] * m[3]
+    ]
+    let to = at
+    to.x0 = std.f64.max(at.x0, std.f64.min(std.f64.min(x[0], x[1]), std.f64.min(x[2], x[3])))
+    to.x1 = std.f64.min(at.x1, std.f64.max(std.f64.max(x[0], x[1]), std.f64.max(x[2], x[3])))
+    to.y0 = std.f64.max(at.y0, std.f64.min(std.f64.min(y[0], y[1]), std.f64.min(y[2], y[3])))
+    to.y1 = std.f64.min(at.y1, std.f64.max(std.f64.max(y[0], y[1]), std.f64.max(y[2], y[3])))
+    // As large as the biggest of them, since only their shares count.
+    let most: f64 = 0.0
+    for b in back { most = std.f64.max(most, std.f64.abs(b)) }
+    all.push(leaf(to, 7.0, 0.0 - FAR, 0.0 - FAR, FAR, FAR, [back[0] / most, back[1] / most, back[2] / most, w / r.w.to_f64(), back[3] / most, back[4] / most, back[5] / most, h / r.h.to_f64(), back[6] / most, back[7] / most, back[8] / most, if r.mixed { 1.0 } else { 0.0 }, r.w.to_f64(), r.h.to_f64(), 0.0, 0.0], e.read(room)))
+}
+
+// ---- Drawn by hand ----
+
+pub fn color(at: u64, r: f64, g: f64, b: f64, a: f64) -> rolling.mac.Obj { with<rolling.mac.Obj>(at, rolling.mac.NIL, |mut e| { e.colors.push([r, g, b, a]); obj(COLOR, e.colors.len() - 1) }) }
+pub fn color_of(at: u64, o: rolling.mac.Obj) -> [f64; 4] { with<[f64; 4]>(at, [0.0, 0.0, 0.0, 0.0], |mut e| { if is(o, COLOR) && index(o) < e.colors.len() { e.colors[index(o)] } else { [0.0, 0.0, 0.0, 0.0] } }) }
+
+pub fn sheet(at: u64, w: u64, h: u64) -> rolling.mac.Obj { with<rolling.mac.Obj>(at, rolling.mac.NIL, |mut e| { e.sheets.push((w, h, [])); obj(SHEET, e.sheets.len() - 1) }) }
+
+fn Easel.stroke(mut e: Easel, on: rolling.mac.Obj, what: u32, by: [f64]) {
+    if !is(on, SHEET) { return }
+    let i = index(on)
+    e.sheets[i].2.push(what)
+    e.sheets[i].2.push(by.len().to_u32())
+    for x in by { e.sheets[i].2.push(std.f32.to_bits(x.to_f32())) }
+}
+pub fn stroke(at: u64, on: rolling.mac.Obj, what: u32, by: [f64]) { with<()>(at, (), |mut e| { e.stroke(on, what, by) }) }
+
+pub fn path(at: u64, r: rolling.mac.Rect, round: f64) -> rolling.mac.Obj { with<rolling.mac.Obj>(at, rolling.mac.NIL, |mut e| { e.paths.push([r.x, r.y, r.w, r.h, round]); obj(PATH, e.paths.len() - 1) }) }
+pub fn add_path(at: u64, on: rolling.mac.Obj, p: rolling.mac.Obj) { with<()>(at, (), |mut e| { let r = e.paths[index(p)]; e.stroke(on, 9, r) }) }
+pub fn shadow(at: u64, on: rolling.mac.Obj, x: f64, y: f64, soft: f64, c: rolling.mac.Obj) {
+    let k = color_of(at, c)
+    stroke(at, on, 12, [x, y, soft, k[0], k[1], k[2], k[3]])
+}
+
+/// What was drawn by hand, as a texture of its own.
+pub fn drawn_out(at: u64, on: rolling.mac.Obj) -> rolling.mac.Obj {
+    with<rolling.mac.Obj>(at, rolling.mac.NIL, |mut e| {
+        if !is(on, SHEET) { return rolling.mac.NIL }
+        let (w, h) = (e.sheets[index(on)].0, e.sheets[index(on)].1)
+        let i = e.room(w, h, 80)
+        let all = std.mem.take(mut e.sheets[index(on)].2)
+        for x in [5u32, i.to_u32(), w.to_u32(), h.to_u32(), all.len().to_u32()] { e.words.push(x) }
+        for x in all { e.words.push(x) }
+        obj(TEXTURE, i)
+    })
+}
+
+/// The type a family and weight come to in a browser, `size` pixels tall.
+pub fn face(at: u64, family: str, weight: u64, size: f64) -> rolling.mac.Obj {
+    let heft: u64 = match weight { 0 => 400, 1 => 500, 2 => 600, 3 => 700, _ => 800 }
+    let name = match family {
+        "" => "-apple-system, system-ui, sans-serif"
+        "compressed" => "-apple-system, system-ui, sans-serif"
+        "condensed" => "-apple-system, system-ui, sans-serif"
+        "expanded" => "-apple-system, system-ui, sans-serif"
+        "rounded" => "ui-rounded, -apple-system, system-ui, sans-serif"
+        "serif" => "ui-serif, Georgia, serif"
+        "mono" => "OpenMono, ui-monospace, monospace"
+        _ => "\"$family\", -apple-system, system-ui, sans-serif"
+    }
+    let css = "$heft|$name"
+    with<rolling.mac.Obj>(at, rolling.mac.NIL, |mut e| {
+        for i in 0..e.faces.len() { if e.faces[i].size == size && e.faces[i].css == css { return obj(FACE, i) } }
+        e.faces.push(Face { css: css.clone(), size })
+        obj(FACE, e.faces.len() - 1)
+    })
+}
+
+/// How words run in a face. The first time, the browser is asked, and until it answers this is a guess.
+fn Easel.told(mut e: Easel, css: str, text: str) -> Told {
+    let key = "$css|$text"
+    if e.told.lookup(key) is .Some(t) { return t }
+    if !e.asks.contains(key) { e.asks.push(key) }
+    let n: f64 = 0.0
+    for _c in text.chars() { n += 1.0 }
+    Told { w: n * 560.0, left: 0.0, right: n * 560.0, up: 710.0, down: 0.0 }
+}
+
+pub fn line(at: u64, text: str, face: rolling.mac.Obj, c: rolling.mac.Obj) -> (rolling.mac.Obj, f64) {
+    let k = color_of(at, c)
+    with<(rolling.mac.Obj, f64)>(at, (rolling.mac.NIL, 0.0), |mut e| {
+        if !is(face, FACE) { return (rolling.mac.NIL, 0.0) }
+        let css = e.faces[index(face)].css.clone()
+        let t = e.told(css, text)
+        e.lines.push(Line { text: text.clone(), face: index(face), r: k[0], g: k[1], b: k[2], a: k[3] })
+        (obj(LINE, e.lines.len() - 1), t.w / 1000.0 * e.faces[index(face)].size)
+    })
+}
+
+/// What a line of type covers, from where its baseline starts.
+pub fn bounds(at: u64, l: rolling.mac.Obj) -> rolling.mac.Rect {
+    with<rolling.mac.Rect>(at, rolling.mac.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, |mut e| {
+        if !is(l, LINE) { return rolling.mac.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } }
+        let (text, f) = (e.lines[index(l)].text.clone(), e.lines[index(l)].face)
+        let css = e.faces[f].css.clone()
+        let k = e.faces[f].size / 1000.0
+        let t = e.told(css, text)
+        rolling.mac.Rect { x: 0.0 - t.left * k, y: 0.0 - t.down * k, w: (t.left + t.right) * k, h: (t.up + t.down) * k }
+    })
+}
+
+/// Writes a line of type where the sheet's pen was put.
+pub fn write(at: u64, l: rolling.mac.Obj, on: rolling.mac.Obj) {
+    with<()>(at, (), |mut e| {
+        if !is(l, LINE) || !is(on, SHEET) { return }
+        let q = e.lines[index(l)].clone()
+        let (css, size) = (e.faces[q.face].css.clone(), e.faces[q.face].size)
+        let (a, b) = (e.text(css), e.text(q.text))
+        let i = index(on)
+        e.sheets[i].2.push(13)
+        e.sheets[i].2.push(9)
+        for x in [a.0, a.1, b.0, b.1] { e.sheets[i].2.push(x) }
+        for x in [size, q.r, q.g, q.b, q.a] { e.sheets[i].2.push(std.f32.to_bits(x.to_f32())) }
+    })
+}
+
+/// The next thing the browser is asked about, and its answer.
+pub fn Easel.asked(e: Easel, i: u64) -> str { if i < e.asks.len() { e.asks[i].clone() } else { "" } }
+pub fn Easel.tell(mut e: Easel, i: u64, w: f64, left: f64, right: f64, up: f64, down: f64) { if i < e.asks.len() { let k = e.asks[i].clone(); e.told.insert(k, Told { w, left, right, up, down }) } }
+pub fn Easel.heard(mut e: Easel) { e.asks.clear() }
+
+/// The frame of the recording that is wanted at `t`. The browser keeps two of them, since a cut from one
+/// part of it to another needs both: this takes the one that is nearly there, or the one out of use.
+pub fn film(at: u64, t: f64) -> rolling.mac.Obj {
+    with<rolling.mac.Obj>(at, rolling.mac.NIL, |mut e| {
+        let best: u64 = if std.f64.abs(e.film[0] - t) <= std.f64.abs(e.film[1] - t) { 0 } else { 1 }
+        if std.f64.abs(e.film[best] - t) > 0.3 || e.wanted[best] == e.turn && e.film[best] != t { best = if e.wanted[0] <= e.wanted[1] { 0 } else { 1 } }
+        e.film[best] = t
+        e.wanted[best] = e.turn
+        obj(TEXTURE, best)
+    })
+}
+pub fn film_width(at: u64) -> u64 { with<u64>(at, 0, |mut e| { e.film_w }) }
+/// The number the browser knows a texture by.
+pub fn number(o: rolling.mac.Obj) -> u32 { index(o).to_u32() }
+
+// What the page asks of it.
+
+pub fn between(at: u64) { with<()>(at, (), |mut e| { e.sweep(); e.turn += 1 }) }
+pub fn take_words(at: u64, mut out: [u32]) -> u32 {
+    with<u32>(at, 0, |mut e| {
+        if e.words.len() > out.len() { return e.words.len().to_u32() }
+        for i in 0..e.words.len() { out[i] = e.words[i] }
+        let n = e.words.len().to_u32()
+        e.words.clear()
+        n
+    })
+}
+pub fn take_bytes(at: u64, mut out: [u8]) -> u32 {
+    with<u32>(at, 0, |mut e| {
+        let all = e.bytes.view_of()
+        if all.len() > out.len() { return all.len().to_u32() }
+        let _ = std.slice.copy_from<u8>(mut out[0..all.len()], all)
+        let n = all.len().to_u32()
+        e.bytes.clear()
+        n
+    })
+}
+/// The words to be measured, one to a line.
+pub fn questions(at: u64) -> str { with<str>(at, "", |mut e| { std.text.join(e.asks, "\n") }) }
+pub fn answer(at: u64, i: u64, w: f64, left: f64, right: f64, up: f64, down: f64) { with<()>(at, (), |mut e| { e.tell(i, w, left, right, up, down) }) }
+pub fn answered(at: u64) { with<()>(at, (), |mut e| { e.heard() }) }
+pub fn film_at(at: u64, k: u64) -> f64 { with<f64>(at, 0.0, |mut e| { e.film[k] }) }
+pub fn film_turn(at: u64, k: u64) -> u64 { with<u64>(at, 0, |mut e| { e.wanted[k] }) }

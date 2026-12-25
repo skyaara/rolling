@@ -1,0 +1,71 @@
+/// Depth, for the GPU: how far everything stands out from the wall, and the shadows and reflections that come
+/// of it. The wall is at nothing, the blood lies on it, and the lights stand and hang before both.
+namespace site
+
+const DEPTH: str = r#"
+// All in points out from the wall: the top of the pools, the letters, and what the lights hang from.
+const POOL_HIGH = 26.0;
+const WORD_HIGH = 7.0;
+const LIGHT_HIGH = 64.0;
+// The pole is nearer to the wall than the lamp on its bracket.
+const POLE_HIGH = 42.0;
+
+// How high a round edge has risen some way in from it, from 0 to 1.
+fn rises(in_: f32, round_: f32) -> f32 { let k = 1.0 - clamp(in_ / round_, 0.0, 1.0); return sqrt(1.0 - k * k); }
+// How high the pools are at a place.
+fn pool_high(p: vec2f) -> f32 {
+  let at = roughly(p * u[1].z, 0);
+  let off = at.x * inverseSqrt(dot(at.yz, at.yz) + 11.0) * min(u[0].x, u[0].y) / u[1].z * u[1].y;
+  return POOL_HIGH * rises(-off, 30.0);
+}
+// Whether the pools keep a light from a place on the wall. The way to the light is followed up until it is over
+// the top of them, `to` being how far across it goes for each point out.
+fn blocked(p: vec2f, to: vec2f, soft_: f32) -> f32 {
+  // Softer the slower that is, or each step of the way would leave a line of its own.
+  let wide = soft_ + 1.5 * max(length(to) - 1.0, 0.0);
+  var a = 0.0;
+  for (var i = 1; i <= 8; i++) {
+    let z = POOL_HIGH * f32(i) / 8.5;
+    a = max(a, smoothstep(-wide, wide, pool_high(p + to * z) - z));
+  }
+  return a;
+}
+// The way to a lamp from the wall. A lamp far off throws no longer a shadow than this.
+fn towards(p: vec2f, a: vec4f) -> vec2f {
+  let to = (a.xy - p) / (LIGHT_HIGH * a.w);
+  return to * min(1.0, 3.0 / max(length(to), 0.01));
+}
+// What the streetlight's own pole keeps of its light from a place `z` out from the wall. The way from there to the
+// lamp passes the pole on the lamp's side of the place, so its shadow is always on the side away from the lamp, and
+// nearer to the pole where the metal rises to meet it. The lamp has a width, and so has the edge of the shadow.
+fn behind_pole(p: vec2f, z: f32) -> f32 {
+  let a = lamp(STREET); let m = a.w; let t = (POLE_HIGH * m - z) / (LIGHT_HIGH * m - z);
+  if (a.z <= 0.0 || t <= 0.0) { return 0.0; }
+  let q = p + (a.xy - p) * t; let down = (q.y - a.y) / m;
+  let r = mix(1.9, 3.4, clamp(down / 420.0, 0.0, 1.0)) * m;
+  // Close under the lamp its light comes round the pole from both sides.
+  return hides(abs(q.x - own(STREET).x) - r, r, 0.6 + 6.0 * m * t) * smoothstep(0.0, 46.0, down) * smoothstep(own(STREET).y, own(STREET).y - 90.0, q.y);
+}
+// How much of a thing `r` thick is before a light that is `soft_` wide from there.
+fn hides(d: f32, r: f32, soft_: f32) -> f32 { return smoothstep(soft_, -min(r, soft_), d) * r / (r + 0.40 * soft_); }
+// What the metal gives back of the lamps before it, from a place `z` out that faces `n`: each lamp's glass, and
+// some of the light about it. What they stand on is left out, as it would look like one more shadow.
+fn given_back(p: vec2f, z: f32, n: vec3f) -> vec3f {
+  let out_ = 2.0 * n.z * n.z - 1.0;
+  // Where it curves away fast all of that would be pressed into a thread, and there is none.
+  let seen = smoothstep(0.40, 0.85, out_);
+  if (seen <= 0.0) { return vec3f(0.0); }
+  let to = vec2f(2.0 * n.z * n.x, -2.0 * n.z * n.y) / max(out_, 0.2);
+  var c = vec3f(0.0);
+  for (var i = 0; i < 4; i++) {
+    if (i == FILM || (i == STREET && !STREET_HERE) || (i == BULB && !BULBS_HERE) || (i == FLASH && !CRASH_HERE)) { continue; }
+    let a = lamp(i);
+    if (a.z <= 0.0) { continue; }
+    let far = length(p + to * (LIGHT_HIGH * a.w - z) - a.xy) / a.w;
+    if (far > 150.0) { continue; }
+    let glass = select(9.0, 12.0, i == STREET);
+    c += mix(hue(i), vec3f(1.0), 0.70) * a.z * 0.95 * smoothstep(glass + 3.0, glass - 5.0, far) + hue(i) * a.z * (0.42 * exp(-far / 16.0) + 0.10 * exp(-far / 50.0));
+  }
+  return c * seen;
+}
+"#

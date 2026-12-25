@@ -5,7 +5,8 @@ cd "$(dirname "$0")"
 PATH="$HOME/.blood/bin:$PATH"
 export BLOOD_WASM_LD="${BLOOD_WASM_LD:-/opt/homebrew/opt/lld@22/bin/wasm-ld}"
 mkdir -p site
-blood build --target wasm32-unknown-unknown --emit cdylib -o site/surface.wasm
+# Built small: it is a sixth less to fetch, and what is painted with it takes as long.
+blood build --target wasm32-unknown-unknown --emit cdylib --opt s -o site/surface.wasm
 rm -f site/liquid.wgsl site/lights.js site/OpenMono-Regular.ttf site/icon.png
 cp -R web/* site/
 # The pages as text, for agents.
@@ -21,7 +22,15 @@ perl -0pi -e 's/await WebAssembly\.instantiate\(bytes, \{\}\)/await bytes/ or di
 perl -0pi -e 's/get dead\(\) \{ return dead \},/get dead() { return dead }, exports: e, handle,/ or die "exports"' site/ui/window.js
 # The shader the shapes are drawn with is ui's own, kept there as a C string.
 sed -e '/^R"/d' -e '/^)[A-Za-z]*"/d' ../.blood/pkgs/*/linux/shaders.wgsl.inc > site/ui/ui.wgsl
+# The Studio, for its own page.
+tools/studio.sh
 # Every file is asked for by its build, or a browser goes on with those it kept from the last one.
-v=$(cat site/surface.wasm site/*.js site/ui/* | shasum | cut -c1-10)
-perl -pi -e "s/((?:from|import\(?|load\(|fetch\(|URL\()\s*'[\w.\/]+\.(?:js|wasm|wgsl))'/\$1?v=$v'/g" site/*.js site/ui/*.js
-perl -pi -e "s/\"((?:ui\/)?\w+\.js|surface\.wasm)\"/\"\$1?v=$v\"/g" site/index.html
+v=$(cat site/surface.wasm site/*.js site/ui/* site/studio/*.js site/studio/*.wasm site/studio/*.wgsl | shasum | cut -c1-10)
+perl -pi -e "s/((?:from|import\(?|load\(|fetch\(|URL\()\s*'[\w.\/]+\.(?:js|wasm|wgsl))'/\$1?v=$v'/g" site/*.js site/ui/*.js site/studio/*.js
+perl -pi -e "s/\"((?:ui\/|studio\/)?\w+\.js|(?:studio\/)?\w+\.wasm)\"/\"\$1?v=$v\"/g" site/index.html site/layers.html site/studio.html
+# The clips and the font by their own, so that a new build alone does not have them fetched again.
+c=$(cat site/clips/* site/OpenMono.woff2 | shasum | cut -c1-10)
+perl -pi -e "s/(clips\/\\\$\{[^}]*\}\.(?:jpg|mp4))/\$1?v=$c/g" site/main.js
+perl -pi -e "s/OpenMono\.woff2/OpenMono.woff2?v=$c/g" site/index.html site/layers.html site/studio.html
+s=$(cat site/studio/*.mp4 site/studio/*.jpg site/studio/*.m4a site/studio/*.ttf | shasum | cut -c1-10)
+perl -pi -e "s/(studio\/\w+\.(?:mp4|m4a|jpg|ttf))/\$1?v=$s/g" site/studio.html site/studio/main.js site/studio/render.js

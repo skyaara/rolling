@@ -105,19 +105,41 @@ const FAR: f32 = 1.0e12
 /// The least of `grid[q] + (x - q)²` for every x of a line (Felzenszwalb and Huttenlocher).
 fn along(mut grid: Vec<f32>, from: u64, by: u64, n: u64, mut f: Vec<f32>, mut v: Vec<u64>, mut z: Vec<f32>) {
     // What is endlessly far says nothing of its neighbours. A line of only that, or only of nothing, stays so.
-    let first = n
+    let near = false
     let flat = true
+    // Stepped along, as a product is slow in a browser: each is seen to in 128 bits, for whether it is too much.
+    let at = from
     for q in 0..n {
-        f[q] = grid[from + q * by]
-        if f[q] < FAR && first == n { first = q }
+        f[q] = grid[at]
+        at += by
+        if f[q] < FAR { near = true }
         if f[q] != 0.0 { flat = false }
     }
-    if flat || first == n { return }
+    if flat || !near { return }
+    // Nothing is nearer than nothing: a place at none stays so, and what is past it has no say on this side of it.
+    let a: u64 = 0
+    while a < n {
+        if f[a] == 0.0 {
+            a += 1
+            continue
+        }
+        let b = a
+        while b < n && f[b] != 0.0 { b += 1 }
+        nearest(mut grid, from, by, (if a > 0 { a - 1 } else { 0 }), std.num.min(b + 1, n), f, mut v, mut z)
+        a = b
+    }
+}
+
+/// The same for the places from `a` to before `b`, going by those alone.
+fn nearest(mut grid: Vec<f32>, from: u64, by: u64, a: u64, b: u64, f: Vec<f32>, mut v: Vec<u64>, mut z: Vec<f32>) {
+    let first = a
+    while first < b && f[first] >= FAR { first += 1 }
+    if first == b { return }
     v[0] = first
     z[0] = 0.0 - FAR
     z[1] = FAR
     let k: u64 = 0
-    for q in first + 1..n {
+    for q in first + 1..b {
         if f[q] >= FAR { continue }
         let x = q.to_f32()
         let s: f32 = 0.0
@@ -133,11 +155,13 @@ fn along(mut grid: Vec<f32>, from: u64, by: u64, n: u64, mut f: Vec<f32>, mut v:
         z[k + 1] = FAR
     }
     k = 0
-    for q in 0..n {
+    let at = from + a * by
+    for q in a..b {
         let x = q.to_f32()
         while z[k + 1] < x { k += 1 }
         let r = x - v[k].to_f32()
-        grid[from + q * by] = f[v[k]] + r * r
+        grid[at] = f[v[k]] + r * r
+        at += by
     }
 }
 
@@ -168,9 +192,10 @@ fn eased_down(from: Vec<f32>, mut to: Vec<f32>, w: u64, h: u64, r: u64) {
     for i in 1..=r { let row = std.num.min(i, last) * w; for x in 0..w { sums[x] += from[row + x] } }
     let all = (2 * r + 1).to_f32()
     for i in 0..h {
+        let row = i * w
         let (on, off) = (std.num.min(i + r + 1, last) * w, (if i >= r { i - r } else { 0 }) * w)
         for x in 0..w {
-            to[i * w + x] = sums[x] / all
+            to[row + x] = sums[x] / all
             sums[x] += from[on + x] - from[off + x]
         }
     }
@@ -193,13 +218,14 @@ fn distance(cover: Vec<f32>, w: u64, h: u64) -> Vec<f32> {
 }
 const SOFT: u64 = 3
 
-/// Casts the first `n` of the headings.
-pub fn mould(n: u64) -> Mould {
-    let casts: Vec<Cast> = []
+/// Casts the first `n` of the headings, after those that `had` has already.
+pub fn mould(n: u64, had: Mould) -> Mould {
+    let casts = had.casts.clone()
     let fields: Vec<Vec<f32>> = []
-    let w: u64 = 0
-    let h: u64 = 0
-    for i in 0..n {
+    let w = had.w
+    let h = had.h
+    let old = casts.len()
+    for i in old..n {
         let (edges, wide) = outline(HEADINGS[i])
         let ww = std.f32.ceil((wide + ROOM * 2.0) * FINE).to_u64()
         let hh = std.f32.ceil((ABOVE + BELOW + ROOM * 2.0) * FINE).to_u64()
@@ -209,11 +235,13 @@ pub fn mould(n: u64) -> Mould {
         h += hh
     }
     let far: Vec<f32> = [1.0 for _ in 0..w * h]
-    for i in 0..casts.len() {
-        for y in 0..casts[i].h { for x in 0..casts[i].w { far[(casts[i].top + y) * w + x] = fields[i][y * casts[i].w + x] } }
+    for y in 0..had.h { let (to, on) = (y * w, y * had.w); for x in 0..had.w { far[to + x] = had.far[on + x] } }
+    for i in old..n {
+        let c = casts[i]
+        for y in 0..c.h { let (to, on) = ((c.top + y) * w, y * c.w); for x in 0..c.w { far[to + x] = fields[i - old][on + x] } }
     }
-    let m = Mould { w, h, far: move far, casts: move casts, feet: [], heads: [] }
-    for i in 0..m.casts.len() {
+    let m = Mould { w, h, far: move far, casts: move casts, feet: had.feet.clone(), heads: had.heads.clone() }
+    for i in old..n {
         for j in 0..RUNS {
             let foot = m.stroke(i, j, true)
             let head = m.stroke(i, j, false)
@@ -223,6 +251,7 @@ pub fn mould(n: u64) -> Mould {
     }
     m
 }
+pub fn no_mould() -> Mould { Mould { w: 0, h: 0, far: [], casts: [], feet: [], heads: [] } }
 
 /// The lowest place of a word near its `j`th stream, or the highest: letters stand apart, so the
 /// nearest one to either side will do.

@@ -3,7 +3,7 @@
 namespace site
 
 @derive(Copy, Eq)
-pub enum Msg { Go(u32) }
+pub enum Msg { Go(u32), Set(u32, f32), Turn(f32, f32), Part(u32) }
 
 /// What the browser is asked to do, and where some of it leads.
 const GET: u32 = 1
@@ -15,7 +15,11 @@ const BUILDER: u32 = 6
 /// The files for agents are the site's own.
 const GUIDE: u32 = 20
 const AGENTS_FILE: u32 = 21
-const LINKS: [(u32, str); 7] = [(GET, "https://github.com/skyaara/rolling/releases/latest"), (BLOOD, "https://blood-lang.org"), (SOURCE, "https://github.com/skyaara/rolling"), (BUILDER, "https://x.com/aak4shreddy"), (PSYCHO, "https://github.com/anomalyco/psychoscript"), (GUIDE, "setup.md"), (AGENTS_FILE, "llms.txt")]
+/// The app itself, built for the browser: see studio/.
+const TRY: u32 = 22
+/// The site taken apart in 3D: see layers.blood.
+const LAYERS: u32 = 23
+const LINKS: [(u32, str); 9] = [(GET, "https://github.com/skyaara/rolling/releases/latest"), (BLOOD, "https://blood-lang.org"), (SOURCE, "https://github.com/skyaara/rolling"), (BUILDER, "https://x.com/aak4shreddy"), (PSYCHO, "https://github.com/anomalyco/psychoscript"), (GUIDE, "setup.md"), (AGENTS_FILE, "llms.txt"), (TRY, "studio"), (LAYERS, "layers")]
 
 pub struct Page {
     w: f32 = 0.0
@@ -35,10 +39,15 @@ pub struct Page {
     since: f64 = -1.0
     last: f64 = 0.0
     flow: f32 = 0.0
+    /// Whether the streetlight was in sight when it was turned on, and so has the whole page flash with it.
+    struck: bool = false
     pours: [Pour; 2] = [Pour {}, Pour {}]
     luck: u32 = 7
     /// How far the film light and the bulbs have come on.
     shone: [f32; 2] = [0.0, 0.0]
+    /// Which lights the model's switches have on, one bit to each, and how far each has come on or gone out.
+    switches: u32 = 63
+    glow: [f32; 6] = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
     tube: Tube = Tube {}
     painted: Painted = Painted {}
     /// The tube breaking, its pieces and its sparks, and where they were last painted. See smash.blood.
@@ -51,33 +60,41 @@ pub struct Page {
     crash: Crash = Crash {}
     glass: Vec<Bit>
     sparks: Vec<Bit>
+    /// Whether this is not the page but what goes round the model of it, and that. See layers.blood.
+    apart: bool = false
+    model: Model = Model {}
 }
 
 /// What it is, under its name. The second is said more quietly.
-const LINE: str = "An agent-first CLI for Mac app demos."
-const MORE: str = "Ask your agent for a demo and it writes a short script, which Rolling plays out in the real app while it films the window. Most of it can be changed afterwards without filming again."
+const LINE: str = "An agent-first CLI for producing Mac app videos."
+const MORE: str = "Record multiple real app windows in real time with HiDPI support, then cut, zoom and add titles, narration and music from the same command line, without recording again."
 
 /// The clips: what each shows, and a few words on it. They are the welcome's own, from its recording.
-const CLIPS: [(str, str); 8] = [
-    ("Agent-first CLI", "Your agent can film, edit and check a whole demo from the terminal, because every edit is a command and the timeline reads back as JSON.")
-    ("Studio", "When you'd rather edit by hand, the same timeline opens in a window, where you can also watch your agent's changes appear as it works.")
-    ("Zoom on every click", "The camera moves in when something is clicked, and it can follow things as they move.")
-    ("3D camera", "Turn the window to one of eight angles, or send the camera on a path between them.")
-    ("Animated titles", "Titles can melt, type or slam in, all at once or a letter at a time.")
-    ("Moving backgrounds", "Put one of ten shaders behind the window, or write your own in WGSL.")
-    ("Custom cuts", "Join clips with a dissolve, a whip or a pour of liquid, for as long as you like.")
-    ("Scripts in Psychoscript", "A script clicks, types and talks its way through your app, reading what's on screen as it goes, and it films the same way every time.")
+const CLIPS: [(str, str); 9] = [
+    ("Agent-first CLI", "Record, edit and review an entire video from the terminal, with a whole batch of edits in one script and a timeline your agent can read back as JSON.")
+    ("Studio", "Edit the same timeline by hand, and watch the changes your agent makes appear as it works. You can open it here in your browser and try it on a sample recording.")
+    ("Zoom on every click", "The camera moves in on each click, and can follow an element as it moves across the window.")
+    ("Visual feedback", "Get a sheet of frames back with every batch of edits, or try them first without saving.")
+    ("3D camera", "Present the window from one of eight angles, or move the camera along a path of your own.")
+    ("Animated titles", "Titles can melt, type or slam into place, either as a whole or one letter at a time.")
+    ("Custom backgrounds", "Set the window against one of ten animated shaders, a picture or a plain colour, or write your own in WGSL.")
+    ("Custom cuts", "Join clips with a whip, a dive, a burn or a pour of liquid metal, or write a cut of your own in WGSL.")
+    ("Scripts in Psychoscript", "Click, type and narrate your way through an app with a script that can read what is on screen and follows the same steps on every take.")
 ]
+/// The last of them, which is a wide one.
+const LAST: u64 = CLIPS.len() - 1
+/// Which of the browser's clips each plays. They are numbered as they were made, and the feedback came last.
+fn reel(i: u64) -> u32 { if i < 3 { i.to_u32() } else if i == 3 { 8 } else { i.to_u32() - 1 } }
 /// How wide each is against its height, without the room for words at its foot.
-fn shape(i: u64) -> f32 { if i <= 2 || i == 7 { 732.0 / 280.0 } else { 354.0 / 280.0 } }
+fn shape(i: u64) -> f32 { if i <= 1 || i == LAST { 732.0 / 280.0 } else { 354.0 / 280.0 } }
 
 /// The agents that look where the skill is put, by their makers' own pages.
 pub const AGENTS: [str; 6] = ["Claude", "Codex", "OpenCode", "Grok Build", "Cursor", "Any other agent"]
 /// How to set it up, a card to each.
 const STEPS: [(str, str); 3] = [
-    ("Let your agent set it up", "Paste the prompt into your agent. It will read our setup guide, install Rolling and film a first demo for you. You need an Apple silicon Mac with macOS 15 or later.")
-    ("Works with", "It works with any AI agent that can run commands and execute scripts.")
-    ("Read the docs", "The docs cover every command and everything a script can do. If your agent is the one reading, send it to /llms.txt, where the same pages are in plain text.")
+    ("Set up with your agent", "Paste this prompt into your agent to install Rolling and record a first video, on any Apple silicon Mac with macOS 15 or later.")
+    ("Works with", "Rolling works with any AI agent that can run commands and execute scripts.")
+    ("Documentation", "Read about every command and the full scripting language, or point your agent to the same pages as plain text at /llms.txt.")
 ]
 
 // The app's own colours, from its kit.
@@ -158,33 +175,34 @@ pub fn plan(w: f32, h: f32) -> Plan {
     let second = std.f32.round(std.f32.max(y + (if small { 112.0 } else { 150.0 }), h + 40.0))
     y = second + other * deep + (if small { 24.0 } else { 36.0 })
     if small {
-        for i in 2..8 {
+        for i in 2..CLIPS.len() {
             let t = wide / shape(i) + foot(i, wide)
             clips.push(Spot { x: brim, y, w: wide, h: t })
             y += t + gap
         }
         y -= gap
     } else if w < 1100.0 {
-        // A wide one, two pairs and a wide one.
-        for i in 2..8 {
-            let whole = i == 2 || i == 7
-            let own = if whole { wide } else { pair }
-            let t = own / shape(i) + (if whole { foot(i, own) } else { std.f32.max(foot(3 + (i - 3) / 2 * 2, own), foot(4 + (i - 3) / 2 * 2, own)) })
-            clips.push(Spot { x: if whole || i % 2 == 1 { brim } else { brim + pair + gap }, y, w: own, h: t })
-            if whole || i % 2 == 0 { y += t + gap }
+        // Three pairs and a wide one.
+        for i in 2..CLIPS.len() {
+            let own = if i == LAST { wide } else { pair }
+            let t = own / shape(i) + (if i == LAST { foot(i, own) } else { std.f32.max(foot(i / 2 * 2, own), foot(i / 2 * 2 + 1, own)) })
+            clips.push(Spot { x: if i % 2 == 0 { brim } else { brim + pair + gap }, y, w: own, h: t })
+            if i == LAST || i % 2 == 1 { y += t + gap }
         }
         y -= gap
     } else {
-        // Two rows of a wide one and two narrow ones, as in the welcome.
+        // Four narrow ones, and then two and a wide one.
         let narrow = (wide - gap * 3.0) / 4.0
         let long = narrow * 2.0 + gap
         let x = brim
-        let t = long / shape(2) + std.f32.max(foot(2, long), std.f32.max(foot(3, narrow), foot(4, narrow)))
-        for i in 2..5 { let own = if i == 2 { long } else { narrow }; clips.push(Spot { x, y, w: own, h: t }); x += own + gap }
+        let words: f32 = 0.0
+        for i in 2..6 { words = std.f32.max(words, foot(i, narrow)) }
+        let t = narrow / shape(2) + words
+        for i in 2..6 { clips.push(Spot { x, y, w: narrow, h: t }); x += narrow + gap }
         y += t + gap
         x = brim
-        t = long / shape(2) + std.f32.max(foot(7, long), std.f32.max(foot(5, narrow), foot(6, narrow)))
-        for i in 5..8 { let own = if i == 7 { long } else { narrow }; clips.push(Spot { x, y, w: own, h: t }); x += own + gap }
+        t = long / shape(LAST) + std.f32.max(foot(LAST, long), std.f32.max(foot(6, narrow), foot(7, narrow)))
+        for i in 6..CLIPS.len() { let own = if i == LAST { long } else { narrow }; clips.push(Spot { x, y, w: own, h: t }); x += own + gap }
         y += t
     }
 
@@ -231,7 +249,7 @@ fn lines(text: str, size: f32, each: f32, w: f32) -> Vec<str> {
 }
 
 /// How many of the agents' names are beside one another, and how tall all of them are.
-fn abreast(room: f32) -> u64 { if room > 500.0 { 3 } else if room > 262.0 { 2 } else { 1 } }
+fn abreast(room: f32) -> u64 { if room > 500.0 { 3 } else if room > 278.0 { 2 } else { 1 } }
 fn names_tall(room: f32) -> f32 { (AGENTS.len() / abreast(room)).to_f32() * AGENT }
 /// How tall the line of an agent is, how large its logo, and how much room the last and longest of them needs.
 const AGENT: f32 = 34.0
@@ -240,8 +258,10 @@ const LONGEST: f32 = 168.0
 
 /// How tall a card of the setup is: its title, what it says, and the names or its buttons.
 fn step_tall(i: u64, room: f32) -> f32 {
-    58.0 + lines(STEPS[i].1, SMALL, 0.61, room).len().to_f32() * LEAD + (if i == 1 { names_tall(room) + 12.0 } else { 22.0 + BUTTON }) + CARD_IN
+    58.0 + lines(STEPS[i].1, SMALL, 0.61, room).len().to_f32() * LEAD + (if i == 1 { names_tall(room) + 12.0 } else { 22.0 + BUTTON }) + (if i == 2 && room < BOTH { BUTTON + 10.0 } else { 0.0 }) + CARD_IN
 }
+/// How much room the two buttons to the docs need beside one another.
+const BOTH: f32 = 264.0
 
 /// What is said under the name: each part's lines, in at most this much room so that it is easy to read.
 fn lead(wide: f32) -> Vec<str> { lines(LINE, LARGE, 0.61, std.f32.min(wide, 620.0)) }
@@ -274,7 +294,7 @@ fn press(mut v: ui.View<Msg>, key: str, label: str, at: Spot, what: u32) {
     }
 }
 
-/// A button with one of the browser's drawings before its words, both in its middle. Where there is no room for
+/// A button to another site, with one of the browser's drawings before its words, both in its middle. Where there is no room for
 /// the words there is only the drawing.
 fn marked(mut v: ui.View<Msg>, key: str, label: str, at: Spot, what: u32, mark: u32, size: f32) {
     let words = label.len().to_f32() * 14.0 * EACH + 7.0
@@ -288,12 +308,17 @@ fn marked(mut v: ui.View<Msg>, key: str, label: str, at: Spot, what: u32, mark: 
         }), Msg.Go(what))
     }
     drawn(mut v, "$key mark", mark, Spot { x: at.x + from, y: at.y + (at.h - size) / 2.0, w: size, h: size })
+    if !only { dotted(mut v, "$key dots", mark, at.x + from + size + 7.0, at.y + at.h / 2.0 + 9.0, words - 7.0) }
 }
 
 /// One of the browser's drawings: a logo or an arrow.
 fn drawn(mut v: ui.View<Msg>, key: str, mark: u32, at: Spot) {
     put(mut v, key, at, ui.Style {}) { mut v => v.surface_styled("mark", mark, .Fill, .Fill, v.style(ui.Style {})) }
 }
+
+/// The dots under words that lead to another site, `long` across, for the link that `mark` is beside. The browser
+/// draws them too: ui.web doesn't draw strokes.
+fn dotted(mut v: ui.View<Msg>, key: str, mark: u32, x: f32, y: f32, long: f32) { drawn(mut v, key, mark + DOTS, Spot { x, y, w: long, h: 2.0 }) }
 
 /// The button that matters. It is a piece of the metal, which the shader pours; here are its words.
 fn pour(mut v: ui.View<Msg>, key: str, label: str, at: Spot, what: u32) {
@@ -307,10 +332,11 @@ fn pour(mut v: ui.View<Msg>, key: str, label: str, at: Spot, what: u32) {
 
 /// A clip, which the browser plays.
 fn film(mut v: ui.View<Msg>, i: u64) {
-    v.surface_styled("film", i.to_u32() + 1, .Fill, .Fill, v.style(ui.Style { radius: 10.0 }))
+    v.surface_styled("film", reel(i) + 1, .Fill, .Fill, v.style(ui.Style { radius: 10.0 }))
 }
 
 pub fn draw(s: Page, mut v: ui.View<Msg>) {
+    if s.apart { around(mut v, s); return }
     let p = plan_of(s)
     // The whole page, from its top. How far down it is shown from is the browser's, and set in step_surface.
     v.stack("window", ui.Box { h: .Fill }) { mut v =>
@@ -319,23 +345,17 @@ pub fn draw(s: Page, mut v: ui.View<Msg>) {
             footer(mut v, s, p)
             pages(mut v, s, p)
         } }
-        // Said wherever the page is.
-        put(mut v, "builder", builder_at(s), ui.Style { overlay: true }) { mut v =>
-            v.button_box("press", "Built by @aak4shreddy", .Fill, .Fill, v.style(ui.Style {
-                overlay: true, font: ui.Font.aligned(13.0, MONO, .Center), color: .Some(ink(INK)), radius: 8.0
-                bg: .Some(ink(DRIED)), hover_bg: .Some(ink(WET)), pressed_bg: .Some(ink(EDGE)), border_w: 1.0, border: .Some(ink(EDGE))
-            }), Msg.Go(BUILDER))
-        }
     }
 }
 
-const BUILDER_W: f32 = 196.0
-fn builder_at(s: Page) -> Spot { Spot { x: s.w - BUILDER_W - (if s.w < 700.0 { 16.0 } else { 34.0 }), y: s.h - 50.0, w: BUILDER_W, h: 34.0 } }
-/// What the browser knows the icon by, after the clips. The agents' logos are after that, then GitHub's, and an
-/// arrow for each link that leads away.
+/// What the browser knows the icon by, after the clips. The agents' logos are after that, then GitHub's and
+/// X's, and an arrow for each other link that leads away.
 const ICON: u32 = 20
 const OCTOCAT: u32 = 26
-const AWAY: u32 = 27
+const X_LOGO: u32 = 27
+const AWAY: u32 = 28
+/// How much further on than its logo or arrow the dots under a link are.
+const DOTS: u32 = 32
 /// And the icon again, at the foot.
 const SIGN: u32 = 19
 const ARROW: f32 = 10.0
@@ -371,6 +391,20 @@ fn pages(mut v: ui.View<Msg>, s: Page, p: Plan) {
     w = if small { 44.0 } else { 52.0 }
     x -= gap + w
     tab(mut v, "cli", "CLI", Spot { x, y: 24.0, w, h: 32.0 }, PAGES + 1, s.view == .Cli)
+    if !small {
+        // It opens beside the site, and has the arrow of all that do.
+        let long = 10.0 * 14.0 * EACH
+        let all = 12.0 + long + 7.0 + ARROW + 12.0
+        x -= gap + all
+        put(mut v, "studio", Spot { x, y: 24.0, w: all, h: 32.0 }, ui.Style {}) { mut v =>
+            v.button_box("press", "Try Studio", .Fill, .Fill, v.style(ui.Style {
+                pad: ui.Insets { left: 12.0, top: 0.0, right: 0.0, bottom: 0.0 }
+                font: ui.Font.aligned(14.0, MONO, .Left), color: .Some(ink(INK)), radius: 8.0
+                bg: .Some(ink(DRIED)), hover_bg: .Some(ink(WET)), pressed_bg: .Some(ink(EDGE)), border_w: 1.0, border: .Some(ink(EDGE))
+            }), Msg.Go(TRY))
+        }
+        drawn(mut v, "studio mark", AWAY + 12, Spot { x: x + 12.0 + long + 7.0, y: 24.0 + (32.0 - ARROW) / 2.0, w: ARROW, h: ARROW })
+    }
     if s.view != .Home && !small { x -= 8.0 + 60.0; tab(mut v, "home", "Home", Spot { x, y: 24.0, w: 60.0, h: 32.0 }, PAGES, false) }
 }
 
@@ -397,19 +431,24 @@ fn sheet(mut v: ui.View<Msg>, s: Page, p: Plan) {
     for i in 0..p.clips.len() {
         let c = p.clips[i]
         put(mut v, "clip $i", c, ui.Style {}) { mut v => film(mut v, i) }
+        // The Studio's opens it, wherever it is pressed.
+        if i == 1 { put(mut v, "try", Spot { h: c.w / shape(i), ..c }, ui.Style {}) { mut v =>
+            v.button_box("press", "Try the Studio", .Fill, .Fill, v.style(ui.Style { color: .Some(ui.Color.clear()), bg: .Some(ui.Color.clear()), radius: 10.0 }), Msg.Go(TRY))
+        } }
         let side = side_of(c.w)
         let room = c.w - side * 2.0
         let at = c.y + c.w / shape(i) + FOOT_IN
         title(mut v, "name $i", CLIPS[i].0, c.x + side, at, room)
-        // The last is about something with a page of its own.
-        if i + 1 == p.clips.len() {
+        // Two are about something with a page of its own.
+        if i == 1 || i == LAST {
             let long = CLIPS[i].0.len().to_f32() * NAME * EACH
-            drawn(mut v, "psycho mark", AWAY, Spot { x: c.x + side + long + 9.0, y: at + 7.0, w: ARROW, h: ARROW })
-            put(mut v, "psycho", Spot { x: c.x + side - 8.0, y: at - 4.0, w: long + ARROW + 25.0, h: 32.0 }, ui.Style {}) { mut v =>
-                v.button_box("press", "Psychoscript on GitHub", .Fill, .Fill, v.style(ui.Style {
+            drawn(mut v, "its mark $i", if i == 1 { AWAY + 11 } else { AWAY }, Spot { x: c.x + side + long + 9.0, y: at + 7.0, w: ARROW, h: ARROW })
+            if i == LAST { dotted(mut v, "its dots", AWAY, c.x + side, at + 22.0, long) }
+            put(mut v, "its page $i", Spot { x: c.x + side - 8.0, y: at - 4.0, w: long + ARROW + 25.0, h: 32.0 }, ui.Style {}) { mut v =>
+                v.button_box("press", if i == 1 { "Open the Studio in your browser" } else { "Psychoscript on GitHub" }, .Fill, .Fill, v.style(ui.Style {
                     color: .Some(ui.Color.clear()), radius: 8.0
                     bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.from_rgb(WHITE, 0.06)), pressed_bg: .Some(ui.Color.from_rgb(WHITE, 0.10))
-                }), Msg.Go(PSYCHO))
+                }), Msg.Go(if i == 1 { TRY } else { PSYCHO }))
             }
         }
         let _ = say(mut v, "what $i", lines(CLIPS[i].1, SMALL, 0.61, room), c.x + side, at + NAMED, room, SMALL, MONO, SOFTER, LEAD)
@@ -442,8 +481,9 @@ fn sheet(mut v: ui.View<Msg>, s: Page, p: Plan) {
         let one = Spot { x, y, w: 160.0, h: BUTTON }
         if i == 0 { press(mut v, "copy", if s.copied == COPY { "Copied" } else { "Copy prompt" }, Spot { w: 130.0, ..one }, COPY) }
         if i == 2 {
-            press(mut v, "read cli", "CLI docs", Spot { w: 120.0, ..one }, PAGES + 1)
-            press(mut v, "read scripting", "Scripting docs", Spot { x: x + 130.0, w: 150.0, ..one }, PAGES + 2)
+            let under = room < BOTH
+            press(mut v, "read cli", "CLI docs", if under { Spot { y: y - BUTTON - 10.0, w: room, ..one } } else { Spot { w: 120.0, ..one } }, PAGES + 1)
+            press(mut v, "read scripting", "Scripting docs", if under { Spot { w: room, ..one } } else { Spot { x: x + 130.0, w: std.f32.min(150.0, room - 130.0), ..one } }, PAGES + 2)
         }
     }
 }
@@ -454,6 +494,11 @@ fn title(mut v: ui.View<Msg>, key: str, text: str, x: f32, y: f32, room: f32) {
 }
 
 pub fn on(mut s: Page, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
-    match move msg { Msg.Go(what) => { s.asked = what } }
+    match move msg {
+        Msg.Go(what) => { s.asked = what }
+        Msg.Set(which, x) => { s.model.set(which.to_u64(), x) }
+        Msg.Part(which) => { s.model.has[which.to_u64()] = !s.model.has[which.to_u64()] }
+        Msg.Turn(round, up) => { s.model.set(0, round); s.model.set(1, up) }
+    }
     cmds
 }
