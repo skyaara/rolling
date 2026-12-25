@@ -4,6 +4,6 @@
 set -eu
 cd "$(dirname "$0")/.."
 mkdir -p ../.build web/webgl
-node tools/shader.mjs site/surface.wasm > ../.build/shader.wgsl
+node tools/shader.mjs site/b/*/surface.wasm > ../.build/shader.wgsl
 CARGO_TARGET_DIR="$PWD/../.build/webgl" cargo run --quiet --release --manifest-path tools/webgl/Cargo.toml -- ../.build/shader.wgsl web/webgl
 shasum < ../.build/shader.wgsl | cut -c1-10 > web/webgl/of

@@ -167,9 +167,10 @@ export function failed(err) {
   if (shut) return
   shut = true
   send = null
+  if (/HTTP 404/.test(err?.message) && missed()) return
   for (const m of [...reels.map(r => r.video), ...sounds]) m?.pause()
   $('why').firstChild.data = why[err?.message] ?? (document.body.classList.contains('open') ? 'The Studio stopped. Load the page again to go on.' : 'The Studio couldn’t open here. Load the page again to try once more.')
   $('home').hidden = false
   document.body.classList.replace('open', 'shut') || document.body.classList.add('shut')
 }
-start({ captureScroll: true }).then(() => { if (!shut) document.body.classList.add('open') }, failed)
+start({ captureScroll: true }).then(() => { if (!shut) { document.body.classList.add('open'); complete() } }, failed)

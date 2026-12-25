@@ -25,7 +25,8 @@ const wrong = err => { console.error(err); if (broken) return; broken = true; e.
 const [made, [, draw]] = await Promise.all([
   load('surface.wasm').then(async r => WebAssembly.instantiate(await r.arrayBuffer(), {})),
   renderer(back, err => wrong(err)), Promise.race([document.fonts.load('13px OpenMono').catch(() => {}), new Promise(done => setTimeout(done, 2500))]),
-])
+]).catch(err => { if (/HTTP 404/.test(err?.message)) missed(); throw err })
+complete()
 const ui = await openWindow(made, innerWidth, innerHeight, false), { exports: e, handle } = ui
 const ink = labels.getContext('2d')
 // A tablet has as many pixels as a desktop and less to draw them with.

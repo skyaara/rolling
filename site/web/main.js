@@ -306,6 +306,7 @@ async function run() {
   if (over) return
   requestAnimationFrame(frame)
   document.documentElement.classList.add('runs')
+  complete()
   keyboard(false)
 }
 
@@ -321,6 +322,8 @@ function fail(err) {
   console.error(err)
   const page = document.documentElement
   const began = page.classList.contains('runs')
+  // Still dark, if the page is about to be loaded again.
+  if (!began && /HTTP 404/.test(err?.message) && missed()) return
   page.classList.remove('runs', 'neon', 'waits')
   document.body.style.height = ''
   keyboard(true)

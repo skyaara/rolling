@@ -8,7 +8,7 @@ mkdir -p site
 # Built small: it is a sixth less to fetch, and what is painted with it takes as long.
 blood build --target wasm32-unknown-unknown --emit cdylib --opt s -o site/surface.wasm
 rm -f site/liquid.wgsl site/lights.js site/OpenMono-Regular.ttf site/icon.png
-rm -rf site/webgl
+rm -rf site/webgl site/ui site/studio site/b
 cp -R web/* site/
 # The shader for browsers without WebGPU is written out from the same one, by tools/webgl.sh.
 [ "$(node tools/shader.mjs site/surface.wasm | shasum | cut -c1-10)" = "$(cat web/webgl/of)" ] || echo "note: the shader has changed, so run tools/webgl.sh and then this again" >&2
@@ -33,11 +33,16 @@ c=$(cat site/clips/* site/OpenMono.woff2 | shasum | cut -c1-10)
 perl -pi -e "s/(clips\/\\\$\{[^}]*\}\.(?:jpg|mp4))/\$1?v=$c/g" site/main.js
 perl -pi -e "s/OpenMono\.woff2/OpenMono.woff2?v=$c/g" site/index.html site/layers.html site/studio.html
 s=$(cat site/studio/*.mp4 site/studio/*.jpg site/studio/stills/* site/studio/*.m4a site/studio/*.ttf | shasum | cut -c1-10)
-perl -pi -e "s/(studio\/\w+\.(?:mp4|m4a|jpg|ttf))/\$1?v=$s/g" site/studio.html site/studio/main.js site/studio/render.js
-perl -pi -e "s/(stills\/\\\$\{n\}\.jpg)/\$1?v=$s/" site/studio/main.js
-# Every file is asked for by its build, or a browser goes on with those it kept from the last one. This comes last, so
-# that a script which asks for a new clip has a new address as well.
+# What the Studio plays is in a folder named by what is in it.
+perl -pi -e "s/studio\/(\w+\.(?:mp4|m4a|jpg|ttf)|stills\/)/studio\/$s\/\$1/g" site/studio.html site/studio/main.js site/studio/render.js
+mkdir "site/studio/$s"
+mv site/studio/*.mp4 site/studio/*.jpg site/studio/*.m4a site/studio/*.ttf site/studio/stills "site/studio/$s/"
+# All the code of a build is in a folder of its own. While a new one goes up, some of it comes from the old one still: a
+# file is then the right one or missing, never another build's, and for a missing one the page loads itself again.
 v=$(cat site/surface.wasm site/webgl/* site/*.js site/ui/* site/studio/*.js site/studio/*.wasm site/studio/*.wgsl | shasum | cut -c1-10)
-perl -pi -e "s/((?:from|import\(?|load\(|fetch\(|URL\()\s*'[\w.\/]+\.(?:js|wasm|wgsl))'/\$1?v=$v'/g" site/*.js site/ui/*.js site/studio/*.js
-perl -pi -e "s/(webgl\/\\\$\{name\}\.glsl)/\$1?v=$v/" site/webgl.js
-perl -pi -e "s/\"((?:ui\/|studio\/)?\w+\.js|(?:studio\/)?\w+\.wasm)\"/\"\$1?v=$v\"/g" site/index.html site/layers.html site/studio.html
+perl -pi -e "s/(load\(')((?:studio\/)?\w+\.(?:wasm|wgsl)')/\$1b\/$v\/\$2/g; s/(fetch\(\`)(webgl\/)/\$1b\/$v\/\$2/" site/*.js site/ui/*.js site/studio/*.js
+perl -pi -e "s/\"((?:ui\/|studio\/)?\w+\.js|(?:studio\/)?\w+\.wasm)\"/\"b\/$v\/\$1\"/g" site/index.html site/layers.html site/studio.html
+perl -0pi -e 'BEGIN { open F, "tools/missed.js"; local $/; $m = <F> } s/<!-- missed -->\n/<script>\n$m<\/script>\n/ or die "missed"' site/index.html site/layers.html site/studio.html
+mkdir -p "site/b/$v/studio"
+mv site/*.js site/surface.wasm site/ui site/webgl "site/b/$v/"
+mv site/studio/*.js site/studio/*.wasm site/studio/*.wgsl "site/b/$v/studio/"
