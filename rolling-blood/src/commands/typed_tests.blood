@@ -180,6 +180,27 @@ test "help knows every command, and says when it doesn't know a word" {
     for p in (rolling.look.Look {}).pairs() { assert page.contains(p.0) }
 }
 
+test "help for one edit is about that one" {
+    for c in [
+        "cut", "split", "merge", "add", "zoom", "track", "camera", "caption", "music", "change", "move", "copy", "remove", "clip"
+        "undo", "redo", "timeline", "path"
+    ] {
+        let page = rolling.help.topic(c)
+        let lines = page.lines()
+        assert lines.len() < 20 && lines[0].starts_with("rolling ") && page.contains("`rolling help edit`")
+        let named = if c == "path" { "camera" } else { c }
+        assert lines[0].contains(named) || c == "clip" && page.contains("TAKE clip")
+        for other in ["cut", "zoom", "music"] {
+            if other != named { assert !page.contains("rolling $other TAKE") }
+        }
+    }
+    // Lines under a command go with it.
+    assert rolling.help.topic("cut").contains("--clear starts over")
+        && rolling.help.topic("add").contains("--over 4-7.5")
+    assert rolling.help.topic("edit").contains("rolling cut TAKE")
+        && rolling.help.topic("edit").contains("rolling music TAKE")
+}
+
 test "limits are said the way people write numbers" {
     assert rolling.look.said(30.0) == "30"
         && rolling.look.said(0.08) == "0.08"
