@@ -6,6 +6,19 @@ namespace rolling.capture
 pub fn Recorder.clock(r: Recorder) -> f64 needs { rolling.mac.C, std.Unsafe } {
     rolling.mac.C.now() - rolling.mac.peek<f64>(r.state + FIRST)
 }
+/// How many pictures a second macOS sent, or 0 when that can't be told. A window that stands still has few new
+/// ones, which isn't the same as missing some, so word that nothing changed counts as well.
+pub fn Recorder.pace(r: Recorder) -> f64 needs { rolling.mac.C, std.Unsafe } {
+    pace(rolling.mac.peek<u64>(r.state + TICKS), rolling.mac.peek<u64>(r.state + STILL), r.clock())
+}
+
+fn pace(ticks: u64, still: u64, seconds: f64) -> f64 {
+    if seconds < 1.0 { return 0.0 }
+    let each = ticks.to_f64() / seconds
+    // Without any such word, few pictures may only mean that little moved.
+    if still == 0 && each < 10.0 { 0.0 } else { each }
+}
+
 /// Why macOS ended the recording early, or empty while it runs.
 pub fn Recorder.cut(r: Recorder) -> str needs { rolling.mac.C, std.Unsafe } {
     if rolling.mac.peek<u64>(r.state + ENDED) == 0 {

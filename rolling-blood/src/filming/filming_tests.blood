@@ -14,7 +14,9 @@ fn a_track(w: f64, h: f64) -> rolling.track.Track {
 fn pretend(state: u64) -> Recorder {
     let none = rolling.mac.NIL
     Recorder {
-        windows: [], corners: [], track: a_track(800.0, 600.0), stream: none, listener: none, config: none
+        windows: [], corners: [], track: a_track(
+            800.0, 600.0
+        ), wide: 1600, tall: 1200, fps: 60, stream: none, listener: none, config: none
         follows: false, away: 0.0, until: 0.0, corner: rolling.mac.Point { x: 0.0, y: 0.0 }
         desk: box(0.0, 0.0, 0.0, 0.0), odd_for: 0, odd: "", board: [], writer: none, input: none, sound: none
         delegate: none, state, origin: rolling.mac.Point { x: 0.0, y: 0.0 }, origin_at: -1.0, held: []
@@ -117,6 +119,17 @@ test "a click is in the app whose window is there" {
     assert window_at(windows, corners, rolling.mac.Point { x: 740.0, y: 60.0 }) == .Some(1)
     // Between them there is nothing.
     assert window_at(windows, corners, rolling.mac.Point { x: 520.0, y: 60.0 }) == .None
+}
+
+test "a window that stands still isn't taken for a slow Mac" {
+    // Ten seconds with 40 new pictures, and word 560 times that nothing changed.
+    assert pace(600, 560, 10.0) == 60.0
+    assert pace(250, 30, 10.0) == 25.0
+    // Moving all the time, so there was never such word.
+    assert pace(250, 0, 10.0) == 25.0
+    // A few pictures and no word at all say nothing about the Mac.
+    assert pace(40, 0, 10.0) == 0.0
+    assert pace(20, 0, 0.4) == 0.0
 }
 
 test "a recording that goes quiet, or that macOS ends, is noticed" {

@@ -39,6 +39,10 @@ pub struct Recorder {
     pub windows: Vec<Window>
     pub corners: Vec<rolling.mac.Point>
     pub track: rolling.track.Track
+    /// The size of the movie in pixels, and how many pictures a second were asked for.
+    pub wide: i64
+    pub tall: i64
+    pub fps: u64
     stream: rolling.mac.Obj
     /// A second stream, only for the sound of other apps.
     listener: rolling.mac.Obj
@@ -140,7 +144,7 @@ pub fn start(plan: Plan, dir: str) -> Recorder needs { rolling.mac.C, Callbacks,
         fail Failed { why: "The window sent no picture. Is it minimised?" }
     }
     Recorder {
-        windows, corners, track, stream, listener, config: cfg, follows: screen.raw != 0 && !whole && targets.len() == 1
+        windows, corners, track, wide: w, tall: h, fps: plan.fps, stream, listener, config: cfg, follows: screen.raw != 0 && !whole && targets.len() == 1
         away: 0.0, until: 0.0, corner, desk: if screen.raw == 0 {
             rolling.mac.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
         } else {

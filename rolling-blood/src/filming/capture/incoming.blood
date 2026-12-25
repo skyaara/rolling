@@ -14,6 +14,10 @@ const REASON: u64 = 56
 const HEARD: u64 = 64
 /// When sound worth hearing last arrived.
 const LOUD: u64 = 72
+/// How often macOS sent a picture that was kept, or word that nothing had changed, and how many of those were
+/// only word.
+const TICKS: u64 = 80
+const STILL: u64 = 88
 const STATE_BYTES: u64 = 96
 /// Something arrives many times a second, even from a still and silent window. This long without
 /// anything means macOS has dropped the recording, which it can do without saying so.
@@ -61,9 +65,16 @@ pub fn on_frame(
             if rolling.mac.C.get_bool(input, rolling.mac.C.sel(c"isReadyForMoreMediaData"))
                     && rolling.mac.C.with_bool(input, rolling.mac.C.sel(c"appendSampleBuffer:"), sample) {
                 rolling.mac.poke<u64>(at + FRAMES, n + 1)
+                rolling.mac.poke<u64>(at + TICKS, rolling.mac.peek<u64>(at + TICKS) + 1)
             } else {
                 rolling.mac.poke<u64>(at + DROPPED, rolling.mac.peek<u64>(at + DROPPED) + 1)
             }
+        }
+        // 1 is that nothing changed. Before the first picture there is nothing to count from.
+        if kind == 0 && rolling.mac.peek<u64>(rolling.mac.C.extra_bytes(this) + FRAMES) > 0 && sent_as(sample) == 1 {
+            let at = rolling.mac.C.extra_bytes(this)
+            rolling.mac.poke<u64>(at + TICKS, rolling.mac.peek<u64>(at + TICKS) + 1)
+            rolling.mac.poke<u64>(at + STILL, rolling.mac.peek<u64>(at + STILL) + 1)
         }
         // Sound arrives on the same queue, so it can't race the first frame that opens the movie.
         if kind == 1 && rolling.mac.C.sample_ok(sample) {
@@ -99,11 +110,14 @@ fn is_loud(sample: rolling.mac.Obj) -> bool needs { rolling.mac.C, std.Unsafe } 
 }
 
 /// ScreenCaptureKit also sends "nothing changed" samples with no picture; status 0 means a frame.
-fn is_complete(sample: rolling.mac.Obj) -> bool needs { rolling.mac.C } {
+fn is_complete(sample: rolling.mac.Obj) -> bool needs { rolling.mac.C } { sent_as(sample) == 0 }
+
+/// What macOS says of a picture it sends, or -1 when it says nothing.
+fn sent_as(sample: rolling.mac.Obj) -> i64 needs { rolling.mac.C } {
     let notes = rolling.mac.C.sample_notes(sample, false)
-    if rolling.mac.count(notes) == 0 { return false }
+    if rolling.mac.count(notes) == 0 { return -1 }
     let status = field(rolling.mac.item(notes, 0), "SCStreamUpdateFrameStatus")
-    status.raw != 0 && rolling.mac.C.get_i64(status, rolling.mac.C.sel(c"longLongValue")) == 0
+    if status.raw == 0 { -1 } else { rolling.mac.C.get_i64(status, rolling.mac.C.sel(c"longLongValue")) }
 }
 
 fn delegate_class() -> rolling.mac.Obj needs { rolling.mac.C, Callbacks } {
