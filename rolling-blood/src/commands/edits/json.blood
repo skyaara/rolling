@@ -17,7 +17,7 @@ fn all_json(o: Open) -> str {
     parts.push("\"music\":${music_json(o, rows)}")
     parts.push(done_json(o))
     parts.push(
-        "\"look\":{${std.text.join(["\"${p.0}\":${text_of(p.1)}" for p in o.look.pairs() if p.0 != "preset"], ",")}}"
+        "\"look\":${as_json(o.look)}"
     )
     // By itself, since the look says all there is, also once the preset is gone.
     parts.push("\"preset\":${text_of(o.look.base)}")

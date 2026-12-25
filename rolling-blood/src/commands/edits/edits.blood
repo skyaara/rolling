@@ -149,7 +149,7 @@ fn dressed(
     mut o: Open, mut w: Words
 ) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Usage, Oops, std.sys.IoError } {
     if w.options.is_empty() {
-        for p in o.look.pairs() { out("${p.0}\t${p.1}") }
+        for p in o.look.settings() { out("${p.0}\t${p.1}") }
         return
     }
     o.look = w.look(o.look)?

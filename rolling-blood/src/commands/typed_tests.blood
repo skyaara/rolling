@@ -202,3 +202,27 @@ test "a window's top can't be cut off, and there is one name for each option" {
         assert refused
     }
 }
+
+test "each setting is told once, as it is in use" {
+    for given in [
+        ("sea", "sea"), ("#112233,#445566", "#112233,#445566"), ("#112233,#445566,#778899", "#112233,#445566,#778899")
+        ("/w/wall.png", "/w/wall.png"), ("aura", "shader"), ("desktop", "desktop"), ("none", "none")
+    ] {
+        for place in ["below", "0.25,0.75"] {
+            let l = rolling.look.Look {}
+            // What was chosen before is still kept, and not told.
+            for v in ["ember", "#000000,#ffffff", "/w/old.png", given.0.clone()] { l.set("background", v)? }
+            l.set("caption-place", "0.1,0.2")?
+            l.set("caption-place", place)?
+            let all = l.settings()
+            let again = rolling.look.Look {}
+            for i in 0..all.len() {
+                for k in i + 1..all.len() { assert all[i].0 != all[k].0 }
+                if all[i].0 == "background" { assert all[i].1 == given.1 }
+                if all[i].0 == "caption-place" { assert all[i].1 == place }
+                again.set(all[i].0, all[i].1)?
+            }
+            assert again.settings() == all && again.ground == l.ground && again.caption_place == l.caption_place
+        }
+    }
+}
