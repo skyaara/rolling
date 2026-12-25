@@ -38,6 +38,20 @@ test "a missing value and an unknown option are mistakes" {
         rolling.cli.Usage { why } => why
     }
     assert why == "--for needs a value."
+    // One no command has isn't said to need something.
+    for x in [
+        ("dry-run", "There's no option called --dry-run here."), ("cap", "There's no option called --cap here.")
+        ("clea", "There's no option called --clea here. Did you mean --clear?")
+        ("join.soft", "--join.soft needs a value."), ("app", "--app needs a value.")
+    ] {
+        let said = try {
+            let _ = rolling.cli.read(["Lisbon", "--${x.0}"])?
+            ""
+        } catch {
+            rolling.cli.Usage { why } => why
+        }
+        assert said == x.1
+    }
     let left = words("list --nonsense 3")?
     let said = try {
         left.done()?

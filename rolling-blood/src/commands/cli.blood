@@ -28,6 +28,15 @@ const FLAGS: [str; 11] = [
     "space", "behind", "fill", "fade", "2x", "window-buttons", "sound", "clicks", "keys", "captions", "resting"
 ]
 
+/// Options that take a value and aren't written with their dashes in the help.
+const UNTOLD: [str; 5] = ["app", "apps", "role", "language", "change"]
+
+/// Whether any command has an option by this name. A shader's own, such as `join.soft`, go by what is before the dot.
+fn is_option(name: str) -> bool {
+    let whole = name.split(".")[0].clone()
+    one_of(UNTOLD, whole) || rolling.help.mentions("--$whole")
+}
+
 fn one_of(all: [str], word: str) -> bool {
     for a in all { if a == word { return true } }
     false
@@ -66,7 +75,8 @@ pub fn read(args: Vec<str>) -> Words fails { Usage } {
             continue
         }
         if i >= args.len() {
-            fail Usage { why: "--$name needs a value.${nearly(name, [s.clone() for s in SWITCHES], "--")}" }
+            let what = if is_option(name) { "--$name needs a value." } else { "There's no option called --$name here." }
+            fail Usage { why: "$what${nearly(name, [s.clone() for s in SWITCHES], "--")}" }
         }
         out.options.push((name, next))
         i += 1

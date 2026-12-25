@@ -599,6 +599,21 @@ pub fn knows(name: str) -> bool {
     false
 }
 
+/// Whether any page has a word such as `--size`, and not only a longer one that begins like it.
+pub fn mentions(word: str) -> bool {
+    for p in PAGES {
+        let from: u64 = 0
+        loop {
+            from = p.1.find_from(word, from) catch { NotFound => break }
+            from += word.len()
+            if from >= p.1.len() { return true }
+            let next = p.1.byte(from)
+            if next != '-' && !(next >= 'a' && next <= 'z') { return true }
+        }
+    }
+    false
+}
+
 /// The page on a topic or a command. One nobody has heard of gets the first page.
 pub fn topic(name: str) -> str {
     let page = "main"
