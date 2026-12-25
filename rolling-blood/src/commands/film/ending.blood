@@ -3,6 +3,12 @@ namespace rolling.cli
 
 const BY_YOU: str = "you stopped it"
 
+/// What there is to wait for once filming is over, or empty.
+pub fn waiting_for(phase: str) -> str {
+    if phase == "saving" { return "Filming is over. Saving the recording." }
+    if phase == "rendering" { "Making the video." } else { "" }
+}
+
 /// What went wrong with a take that was still saved, or empty.
 fn caveat(away: f64, ended: str) -> str {
     if !ended.is_empty() && ended != BY_YOU { return "Filming stopped by itself: $ended. What was filmed is saved." }
@@ -19,6 +25,26 @@ pub fn brief(away: f64, ended: str) -> str {
     "$why. What was filmed is saved."
 }
 
+/// How sharp and how smooth a film came out, and what to do when it is either too little. `points` is how wide the
+/// picture is as the video counts, `pace` how many of the `fps` pictures a second there were, or 0 when that isn't
+/// known, and `alone` whether it is of one window.
+pub fn came_out(wide: i64, tall: i64, points: f64, pace: f64, fps: u64, alone: bool) -> Vec<str> {
+    let smooth = std.f64.min(std.f64.round(pace), fps.to_f64()).to_u64()
+    let out: Vec<str> = ["$wide × $tall pixels${if smooth > 0 { ", $smooth pictures a second" } else { "" }}."]
+    if points > 0.0 && wide.to_f64() / points < 1.9 {
+        out.push(
+            "That is fewer pixels than a Retina screen has, so close-ups will look soft. ${if alone { "Film it again with --2x for more." } else { "Film it on a Retina screen for more." }}",
+        )
+    }
+    // Many screens show no more than 60, whatever is asked for.
+    if smooth > 0 && smooth.to_f64() < std.f64.min(fps.to_f64(), 60.0) * 0.8 {
+        out.push(
+            "It should have been $fps a second, but the Mac was too busy, so movement may look jerky. Close other apps and film it again.",
+        )
+    }
+    out
+}
+
 /// Finishes a take: closes the movie, notes what could be heard, and does what was asked for along
 /// the way that needs the whole of it. It is marked as finished only at the very end.
 fn finish(
@@ -26,7 +52,12 @@ fn finish(
 ) needs {
     rolling.mac.C, rolling.follow.Pixels, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
 } fails { rolling.capture.Failed, std.sys.IoError } {
+    // Closing the movie and listening to all of it takes a while on a busy Mac.
+    say(waiting_for("saving"))
     rolling.control.reached("saving")
+    let made = came_out(
+        r.wide, r.tall, r.track.width / dense, r.pace(), r.fps, r.windows.len() == 1 && !r.track.whole
+    )
     let asked = std.mem.replace(mut r.asked, [])
     let chases = r.chases.clone()
     let track = rolling.capture.stop(move r)?
@@ -58,6 +89,7 @@ fn finish(
     track.denser(dense)
     rolling.take.save(dir, track)?
     rolling.take.finished(dir)
+    for m in made { say(m) }
 }
 
 /// Finds where the thing at a spot went, and has the camera follow it. `false` when there is

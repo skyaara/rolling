@@ -48,7 +48,7 @@ rolling record APP [APP...]        film an app by name, or a window by its numbe
   --size WxH                       size the window first
   --layout row|column|grid|free    how several windows are placed; --gap N between them
   --for 30s                        stop after this long
-  --no-render                      only film; otherwise the video is made once you stop
+  --no-video                       only film; otherwise the video is made once you stop
   --video FILE, --force            where the video goes, and to replace one there
   --sound off, --sound-from A,B    leave the sound out, or hear other apps instead
   --fps N, --codec hevc|prores     how it is recorded
@@ -151,6 +151,9 @@ wait. A line written out in full never waits.
 fails on a name that isn't there, and lists those a step before may still bring up. It can't go past the
 first `read`, `has` or `find`.
 
+A step that can't be done ends the script. It says which line, what in the app comes closest to what wasn't found,
+and where there is a picture of that moment. What was filmed until then is kept.
+
 Changing a recording: every change in `rolling help edit` is a function with the same name and options,
 options last: cut split merge add zoom track camera title caption say music beat look change move copy
 remove. What puts something in gives it back, to go on with, whatever its number becomes:
@@ -165,6 +168,7 @@ video() is what `rolling edit TAKE --json` tells, as the changes so far have lef
 cameras, titles, captions, lines, music, clicks and more. What is on its lists can be changed the same way:
 
     for (const c of video().clicks) zoom({ from: c.at - 0.3, to: c.at + 1, x: c.x, y: c.y, scale: 2 })
+    const save = video().clicks.find(c => c.label === 'Save')     // each has its app, label and role too
     for (const t of video().titles) if (t.to - t.from < 1) t.change({ for: 1 })
 
 print(...) shows something in the terminal. A program can open only the scripts and .json files it
@@ -182,7 +186,10 @@ What a step points at:
   'cursor'                                   wherever the pointer is
   { text: 'Save', dx: 10, dy: -4 }           a nudge from what was found
 
-`rolling elements APP` lists the labels, roles and places.
+`rolling elements APP` lists the labels, roles and places. A place is the middle of a thing, counted from the
+window's top left. For a script that sets `zoomed: 2`, halve them; `find` in a script gives them right already.
+`rolling elements APP --png map.png` also saves a picture of the window with a number on each thing in view, and
+puts the same numbers first in the list. Where several have the same role and label, `index` tells them apart.
 
 """
 

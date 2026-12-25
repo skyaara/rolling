@@ -249,3 +249,19 @@ pub fn save(context: rolling.mac.Obj, i: rolling.mac.Obj, to: str) -> bool needs
         0,
     )
 }
+
+/// Saves a Core Graphics picture as a PNG. `false` when it couldn't be.
+pub fn written(one: rolling.mac.Obj, to: str) -> bool needs { rolling.mac.C } {
+    let rep = rolling.mac.C.with(
+        rolling.mac.alloc(c"NSBitmapImageRep"), rolling.mac.C.sel(c"initWithCGImage:"), one
+    )
+    defer rolling.mac.C.release(rep)
+    // 4 is a PNG.
+    let data = rolling.mac.C.packed(
+        rep, rolling.mac.C.sel(c"representationUsingType:properties:"), 4, rolling.mac.dict()
+    )
+    data.raw != 0
+        && rolling.mac.C.saved(
+        data, rolling.mac.C.sel(c"writeToURL:atomically:"), rolling.mac.file_url(to), true
+    )
+}

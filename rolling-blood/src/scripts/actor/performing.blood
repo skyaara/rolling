@@ -144,6 +144,9 @@ fn played(
             a.turn(mut s, s.r.clock())?
             let sample = rolling.track.Sample { t: s.r.clock(), x: a.hand.x, y: a.hand.y, down: a.down || was }
             if a.lane == 0 { s.r.track.samples.push(sample) } else { s.r.track.others[a.lane - 1].samples.push(sample) }
+            s.r.wonder(
+                a.lane, s.r.windows[a.who].pid, a.hand.x + s.r.origin.x, a.hand.y + s.r.origin.y, a.down || was
+            )
             if !a.done { left = true }
             // One pointer's steps are enough to follow.
             if a.lane == 0 && a.next != a.told {

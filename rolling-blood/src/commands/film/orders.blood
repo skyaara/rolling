@@ -75,19 +75,18 @@ pub fn stop() needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio } fa
     rolling.control.order(n.pid, "stop")?
     let until = rolling.mac.C.now() + 60.0
     let folder = n.folder.clone()
-    let said = false
+    let said = ""
     loop {
         let .Some(now) = rolling.control.now() else { break }
         // Another may have begun already.
         if now.pid != n.pid { break }
         if !now.folder.is_empty() { folder = now.folder.clone() }
         // A long video takes as long as it takes.
-        if now.phase == "rendering" {
-            until = rolling.mac.C.now() + 60.0
-            if !said {
-                said = true
-                say("Filming is over. Making the video.")
-            }
+        if now.phase == "rendering" { until = rolling.mac.C.now() + 60.0 }
+        let what = waiting_for(now.phase)
+        if !what.is_empty() && what != said {
+            say(what)
+            said = what
         }
         if rolling.mac.C.now() > until { fail Oops { why: "It was asked to stop, but hasn't finished saving yet." } }
         let _ = rolling.mac.C.usleep(100_000)

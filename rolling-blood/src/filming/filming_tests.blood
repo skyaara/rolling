@@ -14,11 +14,13 @@ fn a_track(w: f64, h: f64) -> rolling.track.Track {
 fn pretend(state: u64) -> Recorder {
     let none = rolling.mac.NIL
     Recorder {
-        windows: [], corners: [], track: a_track(800.0, 600.0), stream: none, listener: none, config: none
+        windows: [], corners: [], track: a_track(
+            800.0, 600.0
+        ), wide: 1600, tall: 1200, fps: 60, stream: none, listener: none, config: none
         follows: false, away: 0.0, until: 0.0, corner: rolling.mac.Point { x: 0.0, y: 0.0 }
         desk: box(0.0, 0.0, 0.0, 0.0), odd_for: 0, odd: "", board: [], writer: none, input: none, sound: none
         delegate: none, state, origin: rolling.mac.Point { x: 0.0, y: 0.0 }, origin_at: -1.0, held: []
-        listens: false, chases: [], asked: []
+        listens: false, chases: [], asker: rolling.asking.silent(), asked: []
     }
 }
 
@@ -104,6 +106,30 @@ test "a window is only called odd when it was resized or left its screen" {
     assert oddity(box(100.0, -400.0, 800.0, 600.0), 800.0, 600.0, desk).contains("another screen")
     // One filmed by itself has no screen to leave.
     assert oddity(box(9000.0, 100.0, 800.0, 600.0), 800.0, 600.0, box(0.0, 0.0, 0.0, 0.0)).is_empty()
+}
+
+test "a click is in the app whose window is there" {
+    let windows: Vec<Window> = [
+        a_window("Notes", box(0.0, 0.0, 400.0, 300.0)), a_window("Orders", box(0.0, 0.0, 200.0, 100.0))
+    ]
+    let corners: Vec<rolling.mac.Point> = [
+        rolling.mac.Point { x: 100.0, y: 50.0 }, rolling.mac.Point { x: 540.0, y: 50.0 }
+    ]
+    assert window_at(windows, corners, rolling.mac.Point { x: 120.0, y: 340.0 }) == .Some(0)
+    assert window_at(windows, corners, rolling.mac.Point { x: 740.0, y: 60.0 }) == .Some(1)
+    // Between them there is nothing.
+    assert window_at(windows, corners, rolling.mac.Point { x: 520.0, y: 60.0 }) == .None
+}
+
+test "a window that stands still isn't taken for a slow Mac" {
+    // Ten seconds with 40 new pictures, and word 560 times that nothing changed.
+    assert pace(600, 560, 10.0) == 60.0
+    assert pace(250, 30, 10.0) == 25.0
+    // Moving all the time, so there was never such word.
+    assert pace(250, 0, 10.0) == 25.0
+    // A few pictures and no word at all say nothing about the Mac.
+    assert pace(40, 0, 10.0) == 0.0
+    assert pace(20, 0, 0.4) == 0.0
 }
 
 test "a recording that goes quiet, or that macOS ends, is noticed" {
@@ -274,6 +300,76 @@ test "a control is known by its plain name, by macOS's own, and by nothing else"
     assert role_fits("AXCheckBox", "switch") && role_fits("AXCheckBox", "CheckBox")
     assert role_fits("AXPopUpButton", "menu") && role_fits("AXMenuButton", "MENU")
     assert !role_fits("AXMenuItem", "menu") && !role_fits("AXCheckBox", "radio") && !role_fits("AXButton", "banana")
+}
+
+fn named(role: str, label: str) -> Named { Named { role: role.clone(), label: label.clone() } }
+
+test "what is clicked goes by its own name, or by the words in it" {
+    let a = known_as([named("AXButton", "Save")])
+    assert a.role == "AXButton" && a.label == "Save"
+    // Words in a link: the link is what is clicked.
+    let b = known_as([named("AXStaticText", "Read more"), named("AXGroup", ""), named("AXLink", "")])
+    assert b.role == "AXLink" && b.label == "Read more"
+    // In a list, the words are all there is.
+    let c = known_as([named("AXImage", ""), named("AXStaticText", "Groceries"), named("AXCell", "")])
+    assert c.role == "AXStaticText" && c.label == "Groceries"
+    let d = known_as([])
+    assert d.role.is_empty() && d.label.is_empty()
+}
+
+test "what somebody typed is never taken for a name" {
+    // The words in a field are a thing of their own, inside it.
+    let a = known_as([named("AXStaticText", "my password"), named("AXGroup", ""), named("AXTextField", "Password")])
+    assert a.role == "AXTextField" && a.label == "Password"
+    let b = known_as([named("AXStaticText", "my password"), named("AXTextArea", "")])
+    assert b.role == "AXTextArea" && b.label.is_empty()
+}
+
+test "a label is told on one line, and cut between letters when it is long" {
+    assert brief("Save\nas") == "Save as"
+    let long = brief(std.text.join(["é" for _ in 0..60], ""))
+    assert long.ends_with("é…") && long.len() < 90
+}
+
+fn a_thing(role: str, label: str) -> Thing {
+    Thing {
+        role: role.clone()
+        label: label.clone()
+        value: ""
+        id: ""
+        place: rolling.mac.Rect { x: 0.0, y: 0.0, w: 9.0, h: 9.0 }
+    }
+}
+
+test "the names closest to one that isn't there come first" {
+    let names: Vec<str> = ["Open", "Save all", "Cancel", "Sava", "save", "Save", "", "Share", "Save all"]
+    assert closest("Save", names, 3) == ["save", "Save", "Save all"]
+    assert closest("Svae", ["Open", "Cancel", "Save"], 1) == ["Save"]
+    // A letter alone is in nearly everything.
+    assert closest("Save", ["a", "Sove"], 1) == ["Sove"]
+    assert closest("Save", [], 3).is_empty()
+    assert closest("Save", [std.text.join(["Save it" for _ in 0..20], " "), "Open"], 3) == ["Open"]
+}
+
+test "what isn't found is answered with what there is" {
+    let all: Vec<Thing> = [
+        a_thing("Button", "Save as"), a_thing("StaticText", "Saved"), a_thing("MenuButton", "Share"), a_thing(
+            "Button", "Go"
+        )
+    ]
+    assert instead(
+        Wanted { text: "Sav as" }, all
+    ) == " The closest names there are \"Save as\", \"Saved\" and \"Share\"."
+    // Of the kind that was asked for, when there are any.
+    assert instead(
+        Wanted { text: "Shar", role: "button" }, all
+    ) == " The closest names there are \"Save as\" and \"Go\"."
+        || instead(
+        Wanted { text: "Shar", role: "button" }, all
+    ) == " The closest names there are \"Go\" and \"Save as\"."
+    assert instead(Wanted { text: "Share", role: "button" }, all) == " There is one, but its role is MenuButton."
+    assert instead(Wanted { text: "Go", index: 1 }, all) == " There is only one."
+    assert instead(Wanted { text: "Go" }, []).is_empty() && instead(Wanted { role: "slider" }, all).is_empty()
 }
 
 /// What is kept of a recording.

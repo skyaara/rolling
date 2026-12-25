@@ -1,0 +1,161 @@
+/// What the pointer is over, asked of the app while it is filmed, so that the video can draw a hand over a link and
+/// a bar over text.
+///
+/// An app may take its time to answer, and filming must not wait for it. So the question is put on a queue of its own,
+/// one at a time, and what filming does is only to look whether the answer has come.
+namespace rolling.asking
+
+/// What filming and the queue tell each other: the app, the place, the answer, and the flag that says whose it is.
+/// Filming writes only while the flag is up, and the queue only until it puts the flag up again.
+const APP: u64 = 0
+const X: u64 = 8
+const Y: u64 = 16
+const ANSWER: u64 = 24
+const FLAG: u64 = 32
+const BYTES: u64 = 40
+
+/// Seconds between two questions about one pointer, and between two while it stands still, when what is under it
+/// may still change.
+const EVERY: f64 = 0.05
+const RESTING: f64 = 0.4
+/// How long an app may take to answer one thing, and how long it is left alone when it took longer.
+const PATIENCE: f64 = 0.2
+const SULK: f64 = 2.0
+/// How many things around one are looked at. A link's words lie inside it.
+const AROUND: u64 = 4
+
+/// The app didn't say.
+const NOTHING: u64 = 9
+
+/// What to draw for a thing and what it is in, from the inside out.
+pub fn shape_for(roles: Vec<str>, upright: bool) -> rolling.track.Shape {
+    for r in roles {
+        if r == "AXLink" { return .Hand }
+        if rolling.ax.is_typed_in(r) { return .Text }
+        // A bar that stands between two sides is pulled across.
+        if r == "AXSplitter" { return if upright { .Across } else { .Along } }
+        // Inside a field or a link these are still themselves.
+        if r == "AXScrollBar" || rolling.ax.is_pressed(r) { return .Arrow }
+    }
+    .Arrow
+}
+
+/// Asks what is at the place that was written down. Runs on the queue, never where filming goes on.
+@c_fn("rolling_ask")
+pub fn on_ask(at: u64) {
+    provide { std.Unsafe, rolling.mac.C } {
+        let pool = rolling.mac.C.pool_push()
+        let e = rolling.ax.at(
+            rolling.mac.peek<rolling.mac.Obj>(at + APP), rolling.mac.peek<f64>(at + X), rolling.mac.peek<f64>(at + Y)
+        )
+        rolling.mac.poke<u64>(at + ANSWER, if e.raw == 0 { NOTHING } else { around(e).number() })
+        rolling.mac.C.pool_pop(pool)
+        let _ = rolling.mac.C.sem_signal(rolling.mac.peek<rolling.mac.Obj>(at + FLAG))
+    }
+}
+
+/// What to draw over something, which it releases.
+fn around(e: rolling.mac.Obj) -> rolling.track.Shape needs { rolling.mac.C, std.Unsafe } {
+    let roles: Vec<str> = []
+    let upright = false
+    let now = e
+    for i in 0..AROUND {
+        let _ = rolling.mac.C.ax_patience(now, PATIENCE.to_f32())
+        let role = rolling.ax.words(now, "AXRole")
+        if role.is_empty() || role == "AXWindow" || role == "AXWebArea" { break }
+        if role == "AXSplitter" { upright = rolling.ax.words(now, "AXOrientation") == "AXVerticalOrientation" }
+        roles.push(role)
+        let next = rolling.ax.attribute(now, "AXParent")
+        rolling.mac.C.cf_release(now)
+        now = next
+        if now.raw == 0 { break }
+    }
+    if now.raw != 0 { rolling.mac.C.cf_release(now) }
+    shape_for(roles, upright)
+}
+
+/// A question that was put: about which pointer, when, and where it was.
+@derive(Copy)
+struct Put { lane: u64, t: f64, x: f64, y: f64 }
+
+pub struct Asker {
+    at: u64
+    queue: rolling.mac.Obj
+    /// What the queue runs: `on_ask`.
+    work: u64
+    /// The apps by their number, apart from those a script uses: how long one waits is kept with it.
+    apps: Vec<(i32, rolling.mac.Obj)>
+    /// The question there is no answer to yet, and the last one about each pointer.
+    open: Option<Put>
+    last: Vec<Put>
+    quiet_until: f64
+}
+
+/// One that asks nothing, for where there is nothing to ask.
+pub fn silent() -> Asker {
+    Asker { at: 0, queue: rolling.mac.NIL, work: 0, apps: [], open: .None, last: [], quiet_until: 0.0 }
+}
+
+/// One that asks these apps, by running `work`.
+pub fn start(pids: Vec<i32>, work: u64) -> Asker needs { rolling.mac.C, std.Unsafe } {
+    if rolling.mac.C.ax_trusted() { ready(pids, work) } else { silent() }
+}
+
+fn ready(pids: Vec<i32>, work: u64) -> Asker needs { rolling.mac.C, std.Unsafe } {
+    let a = silent()
+    a.work = work
+    a.at = rolling.mac.C.calloc(1, BYTES)
+    rolling.mac.poke<rolling.mac.Obj>(a.at + FLAG, rolling.mac.C.sem_new(0))
+    a.queue = rolling.mac.C.queue_new(c"rolling.asking", 0)
+    for pid in pids {
+        let known = false
+        for p in a.apps { if p.0 == pid { known = true } }
+        if known { continue }
+        let app = rolling.mac.C.ax_app(pid)
+        let _ = rolling.mac.C.ax_patience(app, PATIENCE.to_f32())
+        a.apps.push((pid, app))
+    }
+    a
+}
+
+/// Whether to ask about a pointer again, `t` seconds in.
+fn is_due(last: Vec<Put>, lane: u64, x: f64, y: f64, t: f64) -> bool {
+    for p in last {
+        if p.lane == lane {
+            let moved = std.f64.abs(p.x - x) >= 1.0 || std.f64.abs(p.y - y) >= 1.0
+            return t - p.t >= if moved { EVERY } else { RESTING }
+        }
+    }
+    true
+}
+
+/// Asks what is under pointer `lane` at a place on the screen, in the app `pid`, unless a question is still open or
+/// it is too soon. Returns at once.
+pub fn Asker.ask(mut a: Asker, lane: u64, pid: i32, x: f64, y: f64, t: f64) needs { rolling.mac.C, std.Unsafe } {
+    if a.at == 0 || a.open.is_some() || t < a.quiet_until || !is_due(a.last, lane, x, y, t) { return }
+    for app in a.apps {
+        if app.0 != pid { continue }
+        rolling.mac.poke<rolling.mac.Obj>(a.at + APP, app.1)
+        rolling.mac.poke<f64>(a.at + X, x)
+        rolling.mac.poke<f64>(a.at + Y, y)
+        let put = Put { lane, t, x, y }
+        a.open = .Some(put)
+        a.last = [p for p in a.last if p.lane != lane]
+        a.last.push(put)
+        rolling.mac.C.async(a.queue, a.at, a.work)
+        return
+    }
+}
+
+/// The answer that has come, if one has: which pointer it is about, when that was asked, and what to draw. It never
+/// waits for one.
+pub fn Asker.answer(
+    mut a: Asker, t: f64
+) -> Option<(u64, f64, rolling.track.Shape)> needs { rolling.mac.C, std.Unsafe } {
+    let put = a.open?
+    if rolling.mac.C.sem_wait(rolling.mac.peek<rolling.mac.Obj>(a.at + FLAG), 0) != 0 { return .None }
+    a.open = .None
+    if t - put.t >= PATIENCE { a.quiet_until = t + SULK }
+    let n = rolling.mac.peek<u64>(a.at + ANSWER)
+    .Some((put.lane, put.t, if n == NOTHING { .Arrow } else { rolling.track.SHAPES[n] }))
+}

@@ -84,9 +84,7 @@ fn can_begin(
 struct Video { make: bool, to: str, force: bool }
 
 fn video_of(mut w: Words) -> Video needs { std.sys.Env, std.sys.Fs } fails { Oops } {
-    let no = w.has("no-video")
-    let nor = w.has("no-render")
-    let v = Video { make: !no && !nor, to: full(w.take("video") ?? ""), force: w.has("force") }
+    let v = Video { make: !w.has("no-video"), to: full(w.take("video") ?? ""), force: w.has("force") }
     if v.make && !v.to.is_empty() && !v.force { is_clear(v.to)? }
     v
 }

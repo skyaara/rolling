@@ -210,6 +210,90 @@ pub fn search(root: rolling.mac.Obj, wanted: Wanted) -> Option<Found> needs { ro
     out
 }
 
+/// The element at a spot in an app, kept until released, or nil.
+pub fn at(app: rolling.mac.Obj, x: f64, y: f64) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } {
+    let slot = rolling.mac.C.calloc(1, 8)
+    let code = rolling.mac.C.ax_at(app, x.to_f32(), y.to_f32(), slot)
+    let e = rolling.mac.peek<rolling.mac.Obj>(slot)
+    rolling.mac.C.free(slot)
+    if code == 0 { e } else { rolling.mac.NIL }
+}
+
+/// Whether words are typed into something of this role.
+pub fn is_typed_in(role: str) -> bool { role == "AXTextField" || role == "AXTextArea" || role == "AXComboBox" }
+
+const PRESSED: [str; 12] = [
+    "AXButton", "AXLink", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuButton", "AXMenuItem", "AXTab"
+    "AXDisclosureTriangle", "AXSlider", "AXIncrementor", "AXColorWell"
+]
+pub fn is_pressed(role: str) -> bool {
+    for r in PRESSED { if r == role { return true } }
+    false
+}
+
+/// Something, as much of what it says about itself as may be kept: its names, and its own words only when it is
+/// plain text.
+pub struct Named { pub role: str, pub label: str }
+
+/// What was pressed, given what is at that spot and what that is in, from the inside out: the control, called by its
+/// own name or else by the words in it. What is in a field was typed there, so of a field only its name is told.
+pub fn known_as(all: Vec<Named>) -> Named {
+    for n in all { if is_typed_in(n.role) { return n.clone() } }
+    let words = ""
+    for n in all {
+        if words.is_empty() { words = n.label.clone() }
+        if is_pressed(n.role) {
+            return Named { role: n.role.clone(), label: if n.label.is_empty() { words } else { n.label.clone() } }
+        }
+    }
+    for n in all { if !n.label.is_empty() { return n.clone() } }
+    Named { role: "", label: "" }
+}
+
+/// How many things around one are looked at to tell what it is part of. Words in a field can lie a few deep.
+const AROUND: u64 = 7
+
+/// What something that is about to be pressed is called.
+pub fn called(e: rolling.mac.Obj) -> Named needs { rolling.mac.C, std.Unsafe } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let names = questions()
+    let all: Vec<Named> = []
+    let now = rolling.mac.C.retain(e)
+    for i in 0..AROUND {
+        let _ = rolling.mac.C.ax_patience(now, 0.2)
+        let facts = ask(now, names)
+        if facts.raw == 0 { break }
+        let role = if rolling.mac.count(facts) == ASKED.len() { said(rolling.mac.item(facts, 0)) } else { "" }
+        let label = ""
+        // Its value, the third, is what somebody typed, or a number.
+        if !role.is_empty() {
+            for l in [1u64, 2, 3, 4, 6] {
+                if label.is_empty() && (l != 3 || role == "AXStaticText") {
+                    label = said(rolling.mac.item(facts, l)).trim().clone()
+                }
+            }
+        }
+        rolling.mac.C.cf_release(facts)
+        if role.is_empty() || role == "AXWindow" || role == "AXWebArea" { break }
+        let enough = is_typed_in(role) || is_pressed(role)
+        all.push(Named { role, label: brief(label) })
+        if enough { break }
+        let next = attribute(now, "AXParent")
+        rolling.mac.C.cf_release(now)
+        now = next
+        if now.raw == 0 { break }
+    }
+    if now.raw != 0 { rolling.mac.C.cf_release(now) }
+    known_as(all)
+}
+
+/// A label on one line, and not a whole paragraph. It is cut between letters, never inside one.
+pub fn brief(label: str) -> str {
+    let one = label.replace("\n", " ")
+    if one.len() > 80 { "${one[0..one.floor_char_boundary(80)]}…" } else { one }
+}
+
 /// What an element says it holds: its value, or its title.
 pub fn holds(e: rolling.mac.Obj, value: str) -> bool needs { rolling.mac.C, std.Unsafe } {
     for name in ["AXValue", "AXTitle"] { if fits(words(e, name), value) > 0 { return true } }
@@ -265,13 +349,69 @@ pub fn Found.thing(f: Found) -> Thing needs { rolling.mac.C, std.Unsafe } {
     }
 }
 
-/// Everything in `root` with a name, nearest first.
-pub fn list(root: rolling.mac.Obj) -> Vec<Thing> needs { rolling.mac.C, std.Unsafe } {
+/// The names most like the one that was looked for, at most `most` of them, the closest first. One that holds the
+/// other comes before one that is only spelled like it.
+pub fn closest(wanted: str, names: Vec<str>, most: u64) -> Vec<str> {
+    let want = std.text.ascii_lower_str(wanted.trim())
+    let known: Vec<str> = []
+    let all: Vec<(f64, str)> = []
+    for n in names {
+        let name = brief(n.trim())
+        // A whole paragraph is nothing to point at.
+        if name.is_empty() || name.ends_with("…") || known.contains(name) { continue }
+        known.push(name.clone())
+        let low = std.text.ascii_lower_str(name)
+        let long = std.num.max(want.len(), low.len()).to_f64()
+        let short = std.num.min(want.len(), low.len())
+        let far = if short >= 3 && (low.contains(want) || want.contains(low)) {
+            0.3 * (1.0 - short.to_f64() / long)
+        } else {
+            0.3 + rolling.cli.apart(want, low).to_f64() / long
+        }
+        all.push((far, name))
+    }
+    all.sort_by { a, b => rolling.numbers.sooner(a.0, b.0) }
+    [all[i].1.clone() for i in 0..std.num.min(most, all.len())]
+}
+
+/// What to say when nothing in a window was what was looked for: what there is that comes closest. It starts with a
+/// space, or is empty when there is nothing to tell.
+pub fn instead(what: Wanted, all: Vec<Thing>) -> str {
+    let fitting = [t.clone() for t in all if role_fits("AX${t.role}", what.role)]
+    let from = if fitting.is_empty() { [t.clone() for t in all] } else { fitting.clone() }
+    let names: Vec<str> = []
+    let wanted = what.id.clone()
+    if what.text.is_empty() {
+        if wanted.is_empty() { return "" }
+        for t in from { names.push(t.id.clone()) }
+    } else {
+        wanted = what.text.clone()
+        let n: u64 = 0
+        for t in fitting { if fits(t.label, wanted) > 0 { n += 1 } }
+        if what.id.is_empty() && what.index > 0 && n > 0 {
+            return if n == 1 { " There is only one." } else { " There are only $n." }
+        }
+        for t in all {
+            if what.id.is_empty() && fits(t.label, wanted) == 2 && !role_fits("AX${t.role}", what.role) {
+                return " There is one, but its role is ${t.role}."
+            }
+        }
+        for t in from { names.push(t.label.clone()) }
+    }
+    let near = ["\"$n\"" for n in closest(wanted, names, 3)]
+    if near.is_empty() { return "" }
+    let what_of = if what.text.is_empty() { "id" } else { "name" }
+    if near.len() == 1 { return " The closest $what_of there is ${near[0]}." }
+    " The closest ${what_of}s there are ${std.text.join(near.slice(0, near.len() - 1), ", ")} and ${near[near.len() - 1]}."
+}
+
+/// Everything in `root` with a name, nearest first. An app that answers slowly gives what there was time for in
+/// `long` seconds.
+pub fn list(root: rolling.mac.Obj, long: f64 = 8.0) -> Vec<Thing> needs { rolling.mac.C, std.Unsafe } {
     let names = questions()
     let out: Vec<Thing> = []
     let queue: Vec<rolling.mac.Obj> = [rolling.mac.C.retain(root)]
-    // A page that answers slowly gives what there was time for.
-    let until = rolling.mac.C.now() + 8.0
+    let until = rolling.mac.C.now() + long
     let i: u64 = 0
     while i < queue.len() && i < MOST && rolling.mac.C.now() < until {
         let e = queue[i]

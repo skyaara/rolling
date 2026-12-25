@@ -1,0 +1,122 @@
+/// A picture of a window with a number on each thing a script can click, for `rolling elements APP --png FILE`.
+namespace rolling.mapping
+
+/// Things that are clicked themselves, though they aren't controls.
+fn is_row(role: str) -> bool { role == "Cell" || role == "Row" }
+/// Things that may be clicked, or only be part of what is.
+fn is_plain(role: str) -> bool { role == "StaticText" || role == "Image" || role == "Heading" }
+
+fn middle(r: rolling.mac.Rect) -> rolling.mac.Point { rolling.mac.Point { x: r.x + r.w / 2.0, y: r.y + r.h / 2.0 } }
+fn holds(r: rolling.mac.Rect, p: rolling.mac.Point) -> bool {
+    p.x >= r.x && p.y >= r.y && p.x <= r.x + r.w && p.y <= r.y + r.h
+}
+
+/// The number each thing gets, from 1, or 0 for what gets none: what isn't in view in a window at `frame`, what only
+/// holds other things, and the words and pictures inside something that has a number.
+pub fn numbers(all: Vec<rolling.ax.Thing>, frame: rolling.mac.Rect) -> Vec<u64> {
+    let shown: Vec<bool> = [false for _ in 0..all.len()]
+    let have: Vec<rolling.mac.Rect> = []
+    for plain in [false, true] {
+        for i in 0..all.len() {
+            let role = all[i].role.clone()
+            let wanted = if plain {
+                is_plain(role)
+            } else {
+                rolling.ax.is_pressed("AX$role") || rolling.ax.is_typed_in("AX$role") || is_row(role)
+            }
+            let p = middle(all[i].place)
+            if !wanted || !holds(frame, p) { continue }
+            let taken = false
+            for h in have {
+                let q = middle(h)
+                // One thing often comes twice, such as a row and the only cell in it.
+                if plain && holds(h, p) || std.f64.hypot(p.x - q.x, p.y - q.y) < 2.0 { taken = true }
+            }
+            if taken { continue }
+            shown[i] = true
+            have.push(all[i].place)
+        }
+    }
+    let n: u64 = 0
+    let out: Vec<u64> = []
+    for s in shown {
+        if s { n += 1 }
+        out.push(if s { n } else { 0 })
+    }
+    out
+}
+
+/// Which of the things with the same role and label each one is, from 0, as a script's `index` counts them.
+pub fn indexes(all: Vec<rolling.ax.Thing>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..all.len() {
+        let n: u64 = 0
+        for k in 0..i {
+            if all[k].role == all[i].role && std.text.eq_ignore_ascii_case(all[k].label, all[i].label) { n += 1 }
+        }
+        out.push(n)
+    }
+    out
+}
+
+/// How tall the numbers are, in points.
+const SIZE: f64 = 10.0
+
+/// Saves the picture of a window at `frame` with a line round each thing that has a number, and the number on it.
+/// `false` when it couldn't be.
+pub fn save(
+    picture: rolling.mac.Obj, frame: rolling.mac.Rect, all: Vec<rolling.ax.Thing>, numbers: Vec<u64>, to: str
+) -> bool needs { rolling.mac.C } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let w = rolling.mac.C.still_width(picture)
+    let h = rolling.mac.C.still_height(picture)
+    if w == 0 || h == 0 || frame.w < 1.0 { return false }
+    let k = w.to_f64() / frame.w
+    let tall = h.to_f64()
+    let c = rolling.image.canvas(w, h)
+    rolling.mac.C.draw_image(c, rolling.mac.Rect { x: 0.0, y: 0.0, w: w.to_f64(), h: tall }, picture)
+    let red = kit.rgb(0xC8102E)
+    rolling.mac.C.line_width(c, 1.5 * k)
+    // Every line before any number, so that no line runs through one.
+    for i in 0..all.len() {
+        if numbers[i] == 0 { continue }
+        let p = all[i].place
+        let box = rolling.mac.Rect {
+            x: (p.x - frame.x) * k, y: tall - (p.y + p.h - frame.y) * k, w: p.w * k, h: p.h * k
+        }
+        let edge = rolling.mac.C.round_rect(box, 0.0, 0.0, 0)
+        rolling.mac.C.add_path(c, edge)
+        rolling.mac.C.stroke_color(c, red.r, red.g, red.b, 1.0)
+        // 2 is only the line.
+        rolling.mac.C.draw_path(c, 2)
+        rolling.mac.C.cf_release(edge)
+    }
+    let face = rolling.caption.font("", 3, SIZE * k)
+    let white = rolling.mac.C.color(1.0, 1.0, 1.0, 1.0)
+    for i in 0..all.len() {
+        if numbers[i] == 0 { continue }
+        let p = all[i].place
+        let (line, wide) = rolling.caption.line("${numbers[i]}", face, white)
+        let plate_w = wide + 5.0 * k
+        let plate_h = (SIZE + 3.0) * k
+        let x = std.f64.clamp((p.x - frame.x) * k, 0.0, std.f64.max(0.0, w.to_f64() - plate_w))
+        // Above it, so that its words can still be read, or inside where there is no room above.
+        let top = tall - (p.y - frame.y) * k
+        let y = std.f64.max(0.0, if top + plate_h <= tall { top } else { std.f64.min(top, tall) - plate_h })
+        rolling.mac.C.fill_color(c, red.r, red.g, red.b, 1.0)
+        let plate = rolling.mac.C.round_rect(rolling.mac.Rect { x, y, w: plate_w, h: plate_h }, 0.0, 0.0, 0)
+        rolling.mac.C.add_path(c, plate)
+        rolling.mac.C.draw_path(c, 0)
+        rolling.mac.C.cf_release(plate)
+        rolling.mac.C.text_position(c, x + 2.5 * k, y + 3.0 * k)
+        rolling.mac.C.draw_line(line, c)
+        rolling.mac.C.cf_release(line)
+    }
+    rolling.mac.C.cf_release(white)
+    let made = rolling.mac.C.bitmap_image(c)
+    rolling.mac.C.cf_release(c)
+    let saved = rolling.image.written(made, to)
+    rolling.mac.C.cf_release(made)
+    saved
+}

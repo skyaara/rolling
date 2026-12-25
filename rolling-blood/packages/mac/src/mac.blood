@@ -135,6 +135,7 @@ pub extern service C {
     fn sem_wait(s: Obj, until: u64) -> i64 = "dispatch_semaphore_wait"
     fn sem_signal(s: Obj) -> i64 = "dispatch_semaphore_signal"
     fn after(from: u64, ns: i64) -> u64 = "dispatch_time"
+    fn async(queue: Obj, context: u64, work: u64) = "dispatch_async_f"
     fn queue_new(name: std.ffi.CStr, attr: u64) -> Obj = "dispatch_queue_create"
 
     fn cf_data(alloc: u64, bytes: [u8], n: i64) -> Obj = "CFDataCreate"
@@ -173,6 +174,7 @@ pub extern service C {
     fn ask_record() -> bool = "CGRequestScreenCaptureAccess"
 
     fn bitmap(data: u64, w: u64, h: u64, bits: u64, row: u64, space: Obj, info: u32) -> Obj = "CGBitmapContextCreate"
+    fn draw_image(ctx: Obj, move into: Rect, image: Obj) = "CGContextDrawImage"
     fn bitmap_image(ctx: Obj) -> Obj = "CGBitmapContextCreateImage"
     fn fill_color(ctx: Obj, r: f64, g: f64, b: f64, a: f64) = "CGContextSetRGBFillColor"
     fn stroke_color(ctx: Obj, r: f64, g: f64, b: f64, a: f64) = "CGContextSetRGBStrokeColor"

@@ -28,7 +28,8 @@ video you haven't looked at.
 
 # Film
 
-Open the app, then `rolling elements APP` lists what a script can click. Write a Psychoscript, `film.js`:
+Open the app, then `rolling elements APP --png map.png` lists what a script can click and saves a picture of the
+window with the same numbers on it. Read both. Write a Psychoscript, `film.js`:
 
     app('Calculator', { size: [460, 820] })
     render({ background: 'sunset' })
@@ -51,6 +52,9 @@ its video.
   `if (has('Error')) click('OK')`, `read('Total')`.
 - To do the clicking yourself: `rolling record APP`, act, then `rolling stop`. `--capture display` films
   everything on the screen, so tell the user first.
+- When a step can't be done, it says which line, what in the app comes closest, and where a picture of that moment
+  is. Read that picture before you film again.
+- It says how sharp and how smooth the film came out. When it warns you, do what it says and film again.
 - One recording is made at a time. `rolling status --json` says whether one is.
 
 # Look
@@ -75,6 +79,7 @@ the app itself did the wrong thing, change the script and film again. Anything e
        title('Orders in a minute', { at: 0.2, for: 2, size: 0.12, enter: 'melt', metal: 1 })
        change('clip', 2, { join: 'liquid', joinTime: 0.9 })
        zoom({ clicks: 'off' })
+       // each click also has the app, label and role of what was clicked, when that is known
        for (const c of video().clicks) zoom({ from: c.at - 0.3, to: c.at + 1, x: c.x, y: c.y, scale: 2 })
        camera('left', { from: 9, to: 12, drift: 6 })
        look({ background: 'aura', vignette: 0.3 })

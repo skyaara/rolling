@@ -4,9 +4,9 @@ namespace rolling.engine_tests
 fn words(line: str) -> rolling.cli.Words fails { rolling.cli.Usage } { rolling.cli.read(line.split(" "))? }
 
 test "options are read with and without values" {
-    let w = words("record Notes --no-render --sound --for 30s --name=Demo --keys off --revoice --voice Ava")?
+    let w = words("record Notes --no-video --sound --for 30s --name=Demo --keys off --revoice --voice Ava")?
     assert w.values == ["record", "Notes"]
-    assert (w.take("no-render") ?? "") == "on" && (w.take("sound") ?? "") == "on" && (w.take("for") ?? "") == "30s"
+    assert (w.take("no-video") ?? "") == "on" && (w.take("sound") ?? "") == "on" && (w.take("for") ?? "") == "30s"
     assert (w.take("name") ?? "") == "Demo" && (w.take("keys") ?? "") == "off"
     assert (w.take("revoice") ?? "") == "on" && (w.take("voice") ?? "") == "Ava" && w.options.is_empty()
     let named = words("say x --revoice Daniel")?
