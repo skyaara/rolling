@@ -114,9 +114,7 @@ fn done_json(o: Open) -> str {
     let t = o.time
     let parts: Vec<str> = []
     let some: Vec<str> = []
-    for c in rolling.track.clicks(o.track) {
-        if t.shows(c.t) { some.push("{\"at\":${round2(t.video(c.t))},\"x\":${round2(c.x)},\"y\":${round2(c.y)}}") }
-    }
+    for c in rolling.track.every_click(o.track) { if t.shows(c.click.t) { some.push(click_json(t, c)) } }
     parts.push("\"clicks\":${joined(some)}")
     some = []
     let last: f64 = -9.0
@@ -134,6 +132,12 @@ fn done_json(o: Open) -> str {
         "\"marks\":${joined([ "{\"at\":${round2(t.video(k.t))},\"name\":${text_of(k.name)}}" for k in o.track.marks if t.shows(k.t)])}",
     )
     std.text.join(parts, ",")
+}
+
+/// Where a click was, in which app, and on what.
+fn click_json(t: rolling.clock.Clock, c: rolling.track.Clicked) -> str {
+    let on = c.on.clone()
+    "{\"at\":${round2(t.video(c.click.t))},\"x\":${round2(c.click.x)},\"y\":${round2(c.click.y)}${if on.app.is_empty() { "" } else { ",\"app\":${text_of(on.app)}" }}${if on.label.is_empty() { "" } else { ",\"label\":${text_of(on.label)}" }}${if on.role.is_empty() { "" } else { ",\"role\":${text_of(on.role)}" }}}"
 }
 
 /// What JSON says of each thing besides what it is: its row on the timeline, counted from 1, when it is
