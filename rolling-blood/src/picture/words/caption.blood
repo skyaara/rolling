@@ -357,11 +357,10 @@ pub fn room(captions: Vec<rolling.track.Caption>, look: rolling.look.Look, w: f6
     }
 }
 
-/// A title's words in even rows, none past `most` wide, anchored at their middle.
-pub fn title(
-    text: str, face: rolling.mac.Obj, rgb: u64, size: f64, most: f64
-) -> rolling.image.Sprite needs { rolling.mac.C } {
-    let paint = ink(rgb, 1.0)
+/// Words in even rows, none past `most` wide.
+fn rows_of(
+    text: str, face: rolling.mac.Obj, paint: rolling.mac.Obj, most: f64
+) -> Vec<str> needs { rolling.mac.C } {
     let (gap_line, space) = line(" ", face, paint)
     rolling.mac.C.cf_release(gap_line)
     let rows: Vec<str> = []
@@ -391,6 +390,60 @@ pub fn title(
         }
         rows.push(row)
     }
+    rows
+}
+
+/// A label: words on a plate of one colour, light on dark or dark on light. Its anchor is its middle, and the plate
+/// is `margin` in from the edges of the picture.
+pub struct Tag { pub sprite: rolling.image.Sprite, pub w: f64, pub h: f64 }
+
+pub fn tag(text: str, rgb: u64, size: f64, most: f64) -> Tag needs { rolling.mac.C } {
+    let paint = ink(if lightness(rgb) > 0.55 { 0x141416 } else { 0xFFFFFF }, 1.0)
+    let face = font("", 2, size)
+    let rows = rows_of(text, face, paint, most)
+    let set: Vec<(rolling.mac.Obj, f64)> = []
+    let longest: f64 = 1.0
+    for r in rows {
+        let l = line(if r.is_empty() { " " } else { r }, face, paint)
+        longest = std.f64.max(longest, l.1)
+        set.push(l)
+    }
+    let row_h = size * 1.24
+    let margin = std.f64.ceil(size * 0.9)
+    let w = std.f64.ceil(longest + size * 1.24)
+    let h = std.f64.ceil(row_h * rows.len().to_f64() + size * 0.66)
+    let cw = (w + margin * 2.0).to_u64()
+    let ch = (h + margin * 2.0).to_u64()
+    let ctx = rolling.image.canvas(cw, ch)
+    let fall = rolling.mac.C.color(0.0, 0.0, 0.0, 0.36)
+    let none = rolling.mac.C.color(0.0, 0.0, 0.0, 0.0)
+    let fill = kit.rgb(rgb)
+    let r = std.f64.min(h / 2.0, size * 0.5)
+    let plate = rolling.mac.C.round_rect(rolling.mac.Rect { x: margin, y: margin, w, h }, r, r, 0)
+    rolling.mac.C.shadow(ctx, 0.0, 0.0 - size * 0.14, size * 0.6, fall)
+    rolling.mac.C.add_path(ctx, plate)
+    rolling.mac.C.fill_color(ctx, fill.r, fill.g, fill.b, 1.0)
+    rolling.mac.C.draw_path(ctx, 0)
+    rolling.mac.C.shadow(ctx, 0.0, 0.0, 0.0, none)
+    for i in 0..set.len() {
+        rolling.mac.C.text_position(
+            ctx,
+            margin + (w - set[i].1) / 2.0,
+            margin + size * 0.33 + row_h * (rows.len() - 1 - i).to_f64() + (row_h - size * 0.71) / 2.0,
+        )
+        rolling.mac.C.draw_line(set[i].0, ctx)
+        rolling.mac.C.cf_release(set[i].0)
+    }
+    for o in [plate, fall, none, paint] { rolling.mac.C.cf_release(o) }
+    Tag { sprite: rolling.image.finish(ctx, cw, ch, cw.to_f64() / 2.0, ch.to_f64() / 2.0), w, h }
+}
+
+/// A title's words in even rows, none past `most` wide, anchored at their middle.
+pub fn title(
+    text: str, face: rolling.mac.Obj, rgb: u64, size: f64, most: f64
+) -> rolling.image.Sprite needs { rolling.mac.C } {
+    let paint = ink(rgb, 1.0)
+    let rows = rows_of(text, face, paint, most)
     let set: Vec<(rolling.mac.Obj, f64)> = []
     let longest: f64 = 1.0
     for r in rows {

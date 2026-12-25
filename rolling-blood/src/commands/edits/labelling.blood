@@ -1,0 +1,265 @@
+/// Labels on things in the picture: what each is on, found by what it says, and how it looks.
+namespace rolling.cli
+
+/// How large something without words is taken to be, in points, when it has to have a size.
+const ICON: f64 = 44.0
+
+/// Puts a label on something, changes one, or takes one off.
+fn note(
+    mut o: Open, mut w: Words
+) needs {
+    rolling.mac.C, rolling.follow.Pixels, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
+} fails { Usage, Oops, std.sys.IoError } {
+    if w.has("clear") {
+        w.done()?
+        o.edit.notes = []
+        o.moved()
+        return
+    }
+    if numbered(mut w, "remove", o.edit.notes.len(), "note")? is .Some(i) {
+        w.done()?
+        o.edit.notes = left_of(o.edit.notes, i)
+        o.moved()
+        return
+    }
+    let at = numbered(mut w, "change", o.edit.notes.len(), "note")?
+    let n = if at is .Some(i) { o.edit.notes[i].clone() } else { rolling.edit.Note { start: 0.0, end: 0.0 } }
+    if !rest(w).is_empty() { n.text = rest(w) }
+    let on = w.take("on")
+    if at.is_none() && on.is_none() {
+        w.slip()?
+        fail Usage {
+            why: "Say what it is on: --on \"Share\" for what says that, or --on 240,300 for a place, in points from the window's top left."
+        }
+    }
+    let was = n.start
+    let (a, b) = o.moments(mut w, if at.is_some() { .Some((n.start, n.end)) } else { .None }, 3.0, "it")?
+    n.start = a
+    n.end = b
+    let marked = w.options.any { x => x.0 == "mark" }
+    n.mark = picked(mut w, "mark", rolling.edit.MARKS, n.mark)?
+    n.dim = w.number("dim", n.dim, 0.0, 0.95)?
+    n.size = w.number("size", n.size, 0.01, 0.2)?
+    if w.take("color") is .Some(c) {
+        n.color = rolling.look.hex("--color", c) catch { rolling.look.Bad { why } => fail Usage { why } }
+    }
+    if w.take("place") is .Some(p) {
+        if p == "auto" {
+            n.at_x = -1.0
+            n.at_y = -1.0
+        } else {
+            let (x, y) = pair(p)?
+            if x < 0.0 || x > 1.0 || y < 0.0 || y > 1.0 {
+                fail Usage {
+                    why: "--place is where the label goes, as shares of the frame: 0.8,0.2 is near the top right. auto puts it where there is room."
+                }
+            }
+            n.at_x = x
+            n.at_y = y
+        }
+    }
+    w.done()?
+    // At another time what it is on may be somewhere else.
+    let moved = std.f64.abs(n.start - was) > 0.02
+    if on is .Some(what) {
+        o.attach(mut n, what)?
+    } else if moved && !n.on.is_empty() {
+        let same = n.on.clone()
+        o.attach(mut n, same)?
+    }
+    // A place alone gets a dot, unless something is to go round it.
+    if n.w <= 0.0 && n.h <= 0.0 && (marked && !(n.mark is .None) || n.dim > 0.0) {
+        n.w = ICON
+        n.h = ICON
+        if !marked { n.mark = .Circle }
+    }
+    if n.text.is_empty() && n.mark is .None && n.dim <= 0.0 {
+        fail Usage { why: "Without words, an outline or --dim there would be nothing to see." }
+    }
+    if at is .Some(i) { o.edit.notes[i] = n } else { o.edit.notes.push(n) }
+    o.edit.notes.sort_by { a, b => earlier(a.start, b.start) }
+    o.moved()
+}
+
+/// What is showing at a moment, to look for something in.
+struct View { clip: rolling.edit.Clip, image: rolling.mac.Obj, scale: f64, w: f64, h: f64, turned: bool }
+
+/// Finds what a note is on where it starts, and follows it for as long as the note is up.
+fn Open.attach(
+    mut o: Open, mut n: rolling.edit.Note, what: str
+) needs {
+    rolling.mac.C, rolling.follow.Pixels, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
+} fails { Usage, Oops } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let shelf = rolling.reel.shelf(o.dir) catch { rolling.reel.Unreadable { why } => fail Oops { why } }
+    defer {
+        let lent = shelf.lending()
+        if lent.raw != 0 { rolling.mac.C.release(lent) }
+        shelf.close()
+    }
+    let v = o.showing(mut shelf, n.start)?
+    let context = rolling.mac.C.get(rolling.mac.C.class(c"CIContext"), rolling.mac.C.sel(c"context"))
+    let found = o.meant_by(v, context, n, what)?
+    n.x = found.x + found.w / 2.0
+    n.y = found.y + found.h / 2.0
+    n.w = found.w
+    n.h = found.h
+    n.on = found.text.clone()
+    n.path = 0
+    if !(v.clip.kind is .Picture) && !v.turned { o.pursue(mut n, v, mut shelf, context)? }
+}
+
+/// The picture of what plays at a moment.
+fn Open.showing(
+    o: Open, mut shelf: rolling.reel.Shelf, t: f64
+) -> View needs { rolling.mac.C, std.Unsafe } fails { Oops } {
+    let clip = o.time.clips[o.time.clip_at(o.time.video(t) + 0.001)].clone()
+    if clip.kind is .Card {
+        fail Oops { why: "A plain card has nothing on it for a label to be on. `rolling title` puts words there." }
+    }
+    try {
+        let film = clip.kind is .Film
+        let image = if film { rolling.image.from_buffer(shelf.frame(t)?) } else { shelf.guest(clip, t)? }
+        let e = rolling.image.extent(image)
+        let scale = if film { e.w / std.f64.max(1.0, o.track.width) } else { 1.0 }
+        View { clip, image, scale, w: e.w / scale, h: e.h / scale, turned: !film && shelf.is_turned(clip) }
+    } catch { rolling.reel.Unreadable { why } => fail Oops { why } }
+}
+
+/// Something found, in points.
+fn in_points(s: rolling.reading.Seen, k: f64) -> rolling.reading.Seen {
+    rolling.reading.Seen { text: s.text.clone(), x: s.x / k, y: s.y / k, w: s.w / k, h: s.h / k }
+}
+
+/// What `--on` means: a place, a box, or the thing that says that.
+fn Open.meant_by(
+    o: Open, v: View, context: rolling.mac.Obj, n: rolling.edit.Note, what: str
+) -> rolling.reading.Seen needs { rolling.mac.C, std.Unsafe } fails { Usage, Oops } {
+    let given = [rolling.numbers.parse(p.trim()) ?? std.f64.NAN for p in what.split(",")]
+    let all_numbers = !(given.any { x => std.f64.is_nan(x) })
+    if all_numbers && given.len() == 4 {
+        if given[0] < 0.0 || given[1] < 0.0 || given[2] <= 0.0 || given[3] <= 0.0 || given[0] > v.w || given[1] > v.h {
+            fail Usage { why: "A box is x,y,width,height, in points from the top left of a window ${sizes(v)}." }
+        }
+        return rolling.reading.Seen { text: "", x: given[0], y: given[1], w: given[2], h: given[3] }
+    }
+    if all_numbers && given.len() == 2 {
+        let (x, y) = (given[0], given[1])
+        if x < 0.0 || y < 0.0 || x > v.w || y > v.h {
+            fail Usage { why: "$what is outside the window, which is ${sizes(v)} points." }
+        }
+        // The words there, with the button they are on, or only the place.
+        let words = [in_points(s, v.scale) for s in rolling.reading.words(v.image)]
+        if rolling.reading.at(words, x, y, 5.0) is .Some(s) {
+            return in_points(rolling.reading.button(context, v.image, by(s, v.scale)), v.scale)
+        }
+        return rolling.reading.Seen { text: "", x, y, w: 0.0, h: 0.0 }
+    }
+    let found = [in_points(s, v.scale) for s in rolling.reading.find(v.image, what)]
+    if found.len() == 1 {
+        return in_points(rolling.reading.button(context, v.image, by(found[0], v.scale)), v.scale)
+    }
+    if found.len() > 1 {
+        // The one it was on before is the one it is on now.
+        if n.w > 0.0 && rolling.reading.answers(n.on, what) < 9 {
+            for s in found {
+                if std.f64.hypot(s.x + s.w / 2.0 - n.x, s.y + s.h / 2.0 - n.y) < 12.0 {
+                    return in_points(rolling.reading.button(context, v.image, by(s, v.scale)), v.scale)
+                }
+            }
+        }
+        let places = ["${(s.x + s.w / 2.0).to_i64()},${(s.y + s.h / 2.0).to_i64()}" for s in found]
+        fail Oops {
+            why: "\"$what\" is there ${found.len()} times. Say which: --on ${std.text.join(places, ", or --on ")}."
+        }
+    }
+    if v.clip.kind is .Film {
+        // A button with only a picture on it is known by what it was called when it was clicked.
+        let best: Option<rolling.reading.Seen> = .None
+        let far: f64 = 6.0
+        for c in rolling.track.every_click(o.track) {
+            if rolling.reading.answers(c.on.label, what) > 1 || std.f64.abs(c.click.t - n.start) > far { continue }
+            far = std.f64.abs(c.click.t - n.start)
+            best = .Some(rolling.reading.Seen {
+                text: "", x: c.click.x - ICON / 2.0, y: c.click.y - ICON / 2.0, w: ICON, h: ICON
+            })
+        }
+        if best is .Some(s) { return s }
+    }
+    let said: Vec<str> = []
+    for s in rolling.reading.words(v.image) { if s.text.len() < 40 && said.len() < 14 { said.push("\"${s.text}\"") } }
+    fail Oops {
+        why: "Nothing says \"$what\" at ${round2(o.time.video(n.start))} seconds. ${if said.is_empty() { "There are no words there." } else { "What does: ${std.text.join(said, ", ")}." }} A place works too: --on X,Y."
+    }
+}
+
+fn sizes(v: View) -> str { "${v.w.to_i64()} by ${v.h.to_i64()}" }
+
+fn by(s: rolling.reading.Seen, k: f64) -> rolling.reading.Seen { in_points(s, 1.0 / k) }
+
+/// Goes along with what a note is on while that moves. Where it goes out of sight the note ends.
+fn Open.pursue(
+    mut o: Open, mut n: rolling.edit.Note, v: View, mut shelf: rolling.reel.Shelf, context: rolling.mac.Obj
+) needs {
+    rolling.mac.C, rolling.follow.Pixels, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
+} fails { Oops } {
+    let film = v.clip.kind is .Film
+    let base = n.start - rolling.edit.into(n.start)
+    let movie = if film { rolling.take.movie(o.dir) } else { std.path.join(o.dir, v.clip.file) }
+    // About as large as the thing, and no larger than what is likely to move with it.
+    let box = std.f64.clamp(std.f64.max(n.h * 1.6, n.w * 0.7), 28.0, 170.0) * if film { 1.0 } else { v.w / 1000.0 }
+    let path = rolling.follow.path(movie, v.w, n.x, n.y, box, n.start - base, n.end - base) catch {
+        rolling.reel.Unreadable { why } => fail Oops { why }
+    }
+    if path.len() < 2 { return }
+    for p in mut path { p.t += base }
+    // Followed from a little off its middle, it still moves as the thing does.
+    let (dx, dy) = (n.x - path[0].x, n.y - path[0].y)
+    let far: f64 = 0.0
+    for p in mut path {
+        p.x += dx
+        p.y += dy
+        far = std.f64.max(far, std.f64.hypot(p.x - n.x, p.y - n.y))
+    }
+    let last = path[path.len() - 1]
+    if last.t < n.end - 0.25 {
+        // A button that lights up is still there, and a page that went away isn't.
+        if !n.on.is_empty() {
+            let pool = rolling.mac.C.pool_push()
+            defer rolling.mac.C.pool_pop(pool)
+            let later = o.showing(mut shelf, n.end - 0.05)?
+            let there = false
+            for s in rolling.reading.find(later.image, n.on) {
+                let p = in_points(s, later.scale)
+                if std.f64.hypot(p.x + p.w / 2.0 - last.x, p.y + p.h / 2.0 - last.y) < std.f64.max(14.0, n.w / 2.0) {
+                    there = true
+                }
+            }
+            if !there && last.t - n.start > 0.4 {
+                n.end = last.t
+                o.told("It goes out of sight at ${round2(o.time.video(last.t))} seconds, so the label ends there.")
+            }
+        } else if far > 4.0 { n.end = std.f64.max(n.start + 0.4, last.t) }
+    }
+    if far < 3.0 * if film { 1.0 } else { v.w / 1000.0 } { return }
+    o.track.paths.push(rolling.track.Path { samples: path })
+    o.traced = true
+    n.path = o.track.paths.len()
+}
+
+/// Has a label that was put at another time find its thing again, where that is still there.
+fn Open.reattach(
+    mut o: Open, i: u64
+) needs { rolling.mac.C, rolling.follow.Pixels, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } {
+    let n = o.edit.notes[i].clone()
+    if n.on.is_empty() { return }
+    let what = n.on.clone()
+    try {
+        o.attach(mut n, what)?
+        o.edit.notes[i] = n
+    } catch {
+        Usage { .. } => ()
+        Oops { .. } => ()
+    }
+}

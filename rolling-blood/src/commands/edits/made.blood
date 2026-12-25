@@ -69,7 +69,8 @@ fn Open.written_out(o: Open) -> Vec<Vec<str>> {
         [std.json.encode(x) for x in e.laid(o.track.seconds)], [std.json.encode(x) for x in e.zooms]
         [std.json.encode(x) for x in e.cams], [std.json.encode(x) for x in e.titles]
         [std.json.encode(x) for x in spoken_for(e)], [std.json.encode(x) for x in e.lines]
-        [std.json.encode(x) for x in e.music]
+        [std.json.encode(x) for x in e.music], [std.json.encode(x) for x in e.notes]
+        [std.json.encode(x) for x in e.overlays]
     ]
 }
 

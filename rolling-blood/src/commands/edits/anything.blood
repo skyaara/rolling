@@ -27,6 +27,8 @@ fn Open.count(o: Open, what: rolling.arrange.What) -> u64 {
         .Caption => silent(o.edit).len()
         .Line => o.edit.lines.len()
         .Music => o.edit.music.len()
+        .Note => o.edit.notes.len()
+        .Overlay => o.edit.overlays.len()
     }
 }
 
@@ -115,7 +117,9 @@ fn Open.recount(mut o: Open, was: rolling.edit.Edit, hit: Option<(u64, u64)> = .
         renamed(was.titles, o.ids[3], o.edit.titles, on[3], mut next), renamed(
             spoken_for(was), o.ids[4], spoken_for(o.edit), on[4], mut next
         ), renamed(was.lines, o.ids[5], o.edit.lines, on[5], mut next)
-        renamed(was.music, o.ids[6], o.edit.music, on[6], mut next)
+        renamed(was.music, o.ids[6], o.edit.music, on[6], mut next), renamed(
+            was.notes, o.ids[7], o.edit.notes, on[7], mut next
+        ), renamed(was.overlays, o.ids[8], o.edit.overlays, on[8], mut next)
     ]
     o.next = next
 }
@@ -250,6 +254,8 @@ fn change_any(
         .Caption => caption(mut o, mut w)?
         .Line => narrate(mut o, mut w)?
         .Music => music(mut o, mut w)?
+        .Note => note(mut o, mut w)?
+        .Overlay => relay(mut o, mut w)?
     }
 }
 
@@ -268,6 +274,8 @@ fn remove_any(mut o: Open, what: rolling.arrange.What, i: u64, w: Words) fails {
             .Camera => o.edit.cams = left_of(o.edit.cams, k)
             .Title => o.edit.titles = left_of(o.edit.titles, k)
             .Caption => o.edit.captions = left_of(o.edit.captions, k)
+            .Note => o.edit.notes = left_of(o.edit.notes, k)
+            .Overlay => o.edit.overlays = left_of(o.edit.overlays, k)
             _ => o.edit.music = left_of(o.edit.music, k)
         }
     }
@@ -303,7 +311,9 @@ fn place_clip(verb: str, mut o: Open, i: u64, mut w: Words) fails { Usage } {
 /// Moves or copies anything else to a time.
 fn place_any(
     verb: str, mut o: Open, what: rolling.arrange.What, i: u64, mut w: Words
-) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } fails { Usage, rolling.voice.Mute } {
+) needs {
+    rolling.mac.C, rolling.follow.Pixels, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
+} fails { Usage, rolling.voice.Mute } {
     let k = o.real(what, i)
     let whole = o.time.seconds
     let at = w.number("at", -1.0, 0.0, whole)?
@@ -323,6 +333,7 @@ fn place_any(
             }
         }
         rolling.arrange.move_to(mut o.edit, o.time, what, k, t)
+        if what is .Note { o.reattach(k) }
     } else {
         if t < 0.0 { t = rolling.arrange.after(o.edit, o.time, what, k) }
         // Each line has a sound of its own, so that either can change without the other.
@@ -333,6 +344,7 @@ fn place_any(
             )?
         } else {
             let _ = rolling.arrange.copy(mut o.edit, o.time, what, k, t)
+            if what is .Note { o.reattach(o.edit.notes.len() - 1) }
         }
     }
     rolling.arrange.sort(mut o.edit)

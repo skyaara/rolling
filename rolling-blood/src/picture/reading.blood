@@ -1,0 +1,222 @@
+/// Reads the words in a picture with macOS's own text recognition, to find a thing by what it says. Nothing
+/// leaves the Mac.
+namespace rolling.reading
+
+/// Words in a picture, and where they are: in its pixels, from its top left.
+@derive(Eq, Show)
+pub struct Seen { pub text: str, pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
+
+/// How well what was read answers to what was looked for. The lower the better.
+const WHOLE: u64 = 0
+const WORDS: u64 = 1
+const INSIDE: u64 = 2
+const NOT: u64 = 9
+
+/// Words that look the same are the same, however large their letters are and whichever dots end them.
+fn plain(text: str) -> str {
+    let out = std.text.ascii_lower_str(text.trim()).replace("…", "").replace("...", "").replace("’", "'")
+    out.trim().clone()
+}
+
+fn is_letter(b: u8) -> bool {
+    b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b >= 128
+}
+
+pub fn answers(said: str, wanted: str) -> u64 {
+    let a = plain(said)
+    let b = plain(wanted)
+    if b.is_empty() || a.is_empty() { return NOT }
+    if a == b { return WHOLE }
+    let at: u64 = a.find(b) ?? a.len()
+    if at >= a.len() { return NOT }
+    let end = at + b.len()
+    let before = at == 0 || !is_letter(a.byte(at - 1))
+    let after = end >= a.len() || !is_letter(a.byte(end))
+    if before && after { WORDS } else { INSIDE }
+}
+
+/// A box as macOS tells it, in shares from the bottom left, in pixels from the top left.
+fn boxed(text: str, r: rolling.mac.Rect, w: f64, h: f64) -> Seen {
+    Seen { text: text.clone(), x: r.x * w, y: (1.0 - r.y - r.h) * h, w: r.w * w, h: r.h * h }
+}
+
+/// Every line of words there is, as macOS found it, in the order it is read. The caller holds the pool.
+fn lines(image: rolling.mac.Obj) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } {
+    let ask = rolling.mac.make(c"VNRecognizeTextRequest")
+    if ask.raw == 0 { return ask }
+    // Names of buttons aren't sentences, so nothing is made into the likelier word.
+    rolling.mac.C.set_bool(ask, rolling.mac.C.sel(c"setUsesLanguageCorrection:"), false)
+    let reader = rolling.mac.C.with2(
+        rolling.mac.alloc(c"VNImageRequestHandler"),
+        rolling.mac.C.sel(c"initWithCIImage:options:"),
+        image,
+        rolling.mac.dict(),
+    )
+    let all = rolling.mac.C.with(
+        rolling.mac.C.class(c"NSArray"), rolling.mac.C.sel(c"arrayWithObject:"), ask
+    )
+    let out = rolling.mac.NIL
+    if rolling.mac.C.with_ok(reader, rolling.mac.C.sel(c"performRequests:error:"), all, 0) {
+        out = rolling.mac.C.get(ask, rolling.mac.C.sel(c"results"))
+        // It has to outlast the request it is from.
+        if out.raw != 0 { out = rolling.mac.C.cf_autorelease(rolling.mac.C.retain(out)) }
+    }
+    rolling.mac.C.release(reader)
+    rolling.mac.C.release(ask)
+    out
+}
+
+/// What one of those lines most likely says.
+fn best(line: rolling.mac.Obj) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let some = rolling.mac.C.at(line, rolling.mac.C.sel(c"topCandidates:"), 1)
+    if rolling.mac.count(some) == 0 { rolling.mac.NIL } else { rolling.mac.item(some, 0) }
+}
+
+/// Where in one of them some of its words are.
+fn part(
+    line: rolling.mac.Obj, said: rolling.mac.Obj, wanted: str
+) -> rolling.mac.Rect needs { rolling.mac.C, std.Unsafe } {
+    let whole = rolling.mac.C.get_rect(line, rolling.mac.C.sel(c"boundingBox"))
+    // 1 and 128 are for any case and any accents.
+    let r = rolling.mac.C.range_in(
+        rolling.mac.C.get(said, rolling.mac.C.sel(c"string")),
+        rolling.mac.C.sel(c"rangeOfString:options:"),
+        rolling.mac.string(wanted.trim()),
+        129,
+    )
+    if r.length == 0 { return whole }
+    let box = rolling.mac.C.rect_in(said, rolling.mac.C.sel(c"boundingBoxForRange:error:"), r, 0)
+    if box.raw == 0 { whole } else { rolling.mac.C.get_rect(box, rolling.mac.C.sel(c"boundingBox")) }
+}
+
+/// Everything the picture says.
+pub fn words(image: rolling.mac.Obj) -> Vec<Seen> needs { rolling.mac.C, std.Unsafe } {
+    let e = rolling.image.extent(image)
+    let out: Vec<Seen> = []
+    let all = lines(image)
+    for i in 0..rolling.mac.count(all) {
+        let l = rolling.mac.item(all, i)
+        let said = best(l)
+        if said.raw == 0 { continue }
+        out.push(
+            boxed(
+                rolling.mac.text(rolling.mac.C.get(said, rolling.mac.C.sel(c"string"))),
+                rolling.mac.C.get_rect(l, rolling.mac.C.sel(c"boundingBox")),
+                e.w,
+                e.h,
+            ),
+        )
+    }
+    out
+}
+
+/// The places that say what is wanted, those that say it best first and only those that say it as well as that.
+pub fn find(image: rolling.mac.Obj, wanted: str) -> Vec<Seen> needs { rolling.mac.C, std.Unsafe } {
+    let e = rolling.image.extent(image)
+    let out: Vec<Seen> = []
+    let well = NOT
+    let all = lines(image)
+    for i in 0..rolling.mac.count(all) {
+        let l = rolling.mac.item(all, i)
+        let said = best(l)
+        if said.raw == 0 { continue }
+        let text = rolling.mac.text(rolling.mac.C.get(said, rolling.mac.C.sel(c"string")))
+        let how = answers(text, wanted)
+        if how == NOT || how > well { continue }
+        if how < well { out.clear() }
+        well = how
+        out.push(boxed(text, part(l, said, wanted), e.w, e.h))
+    }
+    out
+}
+
+/// The box of the button some words are on, or of the words alone when they are on nothing of their own. It goes out
+/// from the words on each side for as long as the colour stays what it is beside them.
+pub fn button(context: rolling.mac.Obj, image: rolling.mac.Obj, s: Seen) -> Seen needs { rolling.mac.C, std.Unsafe } {
+    let e = rolling.image.extent(image)
+    // No button has more room round its words than this.
+    let wide = std.f64.min(s.h * 6.0 + s.w * 0.6, 400.0)
+    let tall = s.h * 2.2
+    let x0 = std.f64.floor(std.f64.max(0.0, s.x - wide))
+    let y0 = std.f64.floor(std.f64.max(0.0, s.y - tall))
+    let x1 = std.f64.ceil(std.f64.min(e.w, s.x + s.w + wide))
+    let y1 = std.f64.ceil(std.f64.min(e.h, s.y + s.h + tall))
+    let (w, h) = (x1 - x0, y1 - y0)
+    if w < 8.0 || h < 8.0 || w * h > 8_000_000.0 { return s.clone() }
+    let pixels: Vec<u8> = Vec.zeroed_u8((w * h).to_u64() * 4)
+    rolling.scene.bytes(
+        context, rolling.image.space(), rolling.image.place(image, 1.0, 0.0 - x0, 0.0 - (e.h - y1)), w, h, mut pixels
+    )
+    let p = Field { pixels, w: w.to_u64(), h: h.to_u64() }
+    let out = p.grown(s.x - x0, s.y - y0, s.w, s.h)
+    let .Some(b) = out else { return s.clone() }
+    Seen { text: s.text.clone(), x: x0 + b.0, y: y0 + b.1, w: b.2, h: b.3 }
+}
+
+/// Part of a picture as bytes, four for each pixel.
+struct Field { pixels: Vec<u8>, w: u64, h: u64 }
+
+fn Field.near(f: Field, x: u64, y: u64, c: [i64; 3]) -> bool {
+    let i = (y * f.w + x) * 4
+    let off: i64 = 0
+    for k in 0..3u64 { off += std.num.max(c[k] - f.pixels[i + k].to_i64(), f.pixels[i + k].to_i64() - c[k]) }
+    off < 30
+}
+
+/// How much of a row, or of a column, has a colour.
+fn Field.alike(f: Field, across: bool, at: u64, from: u64, to: u64, c: [i64; 3]) -> f64 {
+    let n: f64 = 0.0
+    let good: f64 = 0.0
+    for k in from..to {
+        n += 1.0
+        if if across { f.near(k, at, c) } else { f.near(at, k, c) } { good += 1.0 }
+    }
+    if n == 0.0 { 0.0 } else { good / n }
+}
+
+/// The box with one colour round some words, when it ends on every side.
+fn Field.grown(f: Field, x: f64, y: f64, w: f64, h: f64) -> Option<(f64, f64, f64, f64)> {
+    let left = std.f64.max(1.0, x - 1.0).to_u64()
+    let top = std.f64.max(1.0, y - 1.0).to_u64()
+    let right = std.num.min(f.w - 2, (x + w + 1.0).to_u64())
+    let low = std.num.min(f.h - 2, (y + h + 1.0).to_u64())
+    if left >= right || top >= low { return .None }
+    // The colour beside the words, by the middle of what is there.
+    let some: Vec<Vec<i64>> = [[], [], []]
+    for k in left..right {
+        for r in [top, low] { for q in 0..3u64 { some[q].push(f.pixels[(r * f.w + k) * 4 + q].to_i64()) } }
+    }
+    let c: [i64; 3] = [0, 0, 0]
+    for q in 0..3u64 {
+        some[q].sort()
+        c[q] = some[q][some[q].len() / 2]
+    }
+    // Up and down along the words, then out to the sides over all of that.
+    let a = top
+    while a > 0 && f.alike(true, a, left, right, c) > 0.6 { a -= 1 }
+    let b = low
+    while b < f.h - 1 && f.alike(true, b, left, right, c) > 0.6 { b += 1 }
+    if a == 0 || b >= f.h - 1 || b - a < 6 { return .None }
+    let inner = (b - a) / 4
+    let l = left
+    while l > 0 && f.alike(false, l, a + inner, b - inner, c) > 0.3 { l -= 1 }
+    let r = right
+    while r < f.w - 1 && f.alike(false, r, a + inner, b - inner, c) > 0.3 { r += 1 }
+    if l == 0 || r >= f.w - 1 { return .None }
+    .Some(((l + 1).to_f64(), (a + 1).to_f64(), (r - l - 1).to_f64(), (b - a - 1).to_f64()))
+}
+
+/// The words at a place, or the nearest within `near` pixels of it.
+pub fn at(all: Vec<Seen>, x: f64, y: f64, near: f64) -> Option<Seen> {
+    let out: Option<Seen> = .None
+    let best = near
+    for s in all {
+        let dx = std.f64.max(0.0, std.f64.max(s.x - x, x - s.x - s.w))
+        let dy = std.f64.max(0.0, std.f64.max(s.y - y, y - s.y - s.h))
+        let far = std.f64.hypot(dx, dy)
+        if far > best { continue }
+        best = far
+        out = .Some(s.clone())
+    }
+    out
+}

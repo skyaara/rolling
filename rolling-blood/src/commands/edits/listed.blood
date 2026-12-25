@@ -26,6 +26,19 @@ fn tell_all(o: Open, json: bool) needs { std.sys.Stdio } {
         let x = e.titles[i].clone()
         out("title ${i + 1}\t${spanned(t, x.start, x.end)}\t${x.text.replace("\n", " / ")}")
     }
+    for i in 0..e.notes.len() {
+        let n = e.notes[i].clone()
+        let on = if n.on.is_empty() { "${n.x.to_i64()},${n.y.to_i64()}" } else { "\"${n.on}\"" }
+        out(
+            "note ${i + 1}\t${spanned(t, n.start, n.end)}\t${if n.text.is_empty() { "" } else { "${rolling.edit.said_by(n)}, " }}on $on",
+        )
+    }
+    for i in 0..e.overlays.len() {
+        let p = e.overlays[i].clone()
+        out(
+            "overlay ${i + 1}\t${spanned(t, p.start, p.end)}\t${p.name} at ${round2(p.x)},${round2(p.y)}, ${round2(p.size)} of the width",
+        )
+    }
     for i in 0..e.lines.len() {
         let l = e.lines[i].clone()
         out("say ${i + 1}\t${said_at(t, e, i)}\t${l.text}")

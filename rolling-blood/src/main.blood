@@ -262,7 +262,7 @@ fn draws(verb: str, w: rolling.cli.Words) -> bool {
     if verb == "edit" && w.values.len() < 2 && !(w.options.any { o => o.0 == "do" }) { return false }
     let plain: Vec<str> = [
         "windows", "displays", "elements", "stop", "status", "mark", "list", "ls", "rename", "mv", "delete", "rm", "folder", "recover", "clean", "settings", "undo", "redo", "timeline"
-        "cut", "split", "merge", "add", "zoom", "track", "camera", "title", "caption", "say", "music", "beat", "look", "change", "clip", "move", "copy", "remove", "voices", "key", "shader", "shaders"
+        "cut", "split", "merge", "add", "zoom", "track", "camera", "title", "note", "caption", "say", "music", "beat", "look", "change", "clip", "move", "copy", "remove", "voices", "key", "shader", "shaders"
         "preset", "presets", "install-cli", "uninstall-cli", "update", "skill"
     ]
     !plain.contains(verb)

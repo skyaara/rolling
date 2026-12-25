@@ -70,6 +70,18 @@ pub struct Scene {
     /// The caption and shortcut last drawn, since the next frame nearly always shows them again.
     set: Vec<rolling.caption.Set>
     caps: Vec<Caps>
+    /// The labels on things, what those that move are followed along, how each is drawn, and which side of its
+    /// thing each goes on, by its place in `notes`.
+    notes: Vec<rolling.edit.Note>
+    paths: Vec<rolling.track.Path>
+    tags: Vec<Tagged> = []
+    sides: Vec<(u64, u64)> = []
+    /// Where the picture or video last put in goes in the frame.
+    guest_stage: rolling.camera.Stage = rolling.camera.Stage { x: 0.0, y: 0.0, w: 0.0, h: 0.0, scale: 0.0 }
+    /// What is laid over the picture, the names those videos are read by, and what each is made of.
+    overlays: Vec<rolling.edit.Overlay>
+    names: Vec<str>
+    laid: Vec<(str, Laid)> = []
     /// The moving background, when there is one.
     shade: Vec<rolling.shade.Shade>
     /// The effects over the whole picture, and the shader over that, when there are any.
@@ -115,6 +127,8 @@ pub fn Scene.draw(
     }
     let drawn = s.joined(i, t, mut shelf)?
     drawn = s.finished(drawn, i, t)
+    drawn = s.covered(i, at, drawn, mut shelf)?
+    drawn = s.labelled(i, at, drawn)
     drawn = s.titled(false, i, at, drawn)
     let taken: f64 = 0.0
     if rolling.track.caption_at(s.captions, t) is .Some(c) {
@@ -346,6 +360,8 @@ pub fn Scene.close(mut s: Scene) needs { rolling.mac.C } {
     for q in s.inks { q.2.close() }
     for q in s.seams { q.1.close() }
     for g in s.glow { g.close() }
+    for t in s.tags { t.tag.sprite.close() }
+    for l in s.laid { l.1.close() }
     for a in s.hands { for d in a.drawn { d.1.close() } }
     for c in s.set { c.close() }
     for k in s.caps { k.sprite.close() }

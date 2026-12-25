@@ -1,0 +1,76 @@
+/// Pictures and videos laid on top of the video for a while.
+namespace rolling.cli
+
+/// Lays a picture, a video or another recording over the video.
+fn lay(
+    mut o: Open, mut w: Words
+) needs {
+    std.sys.Process, rolling.mac.C, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
+} fails { Usage, Oops, std.sys.IoError } {
+    for x in w.options {
+        if one_of(["over", "fill", "join", "join-time", "join-color"], x.0) {
+            fail Usage {
+                why: "--${x.0} is for a clip in its own right. With --place or --size it is laid on top instead, for as long as --for says."
+            }
+        }
+    }
+    if w.values[1] == "card" { fail Usage { why: "A plain card can't be laid on top. Give a picture or a video." } }
+    let p = rolling.edit.Overlay { start: 0.0, end: 0.0 }
+    let trial = Words { values: [], options: [x.clone() for x in w.options] }
+    // What is wrong with the rest is said before anything is copied or made.
+    let _ = o.moments(mut trial, .None, 3.0, "it")?
+    put_overlay(mut p, mut trial)?
+    trial.done()?
+    let other = recording(w.values[1])?
+    let b = if other.is_empty() { o.bring(w.values[1])? } else { o.filmed(other)? }
+    if b.kind is .Sound {
+        let _ = std.sys.Fs.remove(std.path.join(o.dir, b.file)) ?? ()
+        fail Usage { why: "That is a sound file. `rolling music` puts it under the video." }
+    }
+    if !other.is_empty() { p.take = from_here(other) }
+    p.file = b.file.clone()
+    p.name = b.name.clone()
+    if b.kind is .Video {
+        p.kind = .Video
+        p.long = b.seconds
+    }
+    let (start, end) = o.moments(mut w, .None, if p.kind is .Video { b.seconds } else { 3.0 }, "it")?
+    p.start = start
+    p.end = end
+    put_overlay(mut p, mut w)?
+    w.done()?
+    o.edit.overlays.push(p)
+    o.edit.overlays.sort_by { a, b => earlier(a.start, b.start) }
+    o.moved()
+}
+
+/// Changes one that is there.
+fn relay(mut o: Open, mut w: Words) fails { Usage } {
+    let .Some(i) = numbered(mut w, "change", o.edit.overlays.len(), "overlay")? else { return }
+    if w.values.len() > 1 { fail Usage { why: "It has no words to change: \"${w.values[1]}\"." } }
+    let p = o.edit.overlays[i].clone()
+    let (a, b) = o.moments(mut w, .Some((p.start, p.end)), 3.0, "it")?
+    p.start = a
+    p.end = b
+    put_overlay(mut p, mut w)?
+    w.done()?
+    o.edit.overlays[i] = p
+    o.edit.overlays.sort_by { a, b => earlier(a.start, b.start) }
+    o.moved()
+}
+
+/// Where it goes, how wide it is and how loud it plays.
+fn put_overlay(mut p: rolling.edit.Overlay, mut w: Words) fails { Usage } {
+    if w.take("place") is .Some(v) {
+        let (x, y) = pair(v)?
+        if x < 0.0 || x > 1.0 || y < 0.0 || y > 1.0 {
+            fail Usage {
+                why: "--place is where its middle goes, as shares of the frame: 0.8,0.2 is near the top right."
+            }
+        }
+        p.x = x
+        p.y = y
+    }
+    p.size = w.number("size", p.size, 0.02, 2.0)?
+    p.level = w.number("volume", p.level, 0.0, 2.0)?
+}

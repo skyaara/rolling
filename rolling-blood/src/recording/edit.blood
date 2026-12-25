@@ -20,6 +20,10 @@ pub struct Edit {
     /// Where the 3D camera goes, and when. Anywhere else it stands where the look says.
     pub cams: Vec<Cam> = []
     pub titles: Vec<Title> = []
+    /// Labels on things in the picture.
+    pub notes: Vec<Note> = []
+    /// Pictures and videos laid over the picture.
+    pub overlays: Vec<Overlay> = []
     pub music: Vec<Music> = []
     pub captions: Vec<rolling.track.Caption> = []
     pub lines: Vec<rolling.track.Line> = []
@@ -50,6 +54,8 @@ pub fn Edit.merged(ours: Edit, base: Edit, theirs: Edit) -> Edit {
     e.zooms = both(ours.zooms, base.zooms, theirs.zooms)
     e.cams = both(ours.cams, base.cams, theirs.cams)
     e.titles = both(ours.titles, base.titles, theirs.titles)
+    e.notes = both(ours.notes, base.notes, theirs.notes)
+    e.overlays = both(ours.overlays, base.overlays, theirs.overlays)
     e.music = both(ours.music, base.music, theirs.music)
     let captions = ours.captions.clone()
     let lines = ours.lines.clone()
@@ -238,6 +244,79 @@ pub fn Title.as_drawn(t: Title) -> Title {
     }
 }
 
+/// What is drawn round the thing a label is on.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Mark { Box, Circle, None }
+
+pub const MARKS: [(str, Mark); 3] = [("Box", .Box), ("Circle", .Circle), ("None", .None)]
+
+/// A label with a line to something in the picture. It stays on that thing wherever the cameras take it.
+@derive(Eq, std.Json)
+pub struct Note {
+    pub start: f64
+    pub end: f64
+    /// Without words there is only what is drawn round the thing.
+    pub text: str = ""
+    /// The middle of what it is on and how large that is, in points of the recording, or in pixels of a picture or
+    /// video that was put in.
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub w: f64 = 0.0
+    pub h: f64 = 0.0
+    /// What that says, when it was found by its words.
+    pub on: str = ""
+    /// Which of the recording's paths it goes along with, counted from 1, or 0 when it keeps still.
+    pub path: u64 = 0
+    pub mark: Mark = .Box
+    /// How far everything else is darkened, from 0 to 1.
+    pub dim: f64 = 0.0
+    pub color: u64 = 0xD92638
+    /// How tall its type is, as a share of the video's height.
+    pub size: f64 = 0.032
+    /// Where the middle of the label goes, as shares of the frame. Below 0 it goes wherever there is room.
+    pub at_x: f64 = -1.0
+    pub at_y: f64 = -1.0
+}
+
+/// Whether somebody said where the label goes.
+pub fn Note.is_placed(n: Note) -> bool { n.at_x >= 0.0 && n.at_y >= 0.0 }
+
+/// What a label is known by: its words, or else what it is on.
+pub fn said_by(n: Note) -> str {
+    if !n.text.is_empty() { n.text.replace("\n", " ") } else if !n.on.is_empty() { n.on.clone() } else { "outline" }
+}
+
+/// A picture or a video laid over the picture for a while.
+@derive(Eq, std.Json)
+pub struct Overlay {
+    pub start: f64
+    pub end: f64
+    pub kind: Kind = .Picture
+    pub file: str = ""
+    /// What the file was called.
+    pub name: str = ""
+    /// The recording it was made from, if it was one.
+    pub take: str = ""
+    /// Where its middle is and how wide it is, as shares of the frame.
+    pub x: f64 = 0.5
+    pub y: f64 = 0.5
+    pub size: f64 = 0.35
+    /// How long the file is and how loud it plays, for a video.
+    pub long: f64 = 0.0
+    pub level: f64 = 1.0
+}
+
+/// The names the videos laid on top are read by. Each has a reader of its own, since one file can be there twice.
+pub fn readers(all: Vec<Overlay>) -> Vec<str> {
+    let out: Vec<str> = []
+    for o in all {
+        let n: u64 = 0
+        for name in out { if name.starts_with("${o.file}#") { n += 1 } }
+        out.push("${o.file}#$n")
+    }
+    out
+}
+
 /// Music under the video. Unlike the rest it keeps to the video's own time, whatever plays there.
 @derive(Eq, std.Json)
 pub struct Music {
@@ -359,6 +438,7 @@ pub fn Edit.folded(mut e: Edit, seconds: f64) {
     e.clips = e.clips.filter { c => is_own(c.file) }
     e.lines = e.lines.filter { l => is_own(l.file) }
     e.music = e.music.filter { m => is_own(m.file) }
+    e.overlays = e.overlays.filter { o => is_own(o.file) && !o.file.is_empty() }
     if e.start <= 0.0 && e.end <= 0.0 && e.cuts.is_empty() { return }
     let cuts = std.mem.take(mut e.cuts)
     let (start, end) = (e.start, e.end)
@@ -386,6 +466,24 @@ fn Edit.sound_minded(mut e: Edit) {
         t.leading = within(t.leading, 0.1, 10.0)
         t.creep = within(t.creep, -0.95, 10.0)
         t.beat = within(t.beat, 0.0, 4.0)
+    }
+    for n in mut e.notes {
+        n.x = within(n.x, 0.0 - SPACE, SPACE)
+        n.y = within(n.y, 0.0 - SPACE, SPACE)
+        n.w = within(n.w, 0.0, SPACE)
+        n.h = within(n.h, 0.0, SPACE)
+        n.dim = within(n.dim, 0.0, 1.0)
+        n.size = within(n.size, 0.005, 0.5)
+        n.at_x = within(n.at_x, -1.0, 1.0)
+        n.at_y = within(n.at_y, -1.0, 1.0)
+    }
+    for o in mut e.overlays {
+        o.x = within(o.x, -1.0, 2.0)
+        o.y = within(o.y, -1.0, 2.0)
+        o.size = within(o.size, 0.01, 4.0)
+        o.long = within(o.long, 0.0, SPACE)
+        o.level = within(o.level, 0.0, 4.0)
+        if o.kind is .Film | .Card { o.kind = .Picture }
     }
 }
 
@@ -478,6 +576,8 @@ pub fn Edit.fresh(e: Edit) -> f64 {
     for c in e.clips { last = std.num.max(last, space_of(c.from)) }
     // What was taken out may come back with undo, so its words mustn't be waiting for something new.
     for t in e.titles { last = std.num.max(last, space_of(t.start)) }
+    for n in e.notes { last = std.num.max(last, space_of(n.start)) }
+    for o in e.overlays { last = std.num.max(last, space_of(o.start)) }
     for c in e.cams { last = std.num.max(last, space_of(c.start)) }
     for l in e.lines { last = std.num.max(last, space_of(l.t)) }
     for z in e.zooms { last = std.num.max(last, space_of(z.start)) }

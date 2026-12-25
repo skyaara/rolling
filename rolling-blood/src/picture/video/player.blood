@@ -105,11 +105,13 @@ pub fn Player.change(mut p: Player, edit: rolling.edit.Edit) needs { rolling.mac
     let but = edit.clone()
     but.cams = p.edit.cams.clone()
     but.titles = p.edit.titles.clone()
+    but.notes = p.edit.notes.clone()
+    but.overlays = p.edit.overlays.clone()
     for i in 0..std.num.min(but.clips.len(), p.edit.clips.len()) {
         but.clips[i].join_color = p.edit.clips[i].join_color
         but.clips[i].join_tuned = p.edit.clips[i].join_tuned.clone()
     }
-    if but == p.edit && p.scene.len() > 0 && p.scene[0].retouch(mut p.card, p.look, edit) {
+    if but == p.edit && p.scene.len() > 0 && p.scene[0].retouch(mut p.card, p.look, edit, p.track.paths) {
         p.edit = edit.clone()
         p.time.clips = p.scene[0].time.clips.clone()
         p.drawn = .None
@@ -176,7 +178,7 @@ pub fn Player.dress(
             && p.wide == wide
             && p.tall == tall
             && p.scene.len() > 0
-            && p.scene[0].retouch(mut p.card, look, p.edit) {
+            && p.scene[0].retouch(mut p.card, look, p.edit, p.track.paths) {
         p.look = look.clone()
         p.drawn = .None
         return
@@ -217,6 +219,7 @@ pub fn Player.warm(mut p: Player) needs { rolling.mac.C, std.Unsafe } {
     if !p.playing {
         p.shelf.settle()
         p.shelf.welcome(p.edit.clips)
+        p.shelf.welcome_over(p.edit.overlays)
     }
     if p.playing || p.silent { return }
     if p.at == p.warmed && rolling.sound.stamp(p.edit, p.look) == p.loaded { return }
@@ -364,6 +367,31 @@ pub fn Player.under(p: Player, x: f64, y: f64) -> (f64, f64) {
 pub fn Player.title_at(mut p: Player, x: f64, y: f64) -> Option<u64> needs { std.Unsafe, rolling.mac.C } {
     if p.scene.is_empty() { return .None }
     p.scene[0].title_at(std.f64.floor(p.at * p.look.fps.to_f64() + 0.001).to_u64(), x, y)
+}
+
+/// The frame that is on now.
+fn Player.frame(p: Player) -> u64 { std.f64.floor(p.at * p.look.fps.to_f64() + 0.001).to_u64() }
+
+/// The label, or the picture or video laid on top, under a point of the picture, given as shares of its size.
+pub fn Player.note_at(mut p: Player, x: f64, y: f64) -> Option<u64> needs { rolling.mac.C } {
+    let n = p.frame()
+    if p.scene.is_empty() { .None } else { p.scene[0].note_at(n, x, y) }
+}
+
+pub fn Player.overlay_at(p: Player, x: f64, y: f64) -> Option<u64> {
+    if p.scene.is_empty() { .None } else { p.scene[0].overlay_at(p.frame(), x, y) }
+}
+
+/// Where the middle of a note's label is, as shares of the picture.
+pub fn Player.note_place(mut p: Player, k: u64) -> Option<(f64, f64)> needs { rolling.mac.C } {
+    let n = p.frame()
+    if p.scene.is_empty() { .None } else { p.scene[0].note_place(n, k) }
+}
+
+/// The point of what is showing, the recording or what was put in, under a point of the picture.
+pub fn Player.point_under(p: Player, x: f64, y: f64) -> (f64, f64) {
+    if p.scene.is_empty() { return (p.track.width / 2.0, p.track.height / 2.0) }
+    p.scene[0].point_under(p.frame(), x, y)
 }
 
 /// Which frame should be showing, when it isn't already.

@@ -97,8 +97,8 @@ const FILMS: [str; 30] = [
     "drag", "pause", "wait", "waitGone", "zoom", "zoomOut", "camera", "cameraOut", "say", "caption", "marker", "inApp"
     "together", "find", "findAll", "has", "read", "print"
 ]
-const EDITS: [str; 19] = [
-    "cut", "split", "merge", "add", "zoom", "track", "camera", "title", "caption", "music", "beat", "say", "look"
+const EDITS: [str; 20] = [
+    "cut", "split", "merge", "add", "zoom", "track", "camera", "title", "note", "caption", "music", "beat", "say", "look"
     "change", "move", "copy", "remove", "video", "print"
 ]
 

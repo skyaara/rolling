@@ -45,7 +45,8 @@ pub fn Scene.is_there(
         // What can't be read is said when the frame itself is drawn.
         try { s.freeze(i, mut shelf)? } catch { rolling.reel.Unreadable { .. } => return true }
     }
-    shelf.is_there(s.clip_on(i), s.moment(i), playing)
+    let over = s.has_laid(i, playing, mut shelf)
+    shelf.is_there(s.clip_on(i), s.moment(i), playing) && over
 }
 
 /// The clip that is on at frame `i`.

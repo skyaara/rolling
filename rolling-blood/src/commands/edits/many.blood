@@ -181,9 +181,11 @@ fn catch_up(
 
 /// Whether a change has to speak, listen, film or watch, which can take longer than a program may run.
 fn is_slow(c: Change) -> bool {
-    if one_of(["say", "track", "add", "music"], c.verb) { return true }
+    if one_of(["say", "track", "add", "music", "note"], c.verb) { return true }
     for x in c.options { if one_of(["from-sound", "refresh"], x[0]) { return true } }
-    one_of(["change", "copy"], c.verb) && c.values.len() > 0 && one_of(["say", "line", "lines", "music"], c.values[0])
+    one_of(["change", "copy", "move"], c.verb)
+        && c.values.len() > 0
+        && one_of(["say", "line", "lines", "music", "note", "notes"], c.values[0])
 }
 
 /// What a program is changing, while it runs.

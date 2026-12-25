@@ -239,6 +239,33 @@ fn lay_videos(
     }
 }
 
+/// The same for the videos laid on top, which play on at their own speed whatever is under them.
+fn lay_overlays(
+    mut d: Desk
+    folder: str
+    time: rolling.clock.Clock
+    all: Vec<rolling.edit.Overlay>
+    look: rolling.look.Look
+    spoken: Vec<(f64, f64)>
+    bends: Vec<f64>
+) needs { rolling.mac.C } {
+    for o in all {
+        if !(o.kind is .Video) || o.level <= 0.0 { continue }
+        let from = sound_of(folder, o.file)
+        if from.raw == 0 { continue }
+        let gone: f64 = 0.0
+        for x in time.shown(o.start, o.end) {
+            let long = std.f64.min(x.to - x.from, o.long - gone)
+            if long >= 0.05 {
+                let to = row(d.whole, "soun")
+                lay(to, from, gone, long, x.from, 1.0)
+                hear(mut d, to, bends) { t => look.sound_level * o.level * duck(spoken, t, look.under) }
+            }
+            gone += x.to - x.from
+        }
+    }
+}
+
 fn lay_music(
     mut d: Desk
     folder: str
@@ -288,6 +315,7 @@ pub fn arrange(
     if look.sound {
         lay_film(mut d, asset, time, look, spoken, bends)
         lay_videos(mut d, folder, time, look, spoken, bends)
+        lay_overlays(mut d, folder, time, edit.overlays, look, spoken, bends)
     }
     lay_music(mut d, folder, edit.music, time.seconds, look.under, spoken, bends)
     let mix = rolling.mac.C.get(rolling.mac.C.class(c"AVMutableAudioMix"), rolling.mac.C.sel(c"audioMix"))
@@ -300,6 +328,7 @@ pub fn stamp(edit: rolling.edit.Edit, look: rolling.look.Look) -> str {
     let out = "${look.pauses is .Keep} ${look.pauses is .Cut} ${look.pause_over} ${look.speed} ${look.sound} ${look.sound_level} ${look.voice} ${look.voice_level} ${look.under}"
     for c in edit.clips { out.push(" c${c.from}-${c.to} ${c.speed} ${c.level} ${c.file}") }
     for m in edit.music { out.push(" m${m.file} ${m.at} ${m.from} ${m.seconds} ${m.level} ${m.fade}") }
+    for o in edit.overlays { if o.kind is .Video { out.push(" o${o.file} ${o.start}-${o.end} ${o.level}") } }
     for l in edit.lines { out.push(" l${l.t} ${l.file} ${l.seconds}") }
     // What is said and done decides what counts as a pause.
     if !(look.pauses is .Keep) {

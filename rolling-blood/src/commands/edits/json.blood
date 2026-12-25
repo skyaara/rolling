@@ -12,6 +12,8 @@ fn all_json(o: Open) -> str {
     parts.push("\"zooms\":${zooms_json(o, rows)},\"zooms_on_clicks\":${o.edit.auto}")
     parts.push("\"cameras\":${cameras_json(o, rows)}")
     parts.push("\"titles\":${titles_json(o, rows)}")
+    parts.push("\"notes\":${notes_json(o, rows)}")
+    parts.push("\"overlays\":${overlays_json(o, rows)}")
     parts.push("\"lines\":${lines_json(o, rows)}")
     parts.push("\"captions\":${captions_json(o, rows)}")
     parts.push("\"music\":${music_json(o, rows)}")
@@ -62,6 +64,30 @@ fn titles_json(o: Open, rows: Vec<Vec<u64>>) -> str {
         let all = t.shown(x.start, x.end)
         some.push(
             "{\"title\":${i + 1}${o.tag(rows, .Title, i)},\"from\":${when(all, false)},\"to\":${when(all, true)}${again(all)},\"text\":${text_of(x.text)},\"place\":[${round2(x.x)},${round2(x.y)}],\"size\":${rolling.look.short(x.size)},\"color\":\"${kit.hex_text(x.color)}\",\"font\":${text_of(x.font)},\"weight\":\"${named(rolling.look.WEIGHTS[std.num.min(x.weight, rolling.look.WEIGHTS.len() - 1)].0)}\",\"enter\":\"${enter_name(x.enter)}\",\"leave\":\"${enter_name(x.leave)}\"${title_json(x)}}",
+        )
+    }
+    joined(some)
+}
+
+fn notes_json(o: Open, rows: Vec<Vec<u64>>) -> str {
+    let some: Vec<str> = []
+    for i in 0..o.edit.notes.len() {
+        let n = o.edit.notes[i].clone()
+        let all = o.time.shown(n.start, n.end)
+        some.push(
+            "{\"note\":${i + 1}${o.tag(rows, .Note, i)},\"from\":${when(all, false)},\"to\":${when(all, true)}${again(all)},\"text\":${text_of(n.text)},\"on\":${text_of(n.on)},\"box\":[${round2(n.x - n.w / 2.0)},${round2(n.y - n.h / 2.0)},${round2(n.w)},${round2(n.h)}],\"moves\":${n.path > 0},\"mark\":\"${picked_name(rolling.edit.MARKS, n.mark)}\",\"dim\":${round2(n.dim)},\"color\":\"${kit.hex_text(n.color)}\",\"size\":${rolling.look.short(n.size)},\"place\":${if n.is_placed() { "[${round2(n.at_x)},${round2(n.at_y)}]" } else { "\"auto\"" }}}",
+        )
+    }
+    joined(some)
+}
+
+fn overlays_json(o: Open, rows: Vec<Vec<u64>>) -> str {
+    let some: Vec<str> = []
+    for i in 0..o.edit.overlays.len() {
+        let p = o.edit.overlays[i].clone()
+        let all = o.time.shown(p.start, p.end)
+        some.push(
+            "{\"overlay\":${i + 1}${o.tag(rows, .Overlay, i)},\"from\":${when(all, false)},\"to\":${when(all, true)}${again(all)},\"what\":\"${if p.kind is .Video { "video" } else { "picture" }}\",\"name\":${text_of(p.name)},\"file\":${text_of(p.file)}${if p.take.is_empty() { "" } else { ",\"recording\":${text_of(p.take)}" }},\"place\":[${round2(p.x)},${round2(p.y)}],\"size\":${rolling.look.short(p.size)}${if p.kind is .Video { ",\"seconds\":${round2(p.long)},\"volume\":${round2(p.level)}" } else { "" }}}",
         )
     }
     joined(some)

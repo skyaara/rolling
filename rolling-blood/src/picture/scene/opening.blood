@@ -116,6 +116,10 @@ pub fn open(
         cross
         seams
         dresses
+        notes: edit.notes.clone()
+        paths: track.paths.clone()
+        overlays: edit.overlays.clone()
+        names: rolling.edit.readers(edit.overlays)
         beats: rolling.beat.heard(edit.music, time.seconds)
         glow: []
         glow_size: 92.0 * stage.scale * near
@@ -189,7 +193,11 @@ pub fn clean_of(folder: str, track: rolling.track.Track) -> rolling.mac.Obj need
 /// the titles, the effects over the picture, and the shaders' own settings. `false` when the change
 /// needs the scene made again.
 pub fn Scene.retouch(
-    mut s: Scene, mut card: rolling.shade.Card, look: rolling.look.Look, edit: rolling.edit.Edit
+    mut s: Scene,
+    mut card: rolling.shade.Card,
+    look: rolling.look.Look,
+    edit: rolling.edit.Edit,
+    paths: Vec<rolling.track.Path>,
 ) -> bool needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
     let poses = rolling.motion.poses(edit.cams, s.time, look)
     if poses.is_empty() != s.poses.is_empty() { return false }
@@ -210,6 +218,8 @@ pub fn Scene.retouch(
         s.veil[0].tune(mut card, look.effect_tuned) catch { rolling.shade.Broken { why } => s.trouble = why }
     }
     if s.titles != edit.titles && !s.retitle(mut card, edit.titles) { return false }
+    s.renote(edit.notes, paths)
+    s.relay(edit.overlays)
     // The still a transition holds was drawn as things were, unless only how a clip comes in is new.
     if !same {
         for f in s.frozen { rolling.mac.C.cf_release(f.1) }

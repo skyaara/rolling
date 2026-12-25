@@ -67,6 +67,52 @@ pub fn fade(i: rolling.mac.Obj, alpha: f64) -> rolling.mac.Obj needs { rolling.m
     out(f)
 }
 
+/// What of `top` lies outside a shape.
+pub fn outside(top: rolling.mac.Obj, shape: rolling.mac.Obj) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let f = ci("CISourceOutCompositing")
+    set(f, "inputImage", top)
+    set(f, "inputBackgroundImage", shape)
+    out(f)
+}
+
+/// The shape of a picture, all black.
+pub fn silhouette(i: rolling.mac.Obj, alpha: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let f = ci("CIColorMatrix")
+    set(f, "inputImage", i)
+    for k in ["inputRVector", "inputGVector", "inputBVector"] { set(f, k, four(0.0, 0.0, 0.0, 0.0)) }
+    set(f, "inputAVector", four(0.0, 0.0, 0.0, alpha))
+    out(f)
+}
+
+/// A picture made smaller or larger without losing its fine lines.
+pub fn resized(i: rolling.mac.Obj, scale: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let f = ci("CILanczosScaleTransform")
+    set(f, "inputImage", i)
+    set(f, "inputScale", rolling.mac.real(scale))
+    set(f, "inputAspectRatio", rolling.mac.real(1.0))
+    out(f)
+}
+
+/// A picture stretched its own amount each way, about 0, then moved.
+pub fn stretched(i: rolling.mac.Obj, wide: f64, tall: f64, x: f64, y: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    rolling.mac.C.set_affine(i, rolling.mac.C.sel(c"imageByApplyingTransform:"), rolling.mac.Affine {
+        a: wide, b: 0.0, c: 0.0, d: tall, tx: x, ty: y
+    })
+}
+
+/// A straight line with round ends.
+pub fn stroke(
+    from: (f64, f64), to: (f64, f64), thick: f64, c: kit.Rgb
+) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let long = std.f64.hypot(to.0 - from.0, to.1 - from.1)
+    if long < 0.5 { return empty() }
+    let (ux, uy) = ((to.0 - from.0) / long, (to.1 - from.1) / long)
+    let bar = block(0.0 - thick / 2.0, 0.0 - thick / 2.0, long + thick, thick, thick / 2.0, c)
+    rolling.mac.C.set_affine(bar, rolling.mac.C.sel(c"imageByApplyingTransform:"), rolling.mac.Affine {
+        a: ux, b: uy, c: 0.0 - uy, d: ux, tx: from.0, ty: from.1
+    })
+}
+
 pub fn masked(
     top: rolling.mac.Obj, under: rolling.mac.Obj, mask: rolling.mac.Obj
 ) -> rolling.mac.Obj needs { rolling.mac.C } {
