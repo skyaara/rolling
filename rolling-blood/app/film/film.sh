@@ -99,7 +99,8 @@ if [ "$what" = sample ]; then
   if [ "${1:-}" != cut ]; then
     longway longway
   fi
-  [ -e "$work/score.m4a" ] || { swiftc -O "$here/score.swift" -o "$work/app/score"; "$work/app/score" "$work/score.wav" --intro 0 --app 4 --plucks 14 --full 24 --break 34 --back 42 --end 52 --length 57 --accents 4,47,52; }
+  [ -e "$work/score.m4a" ] || { swiftc -O "$here/score.swift" -o "$work/app/score"; "$work/app/score" "$work/score.wav" --intro 0 --app 4 --plucks 14 --full 24 --break 34 --back 42 --end 52 --length 57 --accents 4,47,52
+    ffmpeg -v error -y -i "$work/score.wav" -c:a aac_at -b:a 160k "$work/score.m4a"; }
   made="$work/sample-$(date +%s).take"; cp -R "$raw/longway.take" "$made"
   mv "$made/before.png" "$work/sample-before.png" 2>/dev/null || true
   # Filmed that large it takes hundreds of megabytes, and this comes with the app. The moments the pictures
