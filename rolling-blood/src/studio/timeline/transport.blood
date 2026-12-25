@@ -1,0 +1,87 @@
+/// The bar over the timeline: playing, undoing, adding, and how close the timeline is. Also how a time is
+/// written.
+namespace rolling.studio
+
+fn tenths(v: f64) -> str {
+    let n = std.f64.round(v * 10.0).to_u64()
+    "${n / 10}.${n % 10}"
+}
+fn timer(v: f64) -> str { "${clock(v)}.${std.f64.floor(std.f64.max(0.0, v) * 10.0 + 0.001).to_u64() % 10}" }
+
+/// The bar over the timeline. Playing is in the middle of the video above it, with the time on one side
+/// and the length on the other. Changing the video is on the left, and how it is seen and heard on the
+/// right. `room` is how wide it can be: with less, what the keys and the pointer do as well goes from
+/// both sides alike, so that the middle stays the middle.
+fn transport(s: State, mut v: ui.View<Msg>, room: f32) {
+    kit.bar(mut v, "transport", kit.TIGHT, EDGE, EDGE) { mut v =>
+        let part = ui.Box { w: .Fill, h: .Fill, align: .Center, gap: kit.TIGHT }
+        v.row("changing", part.clone()) { mut v =>
+            kit.button(mut v, "add", "Add", .Soft, .Fixed(kit.STUB), false, .AddMenu)
+            if room >= 360.0 {
+                v.spacer("after add", .Fixed(0.0), .Fixed(1.0))
+                kit.icon(mut v, "split", "Split the clip here", "scissors", .Bare, false, .Split)
+                kit.icon(mut v, "remove", "Remove what is chosen", "trash", .Bare, s.pick is .Nothing, .Remove)
+            }
+            if room >= 590.0 {
+                v.spacer("before undo", .Fixed(0.0), .Fixed(1.0))
+                kit.icon(mut v, "undo", "Undo", "arrow.uturn.backward", .Bare, s.past.is_empty(), .Undo)
+                kit.icon(mut v, "redo", "Redo", "arrow.uturn.forward", .Bare, s.future.is_empty(), .Redo)
+            }
+        }
+        v.row("playing", ui.Box {
+            w: .Hug, h: .Fill, align: .Center, gap: kit.TIGHT
+        }) { mut v => playing(s, mut v, room) }
+        v.row("seeing", ui.Box { justify: .End, ..part }) { mut v =>
+            // Without room for it, + and - and pinching still do the same.
+            if room >= 590.0 {
+                timeline_scale(s, mut v)
+                v.spacer("after scale", .Fixed(0.0), .Fixed(1.0))
+            }
+            kit.choice_icon(mut v, "volume", "Volume", volume_sign(s), .Bare, false, s.mixing, .Mixing)
+            kit.icon(
+                mut v,
+                "snap",
+                if s.settings.snap { "Turn snapping off" } else { "Turn snapping on" },
+                "arrow.right.and.line.vertical.and.arrow.left",
+                if s.settings.snap { .Soft } else { .Bare },
+                false,
+                .Snap,
+            )
+        }
+    }
+}
+
+/// Play between the cuts before and after, and between where it is and how long it is.
+fn playing(s: State, mut v: ui.View<Msg>, room: f32) {
+    kit.column(mut v, "now", timer(s.at), 48.0, .Right, kit.INK)
+    v.spacer("after now", .Fixed(0.0), .Fixed(1.0))
+    let cuts = room >= 430.0
+    if cuts { kit.icon(mut v, "before", "Previous cut", "backward.end.fill", .Bare, s.at <= 0.0, .Hop(false)) }
+    let (says, shows) = if s.playing { ("Pause", "pause.fill") } else { ("Play", "play.fill") }
+    kit.icon(mut v, "play", says, shows, .Soft, false, .Play)
+    if cuts {
+        kit.icon(mut v, "after", "Next cut", "forward.end.fill", .Bare, s.at >= s.seconds - 0.002, .Hop(true))
+    }
+    v.spacer("before whole", .Fixed(0.0), .Fixed(1.0))
+    kit.column(mut v, "whole", timer(s.seconds), 48.0, .Left, kit.SOFT)
+}
+
+fn volume_sign(s: State) -> str {
+    if s.settings.volume < 0.005 {
+        "speaker.slash.fill"
+    } else if s.settings.volume < 0.5 {
+        "speaker.wave.1.fill"
+    } else {
+        "speaker.wave.2.fill"
+    }
+}
+
+/// How close the timeline is. The symbol is for all of it, which is where the slider begins.
+fn timeline_scale(s: State, mut v: ui.View<Msg>) {
+    let most = std.f64.log2(std.f64.max(1.001, std.f64.min(CLOSEST, s.seconds)))
+    let now = std.f64.log2(s.close)
+    kit.icon(mut v, "fit", "Show the whole video", "arrow.left.and.right", .Bare, now <= 0.001, .Closer(0.0))
+    kit.slider(mut v, "scale", "Timeline scale", kit.Slide {
+        value: now, high: most, usual: .Some(0.0), width: 96.0
+    }) { x => .Closer(x) }
+}

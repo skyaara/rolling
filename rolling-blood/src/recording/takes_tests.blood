@@ -1,0 +1,81 @@
+/// Tests of takes on the disk, and of what happens to one that was cut off.
+namespace rolling.engine_tests
+
+test "a take that was cut off agrees with its movie once mended" {
+    let t = rolling.track.Track {
+        app: "A", width: 100.0, height: 100.0, seconds: 8.0, captions: []
+        samples: [
+            rolling.track.Sample { t: 1.0, x: 1.0, y: 1.0, down: false }
+            rolling.track.Sample { t: 5.0, x: 1.0, y: 1.0, down: true }
+            rolling.track.Sample { t: 7.0, x: 1.0, y: 1.0, down: true }
+        ]
+        zooms: [
+            rolling.track.Zoom { start: 2.0, end: 9_000_000.0 }, rolling.track.Zoom { start: 7.5, end: 9_000_000.0 }
+        ]
+    }
+    rolling.take.mend(mut t, 6.0)
+    assert t.seconds == 6.0 && t.samples.len() == 2 && !t.samples[1].down && t.zooms.len() == 1 && t.zooms[0].end == 6.0
+}
+
+test "scrolling isn't a pause" {
+    let t = rolling.track.Track {
+        app: "A", width: 100.0, height: 100.0, seconds: 10.0, samples: [], captions: [], turns: [4.0, 4.5, 5.0, 5.5]
+    }
+    let p = rolling.clock.pauses(t, rolling.edit.Edit {}, 1.4)
+    assert p.len() == 2 && p[0].to < 4.0 && p[1].from > 5.5
+}
+
+fn put(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    rolling.take.save(dir, rolling.track.Track {
+        app: "A", width: 100.0, height: 100.0, seconds: 3.0, samples: [], captions: []
+    })?
+}
+
+test "a rename takes the video and subtitles along, and replaces nothing" {
+    provide { std.sys.MemFs } {
+        put("/r/One.take")?
+        put("/r/Two.take")?
+        for f in ["One.mov", "One.srt", "One.vtt"] { std.sys.write_text("/r/$f", f)? }
+        std.sys.write_text("/r/Three.srt", "mine")?
+        let refused = try {
+            let _ = rolling.library.rename("/r/One.take", "Two")?
+            false
+        } catch {
+            rolling.library.Refused { .. } => true
+        }
+        assert refused
+        refused = try {
+            let _ = rolling.library.rename("/r/One.take", "Three")?
+            false
+        } catch {
+            rolling.library.Refused { .. } => true
+        }
+        assert refused
+            && std.sys.Fs.read_text("/r/Three.srt")? == "mine"
+            && std.sys.Fs.exists("/r/One.take/track.json")?
+        assert rolling.library.rename("/r/One.take", "Four")? == "/r/Four.take"
+        assert std.sys.Fs.read_text("/r/Four.mov")? == "One.mov"
+            && std.sys.Fs.exists("/r/Four.vtt")?
+            && !std.sys.Fs.exists("/r/One.srt")?
+        assert rolling.library.made("/r/Four.take") == "/r/Four.mov"
+    }
+}
+
+test "a recording that isn't finished is kept apart" {
+    provide { std.sys.MemFs } {
+        put("/r/One.take")?
+        put("/r/Two.take")?
+        rolling.take.started("/r/Two.take")?
+        assert rolling.library.list("/r", []).len() == 1 && rolling.library.unfinished("/r") == ["/r/Two.take"]
+        let refused = try {
+            let _ = rolling.library.rename("/r/Two.take", "Three")?
+            false
+        } catch {
+            rolling.library.Refused { .. } => true
+        }
+        assert refused
+        rolling.take.finished("/r/Two.take")
+        assert rolling.library.list("/r", []).len() == 2 && rolling.library.unfinished("/r").is_empty()
+    }
+}

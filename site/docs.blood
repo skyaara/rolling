@@ -28,8 +28,8 @@ fn sections(view: View) -> Vec<Section> { match view { .Home => [], .Cli => cli(
 fn intro(view: View) -> str {
     match view {
         .Home => ""
-        .Cli => "Anything you can do in Rolling you can do from the terminal, and so can your agent. Many commands also take --json, for when a program is going to read the answer."
-        .Scripting => "A script is a small Psychoscript program that says what should happen in your app. Rolling carries it out in the real window while it films, so you get the same demo every time you run it."
+        .Cli => "Everything in Rolling can be done from the terminal, by you or by your agent. Many commands also accept --json, which returns output that other programs can read."
+        .Scripting => "A script is a short Psychoscript program that Rolling performs in the real window while it records, so every take follows the same steps."
         .Terms => TERMS
         .Privacy => PRIVACY
     }
@@ -107,9 +107,12 @@ fn lay(view: View, w: f32) -> Laid {
             }
             if row.1.is_empty() {
                 let all = code_lines(row.0, room - 32.0)
-                let h = all.len().to_f32() * CODE_LEAD + 28.0
+                // Under the button that copies it, where its first lines would run into that.
+                let clear: f32 = 0.0
+                for i in 0..std.num.min(all.len(), 2) { if 16.0 + all[i].len().to_f32() * CODE * EACH > room - 90.0 { clear = 32.0 } }
+                let h = all.len().to_f32() * CODE_LEAD + 28.0 + clear
                 l.codes.push((Spot { x: side, y, w: room, h }, row.0.clone()))
-                for i in 0..all.len() { l.pieces.push(Piece { x: side + 16.0, y: y + 14.0 + i.to_f32() * CODE_LEAD, w: room - 32.0, text: all[i].clone(), size: CODE, rgb: INK }) }
+                for i in 0..all.len() { l.pieces.push(Piece { x: side + 16.0, y: y + 14.0 + clear + i.to_f32() * CODE_LEAD, w: room - 32.0, text: all[i].clone(), size: CODE, rgb: INK }) }
                 y += h + (if r + 1 < part.rows.len() && part.rows[r + 1].0.is_empty() { 30.0 } else { 18.0 })
                 continue
             }
@@ -172,7 +175,7 @@ pub fn plan_of(s: Page) -> Plan {
     // The light by the name stands behind the card. All else on the first page is out of sight.
     let away = Spot { x: 0.0, y: FAR_OFF, w: 0.0, h: 0.0 }
     let foot = Spot { x: 0.0, y: std.f32.round(std.f32.max(y + card.h + BEFORE_FOOT, s.h - footer_tall(s.w))), w: s.w, h: footer_tall(s.w) }
-    Plan { brim, sizes: [size, 60.0, 60.0], tops: [top, FAR_OFF, FAR_OFF], clips: [card, away, away, away, away, away, away, away], get: away, steps: [away, card, away], foot, tall: foot.y + foot.h }
+    Plan { brim, sizes: [size, 60.0, 60.0], tops: [top, FAR_OFF, FAR_OFF], clips: [if i == 0 { card } else { away } for i in 0..CLIPS.len()], get: away, steps: [away, card, away], foot, tall: foot.y + foot.h }
 }
 
 /// The list of the page's parts. It stays in sight as the page goes by.
@@ -183,6 +186,8 @@ fn list(mut v: ui.View<Msg>, s: Page, p: Plan) {
     let here: u64 = 0
     for i in 0..n { if p.steps[1].y + s.laid.tops[i] <= s.down + 140.0 { here = i } }
     if s.down > 0.0 && s.down >= p.tall - s.h - 2.0 { here = n - 1 }
+    // Where the window is too low for all of it, it goes on up, so that the part being read and the next are in sight.
+    y -= std.f32.max(0.0, y + std.num.min(here + 2, n).to_f32() * LIST_ROW - (s.down + s.h - 24.0))
     for i in 0..n {
         put(mut v, "part $i", Spot { x: p.brim - 8.0, y: y + i.to_f32() * LIST_ROW, w: LIST_W, h: LIST_ROW }, ui.Style {}) { mut v =>
             v.button_box("press", s.laid.names[i], .Fill, .Fill, v.style(ui.Style {
@@ -269,9 +274,9 @@ fn markdown(view: View) -> str {
 
 /// The first page as Markdown, which agents look for at llms.txt.
 fn llms() -> str {
-    let out = "# Rolling\n\n> $LINE $MORE\n\n## Docs\n\n- [Setup](setup.md): how an agent installs Rolling and gets it ready\n- [CLI](cli.md): how to film, edit and render from the terminal\n- [Scripts](scripting.md): how to write the Psychoscript that films a demo\n- [Skill](skill.md): what an agent needs to know to use Rolling, to be saved as SKILL.md in ~/.claude/skills/rolling or ~/.agents/skills/rolling\n\n## What it can do\n\n"
+    let out = "# Rolling\n\n> $LINE $MORE\n\n## Docs\n\n- [Setup](setup.md): how an agent installs and prepares Rolling\n- [CLI](cli.md): how to record, edit and render from the terminal\n- [Scripts](scripting.md): how to write the Psychoscript that Rolling performs while recording\n- [Skill](skill.md): what an agent needs to know to use Rolling, saved as SKILL.md in ~/.claude/skills/rolling or ~/.agents/skills/rolling\n\n## What it can do\n\n"
     for c in CLIPS { out.push("- ${c.0}: ${c.1}\n") }
     out.push("\n## Set it up\n\n")
-    out.push("${STEPS[0].1}\n\n> $REQUEST\n\nWorks with ${std.text.join([AGENTS[i].clone() for i in 0..5], ", ")}, and any other AI agent that can run commands and execute scripts.\n\n## Links\n\n- Download: ${LINKS[0].1}\n- Source: ${LINKS[2].1}\n- [Terms](terms.md)\n- [Privacy](privacy.md)\n- Psychoscript, which scripts are written in: ${LINKS[4].1}\n- Built by: ${LINKS[3].1}\n")
+    out.push("${STEPS[0].1}\n\n> $REQUEST\n\nWorks with ${std.text.join([AGENTS[i].clone() for i in 0..5], ", ")}, and any other AI agent that can run commands and execute scripts.\n\n## Links\n\n- Download: ${LINKS[0].1}\n- Source: ${LINKS[2].1}\n- [Terms](terms.md)\n- [Privacy](privacy.md)\n- Psychoscript, which scripts are written in: ${LINKS[4].1}\n- Built by Aakash Reddy: ${LINKS[3].1}\n")
     out
 }

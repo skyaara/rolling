@@ -1,0 +1,64 @@
+/// What a recording's notes hold, and what the other logic tests share.
+namespace rolling.logic_tests
+
+fn near(a: f64, b: f64, slack: f64) -> bool { std.f64.abs(a - b) <= slack }
+
+fn sample(t: f64, x: f64, down: bool) -> rolling.track.Sample { rolling.track.Sample { t, x, y: 10.0, down } }
+
+fn track(samples: Vec<rolling.track.Sample>) -> rolling.track.Track {
+    rolling.track.Track {
+        app: "Notes", width: 100.0, height: 50.0, seconds: 10.0, samples: samples.clone(), captions: []
+    }
+}
+
+fn click(t: f64) -> rolling.track.Click { rolling.track.Click { t, x: 5.0, y: 5.0 } }
+
+/// What a script has done by its end.
+fn script_of(text: str) -> rolling.script.Script fails { rolling.script.Bad } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        rolling.program.script(rolling.program.run(rolling.program.Given { text: text.clone(), path: "/s/demo.js" })?)?
+    }
+}
+
+/// Ten seconds with nothing left out.
+fn plain_track() -> rolling.track.Track { track([sample(0.0, 5.0, false), sample(10.0, 5.0, false)]) }
+
+fn whole() -> rolling.look.Look { rolling.look.Look { pauses: .Keep } }
+
+test "holding the button is one click, and clicks outside the window don't count" {
+    let t = track([
+        sample(0.0, 5.0, false), sample(0.1, 5.0, true), sample(0.2, 5.0, true), sample(0.3, 5.0, false)
+        sample(0.4, 500.0, true)
+    ])
+    let c = rolling.track.clicks(t)
+    assert c.len() == 1
+    assert c[0].t == 0.1
+}
+
+test "a track survives being saved and read back" {
+    let t = track([sample(0.25, 7.5, true)])
+    t.captions.push(rolling.track.Caption { start: 1.0, end: 2.0, text: "Say \"hi\" ✓" })
+    let back = std.json.decode<rolling.track.Track>(std.json.encode(t))?
+    assert back.app == "Notes" && back.samples.len() == 1 && back.samples[0].x == 7.5 && back.samples[0].down
+    assert back.captions[0].text == "Say \"hi\" ✓"
+}
+
+test "a window filmed at several times its size is worked out at its usual one" {
+    let t = rolling.track.Track { app: "A", width: 4800.0, height: 3040.0, seconds: 2.0, samples: [], captions: [] }
+    t.samples = [rolling.track.Sample { t: 0.0, x: 400.0, y: 800.0, down: false }]
+    t.denser(4.0)
+    assert t.width == 1200.0 && t.height == 760.0
+    assert t.samples[0].x == 100.0 && t.samples[0].y == 200.0
+    // As usual, nothing moves.
+    t.denser(1.0)
+    assert t.width == 1200.0
+}
+
+test "the picture showing is the newest that has started" {
+    let starts: Vec<f64> = [0.0, 0.5, 0.51, 4.0]
+    assert rolling.reel.showing(starts, -1.0) == 0
+    assert rolling.reel.showing(starts, 0.4) == 0
+    assert rolling.reel.showing(starts, 0.505) == 1
+    assert rolling.reel.showing(starts, 3.9) == 2
+    assert rolling.reel.showing(starts, 99.0) == 3
+}

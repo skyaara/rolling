@@ -1,0 +1,142 @@
+/// The shaders there are to pick from, and the settings each has of its own.
+namespace rolling.studio
+
+/// The shaders to pick from, by what to call them and their written names: Rolling's, then yours.
+fn shaders(s: State, over: bool) -> Vec<(str, str)> {
+    let all = if over { rolling.shade.over_names() } else { rolling.shade.names() }
+    for o in s.own {
+        if o.1 == (if over { rolling.shade.Part.Over } else { rolling.shade.Part.Ground }) {
+            let name = rolling.library.file_name(o.0)
+            all.push((name[0..name.len() - 5].clone(), o.0.clone()))
+        }
+    }
+    all
+}
+
+/// The shaders a clip can come in with, the same way. `id` is there too, wherever its file is.
+fn cuts(s: State, id: str) -> Vec<(str, str)> {
+    let all = rolling.shade.cut_names()
+    let files: Vec<str> = []
+    for o in s.own { if o.1 is .Cut { files.push(o.0.clone()) } }
+    if id.contains("/") && !files.contains(id) { files.push(id.clone()) }
+    for f in files {
+        let name = rolling.library.file_name(f)
+        all.push((if name.ends_with(".wgsl") { name[0..name.len() - 5].clone() } else { name.clone() }, f.clone()))
+    }
+    all
+}
+
+/// The shader that the chosen clip comes in with, or nothing.
+fn cut_chosen(s: State) -> str {
+    if s.pick is .Clip(i) { if i > 0 && i < s.clips.len() { return s.clips[i].crossed() } }
+    ""
+}
+
+/// The shader files that what is open is drawn with.
+fn in_use(s: State) -> Vec<str> {
+    let all: Vec<str> = []
+    for id in [s.look.shader.clone(), s.look.effect.clone()] {
+        if id.contains("/") && !all.contains(id) { all.push(id.clone()) }
+    }
+    for c in s.edit.clips {
+        let id = c.crossed()
+        if id.contains("/") && !all.contains(id) { all.push(id.clone()) }
+    }
+    all
+}
+
+/// Draws again when a shader file in use has been saved since.
+fn watch_shaders(mut s: State) needs { rolling.mac.C, std.sys.Fs } {
+    let now = ""
+    for id in in_use(s) {
+        let when = try { std.sys.Fs.stat(id)?.modified.ns } catch { std.sys.IoError { .. } => 0 }
+        now.push("$id $when\n")
+    }
+    if now == s.stamps { return }
+    let first = s.stamps.is_empty()
+    s.stamps = now
+    if first || s.player.is_empty() { return }
+    for id in in_use(s) { s.player[0].reload(id) }
+    s.samples = s.samples.filter { x => !x.0.contains("/") }
+    s.known = ""
+}
+
+/// The shader settings that are colours, by their place in `dials`.
+fn inks(s: State) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..s.dials.len() { if s.dials[i].kind is .Color { out.push(i) } }
+    out
+}
+
+fn dial_text(s: State, i: u64) -> str {
+    let name = s.dials[i].name.clone()
+    if i >= s.cut_from {
+        if s.pick is .Clip(c) {
+            if c < s.clips.len() { for t in s.clips[c].join_tuned { if t.name == name { return t.value.clone() } } }
+        }
+        return s.dials[i].normal.clone()
+    }
+    (if i < s.laid_from { s.look.tuning(name) } else { s.look.effect_tuning(name) }) ?? s.dials[i].normal.clone()
+}
+
+fn set_dial(mut s: State, i: u64, to: str) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let name = s.dials[i].name.clone()
+    if i < s.laid_from { s.look.tune(name, to) } else if i < s.cut_from {
+        s.look.effect_tune(name, to)
+    } else if s.pick is .Clip(c) {
+        if c >= s.edit.clips.len() { return }
+        s.edit.clips[c].tune(name, to)
+        settle(mut s)
+        see_cut(mut s, c)
+    }
+}
+
+/// Goes to where a clip is part of the way in, which is worth seeing when that changes.
+fn see_cut(mut s: State, i: u64) needs { rolling.mac.C, std.Unsafe } {
+    if i < s.spans.len() { go(mut s, s.spans[i].from + s.edit.clips[i].join_time * 0.4) }
+}
+
+fn dial_well(i: u64) -> str { "dial $i" }
+
+/// Finds out what the look's shaders let you change, when they aren't the ones already known.
+fn learn(mut s: State) needs { std.sys.Fs } {
+    // The colour being mixed is that of whatever is chosen now.
+    if s.pick != s.mixed_of {
+        s.mixed_of = s.pick
+        if !s.well.is_empty() { read_well(mut s) }
+    }
+    let now = "${if s.look.ground is .Shader { s.look.shader } else { "" }}|${s.look.effect}|${cut_chosen(s)}"
+    if s.known == now { return }
+    s.known = now
+    let all = if s.look.ground is .Shader { dials_of(mut s, s.look.shader.clone()) } else { [] }
+    s.laid_from = all.len()
+    if !s.look.effect.is_empty() { for d in dials_of(mut s, s.look.effect.clone()) { all.push(d.clone()) } }
+    s.cut_from = all.len()
+    s.cut_colour = false
+    let id = cut_chosen(s)
+    if !id.is_empty() {
+        // Its colour is the clip's own.
+        for d in dials_of(mut s, id) { if d.name == "color" { s.cut_colour = true } else { all.push(d.clone()) } }
+    }
+    s.dials = all
+    if s.well.starts_with("dial ") { s.well = "" }
+}
+
+/// What one shader lets you change. One that is broken says so, and has nothing.
+fn dials_of(mut s: State, id: str) -> Vec<rolling.shade.Dial> needs { std.sys.Fs } {
+    rolling.shade.dials(id) catch {
+        rolling.shade.Broken { why } => {
+            warn(mut s, why)
+            []
+        }
+    }
+}
+
+/// Moves one of the shader's own settings.
+fn turn_dial(mut s: State, i: u64, x: f64) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if i >= s.dials.len() { return }
+    let was = dial_text(s, i)
+    let to = s.dials[i].moved(was, x)
+    remember(mut s, "dial $i")
+    set_dial(mut s, i, to)
+}

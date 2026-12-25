@@ -1,0 +1,40 @@
+/// What the liquid metal rests on: a field worked out on a small grid, before the picture.
+namespace rolling.shade
+
+test "a shader's field is worked out on a grid of its own, and shade only reads it" {
+    provide { std.sys.MemFs } {
+        let (made, _, _) = load("blood")?
+        let plain = made.msl()?
+        let fast = meshed(plain)
+        assert !is_meshed(plain) && is_meshed(fast)
+        assert !has_once(plain) && has_once(fast) && fast.contains("_k.read(")
+        // Both ways in are still there, once each.
+        assert fast.split("vertex float4 shader_vs(").len() == 2
+            && fast.split("fragment float4 shader_field(").len() == 2
+            && fast.split("fragment float4 shader_fs_pm(").len() == 2
+        // The picture reads the grid, and works nothing of it out again.
+        assert fast.contains("_g.read(")
+        // Where a close-up starts can still be told to it.
+        assert fast.contains("(pos.xy / _f.resolution, pos.xy")
+    }
+}
+
+test "a shader without a field is left as it is" {
+    provide { std.sys.MemFs } {
+        for id in rolling.shades.ids() {
+            if id == "blood" { continue }
+            let (made, _, _) = load(id)?
+            assert meshed(made.msl()?) == made.msl()?
+        }
+        assert meshed("") == "" && meshed("vertex float4 shader_vs") == "vertex float4 shader_vs"
+    }
+}
+
+test "the mesh covers the whole picture, whichever way up it is" {
+    for size in [(1920u64, 1080u64), (1080, 1920), (3840, 2160), (640, 361), (2640, 1657), (1, 1), (7, 900)] {
+        let least = std.num.min(size.0, size.1).to_f64() / MESH.to_f64()
+        assert across(size.0, size.1).to_f64() * least >= size.0.to_f64() - 0.0001
+            && across(size.1, size.0).to_f64() * least >= size.1.to_f64() - 0.0001
+        assert std.num.min(across(size.0, size.1), across(size.1, size.0)) == MESH
+    }
+}

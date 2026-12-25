@@ -113,6 +113,16 @@ pub struct Track {
     pub drawn: f64 = 1.0
 }
 
+/// Counts in a window of the app `name` at `f`, in a picture of `place`. Its own place in it is only
+/// worth noting when there are `several`.
+pub fn Track.takes_in(mut t: Track, name: str, f: rolling.mac.Rect, place: rolling.mac.Rect, several: bool) {
+    if !t.app.split(", ").contains(name) {
+        if !t.app.is_empty() { t.app.push(", ") }
+        t.app.push(name)
+    }
+    if several { t.panes.push(Pane { x: f.x - place.x, y: f.y - place.y, w: f.w, h: f.h }) }
+}
+
 /// The same recording for a window whose contents were drawn `k` times as large as usual to be
 /// sharper: it counts as `k` times smaller, with that many more pixels to a point.
 pub fn Track.denser(mut t: Track, k: f64) {
@@ -121,12 +131,38 @@ pub fn Track.denser(mut t: Track, k: f64) {
     t.dense *= k
     t.width /= k
     t.height /= k
-    for s in mut t.samples { s.x /= k; s.y /= k }
-    for h in mut t.others { for s in mut h.samples { s.x /= k; s.y /= k } }
-    for p in mut t.paths { for s in mut p.samples { s.x /= k; s.y /= k } }
-    for z in mut t.zooms { z.x /= k; z.y /= k }
-    for p in mut t.panes { p.x /= k; p.y /= k; p.w /= k; p.h /= k }
-    for p in mut t.buttons { p.x /= k; p.y /= k; p.w /= k; p.h /= k }
+    for s in mut t.samples {
+        s.x /= k
+        s.y /= k
+    }
+    for h in mut t.others {
+        for s in mut h.samples {
+            s.x /= k
+            s.y /= k
+        }
+    }
+    for p in mut t.paths {
+        for s in mut p.samples {
+            s.x /= k
+            s.y /= k
+        }
+    }
+    for z in mut t.zooms {
+        z.x /= k
+        z.y /= k
+    }
+    for p in mut t.panes {
+        p.x /= k
+        p.y /= k
+        p.w /= k
+        p.h /= k
+    }
+    for p in mut t.buttons {
+        p.x /= k
+        p.y /= k
+        p.w /= k
+        p.h /= k
+    }
     for i in 0..t.rounds.len() { t.rounds[i] /= k }
 }
 
@@ -149,8 +185,14 @@ pub fn presses(t: Track, samples: Vec<Sample>) -> Vec<Click> {
     let last: u64 = 0
     for s in samples {
         let inside = s.x >= 0.0 && s.y >= 0.0 && s.x <= t.width && s.y <= t.height
-        if s.down && !was && inside { last = out.len() + 1; out.push(Click { t: s.t, x: s.x, y: s.y, up: t.seconds }) }
-        if !s.down && was && last > 0 { out[last - 1].up = s.t; last = 0 }
+        if s.down && !was && inside {
+            last = out.len() + 1
+            out.push(Click { t: s.t, x: s.x, y: s.y, up: t.seconds })
+        }
+        if !s.down && was && last > 0 {
+            out[last - 1].up = s.t
+            last = 0
+        }
         was = s.down
     }
     out
@@ -168,7 +210,10 @@ pub fn caption_at(captions: Vec<Caption>, t: f64) -> Option<u64> {
     let out: Option<u64> = .None
     let from: f64 = -1.0
     for i in 0..captions.len() {
-        if captions[i].start <= t && t < captions[i].end && captions[i].start >= from { out = .Some(i); from = captions[i].start }
+        if captions[i].start <= t && t < captions[i].end && captions[i].start >= from {
+            out = .Some(i)
+            from = captions[i].start
+        }
     }
     out
 }

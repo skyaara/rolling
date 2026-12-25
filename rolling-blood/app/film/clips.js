@@ -10,15 +10,15 @@ const big = { font: 'Chainsaw Carnage', weight: 'regular', shadow: 0 }
 const clips = {
   agent() {
     plain()
-    words('“Film how to add a stop, and make it look good.”', { y: 0.2, size: 0.036, color: '#F2EFEA' })
+    words('“Film my Sunday ride, and make it look good.”', { y: 0.2, size: 0.036, color: '#F2EFEA' })
     // Each command lights up while what it does is seen beside it.
     code([
-      { text: 'rolling run demo.js', on: [[0.6, 2.9]] },
-      { text: 'rolling title last "Day two" --at 4', on: [[2.9, 4.6]] },
+      { text: 'rolling run ride.js', on: [[0.6, 2.9]] },
+      { text: 'rolling title last "By night" --at 4', on: [[2.9, 4.6]] },
       { text: 'rolling camera last --at 5 --path orbit', on: [[4.6, 6.6]] },
       { text: 'rolling render last', on: [[6.6, 7.9]] },
     ], { top: 0.4, step: 0.135, lit: rose })
-    title('Day two', { at: 3.1, for: 1.5, ...big, size: 0.26, color: red, metal: 1, enter: 'slam', leave: 'melt', place: [0.741, 0.5] })
+    title('By night', { at: 3.1, for: 1.5, ...big, size: 0.24, color: red, metal: 1, enter: 'slam', leave: 'melt', place: [0.741, 0.5] })
     const x = 0.231
     camera({ at: 4.7, path: `0 turn=0 tilt=0 x=${x}, 1 turn=-22 tilt=10 x=${x} size=0.92, 2.1 turn=16 tilt=7 x=0.225 size=0.9, 3 turn=0 tilt=0 x=${x} size=1`, through: 'flow' })
     dress({ ...wide, padding: 0.09, cameraX: x })
@@ -64,26 +64,26 @@ const clips = {
 
   cuts() {
     // Three of the ways from one part to the next.
-    const [add, day] = clicks()
-    keep([add - 1.95, add + 0.05], [add + 2.2, add + 4.4], [day - 1.4, day + 0.9], [day + 1.4, day + 4.2])
+    const [pick, night, drag] = clicks(), shared = video().shortcuts[0].at
+    keep([pick - 1.95, pick + 0.05], [night - 0.4, night + 1.8], [drag - 0.1, drag + 2.2], [shared - 0.2, shared + 2.6])
     const ways = [['whip', 0.6], ['liquid', 1.4], ['dive', 0.8]]
     ways.forEach(([join, joinTime], i) => change('clip', i + 2, { join, joinTime }))
     dress({ ...narrow, padding: 0.1 })
   },
 
   script() {
-    // What each line did, by when it was clicked and typed.
-    const from = Math.max(0, clicks()[0] - 1.3)
+    // What each line did, by when each ride was clicked.
+    const hit = clicks(), from = Math.max(0, hit[0] - 1.5)
     keep([from, Math.min(from + long, video().seconds)])
-    const hit = clicks(), keys = typing(), typed = [10, 8].map((n, i) => keys[i] + n / 11)
-    const each = run => hit.map((_, i) => run(i))
+    const at = clicks(), each = run => at.map((_, i) => run(i))
+    const next = i => i + 1 < at.length ? at[i + 1] - 0.5 : at[i] + 1.6
     code([
-      { text: `const stops = ['Miradouro', 'Castelo']`, on: [[0.1, 0.4]] },
-      { text: `app('Itinerary')`, on: [[0.4, 0.75]] },
-      { text: 'for (const stop of stops) {', on: each(i => [i ? hit[i] - 0.4 : 0.75, hit[i] - (i ? 0.2 : 0.45)]) },
-      { text: `  click('Add stop')`, on: each(i => [hit[i] - (i ? 0.2 : 0.45), keys[i] - 0.05]) },
-      { text: String.raw`  type(stop + '\n')`, on: each(i => [keys[i] - 0.05, typed[i]]) },
-      { text: `  waitGone('Where to?')`, on: each(i => [typed[i], i + 1 < hit.length ? hit[i + 1] - 0.4 : typed[i] + 1]) },
+      { text: `const rides = ['River ride', 'Sunday hills',`, on: [[0.1, 0.4]] },
+      { text: `               'Evening walk']`, on: [[0.1, 0.4]] },
+      { text: `app('Longway')`, on: [[0.4, 0.75]] },
+      { text: 'for (const ride of rides) {', on: each(i => [i ? at[i] - 0.5 : 0.75, at[i] - 0.25]) },
+      { text: '  click(ride)', on: each(i => [at[i] - 0.25, at[i] + 0.15]) },
+      { text: '  pause(1.4)', on: each(i => [at[i] + 0.15, next(i)]) },
       { text: '}' },
     ], { top: 0.17, step: 0.11 })
     dress({ ...wide, padding: 0.09, cameraX: 0.231 })

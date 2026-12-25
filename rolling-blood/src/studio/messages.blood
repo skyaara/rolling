@@ -1,0 +1,380 @@
+/// Everything that can be asked of the window, and what is done for each.
+namespace rolling.studio
+
+fn on(
+    mut s: State, move msg: Msg
+) needs { rolling.mac.C, rolling.bar.Native, std.sys.Fs, std.sys.Env, std.sys.Process, std.Unsafe } {
+    match move msg {
+        .Tick => tick(mut s)
+        .Open(i) => open_listed(mut s, i)
+        .Folder => {
+            let _ = std.sys.Fs.make_dir_all(s.folder) ?? ()
+            rolling.helper.open_folder(s.folder)
+        }
+        .Rename => ask_name(mut s)
+        .Trash => trash_open(mut s)
+        .Reveal => {
+            let made = rolling.library.made(s.chosen)
+            if !made.is_empty() { rolling.helper.reveal(made) }
+        }
+        .Sample => {
+            open_sample(mut s)
+            s.soon = s.chosen.clone()
+        }
+        .New => start_choosing(mut s)
+        .Leave => {
+            look_away(mut s)
+            s.screen = .Studio
+        }
+        .Choose(id) => choose_window(mut s, id)
+        .Layout(i) => s.layout = i
+        .Hearing => s.hearing = !s.hearing
+        .Film => film(mut s)
+        .Stop => if s.job is .Some(j) {
+            s.stopping = true
+            s.rolling = false
+            j.stop()
+        }
+        .Play => flip_play(mut s)
+        .Step(d) => step_by(mut s, d)
+        .Leap(t) => if s.player.len() > 0 {
+            s.player[0].seek(t)
+            s.at = s.player[0].at
+        }
+        .Stage(x, y, clicks) => on_stage(mut s, x.to_f64(), y.to_f64(), clicks)
+        .StageDone => off_stage(mut s)
+        .StagePull(dy) => if s.tab is .Camera && s.right {
+            let p = pose_of(s)
+            p.size *= std.f64.exp(0.0 - std.f64.clamp(dy.to_f64(), -60.0, 60.0) * 0.004)
+            set_pose(mut s, p, "size")
+        }
+        .Render => start_render(mut s)
+        .Cancel => cancel_render(mut s)
+        .Put(name, value) => put(mut s, name, value)
+        .Num(name, x) => put(mut s, name, rolling.look.short(x))
+        .Well(w) => open_well(mut s, w)
+        .NoMiddle => {
+            remember(mut s, "no middle")
+            s.look.middle = rolling.look.NONE
+            s.well = ""
+        }
+        .Mix(which, x) => {
+            if which == 0 { s.hue = x } else if which == 1 { s.saturation = x } else { s.brightness = x }
+            paint_mixed(mut s)
+        }
+        .Square(x, y) => {
+            s.saturation = x
+            s.brightness = y
+            paint_mixed(mut s)
+        }
+        .Colour(c) => {
+            paint(mut s, c)
+            read_well(mut s)
+        }
+        .Dropper => rolling.bar.sample_colour()
+        .Browse => {
+            let path = rolling.bar.choose("picture")
+            if !path.is_empty() { use_file(mut s, path) }
+        }
+        .Shade(id) => {
+            remember(mut s, "shader")
+            s.look.shade(id)
+            s.fade = true
+        }
+        // Choosing the one that is on takes it off.
+        .Lay(id) => {
+            remember(mut s, "effect")
+            s.look.lay(if s.look.effect == id { "" } else { id })
+            s.fade = true
+        }
+        .BrowseScript => {
+            let path = rolling.bar.choose("script")
+            if !path.is_empty() { run_script(mut s, path) }
+        }
+        .BrowseShade => {
+            let path = rolling.bar.choose("wgsl")
+            if !path.is_empty() { use_file(mut s, path) }
+        }
+        .Dial(i, x) => turn_dial(mut s, i, x)
+        .Show(t) => {
+            s.tab = t
+            s.typing = .Nothing
+            shut(mut s)
+            s.aside = s.pick
+        }
+        .Unroll(m, at) => unroll(mut s, m, at)
+        .Drop(menu) => {
+            s.typing = .Nothing
+            s.hung = move menu
+            s.hung.bring(true, s.w, s.h)
+        }
+        .Steer(how) => steer(mut s, move how)
+        .NamePreset => {
+            s.saving = true
+            s.noting = ""
+            s.about = ui.TextField {}
+            write_in(mut s, .Preset, "")
+        }
+        .NotePreset => write_note(mut s)
+        .Noted(change) => { let _ = s.about.apply_change(change) }
+        .NoPreset => {
+            shut(mut s)
+            dress(mut s, plain_look())
+        }
+        .Preset(i) => {
+            shut(mut s)
+            wear(mut s, i)
+        }
+        .ResetPreset => if s.look.origin(s.presets) is .Some((i, _)) {
+            wear(mut s, i)
+        } else {
+            dress(mut s, plain_look())
+        }
+        .KeepPreset => {
+            shut(mut s)
+            if own_preset(s) is .Some(p) { let _ = keep_preset(mut s, p.name, p.note) }
+        }
+        .Forget(path) => forget(mut s, path)
+        .DropFont(family) => drop_font(mut s, family)
+        .DropSaved(name) => drop_saved(mut s, name)
+        .Page(i) => {
+            s.page = i
+            if i == FILES { list_fonts(mut s) }
+        }
+        .Type(what) => type_in(mut s, what)
+        .Typed(change) => typed(mut s, change)
+        .Accept => accept(mut s)
+        .Dismiss => dismiss(mut s)
+        .Undo => go_back(mut s, false)
+        .Redo => go_back(mut s, true)
+        .Press(x, y, clicks, wide) => press(mut s, x, y, clicks, wide)
+        .Slip(x, y, wide) => slip(mut s, x, y, wide)
+        .Let_go => let_go(mut s)
+        .Away => {
+            s.over = -1.0
+            s.near = .Nothing
+            if s.grab is .Nothing { s.cursor = 0 }
+        }
+        .Swipe(dx, dy, x, wide, near) => swipe(mut s, dx, dy, x, wide, near)
+        .Closer(x) => closer_here(mut s, x)
+        .Hop(on_) => hop(mut s, on_)
+        .Snap => {
+            s.settings.snap = !s.settings.snap
+            keep_settings(mut s)
+        }
+        .Along(share, first) => along(mut s, share, first)
+        .Split => split_here(mut s)
+        .Copy => duplicate(mut s)
+        .Merge => merge(mut s)
+        .Refresh => refresh_clip(mut s)
+        .AddMenu => if is_open(s) { s.asking = 3 }
+        .AddZoom => add_zoom(mut s)
+        .AddCam => add_cam(mut s)
+        .AddTitle => add_title(mut s)
+        .AddLine => if is_open(s) { fresh_line(mut s) }
+        .Remove => remove(mut s)
+        .Take(p) => take(mut s, p)
+        .Tune(name, x) => {
+            if name.starts_with("cam ") {
+                if cam_of(s) is .Some(i) {
+                    s.pick = .Cam(i)
+                    tune(mut s, name[4..name.len()].clone(), x)
+                }
+            } else { tune(mut s, name, x) }
+        }
+        .BrowseFont => {
+            let path = rolling.bar.choose("font")
+            if !path.is_empty() { use_font(mut s, path) }
+        }
+        .TitleFont(f) => set_title_font(mut s, f)
+        .Angle(i) => {
+            let from = pose_of(s)
+            let to = rolling.space.angle(rolling.space.ANGLES[i].0) ?? from
+            set_pose(mut s, to, "angle ${s.now}")
+        }
+        .Stand(k, x) => set_part(mut s, k, x)
+        .FollowPath(k) => follow_path(mut s, k)
+        .AddStop => add_stop(mut s)
+        .DropStop(k) => drop_stop(mut s, k)
+        .GoStop(k) => go_stop(mut s, k)
+        .Way(k) => if cam_of(s) is .Some(i) {
+            remember(mut s, "pace")
+            s.pick = .Cam(i)
+            s.edit.cams[i].through = rolling.path.WAYS[k].1
+            settle(mut s)
+        }
+        .Orbit(x, y, done) => orbit(mut s, x.to_f64(), y.to_f64(), false, done)
+        .Shifting(on_) => s.shifting = on_
+        .Auto => {
+            remember(mut s, "auto")
+            s.edit.auto = !s.edit.auto
+            settle(mut s)
+        }
+        .ZoomBy(x) => zoom_by(mut s, x)
+        .ZoomAim(k) => zoom_aim(mut s, k)
+        .LinePlace(k) => line_place(mut s, k)
+        .Voice(id) => {
+            s.settings.voice = id
+            shut(mut s)
+            keep_settings(mut s)
+        }
+        .Pace(x) => {
+            s.settings.pace = std.f64.round(x * 20.0) / 20.0
+            s.changed = s.now
+        }
+        .Hear => if s.eleven {
+            let _ = speak(mut s, "sound", ["heard"])
+        } else if ask_key(mut s) {
+            tell(mut s, "The key is in your Keychain. Press the button again to send the sound.", "")
+        }
+        .TheirVoices => { let _ = speak(mut s, "voices", ["voices"]) }
+        .Key(on) => use_key(mut s, on)
+        .Revoice => {
+            keep_settings(mut s)
+            let _ = speak(mut s, "all", ["again", s.settings.voice.clone(), "${s.settings.pace}"])
+        }
+        .Silence => {
+            remember(mut s, "silence ${s.now}")
+            rolling.words.silence(mut s.edit)
+            s.pick = .Nothing
+            settle(mut s)
+        }
+        .Fold(left) => fold_pane(mut s, left)
+        .Exporting => {
+            if !s.right { on(mut s, .Fold(false)) }
+            unfold(mut s, EXPORT)
+        }
+        .Crease(name) => crease(mut s, move name)
+        .More => s.asking = 1
+        .Pull(x, done) => widen_list(mut s, x, done)
+        .Lift(which, y, done) => {
+            s.lift_which = which
+            lift(mut s, which, y, done)
+            if done { keep_settings(mut s) }
+        }
+        .Settle_back(which) => {
+            drop_back(mut s, which)
+            keep_settings(mut s)
+        }
+        .Point(k) => s.cursor = k
+        // The panel is as wide as what is to the right of the pointer.
+        .HaulTo(x, done) => if is_drag(mut s, x, done) { on(mut s, .Haul(s.w - x, done)) }
+        .PullTo(x, done) => if is_drag(mut s, x, done) { on(mut s, .Pull(x, done)) }
+        .Haul(wide, done) => widen_panel(mut s, wide, done)
+        .Accent(c) => {
+            s.settings.accent = c
+            keep_settings(mut s)
+        }
+        .Curious(i) => { s.curious = i }
+        .Over(i) => { s.over_take = i }
+        .Order(what) => obey(mut s, what)
+        .Open_sheet(k) => {
+            if k is .Settings && s.page == FILES { list_fonts(mut s) }
+            s.sheet = k
+            shut(mut s)
+            s.typing = .Nothing
+        }
+        .Limit(name, value) => {
+            s.settings.set(name, value) catch { rolling.settings.Bad { why } => warn(mut s, why) }
+            keep_settings(mut s)
+        }
+        .PickFolder => pick_folder(mut s)
+        .KeepLook => {
+            s.settings.look = s.look.write()
+            keep_settings(mut s)
+        }
+        .ForgetLook => {
+            s.settings.look = ""
+            keep_settings(mut s)
+        }
+        .Allow(which) => {
+            allow(which)
+        }
+        .Hi(what) => hello_do(mut s, what)
+        .Mixing => {
+            let on_ = !s.mixing
+            keep_dragged(mut s)
+            shut(mut s)
+            s.mixing = on_ && is_open(s)
+        }
+        .Loud(which, x) => loudness(mut s, which, x)
+        .Link(to) => rolling.helper.open_link("https://$to")
+        .Hush => s.note.until = 0.0
+        .LookForUpdate => if s.can_update {
+            ask_updater(mut s, .Asked)
+        } else {
+            warn(mut s, "This copy of Rolling isn't one that updates itself.")
+        }
+        .Update => if s.job.is_none() && s.talk.is_none() {
+            keep(mut s)
+            keep_settings(mut s)
+            ask_updater(mut s, .Installing)
+        }
+        .StopUpdate => if s.updater is .Some(j) { j.stop() }
+        .SkipUpdate => skip_update(mut s)
+        .Sized(x) => {
+            s.settings.zoom = std.f64.clamp(x, 0.8, 2.0)
+            keep_settings(mut s)
+        }
+        .Tidy(on_) => {
+            s.settings.tidy = on_
+            keep_settings(mut s)
+        }
+        .SweepNow => sweep_all(mut s)
+        .Asks(on_) => {
+            s.settings.asks = on_
+            keep_settings(mut s)
+        }
+        .Border(on_) => {
+            s.settings.border = on_
+            keep_settings(mut s)
+        }
+        .Often(on_) => {
+            s.settings.updates = on_
+            keep_settings(mut s)
+        }
+        // What the note says was saved, whichever recording is open now.
+        .Follow => {
+            let made = rolling.library.made(s.work)
+            if !made.is_empty() { rolling.helper.reveal(made) }
+            s.note.until = 0.0
+        }
+    }
+}
+
+/// Opens a menu under its button.
+fn unroll(
+    mut s: State, m: Menu, at: ui.Rect
+) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    s.typing = .Nothing
+    s.saving = false
+    if m is .Voices && s.voices.is_empty() { s.voices = rolling.voice.all() }
+    if m is .Fonts || m is .TitleFonts { list_fonts(mut s) }
+    s.hung = unrolled(s, m, at)
+    s.hung.bring(true, s.w, s.h)
+}
+
+/// Goes through the open menu with the keys or the wheel, and does what is chosen in it.
+fn steer(
+    mut s: State, move how: kit.Steer
+) needs { rolling.mac.C, rolling.bar.Native, std.sys.Fs, std.sys.Env, std.sys.Process, std.Unsafe } {
+    if s.hung.steer(how) is .Some(next) {
+        on(mut s, move next)
+        return
+    }
+    match how {
+        .Roll(by) => s.hung.roll(by, s.w, s.h)
+        .Point(_) | .Away => ()
+        _ => s.hung.bring(false, s.w, s.h)
+    }
+}
+
+/// Shows less of the timeline or more of it, around the playhead when that can be seen.
+fn closer_here(mut s: State, x: f64) {
+    let share = if s.at >= s.view_from && s.at <= s.view_from + s.view_long {
+        (s.at - s.view_from) / s.view_long
+    } else {
+        0.5
+    }
+    closer(mut s, std.f64.exp2(x), share)
+}

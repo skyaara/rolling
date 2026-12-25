@@ -1,0 +1,109 @@
+/// Tests for the cards that come over the window, and the pages of Rolling's own settings.
+namespace rolling.studio
+
+/// Where these words are, on top of everything else that says the same.
+fn top_said(w: ui.Scene<Msg>, words: str) -> ui.Rect {
+    let on = ui.Rect.zero()
+    for i in 0..w.slab.v.decl.len() {
+        if w.slab.shown.alpha[i] > 0.02 && says(w.slab.v.decl, i) == words { on = w.slab.shown.presented[i] }
+    }
+    on
+}
+
+/// Where the button with these words is, not only the words on it, whether it can be pressed or not.
+fn button_said(w: ui.Scene<Msg>, words: str) -> ui.Rect {
+    let on = top_said(w, words)
+    let best = ui.Rect.zero()
+    for i in 0..w.slab.v.decl.len() {
+        let r = w.slab.shown.presented[i]
+        if std.f32.abs(r.h - kit.ROW) < 0.5
+                && r.x <= on.x
+                && r.y <= on.y
+                && r.right() >= on.right()
+                && r.bottom() >= on.bottom()
+                && (best.w <= 0.0 || r.w < best.w) {
+            best = r
+        }
+    }
+    best
+}
+
+/// The smallest box round both of these words that isn't a row of them.
+fn card_round(w: ui.Scene<Msg>, a: ui.Rect, b: ui.Rect) -> ui.Rect {
+    let best = ui.Rect.zero()
+    for i in 0..w.slab.v.decl.len() {
+        let r = w.slab.shown.presented[i]
+        if r.x < a.x
+                && r.y < a.y
+                && r.right() > b.right()
+                && r.bottom() > b.bottom()
+                && (best.w <= 0.0 || r.w * r.h < best.w * best.h) {
+            best = r
+        }
+    }
+    best
+}
+
+test "every card has the same room round what is in it, and none to spare under it" {
+    for n in 0..4u64 {
+        for size in [(720.0f32, 520.0f32), (1410.0, 900.0)] {
+            let s = busy(size.0, size.1)
+            let first = "Save as new preset"
+            let last = "Save"
+            if n == 0 {
+                s.saving = true
+                s.hung.at = ui.Rect.new(size.0 - 290.0, 80.0, 270.0, 26.0)
+            } else if n == 1 {
+                s.sheet = .Naming
+                first = "Rename recording"
+                last = "Rename"
+            } else if n == 2 {
+                s.sheet = .Update
+                s.news = .Some(rolling.update.Release {
+                    version: "9.0.0"
+                    notes: [
+                        "A note that is long enough to go on to a second line, whatever the card's width turns out to be."
+                    ]
+                })
+                first = "Rolling 9.0.0"
+                last = "Update and reopen"
+            } else {
+                s.saving = true
+                s.hung.at = ui.Rect.new(20.0, size.1 - 60.0, 270.0, 26.0)
+            }
+            let w = drawn(s)
+            let a = top_said(w, first)
+            let b = button_said(w, last)
+            let card = card_round(w, a, b)
+            assert a.w > 0.0 && b.w > 0.0
+            let sides = [a.x - card.x, card.right() - b.right(), card.bottom() - b.bottom(), a.y - card.y]
+            for x in sides { assert std.f32.abs(x - kit.WIDE) <= 0.5 }
+        }
+    }
+}
+
+test "the page about Rolling says who made it, and where it and Blood are" {
+    let s = busy(1320.0, 860.0)
+    s.sheet = .Settings
+    s.page = ABOUT
+    s.can_update = true
+    let w = drawn(s)
+    for x in [
+        "Made by @aak4shreddy", "x.com/aak4shreddy", "Rolling on GitHub", "github.com/skyaara/rolling"
+        "Made with Blood", "blood-lang.org"
+    ] {
+        assert said(w, x)
+    }
+}
+
+test "the settings say all of where recordings go" {
+    let s = busy(1320.0, 860.0)
+    s.sheet = .Settings
+    s.page = 0
+    s.folder = "/Users/someone/Documents/Rolling"
+    assert said(drawn(s), "/Users/someone/Documents/Rolling")
+    s.folder = "/Volumes/A disk with a long name/Work/Clients/Another long name for a folder/Videos of the app/Rolling"
+    let d = drawn(s)
+    assert said(d, "…/Videos of the app/Rolling")
+        || said(d, "…/Another long name for a folder/Videos of the app/Rolling")
+}

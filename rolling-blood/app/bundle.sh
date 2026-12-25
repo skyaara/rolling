@@ -54,7 +54,6 @@ cp "$blood/UNICODE-LICENSE.txt" "$made/Contents/Resources/Unicode LICENSE.txt"
 mkdir "$made/Contents/Resources/bento.take"
 cp "$here/bento.take/recording.mov" "$here/bento.take/track.json" "$made/Contents/Resources/bento.take/"
 cp -R "$here/sample.take" "$made/Contents/Resources/sample.take"
-cp "$here/sample.jpg" "$made/Contents/Resources/sample.jpg"
 
 # The logos of X and GitHub, for the links in Settings.
 mkdir "$made/Contents/Resources/logos"

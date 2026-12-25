@@ -1,0 +1,149 @@
+/// What the settings are made of: groups, columns, sliders and lists, and how a value is written.
+namespace rolling.studio
+
+/// A group of settings under its name.
+@inline
+fn section(mut v: ui.View<Msg>, name: str, body: |mut ui.View<Msg>| -> ()) {
+    let key = name.clone()
+    kit.group(mut v, key, true) { mut v =>
+        kit.group_name(mut v, name) { mut _v => }
+        body(mut v)
+    }
+}
+
+/// A group of settings that opens and closes, and stays as it was left. `usual` is how it comes: a
+/// page's groups closed, so that the page is short, and those of what was just chosen open. `note`
+/// says how things stand in it while it is closed.
+@inline
+fn fold(s: State, mut v: ui.View<Msg>, name: str, usual: bool, note: str, body: |mut ui.View<Msg>| -> ()) {
+    let open = usual != s.settings.folds.contains(name)
+    let key = name.clone()
+    kit.group(mut v, key, open) { mut v =>
+        kit.heading(mut v, name, note, open, .Crease(name.clone()))
+        if open { body(mut v) }
+    }
+}
+
+/// The groups of a page in two halves: one under the other, or beside each other when there is room.
+@inline
+fn halves(s: State, mut v: ui.View<Msg>, first: |mut ui.View<Msg>| -> (), second: |mut ui.View<Msg>| -> ()) {
+    let w = column_w(s)
+    let cols: Vec<ui.GridTrack> = if doubled(s) { [.Fixed(w), .Fixed(w)] } else { [.Fixed(w)] }
+    v.grid("halves", ui.Box {}, cols) { mut v =>
+        v.col("first", ui.Box {}) { mut v => first(mut v) }
+        v.col("second", ui.Box {}) { mut v => second(mut v) }
+    }
+}
+
+/// Whether the settings are wide enough for two columns.
+fn doubled(s: State) -> bool { s.right_w >= TWO && !alone(s) }
+/// How wide a column of settings is, and the panel's own bars over them.
+fn column_w(s: State) -> f32 { if doubled(s) { std.f32.floor((s.right_w - 2.0) / 2.0) } else { s.right_w - 1.0 } }
+fn whole(s: State) -> f32 { s.right_w - EDGE * 2.0 }
+/// How wide things are in a column. Whatever it is dragged out by goes to the controls.
+fn inner(s: State) -> f32 { column_w(s) - EDGE * 2.0 + 1.0 }
+fn field(s: State) -> f32 { inner(s) - kit.NAME }
+fn track(s: State) -> f32 { field(s) - kit.VALUE }
+/// A colour to pick when three share a setting.
+fn well_w(s: State) -> f32 { std.f32.min(80.0, kit.each(field(s), 3)) }
+
+fn plain_look() -> rolling.look.Look { rolling.look.Look {} }
+
+/// One of a few, a row of them or a list. `send` is given which.
+fn choose(s: State, mut v: ui.View<Msg>, key: str, name: str, names: Vec<str>, at: u64, send: |u64| -> Msg) {
+    kit.choice(mut v, key, name, names, at, kit.Room {
+        w: inner(s), open: hangs(s, key)
+    }, { i => send(i) }, { move menu =>
+        .Drop(move menu)
+    }
+    )
+}
+
+/// A slider for one of the look's numbers. Clicking it twice puts back what it comes as.
+fn knob(
+    s: State,
+    mut v: ui.View<Msg>,
+    name: str,
+    shown: str,
+    value: f64,
+    usual: f64,
+    low: f64,
+    high: f64,
+    step: f64,
+    which: str,
+) {
+    kit.knob(mut v, name, shown, kit.Slide {
+        value, low, high, step, usual: .Some(usual), width: track(s)
+    }) { x => .Num(which.clone(), x) }
+}
+
+fn dial(
+    s: State,
+    mut v: ui.View<Msg>,
+    name: str,
+    shown: str,
+    value: f64,
+    usual: f64,
+    low: f64,
+    high: f64,
+    step: f64,
+    which: str,
+) {
+    kit.knob(mut v, name, shown, kit.Slide {
+        value, low, high, step, usual: .Some(usual), width: track(s)
+    }) { x => .Tune(which.clone(), x) }
+}
+
+fn switch(mut v: ui.View<Msg>, name: str, on: bool, which: str) {
+    kit.toggle(mut v, name, on, .Put(which.clone(), if on { "off" } else { "on" }))
+}
+
+fn hint(mut v: ui.View<Msg>, text: str) {
+    v.row("hint", ui.Box { h: .Fixed(kit.ROW), align: .Center }) { mut v =>
+        kit.words(mut v, "say", text, kit.TEXT, ui.FACE_REGULAR, kit.SOFT)
+    }
+}
+
+/// What is chosen, by name, as far as there is room for it.
+fn picked_name(mut v: ui.View<Msg>, text: str, none: bool) {
+    v.text_box(
+        "name",
+        text,
+        .Fill,
+        .Hug,
+        v.style(ui.Style {
+            text_trim: .Cap
+            font: ui.Font.sized(kit.TEXT, ui.FACE_MEDIUM)
+            color: .Some(kit.ink(if none { kit.SOFT } else { kit.INK }))
+            clip_children: true
+        }),
+    )
+}
+
+fn index_of(options: [(str, u64)], v: u64) -> u64 {
+    for i in 0..options.len() { if options[i].1 == v { return i } }
+    options.len()
+}
+
+/// Which of some choices is the one there is.
+fn place_of<T: std.Eq>(all: [(str, T)], v: T) -> u64 {
+    for i in 0..all.len() { if all[i].1 == v { return i } }
+    0
+}
+
+fn loud_as(v: f64) -> str { if v < 0.005 { "Off" } else { kit.share(v) } }
+
+fn times(x: f64) -> str { "${rolling.look.short(std.f64.round(x * 100.0) / 100.0)}×" }
+
+fn degrees(x: f64) -> str { "${std.f64.round(x).to_i64()}°" }
+fn signed(x: f64) -> str { "${std.f64.round(x * 100.0).to_i64()}%" }
+
+/// A dial's value in few enough digits to fit, with as many places as its step needs.
+fn reading(x: f64, step: f64) -> str {
+    if step >= 1.0 { return "${std.f64.round(x).to_i64()}" }
+    let sign = if x < -0.0005 { "-" } else { "" }
+    if step >= 0.1 { return "$sign${tenths(std.f64.abs(x))}" }
+    let n = std.f64.round(std.f64.abs(x) * if step < 0.01 { 1000.0 } else { 100.0 }).to_u64()
+    if step < 0.01 { return "$sign${n / 1000}.${n / 100 % 10}${n / 10 % 10}${n % 10}" }
+    "$sign${n / 100}.${n / 10 % 10}${n % 10}"
+}

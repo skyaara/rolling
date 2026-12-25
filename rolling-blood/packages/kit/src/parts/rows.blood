@@ -1,0 +1,98 @@
+/// Rows: a setting and its name, a box to type in, the lines of a list, and controls beside each other.
+namespace kit
+
+/// One setting: its name, then what changes it.
+@inline
+pub fn setting<Msg>(mut v: ui.View<Msg>, name: str, body: |mut ui.View<Msg>| -> ()) {
+    v.row(name, ui.Box { h: .Fixed(ROW), align: .Center }) { mut v =>
+        column(mut v, "name", name, NAME, .Left, SOFT)
+        body(mut v)
+    }
+}
+
+/// Controls beside each other.
+@inline
+pub fn beside<Msg>(mut v: ui.View<Msg>, key: str, body: |mut ui.View<Msg>| -> ()) {
+    v.row(key, ui.Box { h: .Fixed(ROW), align: .Center, gap: NEAR }) { mut v => body(mut v) }
+}
+
+/// One thing that is set, on a line of its own that reaches both edges: its name, how it stands when
+/// that needs saying, and what changes it at the end. A rule closes it, as it does a group in a pane.
+@inline
+pub fn asked<Msg>(mut v: ui.View<Msg>, name: str, now: str, body: |mut ui.View<Msg>| -> ()) {
+    v.row(name, ui.Box {
+        h: .Fixed(TALL), align: .Center, gap: NEAR, style: v.style(ui.Style { pad: ui.Insets.xy(APART, 0.0) })
+    }) { mut v =>
+        if now.is_empty() { cut(mut v, "name", name, TEXT, ui.FACE_MEDIUM, INK) } else { about(mut v, name, now) }
+        body(mut v)
+    }
+    rule(mut v, "$name edge")
+}
+
+/// A box to type in.
+pub fn field<Msg>(
+    mut v: ui.View<Msg>, key: str, label: str, f: ui.TextField, w: ui.Sizing, send: |move ui.FieldChange| -> Msg
+) {
+    let id = v.scope_id().child(key)
+    let box = v.style(ui.Style {
+        font: ui.Font.sized(TEXT, ui.FACE_REGULAR), pad: ui.Insets.xy(CLEAR, 6.0), radius: ROUND, focus_for: id
+        bg: .Some(ink(PIT)), color: .Some(
+            ink(if f.value.is_empty() { DIM } else { INK })
+        ), border_w: 1.0, border: .Some(ink(EDGE))
+    })
+    v.text_field(key, label, f, ui.FieldSpec { w, h: .Fixed(ROW), style: box }, send)
+}
+
+/// Sends `over` as the pointer moves on what was just drawn, and `away` as it leaves.
+fn on_over<Msg: std.Clone>(mut v: ui.View<Msg>, over: Option<(Msg, Msg)>) {
+    let .Some(both) = over else { return }
+    v.on_input { move e =>
+        match e.kind {
+            .Move => .Send(both.0.clone())
+            .Leave => .Send(both.1.clone())
+            _ => .Pass
+        }
+    }
+}
+
+/// A line of a list `tall` points high, with whatever `inside` draws. It is one button, called
+/// `said` aloud. The list draws its own highlight, so it can glide from line to line.
+@inline
+pub fn line<Msg: std.Clone>(
+    mut v: ui.View<Msg>,
+    name: str,
+    said: str,
+    on: bool,
+    tall: f32,
+    over: Option<(Msg, Msg)>,
+    move msg: Msg,
+    inside: |mut ui.View<Msg>| -> (),
+) {
+    v.stack(name, ui.Box { h: .Fixed(tall) }) { mut v =>
+        let id = v.scope_id().child("pick")
+        let glow = if on { 0.0 } else { lit(mut v, id, "lit") }
+        v.button_box("pick", said, .Fill, .Fill, v.style(ui.Style {
+            font: ui.Font.sized(0.0, 0), pad: ui.Insets.zero(), radius: ROUND, bg: .Some(
+                veil(FILL, glow)
+            ), hover_bg: .Some(veil(FILL, glow)), pressed_bg: .Some(ink(OVER))
+        }), move msg)
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        on_over(mut v, over)
+        v.row("inside", ui.Box {
+            h: .Fill, gap: CLEAR, align: .Center, style: v.style(ui.Style { pad: ui.Insets.xy(NEAR, 0.0) })
+        }) { mut v => inside(mut v) }
+    }
+}
+
+/// The highlight of a list, which glides to the line in use at `y`. Draw it under the lines.
+pub fn highlight<Msg>(mut v: ui.View<Msg>, y: f32, tall: f32, seen: f32) {
+    let at = v.spring("y", y, slide())
+    v.col("held", ui.Box {
+        style: v.style(ui.Style { pad: ui.Insets { left: 0.0, top: std.f32.max(0.0, at), right: 0.0, bottom: 0.0 } })
+    }) { mut v =>
+        v.decorative()
+        v.rect("light", ui.Box {
+            h: .Fixed(tall), style: v.style(ui.Style { radius: ROUND, bg: .Some(veil(HELD, seen)) })
+        })
+    }
+}

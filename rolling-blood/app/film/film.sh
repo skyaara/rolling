@@ -3,14 +3,15 @@
 # what is done to the recordings after is all in the scripts beside this one, which Rolling runs; this
 # only starts what they film and joins what comes out.
 #
-#   app/film/film.sh BINARY shoot      films trip.js, loop.js and studio.js into .build/film/raw
+#   app/film/film.sh BINARY shoot      films hills.js, loop.js and studio.js into .build/film/raw
 #   app/film/film.sh BINARY cut        makes the eight clips with clips.js, then app/bento.take for the
 #                                      welcome, and a file for each in .build/film/site for the site
 #   app/film/film.sh BINARY cut zoom   only that one anew, and then the same
 #   app/film/film.sh BINARY try zoom   only that one, into .build/film/clips
 #   app/film/film.sh BINARY join       only the joining
-#   app/film/film.sh BINARY demo       makes app/sample.take, the demo that comes with Rolling, with
-#                                      sample.js
+#   app/film/film.sh BINARY sample     films longway.js and makes app/sample.take, which comes with Rolling,
+#                                      with sample.js and the music score.swift writes
+#   app/film/film.sh BINARY sample cut only the making, from the last film of it
 #
 #   +----------------+-----------------+
 #   | agent          | studio          |    each 708 by 560 pixels, or 1464 across, over 224 left
@@ -39,22 +40,23 @@ film() {
   mv "$work/$name-$at.take" "$raw/$name.take"
 }
 
-# Films a script in the trip planner, opened anew for it.
-trip() {
-  # Twice as large as usual, as the scripts say, so that what is gone in close to stays sharp.
-  Z=2 "$work/app/Itinerary" & planner=$!; trap 'kill $planner 2>/dev/null || true' EXIT
-  sleep 1.2; film "$1"
-  kill $planner; trap - EXIT
+# Films a script in Longway, opened anew for it.
+longway() {
+  # Larger than usual, as the scripts say, so that what is gone in close to stays sharp.
+  [ "$work/app/Longway" -nt "$here/Longway.swift" ] || swiftc -O -swift-version 5 -module-name Longway "$here/Longway.swift" -o "$work/app/Longway"
+  Z=1.4 "$work/app/Longway" & walked=$!; trap 'kill $walked 2>/dev/null || true' EXIT
+  sleep 2; film "$1"
+  kill $walked; trap - EXIT
 }
 
-# Films the Studio on a copy of the trip, while a title and a camera move come from the command line. It
+# Films the Studio on a copy of the ride, while a title and a camera move come from the command line. It
 # has a home of its own, so nobody's recordings or settings are touched.
 studio() (
   export HOME="$work/home-$(date +%s)"
-  take="$HOME/Movies/Rolling/Lisbon.take"; support="$HOME/Library/Application Support/Rolling"
-  mkdir -p "$HOME/Movies/Rolling" "$support"; cp -R "$raw/trip.take" "$take"
+  take="$HOME/Documents/Rolling/Longway.take"; support="$HOME/Library/Application Support/Rolling"
+  mkdir -p "$HOME/Documents/Rolling" "$support"; cp -R "$raw/hills.take" "$take"
   echo '{"welcomed":true,"zoom":2.0,"folds":["Background"]}' > "$support/settings.json"
-  "$rolling" edit "$take" --do "cut(10.6, video().seconds); zoom({ clicks: 'off' }); zoom({ from: 1.6, to: 4.4, scale: 1.8, x: 180, y: 560 }); look({ shader: 'blood', padding: 0.12 })" >/dev/null
+  "$rolling" edit "$take" --do "const from = Math.max(0.1, video().clicks[0].at - 1.9); cut(from + 10.6, video().seconds); cut(0, from); zoom({ clicks: 'off' }); zoom({ from: 1.6, to: 4.4, scale: 1.8, x: 240, y: 300 }); look({ shader: 'blood', padding: 0.12 })" >/dev/null
   "$rolling" studio >/dev/null 2>&1 & open=$!
   agent=""; trap 'kill $open $agent 2>/dev/null || true' EXIT
   window=""; for n in $(seq 40); do sleep 0.25; window=$("$rolling" windows --json 2>/dev/null | python3 -I -c 'import json,sys
@@ -64,7 +66,7 @@ for w in json.load(sys.stdin):
   sleep 1.5
   said() { grep -rq contours "$take" --include='*.txt' --include='*.json'; }
   ( until said; do sleep 0.05; done; while said; do sleep 0.05; done
-    sleep 0.5; "$rolling" title "$take" "A weekend in Lisbon" --font "Chainsaw Carnage" --weight regular --at 0.3 --for 2.4
+    sleep 0.5; "$rolling" title "$take" "Sunday hills" --font "Chainsaw Carnage" --weight regular --at 0.3 --for 2.4
     sleep 0.6; "$rolling" camera "$take" --from 5 --to 8 --angle left ) >/dev/null 2>&1 & agent=$!
   film studio --set window="$window"
 )
@@ -81,26 +83,35 @@ make() {
   case $1 in
     studio) clip studio studio;;
     script) clip script loop;;
-    scenes) for part in 0 1 2 3; do clip scenes trip $part; done
+    scenes) for part in 0 1 2 3; do clip scenes hills $part; done
       ffmpeg -v error -y -i "$work/clips/scenes0.mp4" -i "$work/clips/scenes1.mp4" -i "$work/clips/scenes2.mp4" -i "$work/clips/scenes3.mp4" \
         -filter_complex "[0][1][2][3]concat=n=4:v=1:a=0" -c:v hevc_videotoolbox -b:v 40M -tag:v hvc1 "$work/clips/scenes.mp4";;
-    *) clip "$1" trip;;
+    *) clip "$1" hills;;
   esac
 }
 
 if [ "$what" = shoot ]; then
-  swiftc -O "$here/Itinerary.swift" -o "$work/app/Itinerary"
-  for one in ${*:-trip loop studio}; do if [ "$one" = studio ]; then studio; else trip "$one"; fi; done
+  for one in ${*:-hills loop studio}; do if [ "$one" = studio ]; then studio; else longway "$one"; fi; done
   exit
 fi
 
-if [ "$what" = demo ]; then
-  # The mark tells Rolling it is the one that came with it.
-  made="$work/demo-$(date +%s).take"; cp -R "$raw/trip.take" "$made"; touch "$made/sample"
-  mv "$made/before.png" "$work/demo-before.png" 2>/dev/null || true
-  "$rolling" edit "$made" "$here/sample.js" >/dev/null
-  # Whoever opens it has nothing of ours to undo.
-  mv "$made/undo.json" "$work/demo-undo.json"
+if [ "$what" = sample ]; then
+  if [ "${1:-}" != cut ]; then
+    longway longway
+  fi
+  [ -e "$work/score.m4a" ] || { swiftc -O "$here/score.swift" -o "$work/app/score"; "$work/app/score" "$work/score.wav" --intro 0 --app 4 --plucks 14 --full 24 --break 34 --back 42 --end 52 --length 57 --accents 4,47,52
+    ffmpeg -v error -y -i "$work/score.wav" -c:a aac_at -b:a 160k "$work/score.m4a"; }
+  made="$work/sample-$(date +%s).take"; cp -R "$raw/longway.take" "$made"
+  mv "$made/before.png" "$work/sample-before.png" 2>/dev/null || true
+  # Filmed that large it takes hundreds of megabytes, and this comes with the app. The moments the pictures
+  # were taken at stay as they are.
+  ffmpeg -v error -y -i "$raw/longway.take/recording.mov" -map 0:v -map '0:a?' -fps_mode passthrough -enc_time_base:v demux \
+    -c:v hevc_videotoolbox -q:v "${QUALITY:-57}" -g 240 -tag:v hvc1 -c:a copy "$made/smaller.mov"
+  mv "$made/smaller.mov" "$made/recording.mov"
+  # VOICES is a home folder whose Rolling has Kokoro's files, if yours hasn't.
+  HOME="${VOICES:-$HOME}" CFFIXED_USER_HOME="${VOICES:-$HOME}" "$rolling" edit "$made" "$here/sample.js" --set music="$work/score.m4a" >/dev/null
+  # The mark tells Rolling it is the one that came with it, and whoever opens it has nothing of ours to undo.
+  touch "$made/sample"; mv "$made/undo.json" "$work/sample-undo.json"
   mv "$app/sample.take" "$work/sample-before-$(date +%s).take"; mv "$made" "$app/sample.take"
   exit
 fi
@@ -128,7 +139,7 @@ side="pad=iw+48:ih:0:0:black"; foot="pad=iw:ih+224:0:0:0x$ground"
 for i in 0 2 3 5 6; do join+="[t$i]$side[u$i];"; done
 join+="[u0][t1]hstack=2,$foot,pad=iw:ih+600:0:0:black[x];[u2][u3][t4]hstack=3,$foot,pad=iw:ih+48:0:0:black[y];[u5][u6][t7]hstack=3,$foot[z];[x][y][z]vstack=3,trim=duration=$long,format=yuv420p[v]"
 take="$app/bento.take"; mkdir -p "$take"
-ffmpeg -v error -y "${in[@]}" -filter_complex "$join" -map "[v]" -an -c:v hevc_videotoolbox -q:v "${QUALITY:-62}" -g 60 -tag:v hvc1 -colorspace bt709 -color_primaries bt709 -color_trc bt709 "$take/recording.mov"
+ffmpeg -v error -y "${in[@]}" -filter_complex "$join" -map "[v]" -an -c:v hevc_videotoolbox -q:v "${QUALITY:-52}" -g 60 -tag:v hvc1 -colorspace bt709 -color_primaries bt709 -color_trc bt709 "$take/recording.mov"
 panes=""; for p in "0 0 732" "756 0 732" "0 692 732" "756 692 354" "1134 692 354" "0 1108 354" "378 1108 354" "756 1108 732"; do set -- $p; panes+=",{\"x\":$1.0,\"y\":$2.0,\"w\":$3.0,\"h\":392.0}"; done
 cat > "$take/track.json" <<JSON
 {"app":"Rolling","width":1488.0,"height":1500.0,"seconds":$long.0,"samples":[],"captions":[],"panes":[${panes:1}],"dense":2.0}

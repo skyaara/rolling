@@ -9,7 +9,16 @@ test "words can be read on every control, the metal ones too" {
         for at in 14..240 {
             for down in 8..17 {
                 let l = lamp(at.to_f32(), down.to_f32() / 24.0)
-                let c = if l > 0.0 { ui.Color { r: ground.r + (1.0 - ground.r) * l, g: ground.g + (1.0 - ground.g) * l, b: ground.b + (1.0 - ground.b) * l, a: 1.0 } } else { ui.Color { r: ground.r * (1.0 + l), g: ground.g * (1.0 + l), b: ground.b * (1.0 + l), a: 1.0 } }
+                let c = if l > 0.0 {
+                    ui.Color {
+                        r: ground.r + (1.0 - ground.r) * l
+                        g: ground.g + (1.0 - ground.g) * l
+                        b: ground.b + (1.0 - ground.b) * l
+                        a: 1.0
+                    }
+                } else {
+                    ui.Color { r: ground.r * (1.0 + l), g: ground.g * (1.0 + l), b: ground.b * (1.0 + l), a: 1.0 }
+                }
                 assert apart(c, words) >= 3.0
             }
         }
@@ -17,7 +26,9 @@ test "words can be read on every control, the metal ones too" {
 }
 
 fn bright(c: ui.Color) -> f32 { c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722 }
-fn apart(a: ui.Color, b: ui.Color) -> f32 { (std.f32.max(bright(a), bright(b)) + 0.05) / (std.f32.min(bright(a), bright(b)) + 0.05) }
+fn apart(a: ui.Color, b: ui.Color) -> f32 {
+    (std.f32.max(bright(a), bright(b)) + 0.05) / (std.f32.min(bright(a), bright(b)) + 0.05)
+}
 
 test "the metal is lit from the left, lighter above and darker below, and still" {
     assert lamp(20.0, 0.05) > lamp(400.0, 0.05) && lamp(20.0, 0.05) > 0.0
@@ -29,9 +40,13 @@ test "the metal is lit from the left, lighter above and darker below, and still"
 
 test "a colour between two is the one the library makes, only sooner" {
     let all: [u64; 7] = [kit.SHELL, kit.INK, kit.WHITE, kit.PIT, 0xE5484D, 0x0080FF, 0x010203]
-    for a in all { for b in all { for k in 0..=20u64 {
-        let t = k.to_f32() / 20.0
-        let (x, y) = (kit.mix(a, b, t), ui.Color.mix_srgb(kit.ink(a), kit.ink(b), t))
-        assert x.r == y.r && x.g == y.g && x.b == y.b && std.f32.abs(x.a - y.a) < 0.0001
-    } } }
+    for a in all {
+        for b in all {
+            for k in 0..=20u64 {
+                let t = k.to_f32() / 20.0
+                let (x, y) = (kit.mix(a, b, t), ui.Color.mix_srgb(kit.ink(a), kit.ink(b), t))
+                assert x.r == y.r && x.g == y.g && x.b == y.b && std.f32.abs(x.a - y.a) < 0.0001
+            }
+        }
+    }
 }

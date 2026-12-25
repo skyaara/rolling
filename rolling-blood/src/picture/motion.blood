@@ -31,7 +31,12 @@ fn sprung(mut v: motion.Value, to: f64, s: motion.Spring, dt: f64) -> f64 {
 pub struct Tip { pub x: f64, pub y: f64, pub press: f64, pub shown: f64 }
 
 /// Every frame of one pointer. Empty when it never appears.
-pub fn pointer(samples: Vec<rolling.track.Sample>, clicks: Vec<rolling.track.Click>, time: rolling.clock.Clock, look: rolling.look.Look) -> Vec<Tip> {
+pub fn pointer(
+    samples: Vec<rolling.track.Sample>,
+    clicks: Vec<rolling.track.Click>,
+    time: rolling.clock.Clock,
+    look: rolling.look.Look,
+) -> Vec<Tip> {
     if samples.is_empty() { return [] }
     let awake = rolling.camera.awake(samples)
     let dt = 1.0 / look.fps.to_f64()
@@ -52,10 +57,17 @@ pub fn pointer(samples: Vec<rolling.track.Sample>, clicks: Vec<rolling.track.Cli
         // The video only ever moves forward, so the search carries on from the last frame.
         seen = rolling.track.sample_at(samples, time.source(at + ahead), seen)
         let s = samples[seen]
-        if n > 0 && rolling.clock.is_leap(before, t) { x = motion.rest(s.x.to_f32()); y = motion.rest(s.y.to_f32()) }
+        if n > 0 && rolling.clock.is_leap(before, t) {
+            x = motion.rest(s.x.to_f32())
+            y = motion.rest(s.y.to_f32())
+        }
         before = t
         let down = held(clicks, t)
-        let up = if look.resting { rolling.camera.in_shot(awake, t) } else { t >= samples[0].t - 0.3 && t <= last + 1.0 }
+        let up = if look.resting {
+            rolling.camera.in_shot(awake, t)
+        } else {
+            t >= samples[0].t - 0.3 && t <= last + 1.0
+        }
         // One that comes later isn't there when the video opens, not even for a moment.
         if n == 0 && !up { shown = motion.rest(0.0) }
         out.push(Tip {
@@ -89,9 +101,16 @@ fn Mover.step(mut m: Mover, to: f64, curve: rolling.look.Curve, time: f64, long:
         .Smooth => sprung(mut m.v, to, motion.Spring { duration: (time * long).to_f32(), bounce: 0.0 }, dt)
         .Snap => sprung(mut m.v, to, motion.Spring { duration: (time * long * 0.45).to_f32(), bounce: 0.0 }, dt)
         .Spring => sprung(mut m.v, to, motion.Spring { duration: (time * long * 0.7).to_f32(), bounce: 0.28 }, dt)
-        .Jump => { m.v = motion.rest(to.to_f32()); to }
+        .Jump => {
+            m.v = motion.rest(to.to_f32())
+            to
+        }
         _ => {
-            if to != m.to { m.from = m.v.x.to_f64(); m.to = to; m.since = 0.0 }
+            if to != m.to {
+                m.from = m.v.x.to_f64()
+                m.to = to
+                m.since = 0.0
+            }
             m.since += dt
             let u = std.f64.clamp(m.since / time, 0.0, 1.0)
             let x = m.from + (m.to - m.from) * eased(curve, u)
@@ -103,7 +122,14 @@ fn Mover.step(mut m: Mover, to: f64, curve: rolling.look.Curve, time: f64, long:
 
 /// Turns zooms on clicks into steady views, one for as many clicks as will share it. A view
 /// that keeps still is easier to watch than one that goes to every click in turn.
-pub fn views(shots: Vec<rolling.track.Zoom>, clicks: Vec<rolling.track.Click>, look: rolling.look.Look, stage: rolling.camera.Stage, w: f64, h: f64) -> Vec<rolling.track.Zoom> {
+pub fn views(
+    shots: Vec<rolling.track.Zoom>,
+    clicks: Vec<rolling.track.Click>,
+    look: rolling.look.Look,
+    stage: rolling.camera.Stage,
+    w: f64,
+    h: f64,
+) -> Vec<rolling.track.Zoom> {
     let lead = look.move_time / 2.0
     let out: Vec<rolling.track.Zoom> = []
     for z in shots {
@@ -124,7 +150,8 @@ pub fn views(shots: Vec<rolling.track.Zoom>, clicks: Vec<rolling.track.Click>, l
         for c in mine {
             let with = group.clone()
             with.push((c.x, c.y))
-            if !group.is_empty() && rolling.camera.reach(with, wide, tall) < std.f64.min(scale, std.f64.max(1.25, scale * 0.6)) {
+            if !group.is_empty()
+                    && rolling.camera.reach(with, wide, tall) < std.f64.min(scale, std.f64.max(1.25, scale * 0.6)) {
                 let turn = std.f64.max(start + 0.4, c.t - lead)
                 out.push(framed(group, start, turn, std.f64.min(scale, rolling.camera.reach(group, wide, tall))))
                 group = []
@@ -138,22 +165,25 @@ pub fn views(shots: Vec<rolling.track.Zoom>, clicks: Vec<rolling.track.Click>, l
 }
 
 fn framed(points: Vec<(f64, f64)>, start: f64, end: f64, scale: f64) -> rolling.track.Zoom {
-    let (x0, y0) = points[0]
-    let (x1, y1) = points[0]
-    for p in points {
-        x0 = std.f64.min(x0, p.0)
-        x1 = std.f64.max(x1, p.0)
-        y0 = std.f64.min(y0, p.1)
-        y1 = std.f64.max(y1, p.1)
+    let (x0, y0, x1, y1) = rolling.camera.bounds(points)
+    rolling.track.Zoom {
+        start, end, scale: std.f64.max(1.0, scale), aim: .Spot, x: (x0 + x1) / 2.0, y: (y0 + y1) / 2.0
     }
-    rolling.track.Zoom { start, end, scale: std.f64.max(1.0, scale), aim: .Spot, x: (x0 + x1) / 2.0, y: (y0 + y1) / 2.0 }
 }
 
 /// How far from the middle of the view the pointer may wander before the camera goes after it.
 const LEASH: f64 = 0.22
 
 /// Where the camera is on every frame, for a canvas of `w` by `h`. `shots` come from `views`.
-pub fn plan(track: rolling.track.Track, shots: Vec<rolling.track.Zoom>, time: rolling.clock.Clock, look: rolling.look.Look, stage: rolling.camera.Stage, w: f64, h: f64) -> Vec<rolling.camera.View> {
+pub fn plan(
+    track: rolling.track.Track,
+    shots: Vec<rolling.track.Zoom>,
+    time: rolling.clock.Clock,
+    look: rolling.look.Look,
+    stage: rolling.camera.Stage,
+    w: f64,
+    h: f64,
+) -> Vec<rolling.camera.View> {
     let dt = 1.0 / look.fps.to_f64()
     let cx = Mover.at(w / 2.0)
     let cy = Mover.at(h / 2.0)
@@ -175,7 +205,10 @@ pub fn plan(track: rolling.track.Track, shots: Vec<rolling.track.Zoom>, time: ro
         let leap = n > 0 && rolling.clock.is_leap(before, t)
         before = t
         // Somewhere else in the recording, the shots start over, and the camera is there already.
-        if leap { shot = 0; was_in = false }
+        if leap {
+            shot = 0
+            was_in = false
+        }
         while shot < shots.len() && shots[shot].end <= t { shot += 1 }
         let aim_x = w / 2.0
         let aim_y = h / 2.0
@@ -184,33 +217,46 @@ pub fn plan(track: rolling.track.Track, shots: Vec<rolling.track.Zoom>, time: ro
         if is_in {
             let z = shots[shot]
             close = z.scale
-            curve = if z.curve > 0 && z.curve <= rolling.look.CURVES.len() { rolling.look.CURVES[z.curve - 1].1 } else { look.curve }
-            move_time = if z.time > 0.0 { z.time } else { look.move_time }
-            if z.aim is .Thing && z.path < track.paths.len() && !track.paths[z.path].samples.is_empty() {
+            let pace = pace_of(z.curve, z.time, look)
+            curve = pace.0
+            move_time = pace.1
+            let (to_x, to_y) = if z.aim is .Thing
+                    && z.path < track.paths.len()
+                    && !track.paths[z.path].samples.is_empty() {
                 let path = track.paths[z.path].samples
                 let k = rolling.track.sample_at(path, t, 0)
-                let (to_x, to_y) = stage.at(path[k].x, path[k].y)
-                aim_x = to_x
-                aim_y = to_y
+                stage.at(path[k].x, path[k].y)
             } else if z.aim is .Pointer && !track.samples.is_empty() {
                 seen = rolling.track.sample_at(track.samples, time.source(at + 0.12), seen)
-                let (to_x, to_y) = stage.at(track.samples[seen].x, track.samples[seen].y)
-                aim_x = to_x
-                aim_y = to_y
-                if !was_in { held_x = aim_x; held_y = aim_y }
+                let (x, y) = stage.at(track.samples[seen].x, track.samples[seen].y)
+                if !was_in {
+                    held_x = x
+                    held_y = y
+                }
                 let slack_x = w / close * LEASH
                 let slack_y = h / close * LEASH
-                held_x = std.f64.clamp(held_x, aim_x - slack_x, aim_x + slack_x)
-                held_y = std.f64.clamp(held_y, aim_y - slack_y, aim_y + slack_y)
-                aim_x = held_x
-                aim_y = held_y
-            } else { let (to_x, to_y) = stage.at(z.x, z.y); aim_x = to_x; aim_y = to_y }
+                held_x = std.f64.clamp(held_x, x - slack_x, x + slack_x)
+                held_y = std.f64.clamp(held_y, y - slack_y, y + slack_y)
+                (held_x, held_y)
+            } else {
+                stage.at(z.x, z.y)
+            }
+            aim_x = to_x
+            aim_y = to_y
         }
         was_in = is_in
-        if leap { cx = Mover.at(aim_x); cy = Mover.at(aim_y); zoom = Mover.at(close) }
+        if leap {
+            cx = Mover.at(aim_x)
+            cy = Mover.at(aim_y)
+            zoom = Mover.at(close)
+        }
         // At these lengths a pan is two percent short of its mark after `move_time`, and a zoom slightly more.
         let z = zoom.step(close, curve, move_time, 1.257, dt)
-        out.push(rolling.camera.frame(cx.step(aim_x, curve, move_time, 1.083, dt), cy.step(aim_y, curve, move_time, 1.083, dt), z, w, h))
+        out.push(
+            rolling.camera.frame(
+                cx.step(aim_x, curve, move_time, 1.083, dt), cy.step(aim_y, curve, move_time, 1.083, dt), z, w, h
+            ),
+        )
     }
     out
 }
@@ -219,7 +265,9 @@ pub fn plan(track: rolling.track.Track, shots: Vec<rolling.track.Zoom>, time: ro
 ///
 /// Each move says where it means the camera to stand at any moment. When one takes over from another
 /// the camera is somewhere else, and how far off it is dies away along the move's curve.
-pub fn poses(cams: Vec<rolling.edit.Cam>, time: rolling.clock.Clock, look: rolling.look.Look) -> Vec<rolling.space.Pose> {
+pub fn poses(
+    cams: Vec<rolling.edit.Cam>, time: rolling.clock.Clock, look: rolling.look.Look
+) -> Vec<rolling.space.Pose> {
     if look.pose.is_flat() && cams.is_empty() { return [] }
     let dt = 1.0 / look.fps.to_f64()
     let out: Vec<rolling.space.Pose> = []
@@ -242,11 +290,20 @@ pub fn poses(cams: Vec<rolling.edit.Cam>, time: rolling.clock.Clock, look: rolli
             pace = [0.0; 7]
             was = ends
         } else if now != on {
-            if now > 0 { let p = pace_of(cams[now - 1], look); curve = p.0; long = p.1 }
+            if now > 0 {
+                let p = pace_of(cams[now - 1].curve, cams[now - 1].time, look)
+                curve = p.0
+                long = p.1
+            }
             let next = ends_of(if now > 0 { cams[now - 1].aims(time.source((n + 1).to_f64() * dt)) } else { look.pose })
             for i in 0..7u64 {
                 let gap = was[i] - ends[i]
-                off[i] = Mover { v: motion.Value { x: gap.to_f32(), v: (pace[i] - (next[i] - ends[i]) / dt).to_f32(), to: 0.0 }, from: gap, since: 0.0, to: 0.0 }
+                off[i] = Mover {
+                    v: motion.Value { x: gap.to_f32(), v: (pace[i] - (next[i] - ends[i]) / dt).to_f32(), to: 0.0 }
+                    from: gap
+                    since: 0.0
+                    to: 0.0
+                }
             }
         }
         on = now
@@ -256,7 +313,15 @@ pub fn poses(cams: Vec<rolling.edit.Cam>, time: rolling.clock.Clock, look: rolli
             pace[i] = if n == 0 { 0.0 } else { (x - was[i]) / dt }
             was[i] = x
         }
-        out.push(rolling.space.Pose { turn: was[0], tilt: was[1], roll: was[2], x: was[3], y: was[4], size: std.f64.max(0.05, was[5]), lens: std.f64.max(12.0, was[6]) })
+        out.push(rolling.space.Pose {
+            turn: was[0]
+            tilt: was[1]
+            roll: was[2]
+            x: was[3]
+            y: was[4]
+            size: std.f64.max(0.05, was[5])
+            lens: std.f64.max(12.0, was[6])
+        })
     }
     out
 }
@@ -266,14 +331,18 @@ const LAG: f64 = 1.25
 
 fn ends_of(p: rolling.space.Pose) -> [f64; 7] { [p.turn, p.tilt, p.roll, p.x, p.y, p.size, p.lens] }
 
-fn pace_of(c: rolling.edit.Cam, look: rolling.look.Look) -> (rolling.look.Curve, f64) {
-    (if c.curve > 0 && c.curve <= rolling.look.CURVES.len() { rolling.look.CURVES[c.curve - 1].1 } else { look.curve }, if c.time > 0.0 { c.time } else { look.move_time })
+/// The curve a move is made by and how long it takes, where 0 for either means as the look has it.
+fn pace_of(curve: u64, time: f64, look: rolling.look.Look) -> (rolling.look.Curve, f64) {
+    (
+        if curve > 0 && curve <= rolling.look.CURVES.len() { rolling.look.CURVES[curve - 1].1 } else { look.curve },
+        if time > 0.0 { time } else { look.move_time },
+    )
 }
 
 /// When the camera leaves for a move. To be at a path's first place on time it goes early.
 fn sets_off(c: rolling.edit.Cam, look: rolling.look.Look) -> f64 {
     if c.path.is_empty() { return c.start }
-    let (curve, long) = pace_of(c, look)
+    let (curve, long) = pace_of(c.curve, c.time, look)
     if curve is .Jump { c.start } else { c.start - long * LAG }
 }
 

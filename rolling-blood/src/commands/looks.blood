@@ -1,0 +1,363 @@
+/// How videos look: presets, shaders and fonts.
+namespace rolling.cli
+
+fn preset(name: str) -> rolling.look.Look needs { std.sys.Env, std.sys.Fs } fails { Oops } {
+    if std.text.eq_ignore_ascii_case(name, "none") { return rolling.look.Look {} }
+    saved(name)?.look.clone()
+}
+
+/// A preset with its note.
+fn saved(name: str) -> rolling.look.Preset needs { std.sys.Env, std.sys.Fs } fails { Oops } {
+    let all = rolling.library.presets(home())
+    for p in all { if std.text.eq_ignore_ascii_case(p.name, name) { return p.clone() } }
+    fail Oops {
+        why: if all.is_empty() {
+            "There's no preset called $name, and none is saved yet. `rolling preset save` makes one."
+        } else {
+            "There's no preset called $name. `rolling preset list` shows them."
+        }
+    }
+}
+
+fn list_presets(json: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let parts: Vec<str> = []
+    for p in rolling.library.presets(home()) {
+        if json {
+            parts.push(
+                "{\"name\":${std.json.encode(p.name)},\"note\":${std.json.encode(p.note)},\"options\":${as_json(p.look)}}",
+            )
+        } else { parts.push(if p.note.is_empty() { p.name.clone() } else { "${p.name}\t${p.note}" }) }
+    }
+    if json {
+        out("[${std.text.join(parts, ",")}]")
+    } else if parts.is_empty() {
+        out("No presets are saved yet. `rolling preset save NAME --from TAKE` keeps a recording's look.")
+    } else {
+        for p in parts { out(p) }
+    }
+}
+
+/// Saves a preset under a name, or changes the one that has it.
+fn keep_preset(
+    mut w: Words, name: str, change: bool
+) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Usage, Oops } {
+    let own: Option<rolling.look.Preset> = if change { .Some(saved(name)?) } else { .None }
+    // Its note stays unless there is a new one.
+    let note = w.take("note") ?? (if own is .Some(p) { p.note.clone() } else { "" })
+    let base = if own is .Some(p) {
+        p.look.clone()
+    } else if w.take("from") is .Some(t) {
+        rolling.take.look(take(t)?)
+    } else if w.take("base") is .Some(b) {
+        preset(b)?
+    } else {
+        rolling.look.Look {}
+    }
+    let force = w.has("force")
+    let look = w.look(base)?
+    if !change && !force {
+        for p in rolling.library.presets(home()) {
+            if std.text.eq_ignore_ascii_case(p.name, rolling.library.tidy(name)) {
+                fail Oops {
+                    why: "There's already a preset called ${p.name}. `rolling preset set` changes it, and --force replaces it."
+                }
+            }
+        }
+    }
+    let kept = rolling.library.save_preset(home(), name, look, note) catch {
+        rolling.library.Refused { why } => fail Oops { why }
+    }
+    out("Saved $kept.")
+}
+
+pub fn presets(
+    mut w: Words
+) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Usage, Oops, std.sys.IoError } {
+    let what = if w.values.is_empty() { "list" } else { w.values[0].clone() }
+    let json = w.has("json")
+    if what == "list" {
+        w.done()?
+        most(w, 1, "preset list")?
+        list_presets(json)
+        return
+    }
+    need(w, 2, "preset [list | show NAME | save NAME | set NAME | delete NAME | apply NAME TAKE | default NAME]")?
+    let name = w.values[1].clone()
+    if what != "apply" { most(w, 2, "preset $what NAME, with quotes round a name of several words")? }
+    if what == "show" {
+        w.done()?
+        if !json && !std.text.eq_ignore_ascii_case(name, "none") {
+            let note = saved(name)?.note.clone()
+            if !note.is_empty() { out(note) }
+        }
+        if json {
+            out(as_json(preset(name)?))
+        } else {
+            for p in preset(name)?.pairs() { if p.0 != "preset" { out("--${p.0} ${p.1}") } }
+        }
+        return
+    }
+    if what == "delete" {
+        w.done()?
+        let _ = saved(name)?
+        if !rolling.library.drop_preset(home(), name) {
+            fail Oops { why: "Couldn't move the preset $name to the Trash." }
+        }
+        out("$name is in the Trash.")
+        return
+    }
+    if what == "apply" {
+        need(w, 3, "preset apply NAME TAKE...")?
+        w.done()?
+        let look = preset(name)?.write()
+        let dirs = [take(t)? for t in w.values.slice(2, w.values.len())]
+        for d in dirs {
+            let turn = alone(d)?
+            defer let_in(move turn)
+            let was = step_of(d)
+            std.sys.write_text(rolling.take.saved_look(d), look)?
+            let _ = done(d, was)
+            out("${std.path.file_name(d) ?? d} now looks like $name.")
+        }
+        return
+    }
+    if what == "default" {
+        w.done()?
+        let turn = rolling.settings.turn()?
+        defer rolling.settings.over(move turn)
+        let s = rolling.settings.load()
+        s.look = if name == "none" { "" } else { preset(name)?.write() }
+        rolling.settings.save(s)?
+        out(
+            if name == "none" {
+                "New recordings start with the usual look."
+            } else {
+                "New recordings start with $name."
+            },
+        )
+        return
+    }
+    if what != "save" && what != "set" {
+        fail Usage { why: "Use it like this: rolling preset [list | show | save | set | delete | apply | default]" }
+    }
+    keep_preset(mut w, name, what == "set")?
+}
+
+/// A preset's look as JSON, by the names its options have.
+fn as_json(l: rolling.look.Look) -> str {
+    let out: Vec<str> = []
+    let all = l.pairs()
+    for i in 0..all.len() {
+        // Some are written twice, and the last is the one that counts.
+        let again = all[i].0 == "preset"
+        for k in i + 1..all.len() { if all[k].0 == all[i].0 { again = true } }
+        if !again { out.push("${std.json.encode(all[i].0)}:${std.json.encode(all[i].1)}") }
+    }
+    "{${std.text.join(out, ",")}}"
+}
+
+fn list_shaders(
+    json: bool
+) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { rolling.shade.Broken } {
+    let all = [n.1.clone() for n in rolling.shade.names()]
+    for n in rolling.shade.over_names() { all.push(n.1.clone()) }
+    for n in rolling.shade.cut_names() { all.push(n.1.clone()) }
+    for n in rolling.library.shaders(home()) { all.push(n.clone()) }
+    let parts: Vec<str> = []
+    for n in all {
+        if !json {
+            show_dials(n)?
+            continue
+        }
+        let dials: Vec<str> = []
+        for d in rolling.shade.dials(n)? {
+            if d.part == 0 {
+                dials.push("{\"name\":${std.json.encode(d.name)},\"range\":${std.json.encode(d.range())}}")
+            }
+        }
+        parts.push(
+            "{\"name\":${std.json.encode(n)},\"for\":\"${way_of(n)}\",\"dials\":[${std.text.join(dials, ",")}]}"
+        )
+    }
+    if json { out("[${std.text.join(parts, ",")}]") }
+}
+
+/// Draws a shader once, which is how to tell that it works, and saves the picture where `--png` says.
+fn try_shader(
+    mut w: Words, name: str
+) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails {
+    Usage, Oops, rolling.shade.Broken
+} {
+    let id = shader_named(name)?
+    let png = full(w.take("png") ?? "")
+    let on = full(w.take("on") ?? "")
+    // A cut is looked at half way, and goes from 0 to 1.
+    let part = rolling.shade.part(id)
+    let at = w.number("time", if part is .Cut { 0.5 } else { 2.0 }, 0.0, if part is .Cut { 1.0 } else { 3600.0 })?
+    let size = rolling.script.two(w.take("size") ?? "1280x720") ?? (0.0, 0.0)
+    if size.0 < 16.0 || size.1 < 16.0 || size.0 > 7680.0 || size.1 > 7680.0 {
+        fail Usage { why: "A size is written like 1280x720." }
+    }
+    w.done()?
+    show_dials(id)?
+    let card = rolling.shade.Card.open()
+    defer card.close()
+    let w2 = size.0.to_u64()
+    let h2 = size.1.to_u64()
+    let shade = card.shade(id, [], w2, h2)?
+    defer shade.close()
+    // One that goes over the picture is tried on a picture of its own, or on yours.
+    let under = if on.is_empty() { rolling.shade.subject(size.0, size.1) } else { filling(on, size.0, size.1)? }
+    let picture = rolling.image.crop(
+        match part {
+            .Ground => shade.image(0, at)
+            .Over => shade.over(card.context, rolling.image.space(), under, 0, at)
+            .Cut => shade.between(
+                card.context, rolling.image.space(), under, rolling.shade.after(size.0, size.1), 1, 0, at, at
+            )
+        },
+        0.0,
+        0.0,
+        size.0,
+        size.1,
+    )
+    if !png.is_empty() {
+        let format = std.ffi.Ptr.from_raw<i32>(rolling.mac.C.rgba8_at().raw()).read()
+        if !rolling.mac.C.write_png(
+            card.context,
+            rolling.mac.C.sel(c"writePNGRepresentationOfImage:toURL:format:colorSpace:options:error:"),
+            picture,
+            rolling.mac.file_url(png),
+            format,
+            rolling.image.space(),
+            rolling.mac.dict(),
+            0,
+        ) {
+            fail Oops { why: "Couldn't save the picture at $png." }
+        }
+        out(png)
+    }
+    say("$name works.")
+}
+
+pub fn shaders(
+    mut w: Words
+) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails {
+    Usage, Oops, rolling.shade.Broken, std.sys.IoError
+} {
+    let what = if w.values.is_empty() { "list" } else { w.values[0].clone() }
+    if what == "list" {
+        let json = w.has("json")
+        w.done()?
+        list_shaders(json)?
+        return
+    }
+    if what == "folder" {
+        let to = rolling.library.shader_folder(home())
+        if w.has("open") || w.values.len() > 1 && w.values[1] == "open" {
+            std.sys.Fs.make_dir_all(to)?
+            rolling.helper.open_folder(to)
+        }
+        out(to)
+        return
+    }
+    need(w, 2, "shader [list | show NAME | new NAME [--from SHADER] | check NAME | folder]")?
+    let name = w.values[1].clone()
+    if what == "show" {
+        out(rolling.shade.source(shader_named(name)?)?)
+        return
+    }
+    if what == "new" {
+        let from = w.take("from") ?? "aura"
+        let path = std.path.join(rolling.library.shader_folder(home()), "${rolling.library.tidy(name)}.wgsl")
+        if std.sys.Fs.exists(path)? { fail Oops { why: "There's already a shader called $name." } }
+        std.sys.Fs.make_dir_all(rolling.library.shader_folder(home()))?
+        std.sys.write_text(path, rolling.shade.source(shader_named(from)?)?)?
+        out(path)
+        return
+    }
+    if what == "check" {
+        try_shader(mut w, name)?
+        return
+    }
+    fail Usage { why: "Use it like this: rolling shader [list | show | new | check | folder]" }
+}
+
+/// A picture from a file, made to fill `w` by `h`.
+fn filling(path: str, w: f64, h: f64) -> rolling.mac.Obj needs { rolling.mac.C } fails { Oops } {
+    let i = rolling.image.from_file(path)
+    if i.raw == 0 { fail Oops { why: "Couldn't open the picture $path." } }
+    let e = rolling.image.extent(i)
+    let k = std.f64.max(w / e.w, h / e.h)
+    rolling.image.crop(rolling.image.place(i, k, (w - e.w * k) / 2.0, (h - e.h * k) / 2.0), 0.0, 0.0, w, h)
+}
+
+fn show_dials(id: str) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { rolling.shade.Broken } {
+    let name = rolling.shade.known(id) ?? rolling.shade.known_over(id) ?? rolling.shade.known_cut(id) ?? id.clone()
+    let way = way_of(name)
+    out("$id\t--$way")
+    for d in rolling.shade.dials(name)? { if d.part == 0 { out("  --$way.${d.name} ${d.range()}") } }
+}
+
+/// The option that uses a shader.
+fn way_of(id: str) -> str needs { std.sys.Fs } {
+    match rolling.shade.part(id) { .Ground => "shader", .Over => "effect", .Cut => "join" }
+}
+
+/// A shader by its name, by a file's path, or by the name of one of your own.
+fn shader_named(name: str) -> str needs { std.sys.Env, std.sys.Fs } fails { Oops } {
+    if rolling.shade.known_over(name) is .Some(id) { if !id.contains("/") { return id } }
+    if rolling.shade.known_cut(name) is .Some(id) { return id }
+    if rolling.shade.known(name) is .Some(id) {
+        if !id.ends_with(".wgsl") || (std.sys.Fs.exists(id) ?? false) { return id }
+    }
+    let file = full(name)
+    if file.ends_with(".wgsl") && (std.sys.Fs.exists(file) ?? false) {
+        return if file.contains("/") { file } else { "./$file" }
+    }
+    for s in rolling.library.shaders(home()) {
+        if std.text.eq_ignore_ascii_case(std.path.file_name(s) ?? "", "$name.wgsl") { return s.clone() }
+    }
+    fail Oops { why: "There's no shader called $name. `rolling shader list` shows them." }
+}
+
+pub fn fonts(
+    mut w: Words
+) needs {
+    std.sys.Process, rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
+} fails { Usage, Oops, std.sys.IoError } {
+    let what = if w.values.is_empty() { "list" } else { w.values[0].clone() }
+    let json = w.has("json")
+    w.done()?
+    if what == "list" {
+        let mine = rolling.fonts.mine(home())
+        let all = mine.clone()
+        for f in rolling.caption.families() { if !all.contains(f) { all.push(f.clone()) } }
+        if json {
+            out(
+                "[${std.text.join(["{\"name\":${std.json.encode(f)},\"yours\":${mine.contains(f)}}" for f in all], ",")}]",
+            )
+        } else { for f in all { out(if mine.contains(f) { "$f\tyours" } else { f.clone() }) } }
+        return
+    }
+    if what == "folder" {
+        out(rolling.fonts.folder(home()))
+        return
+    }
+    need(w, 2, "font [list | add FILE… | remove NAME | folder]")?
+    if what == "add" {
+        for i in 1..w.values.len() {
+            out(rolling.fonts.add(home(), full(w.values[i])) catch { rolling.fonts.Bad { why } => fail Oops { why } })
+        }
+        return
+    }
+    if what == "remove" {
+        for i in 1..w.values.len() {
+            if rolling.fonts.remove(home(), w.values[i]) == 0 {
+                fail Oops { why: "None of your fonts is called ${w.values[i]}." }
+            }
+        }
+        return
+    }
+    fail Usage { why: "Use it like this: rolling font [list | add FILE… | remove NAME | folder]" }
+}

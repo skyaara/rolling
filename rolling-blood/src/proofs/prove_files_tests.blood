@@ -5,14 +5,20 @@
 namespace rolling.take
 
 fn a_track(seconds: f64) -> rolling.track.Track {
-    rolling.track.Track { app: "Orders", width: 100.0, height: 80.0, seconds, captions: [], samples: [for_t(i) for i in 0..60u64] }
+    rolling.track.Track {
+        app: "Orders", width: 100.0, height: 80.0, seconds, captions: [], samples: [for_t(i) for i in 0..60u64]
+    }
 }
 fn for_t(i: u64) -> rolling.track.Sample { rolling.track.Sample { t: i.to_f64() / 10.0, x: 1.0, y: 2.0, down: false } }
 const HERE: str = "/r/Orders 1.take"
 
 /// A recording that has been going for a while, as it saves how far it has got.
 layer SavingOn: std.sim.CutSweepTarget needs { std.sys.Fs } {
-    fn setup() fails { std.sys.IoError } { std.sys.Fs.make_dir_all(HERE)?; std.sys.Fs.write("$HERE/filming", [1])?; std.sys.Fs.write(notes(HERE), std.bytes.of_str(std.json.encode(a_track(1.0))))? }
+    fn setup() fails { std.sys.IoError } {
+        std.sys.Fs.make_dir_all(HERE)?
+        std.sys.Fs.write("$HERE/filming", [1])?
+        std.sys.Fs.write(notes(HERE), std.bytes.of_str(std.json.encode(a_track(1.0))))?
+    }
     fn run() fails { std.sys.IoError } { so_far(HERE, a_track(2.0))? }
     fn verify() -> bool fails { std.sys.IoError } {
         let t = load(HERE) catch { Unreadable { .. } => return false }
@@ -22,8 +28,15 @@ layer SavingOn: std.sim.CutSweepTarget needs { std.sys.Fs } {
 
 /// The end of a recording: once it isn't marked as unfinished, all of it is there.
 layer Finishing: std.sim.CutSweepTarget needs { std.sys.Fs } {
-    fn setup() fails { std.sys.IoError } { std.sys.Fs.make_dir_all(HERE)?; std.sys.Fs.write("$HERE/filming", [1])?; std.sys.Fs.write(notes(HERE), std.bytes.of_str(std.json.encode(a_track(1.0))))? }
-    fn run() fails { std.sys.IoError } { save(HERE, a_track(3.0))?; finished(HERE) }
+    fn setup() fails { std.sys.IoError } {
+        std.sys.Fs.make_dir_all(HERE)?
+        std.sys.Fs.write("$HERE/filming", [1])?
+        std.sys.Fs.write(notes(HERE), std.bytes.of_str(std.json.encode(a_track(1.0))))?
+    }
+    fn run() fails { std.sys.IoError } {
+        save(HERE, a_track(3.0))?
+        finished(HERE)
+    }
     fn verify() -> bool fails { std.sys.IoError } {
         let t = load(HERE) catch { Unreadable { .. } => return false }
         if is_unfinished(HERE) { t.seconds == 1.0 || t.seconds == 3.0 } else { t.seconds == 3.0 }
@@ -32,28 +45,53 @@ layer Finishing: std.sim.CutSweepTarget needs { std.sys.Fs } {
 
 /// Changes to an edit: the old ones or the new ones, never neither.
 layer Editing: std.sim.CutSweepTarget needs { std.sys.Fs } {
-    fn setup() fails { std.sys.IoError } { std.sys.Fs.make_dir_all(HERE)?; std.sys.Fs.write(changes(HERE), std.bytes.of_str(std.json.encode(rolling.edit.Edit { start: 1.0 })))? }
+    fn setup() fails { std.sys.IoError } {
+        std.sys.Fs.make_dir_all(HERE)?
+        std.sys.Fs.write(changes(HERE), std.bytes.of_str(std.json.encode(rolling.edit.Edit { start: 1.0 })))?
+    }
     fn run() fails { std.sys.IoError } { save_edit(HERE, rolling.edit.Edit { start: 2.0 })? }
     fn verify() -> bool fails { std.sys.IoError } {
-        let e = std.json.decode<rolling.edit.Edit>(std.sys.Fs.read_text(changes(HERE)) ?? "") catch { std.json.Bad { .. } => return false }
+        let e = std.json.decode<rolling.edit.Edit>(std.sys.Fs.read_text(changes(HERE)) ?? "") catch {
+            std.json.Bad { .. } => return false
+        }
         e.start == 1.0 || e.start == 2.0
     }
 }
 
-fn told(what: str, s: std.sim.CutSweep) -> bool { let _ = dbg("$what: ${s.edges()} writes, ${s.checks()} power cuts, ok ${s.passed()}, first bad ${s.first_bad().0}"); s.baseline() && s.passed() }
+fn told(what: str, s: std.sim.CutSweep) -> bool {
+    let _ = dbg("$what: ${s.edges()} writes, ${s.checks()} power cuts, ok ${s.passed()}, first bad ${s.first_bad().0}")
+    s.baseline() && s.passed()
+}
 
-test "the power going while a recording saves how far it has got" { provide { std.sim.SimDisk, std.sys.SimFs, SavingOn } { assert told("so far", std.sim.sim_fs_cut_sweep()?) } }
-test "the power going as a recording ends" { provide { std.sim.SimDisk, std.sys.SimFs, Finishing } { assert told("end", std.sim.sim_fs_cut_sweep()?) } }
-test "the power going while an edit is saved" { provide { std.sim.SimDisk, std.sys.SimFs, Editing } { assert told("edit", std.sim.sim_fs_cut_sweep()?) } }
+test "the power going while a recording saves how far it has got" {
+    provide { std.sim.SimDisk, std.sys.SimFs, SavingOn } { assert told("so far", std.sim.sim_fs_cut_sweep()?) }
+}
+test "the power going as a recording ends" {
+    provide { std.sim.SimDisk, std.sys.SimFs, Finishing } { assert told("end", std.sim.sim_fs_cut_sweep()?) }
+}
+test "the power going while an edit is saved" {
+    provide { std.sim.SimDisk, std.sys.SimFs, Editing } { assert told("edit", std.sim.sim_fs_cut_sweep()?) }
+}
 
 test "what was noted always agrees with the movie, however soon that was cut off" {
     verify.property(verify.TrialOptions { seed: 81, trials: 8000, name: "mend" }) { mut t =>
         let k = rolling.track.Track { app: "A", width: 800.0, height: 600.0, seconds: 0.0, samples: [], captions: [] }
         let at: f64 = 0.0
-        for _i in 0..t.pick(12) { at += t.pick(30).to_f64() / 10.0; k.samples.push(rolling.track.Sample { t: at, x: 1.0, y: 1.0, down: t.bool() }) }
-        for _i in 0..t.pick(4) { let a = t.pick(300).to_f64() / 10.0; k.zooms.push(rolling.track.Zoom { start: a, end: a + 0.1 + t.pick(100).to_f64() / 10.0 }) }
+        for _i in 0..t.pick(12) {
+            at += t.pick(30).to_f64() / 10.0
+            k.samples.push(rolling.track.Sample { t: at, x: 1.0, y: 1.0, down: t.bool() })
+        }
+        for _i in 0..t.pick(4) {
+            let a = t.pick(300).to_f64() / 10.0
+            k.zooms.push(rolling.track.Zoom { start: a, end: a + 0.1 + t.pick(100).to_f64() / 10.0 })
+        }
         at = 0.0
-        for _i in 0..t.pick(4) { at += t.pick(50).to_f64() / 10.0; let from = at; at += 0.1 + t.pick(50).to_f64() / 10.0; k.cams.push(rolling.edit.Cam { start: from, end: at }) }
+        for _i in 0..t.pick(4) {
+            at += t.pick(50).to_f64() / 10.0
+            let from = at
+            at += 0.1 + t.pick(50).to_f64() / 10.0
+            k.cams.push(rolling.edit.Cam { start: from, end: at })
+        }
         let long = 0.1 + t.pick(300).to_f64() / 10.0
         mend(mut k, long)
         if k.seconds != long { return false }
@@ -66,4 +104,74 @@ test "what was noted always agrees with the movie, however soon that was cut off
         mend(mut k, long)
         std.json.encode(k) == once
     }
+}
+
+test "two that speak or bring something at once never get the same file" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/v/One.take")?
+        let all: Vec<str> = []
+        for _i in 0..5 {
+            let f = rolling.voice.fresh("/v/One.take")
+            assert !all.contains(f)
+            all.push(f)
+        }
+        assert all[0] == "say-1.caf" && all[4] == "say-5.caf"
+        assert rolling.take.claimed("/v/One.take", "in", "mov") == "in-1.mov"
+        assert rolling.take.claimed("/v/One.take", "in", "mov") == "in-2.mov"
+        // With nowhere to write there is still a name to fail with, and an end to it.
+        assert rolling.voice.fresh("/nowhere") == "say-1.caf"
+    }
+}
+
+/// Numbers no edit of ours has in it, but a damaged file may.
+const ODD: [f64; 6] = [0.0, -1.0, 1e300, -1e300, 1.8446744073709552e19, 1e-300]
+
+test "an edit with impossible numbers in it still plays, and ends" {
+    let track = rolling.track.Track { app: "", width: 800.0, height: 600.0, seconds: 10.0, samples: [], captions: [] }
+    for kind in [rolling.edit.Kind.Film, rolling.edit.Kind.Card, rolling.edit.Kind.Video] {
+        for x in ODD {
+            for field in 0..6u64 {
+                let c = rolling.edit.Clip { from: 1.0, to: 4.0, kind }
+                if field == 0 {
+                    c.from = x
+                } else if field == 1 {
+                    c.to = x
+                } else if field == 2 {
+                    c.speed = x
+                } else if field == 3 {
+                    c.level = x
+                } else if field == 4 {
+                    c.join_time = x
+                } else {
+                    c.long = x
+                }
+                let t = rolling.edit.Title {
+                    start: 0.0, end: 2.0, text: "Hi", size: x, spacing: x, leading: x, creep: x, beat: x
+                }
+                let e = rolling.edit.Edit { clips: [c], titles: [t] }
+                e.folded(10.0)
+                let time = rolling.clock.of(track, e, rolling.look.Look {})
+                assert time.seconds > 0.0 && time.seconds <= 86400.0 * 25.0
+                for k in e.clips { assert k.speed >= 0.05 && k.to > k.from }
+                assert e.titles[0].size > 0.0 && e.titles[0].size <= 4.0 && e.titles[0].leading > 0.0
+            }
+        }
+    }
+}
+
+test "what a real edit has in it is left as it is" {
+    let e = rolling.edit.Edit {
+        clips: [
+            rolling.edit.Clip { from: 0.0, to: 3.0, speed: 16.0, level: 2.0, join_time: 3.0 }
+            rolling.edit.Clip { from: rolling.edit.SPACE, to: rolling.edit.SPACE + 3600.0, speed: 0.1, kind: .Card }
+        ]
+        titles: [
+            rolling.edit.Title {
+                start: 0.0, end: 1.0, text: "a", size: 1.2, spacing: -0.2, leading: 3.0, creep: 2.0, beat: 1.0
+            }
+        ]
+    }
+    let was = e.clone()
+    e.folded(10.0)
+    assert e == was
 }

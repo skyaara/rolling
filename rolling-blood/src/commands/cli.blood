@@ -1,4 +1,5 @@
-/// The commands, each a function. `main` picks one and says what went wrong.
+/// The commands, each a function. `main` picks one and says what went wrong. Here is what they share: reading what
+/// was typed, and saying so when it means nothing.
 namespace rolling.cli
 
 @derive(Show)
@@ -17,11 +18,20 @@ pub struct Words {
 }
 
 /// Options that mean something just by being there.
-const SWITCHES: [str; 17] = ["add-to-path", "keep", "from-sound", "refresh", "auto", "preview", "no-render", "no-video", "json", "check", "force", "clear", "open", "track", "claude", "agents", "help"]
-/// Options that may be followed by on or off, and mean on when they aren't.
-const FLAGS: [str; 11] = ["space", "behind", "fill", "fade", "2x", "window-buttons", "sound", "clicks", "keys", "captions", "resting"]
+const SWITCHES: [str; 18] = [
+    "try", "add-to-path", "keep", "from-sound", "refresh", "auto", "preview", "no-render", "no-video", "json", "check"
+    "force", "clear", "open", "track", "claude", "agents", "help"
+]
 
-fn one_of(all: [str], word: str) -> bool { for a in all { if a == word { return true } }; false }
+/// Options that may be followed by on or off, and mean on when they aren't.
+const FLAGS: [str; 11] = [
+    "space", "behind", "fill", "fade", "2x", "window-buttons", "sound", "clicks", "keys", "captions", "resting"
+]
+
+fn one_of(all: [str], word: str) -> bool {
+    for a in all { if a == word { return true } }
+    false
+}
 
 pub fn read(args: Vec<str>) -> Words fails { Usage } {
     let out = Words { values: [], options: [] }
@@ -30,10 +40,17 @@ pub fn read(args: Vec<str>) -> Words fails { Usage } {
         let a = args[i].clone()
         i += 1
         // The two that other commands have taught everybody. A letter after one dash is never a name.
-        if a == "-o" { a = "--output" } else if a == "-h" { a = "--help" } else if a.len() == 2 && a.starts_with("-") && (a.byte(1) | 32) >= 'a' && (a.byte(1) | 32) <= 'z' {
+        if a == "-o" {
+            a = "--output"
+        } else if a == "-h" {
+            a = "--help"
+        } else if a.len() == 2 && a.starts_with("-") && (a.byte(1) | 32) >= 'a' && (a.byte(1) | 32) <= 'z' {
             fail Usage { why: "There's no $a. Options are whole words after two dashes, such as --output." }
         }
-        if !a.starts_with("--") || a.len() < 3 { out.values.push(a); continue }
+        if !a.starts_with("--") || a.len() < 3 {
+            out.values.push(a)
+            continue
+        }
         let name = a[2..a.len()].clone()
         let cut: u64 = name.find("=") ?? 0
         if cut > 0 {
@@ -44,8 +61,13 @@ pub fn read(args: Vec<str>) -> Words fails { Usage } {
         let alone = one_of(SWITCHES, name)
             || one_of(FLAGS, name) && !one_of(["on", "off", "true", "false"], next)
             || (name == "revoice" || name == "remove") && next.starts_with("--")
-        if alone { out.options.push((name, "on")); continue }
-        if i >= args.len() { fail Usage { why: "--$name needs a value.${nearly(name, [s.clone() for s in SWITCHES], "--")}" } }
+        if alone {
+            out.options.push((name, "on"))
+            continue
+        }
+        if i >= args.len() {
+            fail Usage { why: "--$name needs a value.${nearly(name, [s.clone() for s in SWITCHES], "--")}" }
+        }
         out.options.push((name, next))
         i += 1
     }
@@ -71,7 +93,13 @@ fn apart(a: str, b: str) -> u64 {
 pub fn nearly(typed: str, all: Vec<str>, lead: str) -> str {
     let best = if typed.len() < 4 { 2u64 } else { 3 }
     let word = ""
-    for a in all { let n = apart(typed, a); if n < best { best = n; word = a.clone() } }
+    for a in all {
+        let n = apart(typed, a)
+        if n < best {
+            best = n
+            word = a.clone()
+        }
+    }
     if word.is_empty() { "" } else { " Did you mean $lead$word?" }
 }
 
@@ -89,7 +117,9 @@ pub fn Words.has(mut w: Words, name: str) -> bool { w.take(name).is_some() }
 
 /// Fails on an option nothing has used, so a slip of the hand isn't passed over.
 pub fn Words.done(w: Words) fails { Usage } {
-    if w.options.len() > 0 { fail Usage { why: "There's no option called --${w.options[0].0} here.${nearly(w.options[0].0, w.asked, "--")}" } }
+    if w.options.len() > 0 {
+        fail Usage { why: "There's no option called --${w.options[0].0} here.${nearly(w.options[0].0, w.asked, "--")}" }
+    }
 }
 
 fn Words.number(mut w: Words, name: str, fallback: f64, low: f64, high: f64) -> f64 fails { Usage } {
@@ -101,21 +131,75 @@ fn ranged(s: str, name: str, low: f64, high: f64) -> f64 fails { Usage } {
     let v = rolling.numbers.parse(s) ?? low - 1.0
     // Rolling tells times to a hundredth, so the end it gives may be a hair past the real one.
     let hair = 0.0051
-    if !(v >= low - hair && v <= high + hair) { fail Usage { why: "$name takes a number from ${rolling.look.said(low)} to ${rolling.look.said(high)}." } }
+    if !(v >= low - hair && v <= high + hair) {
+        fail Usage { why: "$name takes a number from ${rolling.look.said(low)} to ${rolling.look.said(high)}." }
+    }
     std.f64.clamp(v, low, high)
+}
+
+fn need(w: Words, n: u64, how: str) fails { Usage } {
+    if w.values.len() < n { fail Usage { why: "Use it like this: rolling $how" } }
+}
+
+/// Says so when there are more words than a command has a use for.
+fn most(w: Words, n: u64, how: str) fails { Usage } {
+    if w.values.len() > n {
+        fail Usage { why: "\"${w.values[n]}\" means nothing here. Use it like this: rolling $how" }
+    }
+}
+
+/// `turn=20` as a name and its value, and anything else as a value alone.
+fn worded(v: str) -> rolling.path.Said {
+    let cut: u64 = v.find("=") ?? 0
+    let space: u64 = v.find(" ") ?? v.len()
+    if cut == 0 || space < cut { return rolling.path.Said { value: v.clone() } }
+    rolling.path.Said { name: v[0..cut].clone(), value: v[cut + 1..v.len()].clone() }
+}
+
+fn curve(mut w: Words) -> str fails { Usage } {
+    let .Some(c) = w.take("curve") else { return "" }
+    if rolling.look.curve_number(c) == 0 {
+        fail Usage {
+            why: "There's no curve called $c. Use smooth, snap, spring, natural, linear, ease-in, ease-out or cut."
+        }
+    }
+    c
+}
+
+fn pair(at: str) -> (f64, f64) fails { Usage } {
+    let .Some(p) = rolling.script.two(at) else { fail Usage { why: "A place is written like 240,300." } }
+    p
+}
+
+fn caption_place(p: str) -> str fails { Usage } {
+    let look = rolling.look.Look {}
+    look.set("caption-place", p) catch { rolling.look.Bad { why } => fail Usage { why } }
+    p.clone()
 }
 
 /// Puts what is meant in place of what was typed: a font file is added and becomes its family's
 /// name, and a shader of your own goes by its name alone.
-pub fn meant(mut w: Words) needs { std.sys.Process, rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } fails { Usage, Oops } {
-    for i in 0..w.options.len() { w.options[i].1 = meaning(w.options[i].0, w.options[i].1)? }
+pub fn meant(
+    mut w: Words, trial: bool = false
+) needs { std.sys.Process, rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } fails { Usage, Oops } {
+    for i in 0..w.options.len() { w.options[i].1 = meaning(w.options[i].0, w.options[i].1, trial)? }
 }
 
-fn meaning(name: str, v: str) -> str needs { std.sys.Process, rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } fails { Usage, Oops } {
-    if name == "font" || name == "caption-font" { return rolling.fonts.known(home(), full(v)) catch { rolling.fonts.Bad { why } => fail Usage { why } } }
-    if (name == "effect" || name == "shader") && v != "none" && v != "off" { return shader_named(if v.ends_with(".wgsl") { from_here(full(v)) } else { v.clone() })? }
+fn meaning(
+    name: str, v: str, trial: bool = false
+) -> str needs { std.sys.Process, rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } fails { Usage, Oops } {
+    if name == "font" || name == "caption-font" {
+        return rolling.fonts.known(home(), full(v), trial) catch { rolling.fonts.Bad { why } => fail Usage { why } }
+    }
+    if (name == "effect" || name == "shader") && v != "none" && v != "off" {
+        return shader_named(if v.ends_with(".wgsl") { from_here(full(v)) } else { v.clone() })?
+    }
+    if name == "join" && v.ends_with(".wgsl") { return from_here(full(v)) }
     // What a look keeps is used from anywhere, so a file is written down whole.
-    if name == "background" { let file = from_here(full(v)); return if std.sys.Fs.exists(file) ?? false { file } else { full(v) } }
+    if name == "background" {
+        let file = from_here(full(v))
+        return if std.sys.Fs.exists(file) ?? false { file } else { full(v) }
+    }
     v.clone()
 }
 
@@ -123,17 +207,38 @@ fn meaning(name: str, v: str) -> str needs { std.sys.Process, rolling.mac.C, std
 fn from_here(path: str) -> str needs { rolling.mac.C, std.Unsafe } {
     if path.starts_with("/") { return path.clone() }
     let files = rolling.mac.C.get(rolling.mac.C.class(c"NSFileManager"), rolling.mac.C.sel(c"defaultManager"))
-    std.path.normalize(std.path.join(rolling.mac.text(rolling.mac.C.get(files, rolling.mac.C.sel(c"currentDirectoryPath"))), path))
+    std.path.normalize(
+        std.path.join(rolling.mac.text(rolling.mac.C.get(files, rolling.mac.C.sel(c"currentDirectoryPath"))), path)
+    )
 }
 
+/// A path as typed, with `~` for the home folder and no slash at its end.
+fn full(path: str) -> str needs { std.sys.Env } {
+    let p = if path == "~" || path.starts_with("~/") {
+        "${std.sys.Env.var("HOME") ?? ""}${path[1..path.len()]}"
+    } else {
+        path.clone()
+    }
+    while p.len() > 1 && p.ends_with("/") { p = p[0..p.len() - 1].clone() }
+    p
+}
+
+pub fn home() -> str needs { std.sys.Env, std.sys.Fs } { rolling.settings.load().recordings() }
+
 /// Whatever options are left are about how the video looks. A preset goes under the others.
-fn Words.look(mut w: Words, base: rolling.look.Look) -> rolling.look.Look needs { std.sys.Env, std.sys.Fs } fails { Usage, Oops } {
+fn Words.look(
+    mut w: Words, base: rolling.look.Look
+) -> rolling.look.Look needs { std.sys.Env, std.sys.Fs } fails { Usage, Oops } {
     let look = if w.take("preset") is .Some(p) { preset(p)? } else { base.clone() }
     for o in w.options { dress(mut look, o.0, if o.0 == "background" { full(o.1) } else { o.1.clone() })? }
     // A setting the shader hasn't got would only be found out when the video is made.
     for o in w.options {
-        if o.0 == "shader" || o.0.starts_with("shader.") { if look.ground is .Shader { suits(look.shader, look.tuned)? } }
-        if o.0 == "effect" || o.0.starts_with("effect.") { if !look.effect.is_empty() { suits(look.effect, look.effect_tuned)? } }
+        if o.0 == "shader" || o.0.starts_with("shader.") {
+            if look.ground is .Shader { suits(look.shader, look.tuned)? }
+        }
+        if o.0 == "effect" || o.0.starts_with("effect.") {
+            if !look.effect.is_empty() { suits(look.effect, look.effect_tuned)? }
+        }
     }
     w.options = []
     look
@@ -147,1540 +252,11 @@ pub fn suits(id: str, tuned: Vec<rolling.look.Setting>) needs { std.sys.Fs } fai
 pub fn dress(mut look: rolling.look.Look, name: str, value: str) fails { Usage } {
     // JSON has true and false where people write on and off.
     let v = if value == "true" { "on" } else if value == "false" { "off" } else { value.clone() }
-    if name == "quality" { v = if v == "1" { "small" } else if v == "2" { "normal" } else if v == "3" { "best" } else { v } }
+    if name == "quality" {
+        v = if v == "1" { "small" } else if v == "2" { "normal" } else if v == "3" { "best" } else { v }
+    }
     look.set(name, v) catch { rolling.look.Bad { why } => fail Usage { why } }
 }
 
 fn out(s: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$s\n") ?? () }
 fn say(s: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(s) }
-
-pub fn home() -> str needs { std.sys.Env, std.sys.Fs } { rolling.settings.load().recordings() }
-
-/// A path as typed, with `~` for the home folder and no slash at its end.
-fn full(path: str) -> str needs { std.sys.Env } {
-    let p = if path == "~" || path.starts_with("~/") { "${std.sys.Env.var("HOME") ?? ""}${path[1..path.len()]}" } else { path.clone() }
-    while p.len() > 1 && p.ends_with("/") { p = p[0..p.len() - 1].clone() }
-    p
-}
-
-/// A recording by its name, or by its folder, whether or not it is finished.
-fn found(name: str) -> str needs { std.sys.Env, std.sys.Fs } fails { Oops } {
-    let here = full(name)
-    if std.sys.Fs.exists(rolling.take.notes(here)) ?? false { return here }
-    for kept in ["$name.take", name.clone()] {
-        let path = std.path.join(home(), kept)
-        if std.sys.Fs.exists(rolling.take.notes(path)) ?? false { return path }
-    }
-    // `last` is the newest.
-    if name == "last" { let all = rolling.library.list(home(), []); if all.len() > 0 { return all[0].dir.clone() }; fail Oops { why: "There are no recordings yet." } }
-    fail Oops { why: "There's no recording called $name. `rolling list` shows them." }
-}
-
-fn is_filmed(dir: str) -> bool needs { std.sys.Env, std.sys.Fs } { if rolling.control.now() is .Some(n) { same_place(n.folder, dir) } else { false } }
-fn same_place(a: str, b: str) -> bool needs { std.sys.Fs } { a == b || !a.is_empty() && (std.sys.Fs.resolve(a) ?? a.clone()) == (std.sys.Fs.resolve(b) ?? b.clone()) }
-
-/// What `rolling studio` was asked to open, as a folder: a recording by its name, its folder or `last`.
-pub fn opening(name: str) -> str needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } fails { Oops } { from_here(take(name)?) }
-
-/// A finished recording by its name or folder.
-fn take(name: str) -> str needs { std.sys.Env, std.sys.Fs } fails { Oops } {
-    let dir = found(name)?
-    if !rolling.take.is_unfinished(dir) { return dir }
-    fail Oops { why: if is_filmed(dir) { "That one is still being made. `rolling stop` finishes it." } else { "That one was cut off before it was finished. `rolling recover` puts it right." } }
-}
-
-fn loaded(dir: str) -> rolling.track.Track needs { std.sys.Fs } fails { Oops } {
-    rolling.take.load(dir) catch { rolling.take.Unreadable { why } => fail Oops { why } }
-}
-
-/// A script's text.
-pub fn script(path: str) -> str needs { std.sys.Env, std.sys.Fs } fails { Oops } {
-    // One without an ending is what a shell hands over: /dev/stdin, or <(...).
-    if !rolling.program.is_script(path) && rolling.library.file_name(path).contains(".") && (std.sys.Fs.exists(full(path)) ?? false) { fail Oops { why: "$path isn't a script. Scripts are Psychoscript, in a .js, .mjs or .ts file: `rolling help script`." } }
-    std.sys.Fs.read_text(full(path)) catch {
-        std.sys.IoError { .. } => fail Oops { why: "Couldn't open $path." }
-        std.Malformed { .. } => fail Oops { why: "$path isn't plain text." }
-    }
-}
-
-fn need(w: Words, n: u64, how: str) fails { Usage } { if w.values.len() < n { fail Usage { why: "Use it like this: rolling $how" } } }
-
-/// Says so when there are more words than a command has a use for.
-fn most(w: Words, n: u64, how: str) fails { Usage } { if w.values.len() > n { fail Usage { why: "\"${w.values[n]}\" means nothing here. Use it like this: rolling $how" } } }
-
-// ---- Looking around ----
-
-pub fn windows(mut w: Words) needs { rolling.mac.C, std.sys.Stdio, std.Unsafe } fails { Usage, rolling.capture.Failed } {
-    let json = w.has("json")
-    w.done()?
-    let parts: Vec<str> = []
-    for x in rolling.capture.windows()? {
-        if json { parts.push("{\"id\":${x.id},\"app\":${std.json.encode(x.app)},\"title\":${std.json.encode(x.title)},\"width\":${x.width},\"height\":${x.height}}") } else { out("${x.id}\t${x.app}\t${x.title}\t${x.width.to_u64()}x${x.height.to_u64()}") }
-    }
-    if json { out("[${std.text.join(parts, ",")}]") }
-}
-
-pub fn displays(mut w: Words) needs { rolling.mac.C, std.sys.Stdio, std.Unsafe } fails { Usage } {
-    let json = w.has("json")
-    w.done()?
-    let parts: Vec<str> = []
-    let n: u64 = 0
-    for d in rolling.capture.displays() {
-        n += 1
-        let main = d.0 == rolling.mac.C.main_display()
-        if json { parts.push("{\"number\":$n,\"name\":${std.json.encode(d.1)},\"width\":${d.2.w},\"height\":${d.2.h},\"main\":$main}") } else { out("$n\t${d.1}\t${d.2.w.to_u64()}x${d.2.h.to_u64()}${if main { "\tmain" } else { "" }}") }
-    }
-    if json { out("[${std.text.join(parts, ",")}]") }
-}
-
-/// Lists what a script can name in an app.
-pub fn elements(mut w: Words) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Usage, Oops, rolling.capture.Failed, rolling.direct.Lost } {
-    let role = w.take("role") ?? ""
-    let json = w.has("json")
-    let app = w.take("app") ?? if w.values.len() > 0 { w.values[0].clone() } else { "" }
-    let title = w.take("window") ?? ""
-    w.done()?
-    if app.is_empty() { fail Usage { why: "Use it like this: rolling elements APP [--window TITLE] [--role button]" } }
-    let setup = rolling.script.Setup { apps: [rolling.script.App { app, window: title }] }
-    let (windows, cast) = rolling.direct.gather(setup)?
-    let origin = rolling.capture.window_origin(windows[0].id, rolling.mac.Point { x: 0.0, y: 0.0 })
-    let parts: Vec<str> = []
-    // Chrome and apps made with it only show their page once something has looked for it.
-    let all = rolling.ax.list(cast[0].window)
-    for i in 0..6u64 {
-        let _ = rolling.mac.C.usleep(350_000)
-        let more = rolling.ax.list(cast[0].window)
-        let same = more.len() == all.len()
-        all = more
-        if same { break }
-    }
-    for t in all {
-        if !rolling.ax.role_fits("AX${t.role}", role) { continue }
-        let label = t.label.replace("\n", " ")
-        // Cut between letters, never inside one.
-        let short = if label.len() > 80 { "${label[0..label.floor_char_boundary(80)]}…" } else { move label }
-        let x = (t.place.x + t.place.w / 2.0 - origin.x).to_i64()
-        let y = (t.place.y + t.place.h / 2.0 - origin.y).to_i64()
-        if json { parts.push("{\"role\":${std.json.encode(t.role)},\"label\":${std.json.encode(short)},\"id\":${std.json.encode(t.id)},\"x\":$x,\"y\":$y,\"width\":${t.place.w},\"height\":${t.place.h}}")
-        } else { out("${t.role}\t$short\t$x,$y${if t.id.is_empty() { "" } else { "\tid=${t.id}" }}") }
-    }
-    if json { out("[${std.text.join(parts, ",")}]") }
-}
-
-/// Says whether macOS lets Rolling film and work other apps, and asks for what is missing.
-pub fn check(w: Words) needs { rolling.mac.C, std.sys.Process, std.sys.Stdio, std.Unsafe } fails { Usage, Oops } {
-    w.done()?
-    let films = rolling.mac.C.may_record()
-    let works = rolling.mac.C.ax_trusted()
-    out("Screen Recording   ${if films { "on" } else { "off: needed to film anything" }}")
-    out("Accessibility      ${if works { "on" } else { "off: needed for scripts, and to size or place windows" }}")
-    if films && works { return }
-    // Asking is also what puts Rolling on the list there.
-    if !films { let _ = rolling.mac.C.ask_record() }
-    if !works { let _ = rolling.mac.C.ax_ask(rolling.mac.C.with2(rolling.mac.C.class(c"NSDictionary"), rolling.mac.C.sel(c"dictionaryWithObject:forKey:"), rolling.mac.yes(), rolling.mac.string("AXTrustedCheckOptionPrompt"))) }
-    // An app's own command counts as the app, whatever it is run from. Any other counts as what runs it.
-    fail Oops { why: if rolling.update.home().is_empty() { "Turn on what is off in System Settings, Privacy & Security, for the app you run rolling from. Then open that app again." } else { "Turn on Rolling for what is off, in System Settings, Privacy & Security. Then run this again." } }
-}
-
-// ---- Filming ----
-
-/// What went wrong with a take that was still saved, or empty.
-fn caveat(away: f64, ended: str) -> str {
-    if !ended.is_empty() && ended != BY_YOU { return "Filming stopped by itself: $ended. What was filmed is saved." }
-    if away > 0.3 { return "The window was off screen for ${std.f64.round(away)} seconds, so the video is blank there. Stay on its desktop while filming." }
-    ""
-}
-/// The same for the pill, which says when it stopped by itself.
-pub fn brief(away: f64, ended: str) -> str {
-    if ended.is_empty() || ended == BY_YOU { return caveat(away, ended) }
-    let why = if ended.starts_with("macOS") { ended.clone() } else { rolling.look.capital(ended) }
-    "$why. What was filmed is saved."
-}
-const BY_YOU: str = "you stopped it"
-
-/// Where a new take was asked to go. Nothing is made there until filming is about to start.
-struct Spot { out: str, name: str }
-
-fn spot(mut w: Words) -> Spot needs { rolling.mac.C, std.Unsafe, std.sys.Env, std.sys.Fs } fails { Usage, Oops } {
-    let out = full(w.take("out") ?? "")
-    // In full, since whoever stops or mends it may be somewhere else.
-    let s = Spot { out: if out.is_empty() { out.clone() } else { from_here(out) }, name: rolling.library.tidy(w.take("name") ?? "") }
-    if !s.out.is_empty() && !s.name.is_empty() { fail Usage { why: "Use --out or --name, not both." } }
-    if s.name.starts_with(".") { fail Usage { why: "A name can't start with a full stop." } }
-    let dir = if !s.out.is_empty() { s.out.clone() } else if !s.name.is_empty() { std.path.join(home(), "${s.name}.take") } else { return s }
-    if std.sys.Fs.exists(rolling.take.movie(dir)) ?? false {
-        fail Oops { why: if rolling.take.is_unfinished(dir) { "$dir holds a recording that was cut off. `rolling recover` puts it right, or choose another place." } else { "There's already a recording at $dir. Choose another place." } }
-    }
-    // Its video and subtitles would be written beside it, over whatever has those names.
-    if rolling.library.is_taken(dir) ?? true { fail Oops { why: "There's already something at $dir, or a video or subtitles with its name beside it. Choose another place." } }
-    s
-}
-
-/// Makes the folder. Answers it, and whether it is new, so that a start that fails leaves nothing.
-fn Spot.folder(s: Spot, app: str) -> (str, bool) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
-    if s.out.is_empty() && s.name.is_empty() { return (rolling.library.fresh(home(), rolling.library.tidy(app))?, true) }
-    let dir = if s.out.is_empty() { std.path.join(home(), "${s.name}.take") } else { s.out.clone() }
-    let new = !std.sys.Fs.exists(dir)?
-    std.sys.Fs.make_dir_all(dir)?
-    (dir, new)
-}
-
-/// Forgets a take that never got as far as being filmed.
-fn forget(dir: str, new: bool) needs { std.sys.Fs } {
-    if new { std.sys.Fs.remove_tree(dir) ?? () } else if !dir.is_empty() {
-        rolling.take.finished(dir)
-        for f in [rolling.take.notes(dir), rolling.take.movie(dir), rolling.take.still(dir), rolling.take.saved_look(dir)] { std.sys.Fs.remove(f) ?? () }
-        for e in std.sys.Fs.list(dir) ?? [] { if e.name.starts_with("say-") && e.name.ends_with(".caf") { std.sys.Fs.remove(std.path.join(dir, e.name)) ?? () } }
-    }
-}
-
-/// The nearest folder to `path` that is there already, for asking how much room there is.
-fn standing(path: str) -> str needs { std.sys.Fs } {
-    let p = path.clone()
-    while p.len() > 1 && !(std.sys.Fs.exists(p) ?? false) { p = std.path.parent(p) ?? "/" }
-    if p.is_empty() { "." } else { p }
-}
-
-/// What becomes of the take once it is filmed.
-struct Video { make: bool, to: str, force: bool }
-
-fn video_of(mut w: Words) -> Video needs { std.sys.Env, std.sys.Fs } fails { Oops } {
-    let no = w.has("no-video")
-    let nor = w.has("no-render")
-    let v = Video { make: !no && !nor, to: full(w.take("video") ?? ""), force: w.has("force") }
-    if v.make && !v.to.is_empty() && !v.force { is_clear(v.to)? }
-    v
-}
-/// Fails when a video put there would take the place of something: a file of its name, or the subtitles beside it.
-fn is_clear(video: str) needs { std.sys.Fs } fails { Oops } {
-    let all: Vec<str> = [video.clone()]
-    for f in rolling.words.beside(video) { all.push(f.clone()) }
-    for f in all { if std.sys.Fs.exists(f) ?? false { fail Oops { why: "There's already a file at $f. Choose another name, or add --force to replace it." } } }
-}
-
-/// Reads what is to be filmed, and how, from the options.
-fn planned(mut w: Words, mut limits: rolling.settings.Settings) -> rolling.capture.Plan fails { Usage } {
-    let p = rolling.capture.Plan {}
-    if w.take("capture") is .Some(c) { p.kind = kind(c)? }
-    // How the recording is kept. `--codec h264` can only be about the video.
-    if w.take("codec") is .Some(c) {
-        if c == "prores" { p.prores = true } else if c == "h264" { w.options.push(("codec", c)) } else if c != "hevc" { fail Usage { why: "A codec is hevc, h264 or prores." } }
-    }
-    let fps = w.take("fps")
-    if fps is .Some(f) { p.fps = ranged(f, "--fps", 10.0, 120.0)?.to_u64(); if p.fps >= 24 && p.fps <= 60 { w.options.push(("fps", "${p.fps}")) } }
-    if w.take("sound") is .Some(s) { p.sound = is_on(s) }
-    if w.take("sound-from") is .Some(s) { p.sound_from = [n.trim().clone() for n in s.split(",")].filter { n => !n.is_empty() } }
-    for pair in [("max", "max-length"), ("idle-stop", "idle-stop"), ("lock-stop", "lock-stop"), ("keep-free", "keep-free")] {
-        if w.take(pair.0) is .Some(v) { limits.set(pair.1, v) catch { rolling.settings.Bad { why } => fail Usage { why } } }
-    }
-    if w.has("ignore-space") { limits.keep_free = 0.0 }
-    p
-}
-
-fn kind(c: str) -> rolling.capture.Kind fails { Usage } {
-    if c == "window" { return .Window }
-    if c == "app" { return .App }
-    if c == "display" || c == "screen" { return .Screen }
-    fail Usage { why: "Capture is window, app or display." }
-}
-
-/// A screen by its number in `rolling displays`, by its name or part of it, or `main`.
-fn screen(v: str) -> u32 needs { rolling.mac.C, std.Unsafe } fails { Usage } {
-    if v == "main" { return rolling.mac.C.main_display() }
-    let all = rolling.capture.displays()
-    let n = std.num.parse_u64(v) ?? 0
-    if n > 0 && n <= all.len() { return all[n - 1].0 }
-    for d in all { if std.text.eq_ignore_ascii_case(d.1, v) { return d.0 } }
-    for d in all { if std.text.ascii_lower_str(d.1).contains(std.text.ascii_lower_str(v)) { return d.0 } }
-    fail Usage { why: "There's no screen called $v. `rolling displays` lists them." }
-}
-
-/// Fails if someone asked to stop before filming even began.
-fn still_wanted(ears: rolling.control.Ears) needs { rolling.mac.C, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.Unsafe } fails { Oops } {
-    let no = ears.asked() != .Nothing
-    for raw in rolling.control.taken(rolling.mac.C.my_pid().to_i64()) { if rolling.control.read(raw).what == "stop" { no = true } }
-    if no { fail Oops { why: "Stopped before filming began. Nothing was saved." } }
-}
-
-/// Finishes a take: closes the movie, notes what could be heard, and does what was asked for along
-/// the way that needs the whole of it. It is marked as finished only at the very end.
-fn finish(move r: rolling.capture.Recorder, dense: f64, dir: str, voice: str, pace: f64) needs { rolling.mac.C, rolling.follow.Pixels, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { rolling.capture.Failed, std.sys.IoError } {
-    rolling.control.reached("saving")
-    let asked = std.mem.replace(mut r.asked, [])
-    let chases = r.chases.clone()
-    let track = rolling.capture.stop(move r)?
-    for z in mut track.zooms { z.end = std.f64.min(z.end, track.seconds) }
-    rolling.path.stop(mut track.cams, track.seconds)
-    track.heard = rolling.sound.audible(rolling.sound.wave(rolling.take.movie(dir), 0))
-    rolling.take.save(dir, track)?
-    // Lines asked for while filming are spoken now, so their sound isn't in the recording.
-    for a in asked {
-        spoken(dir, mut track, a, if a.voice.is_empty() { voice } else { a.voice }, if a.pace > 0.0 { a.pace } else { pace }) catch { rolling.voice.Mute { why } => say("${why} \"${a.text}\" was left out.") }
-    }
-    for c in chases {
-        let until: f64 = 0.0
-        for z in track.zooms { if z.aim is .Thing && z.path == c.path { until = z.end } }
-        if !followed(dir, mut track, c, until) { say("Nothing at ${(c.x / dense).to_i64()},${(c.y / dense).to_i64()} stood out enough to follow, so the camera stays on that spot.") }
-    }
-    track.denser(dense)
-    rolling.take.save(dir, track)?
-    rolling.take.finished(dir)
-}
-
-/// Finds where the thing at a spot went, and has the camera follow it. `false` when there is
-/// nothing there to follow, and the camera only looks at the spot.
-fn followed(dir: str, mut track: rolling.track.Track, c: rolling.capture.Chase, until: f64) -> bool needs { rolling.mac.C, rolling.follow.Pixels, std.Unsafe } {
-    let start = track.paths[c.path].samples[0].t
-    let path = rolling.follow.path(rolling.take.movie(dir), track.width, c.x, c.y, c.size, start, until) catch { rolling.reel.Unreadable { .. } => return false }
-    if path.len() < 2 { return false }
-    track.paths[c.path].samples = path
-    true
-}
-
-/// Speaks a line and adds it to a track where it was asked for, or once the one before is over.
-fn spoken(dir: str, mut track: rolling.track.Track, a: rolling.capture.Asked, voice: str, pace: f64) needs { std.sys.Env, rolling.mac.C, std.sys.Fs, std.Unsafe } fails { rolling.voice.Mute } {
-    let v = rolling.voice.find(voice)?
-    let file = rolling.voice.fresh(dir)
-    let s = rolling.voice.speak(a.text, v, pace, std.path.join(dir, file))?
-    let t = rolling.words.free_at(track.lines, a.t, s.seconds)
-    track.lines.push(rolling.track.Line { t, text: a.text.clone(), voice: v.id.clone(), file, seconds: s.seconds })
-    for c in rolling.voice.captions(a.text, s, t, a.place) { track.captions.push(c.clone()) }
-    track.captions.sort_by { a, b => if a.start < b.start { .Less } else if a.start > b.start { .Greater } else { .Equal } }
-}
-
-/// Starts the camera on a take that is marked as unfinished, with its look beside it.
-fn roll(plan: rolling.capture.Plan, dir: str, look: rolling.look.Look, dense: f64) -> rolling.capture.Recorder needs { rolling.mac.C, rolling.capture.Callbacks, std.sys.Env, std.sys.Fs, std.Unsafe } fails { rolling.capture.Failed, std.sys.IoError } {
-    rolling.take.started(dir)?
-    if look != (rolling.look.Look {}) { std.sys.write_text(rolling.take.saved_look(dir), look.write())? }
-    let r = rolling.capture.start(plan, dir)?
-    // Kept with it, so that a film cut off by a crash can still be put right.
-    r.track.drawn = dense
-    r.so_far()
-    rolling.take.save(dir, r.track)?
-    rolling.control.reached("filming", 0, dir, r.track.rounds)
-    r
-}
-
-/// Puts up the pill that says what is being filmed, and has the plan leave it out of the picture.
-/// It takes itself down when filming is over.
-fn afloat(mut plan: rolling.capture.Plan, driven: bool, unseen: bool, border: bool) needs { rolling.mac.C, std.sys.Process, std.Unsafe } {
-    // What is filmed on a hidden display is in nobody's way.
-    let a = if unseen { rolling.mac.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } } else { plan.area() }
-    let args: Vec<str> = ["pill", if driven { "script" } else { "hand" }, "${a.x}", "${a.y}", "${a.w}", "${a.h}"]
-    // The windows to draw a line around; 0 is the whole screen.
-    if border && !unseen { if plan.kind is .Screen { args.push("0") } else { for id in plan.windows { args.push("$id") } } }
-    let me = std.sys.Process.self_path() ?? ""
-    if me.is_empty() { return }
-    // Hushed: it may outlive us to say what went wrong, and would hold up whoever reads our words.
-    let .Some(job) = rolling.helper.launch(me, args, true) else { return }
-    plan.hidden = job.pid()
-    // It has to be up before filming starts for macOS to know what to leave out.
-    for i in 0..150u64 {
-        if rolling.capture.is_showing(plan.hidden) { return }
-        if !job.is_running() { break }
-        let _ = rolling.mac.C.usleep(10_000)
-    }
-    if job.is_running() { job.kill() }
-    plan.hidden = 0
-}
-
-/// Moves the window to a hidden display with twice the pixels, when asked to and when it helps. `was` is
-/// where it goes back to.
-/// Nothing comes back when the screen it is on is as sharp already.
-fn sharpened(plan: rolling.capture.Plan, cast: Vec<rolling.actor.Player>, setup: rolling.script.Setup, was: rolling.mac.Rect) -> Option<rolling.display.Away> needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Unsafe } fails { Oops } {
-    if cast.len() != 1 || plan.kind is .Screen { fail Oops { why: "2x films one app's window. Leave it out to film several, or a whole screen." } }
-    // A window made larger to be sharper may be larger than any screen there is.
-    let own = setup.apps.len() == 1 && setup.apps[0].w > 0.0
-    let w = if own { setup.apps[0].w } else { setup.w }
-    let h = if own { setup.apps[0].h } else { setup.h }
-    if w > 0.0 && !rolling.display.holds(w, h) {
-        let note = std.path.join(rolling.settings.home(), "screen-${rolling.mac.C.my_pid()}.txt")
-        return .Some(rolling.display.lend(cast[0].window, note, was, w, h) catch { rolling.display.Refused { why } => fail Oops { why } })
-    }
-    if !setup.sharp { return .None }
-    if rolling.display.sharpness(rolling.ax.frame(cast[0].window)) >= 2.0 { say("This screen already has twice the pixels, so the window stays where it is."); return .None }
-    let note = std.path.join(rolling.settings.home(), "screen-${rolling.mac.C.my_pid()}.txt")
-    .Some(rolling.display.lend(cast[0].window, note, was, 0.0, 0.0) catch { rolling.display.Refused { why } => fail Oops { why } })
-}
-
-/// Sizes are asked for as they will look, so a window whose contents are drawn larger is made as
-/// much larger itself.
-fn magnified(mut setup: rolling.script.Setup) {
-    setup.w = std.f64.round(setup.w * setup.dense)
-    setup.h = std.f64.round(setup.h * setup.dense)
-    setup.gap *= setup.dense
-    for a in mut setup.apps { a.w = std.f64.round(a.w * setup.dense); a.h = std.f64.round(a.h * setup.dense) }
-}
-
-/// Films what you do yourself, until told to stop.
-pub fn record(mut w: Words, status: str) -> str needs { rolling.mac.C, rolling.board.Native, rolling.capture.Callbacks, rolling.control.Signals, rolling.follow.Pixels, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Unsafe } fails { Usage, Oops, rolling.capture.Failed, rolling.control.Busy, rolling.direct.Lost, rolling.export.Failed, std.sys.IoError } {
-    let watched = !status.is_empty()
-    // Everything asked for is checked before a window moves or a folder is made.
-    let limits = rolling.settings.load()
-    let usual = limits.starting_look()
-    let lasts = w.take("for") ?? ""
-    let seconds = if lasts.is_empty() { 0.0 } else { rolling.settings.seconds(lasts) catch { rolling.settings.Bad { why } => fail Usage { why } } }
-    // Asked to last longer than a recording usually may, it does.
-    if seconds > 0.0 { limits.max_length = 0.0 }
-    let setup = rolling.script.Setup {}
-    let shown = w.take("display")
-    let plan = planned(mut w, mut limits)?
-    if shown is .Some(d) { plan.kind = .Screen; plan.display = screen(d)? }
-    for n in w.values { setup.apps.push(rolling.script.App { app: n.clone() }) }
-    if w.take("2x") is .Some(v) { setup.sharp = is_on(v) }
-    setup.dense = w.number("zoomed", setup.dense, 1.0, 4.0)?
-    if w.take("app") is .Some(a) { setup.apps.push(rolling.script.App { app: a }) }
-    if w.take("apps") is .Some(a) { for n in a.split(",") { if !n.trim().is_empty() { setup.apps.push(rolling.script.App { app: n.trim().clone() }) } } }
-    if w.take("window") is .Some(t) { if setup.apps.is_empty() { fail Usage { why: "--window goes with an app." } }; setup.apps[0].window = t }
-    if w.take("size") is .Some(s) {
-        let .Some(p) = rolling.script.two(s) else { fail Usage { why: "A size is written like 1280x800." } }
-        if p.0 < 100.0 || p.1 < 60.0 { fail Usage { why: "That size is too small." } }
-        setup.w = p.0
-        setup.h = p.1
-    }
-    setup.layout = w.take("layout") ?? ""
-    if !setup.layout.is_empty() && !one_of(["row", "column", "grid", "free"], setup.layout) { fail Usage { why: "A layout is row, column, grid or free." } }
-    setup.gap = w.number("gap", 32.0, 0.0, 400.0)?
-    if setup.apps.is_empty() && !(plan.kind is .Screen) { fail Usage { why: "Say what to film: rolling record APP, or --capture display. `rolling windows` lists what's open." } }
-    let spot = spot(mut w)?
-    let video = video_of(mut w)?
-    let look = w.look(usual)?
-    let no = rolling.guard.not_yet(standing(if spot.out.is_empty() { home() } else { spot.out }), limits.keep_free)
-    if !no.is_empty() { fail Oops { why: no } }
-
-    let ears = rolling.control.ears(watched)
-    let who = if setup.apps.is_empty() { "the screen" } else { std.text.join([a.app.clone() for a in setup.apps], ", ") }
-    let turn = rolling.control.begin(who, "", if seconds > 0.0 { seconds } else { limits.max_length })?
-    defer rolling.control.end(move turn)
-    // Moving windows needs Accessibility; only filming one doesn't.
-    let name = "Screen"
-    let lent: Option<rolling.display.Away> = .None
-    defer if lent is .Some(a) { a.back() }
-    if setup.apps.len() > 1 || setup.w > 0.0 || setup.sharp || setup.dense > 1.0 {
-        let (windows, cast) = rolling.direct.gather(setup)?
-        magnified(mut setup)
-        let was = rolling.ax.frame(cast[0].window)
-        rolling.direct.place(cast, setup)?
-        name = windows[0].app.clone()
-        for x in windows { plan.windows.push(x.id) }
-        for c in cast { let _ = rolling.ax.raise(c.window) }
-        if setup.sharp || setup.dense > 1.0 { lent = sharpened(plan, cast, setup, was)?; if lent.is_some() { plan.least = 2.0 } }
-    } else { for a in setup.apps { let x = rolling.direct.find(a)?; name = x.app.clone(); plan.windows.push(x.id) } }
-    afloat(mut plan, false, lent.is_some(), limits.border)
-    still_wanted(ears)?
-    let (dir, new) = spot.folder(name)?
-    let kept = false
-    defer if !kept { forget(dir, new) }
-    let r = roll(plan, dir, look, setup.dense)?
-    kept = true
-    r.listens = true
-    r.board = rolling.board.read()
-    let guard = rolling.guard.over(limits, r, dir, false)
-    rolling.control.report(status, "started $dir")
-    if !watched { say("Filming ${r.track.app}. Stop with control-C, or `rolling stop` from anywhere.${if seconds > 0.0 { " It stops by itself after ${rolling.settings.spoken(seconds)}." } else if limits.max_length > 0.0 { " It stops by itself after ${rolling.settings.spoken(limits.max_length)}." } else { "" }}") }
-    let ended = ""
-    let quit = false
-    let checked: f64 = 0.0
-    let saved: f64 = 0.0
-    while ended.is_empty() {
-        r.tick()
-        let t = r.clock()
-        if seconds > 0.0 && t >= seconds { break }
-        let warning = ""
-        ended = guard.check(r, mut warning)
-        if !warning.is_empty() { say(warning); rolling.control.report(status, "~$warning"); rolling.control.announce(warning, false) }
-        if t - checked > 0.1 {
-            checked = t
-            // macOS only says that another app came to the front when it is given a turn.
-            let _ = rolling.mac.C.turn(rolling.mac.string("kCFRunLoopDefaultMode"), 0.0, true)
-            for raw in rolling.control.taken(rolling.mac.C.my_pid().to_i64()) {
-                let o = rolling.control.read(raw)
-                if o.what == "stop" { ended = BY_YOU } else { r.obey(o, t) }
-            }
-            match ears.asked() {
-                .Nothing => {}
-                .Stop => ended = BY_YOU
-                .Quit => { ended = BY_YOU; quit = true }
-            }
-        }
-        if t - saved > rolling.capture.rest(saved) { saved = t; r.so_far()
-            rolling.take.so_far(dir, r.track) catch { std.sys.IoError { .. } => {
-                // Filming goes on; what this loses is only being able to recover from a crash.
-                rolling.control.report(status, "~Couldn't save the notes of the recording so far. Is the disk full?")
-            } }
-        }
-        let _ = rolling.mac.C.usleep(8000)
-    }
-    let away = r.away
-    let odd = r.odd.clone()
-    r.until = guard.lasted()
-    finish(move r, setup.dense, dir, limits.voice, limits.pace)?
-    // The window goes back as soon as it can, not once the video is made.
-    if lent is .Some(a) { a.back(); lent = .None }
-    let note = caveat(away, ended)
-    if note.is_empty() && !odd.is_empty() { say(odd); rolling.control.report(status, "~$odd") }
-    if !note.is_empty() { say(note); rolling.control.report(status, "~$note"); rolling.control.announce(brief(away, ended), true) }
-    out(dir)
-    // The app window shows the take instead, and makes its video when asked.
-    if video.make && !watched && !quit { rendered(dir, look, video.to, true, "", ears)? }
-    dir.clone()
-}
-
-/// What is wrong with a script that reading it couldn't tell, before anything is opened.
-fn proofread(script: rolling.script.Script) fails { rolling.script.Bad } {
-    let named = [a.called() for a in script.setup.apps]
-    for a in script.setup.apps { named.push(a.app.clone()) }
-    for s in script.steps {
-        let all: Vec<rolling.script.Step> = [s.clone()]
-        for l in s.lists { for x in l { all.push(x.clone()) } }
-        for x in all { if !x.app.is_empty() && !has(named, x.app) { fail rolling.script.Bad { line: x.line, why: "there's no app called ${x.app} in this script" } } }
-    }
-}
-
-/// A script with every `--set NAME=VALUE` it is given.
-fn given(mut w: Words, text: str, path: str, edits: bool) -> rolling.program.Given needs { rolling.mac.C, std.sys.Env, std.Unsafe } fails { Usage } {
-    let all: Vec<str> = []
-    for o in w.options { if o.0 == "set" { all.push(o.1.clone()) } }
-    let _ = w.take("set")
-    let .Some(args) = rolling.program.args(all) else { fail Usage { why: "Pass a value to a script like this: --set name=Ana" } }
-    rolling.program.Given { text: text.clone(), path: if path.is_empty() || path == "-" { "" } else { from_here(full(path)) }, edits, args }
-}
-
-/// What a program printed since it was last run.
-fn printed(r: rolling.program.Ran, before: u64) needs { std.sys.Stdio } { for i in before..r.said.len() { say(r.said[i]) } }
-
-/// A line spoken before it is needed.
-struct Early { ready: rolling.actor.Ready, pace: f64 }
-
-/// The files for what some steps say, spoken now unless they already are. Before filming, `ears` can call
-/// it off between two of them.
-fn voiced(steps: Vec<rolling.script.Step>, setup: rolling.script.Setup, usual: str, dir: str, early: Vec<Early>, ears: Option<rolling.control.Ears>) -> Vec<rolling.actor.Ready> needs { rolling.mac.C, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Oops, rolling.voice.Mute } {
-    let out: Vec<rolling.actor.Ready> = []
-    for s in steps {
-        if !(s.does is .Say) { continue }
-        let v = rolling.voice.find(if !s.voice.is_empty() { s.voice } else if !setup.voice.is_empty() { setup.voice } else { usual })?
-        let pace = if s.pace > 0.0 { s.pace } else { setup.pace }
-        let kept: Option<rolling.actor.Ready> = .None
-        for e in early { if e.ready.text == s.text && e.ready.voice == v.id && e.pace == pace { kept = .Some(e.ready.clone()) } }
-        if kept is .Some(r) { out.push(r.clone()); continue }
-        let file = rolling.voice.fresh(dir)
-        let said = rolling.voice.speak(s.text, v, pace, std.path.join(dir, file))?
-        out.push(rolling.actor.Ready { text: s.text.clone(), voice: v.id.clone(), file, spoken: said })
-        if ears is .Some(e) { still_wanted(e)? }
-    }
-    out
-}
-
-/// How a script reads once understood, for checking it before it's filmed.
-fn described(script: rolling.script.Script) -> str {
-    let lines: u64 = 0
-    let least = script.setup.preroll + script.setup.postroll
-    for s in script.steps {
-        if s.does is .Say { lines += 1 }
-        if s.does is .Pause { least += s.seconds / script.setup.speed }
-    }
-    let n = script.steps.len()
-    "$n ${if n == 1 { "step" } else { "steps" }} in ${std.text.join([a.called() for a in script.setup.apps], ", ")}${if lines > 0 { ", $lines spoken" } else { "" }}, ${rolling.look.short(std.f64.round(least * 10.0) / 10.0)} seconds of it pauses. Nothing wrong found."
-}
-
-/// Films while a script does the work, then makes the video.
-pub fn run(mut w: Words, text: str, path: str, status: str) -> str needs { std.sys.Clock, rolling.mac.C, rolling.board.Native, rolling.capture.Callbacks, rolling.control.Signals, rolling.follow.Pixels, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Unsafe } fails { Usage, Oops, rolling.capture.Failed, rolling.control.Busy, rolling.direct.Lost, rolling.script.Bad, rolling.voice.Mute, rolling.export.Failed, std.sys.IoError } {
-    let watched = !status.is_empty()
-    // Everything asked for is checked before a window moves or a folder is made.
-    // It is run as far as it goes, which is to its end unless it reads something from the app.
-    let program = given(mut w, text, path, false)?
-    let ran = rolling.program.run(program)?
-    printed(ran, 0)
-    let script = rolling.program.script(ran)?
-    let setup = script.setup.clone()
-    if w.take("app") is .Some(a) { if setup.apps.is_empty() { setup.apps.push(rolling.script.App { app: a }) } else { setup.apps[0].app = a } }
-    if w.take("window") is .Some(t) { if setup.apps.len() > 0 { setup.apps[0].window = t } }
-    if setup.apps.is_empty() { fail Usage { why: "The script doesn't say which app. Start it with a line like `app('Notes')`." } }
-    script.setup.apps = setup.apps.clone()
-    proofread(script)?
-    let limits = rolling.settings.load()
-    let look = limits.starting_look()
-    let video = video_of(mut w)?
-    // A preset goes under whatever else the script says.
-    for r in setup.render { if r.0 == "preset" { look = preset(r.1)? } }
-    for r in setup.render {
-        if r.0 == "preset" { continue }
-        if r.0 == "output" { if video.to.is_empty() { video.to = full(r.1); if video.make && !video.force { is_clear(video.to)? } }; continue }
-        dress(mut look, r.0, meaning(r.0, r.1)?)?
-    }
-    let plan = rolling.capture.Plan { fps: setup.fps, sound: setup.sound, prores: setup.codec == "prores", sound_from: setup.sound_from.clone() }
-    if !setup.capture.is_empty() { plan.kind = kind(setup.capture)? }
-    if !setup.display.is_empty() { plan.kind = .Screen; plan.display = screen(setup.display)? }
-    // The command line has the last word.
-    let shown = w.take("display")
-    let set = [o.0.clone() for o in w.options]
-    let asked = planned(mut w, mut limits)?
-    if set.contains("capture") { plan.kind = asked.kind }
-    if set.contains("codec") { plan.prores = asked.prores }
-    if set.contains("fps") { plan.fps = asked.fps }
-    if set.contains("sound") { plan.sound = asked.sound }
-    if set.contains("sound-from") { plan.sound_from = asked.sound_from.clone() }
-    if shown is .Some(d) { plan.kind = .Screen; plan.display = screen(d)? }
-    if w.take("2x") is .Some(v) { setup.sharp = is_on(v) }
-    setup.dense = w.number("zoomed", setup.dense, 1.0, 4.0)?
-    let only_check = w.has("check")
-    let spot = spot(mut w)?
-    look = w.look(look)?
-    let voices: Vec<rolling.voice.Voice> = []
-    for s in script.steps { if s.does is .Say { voices.push(rolling.voice.find(if !s.voice.is_empty() { s.voice } else if !setup.voice.is_empty() { setup.voice } else { limits.voice })?) } }
-    if only_check { out("${described(script)}${if ran.asks.is_empty() { "" } else { " It then reads the app, so what comes after can only be checked by filming." }}"); return "" }
-    let no = rolling.guard.not_yet(standing(if spot.out.is_empty() { home() } else { spot.out }), limits.keep_free)
-    if !no.is_empty() { fail Oops { why: no } }
-
-    let ears = rolling.control.ears(watched)
-    let turn = rolling.control.begin(std.text.join([a.called() for a in setup.apps], ", "), "", limits.max_length)?
-    defer rolling.control.end(move turn)
-    let (windows, cast) = rolling.direct.gather(setup)?
-    magnified(mut setup)
-    let was = rolling.ax.frame(cast[0].window)
-    rolling.direct.place(cast, setup)?
-    for x in windows { plan.windows.push(x.id) }
-    let lent: Option<rolling.display.Away> = .None
-    defer if lent is .Some(a) { a.back() }
-    if setup.sharp || setup.dense > 1.0 { lent = sharpened(plan, cast, setup, was)?; if lent.is_some() { plan.least = 2.0 } }
-    afloat(mut plan, true, lent.is_some(), limits.border)
-    still_wanted(ears)?
-    let (dir, new) = spot.folder(windows[0].app)?
-    let kept = false
-    defer if !kept { forget(dir, new) }
-    // Every line is spoken before filming, so nothing waits on it.
-    let ready = voiced(script.steps, setup, limits.voice, dir, [], .Some(ears))?
-    // What a program says after reading the app isn't known yet, but the lines written out in it are.
-    let early: Vec<Early> = []
-    if !ran.asks.is_empty() {
-        let known = [r.text.clone() for r in ready]
-        let steps = [rolling.script.Step { does: .Say, text: l.clone() } for l in rolling.program.lines(text) if !known.contains(l)]
-        for r in voiced(steps, setup, limits.voice, dir, [], .Some(ears))? { early.push(Early { ready: r.clone(), pace: setup.pace }) }
-        for r in ready { early.push(Early { ready: r.clone(), pace: setup.pace }) }
-    }
-    if setup.mouse != "quiet" || setup.keys == "real" {
-        for i in 0..cast.len() { rolling.ax.raise(cast[cast.len() - 1 - i].window) }
-        rolling.helper.bring_forward(cast[0].pid)
-        let _ = rolling.mac.C.usleep(300_000)
-    }
-    let r = roll(plan, dir, look, setup.dense)?
-    kept = true
-    let guard = rolling.guard.over(limits, r, dir, true)
-    rolling.control.report(status, "started $dir")
-    let stage = rolling.actor.stage(move r, move cast, setup.clone(), move ready, move guard, dir)
-    stage.ears = ears
-    stage.status = status.clone()
-    // Whether every step was done.
-    let whole = false
-    // Finish the movie even if the script gets stuck, so the take can be watched.
-    let trouble = try {
-        rolling.actor.begin(mut stage)?
-        rolling.actor.perform(mut stage, script.steps)?
-        while !ran.asks.is_empty() && stage.ended.is_empty() {
-            let next = rolling.program.go_on(mut program, ran, rolling.actor.answer(stage, ran.asks)?)?
-            printed(next, ran.said.len())
-            let more = rolling.program.script(next)?
-            more.setup.apps = setup.apps.clone()
-            more.steps = more.steps.slice(script.steps.len(), more.steps.len())
-            proofread(more)?
-            // It is filming by now, so what is asked of it meanwhile is done, and not thrown away.
-            for s in more.steps {
-                if !(s.does is .Say) || !stage.ended.is_empty() { continue }
-                for r in voiced([s.clone()], setup, limits.voice, dir, early, .None)? { stage.ready.push(r.clone()) }
-                rolling.actor.heed(mut stage)
-            }
-            if !stage.ended.is_empty() { break }
-            rolling.actor.perform(mut stage, more.steps)?
-            for s in more.steps { script.steps.push(s.clone()) }
-            ran = next
-        }
-        whole = stage.ended.is_empty()
-        rolling.actor.finish(mut stage)?
-        ""
-    } catch {
-        rolling.actor.Stuck { why } => why
-        rolling.script.Bad { line, why } => if line > 0 { "Line $line: $why." } else { "$why." }
-        rolling.voice.Mute { why } => why
-        Oops { why } => why
-    }
-    for e in early { if !([l.file.clone() for l in stage.r.track.lines].contains(e.ready.file)) { std.sys.Fs.remove(std.path.join(dir, e.ready.file)) ?? () } }
-    stage.close()
-    let away = stage.r.away
-    let odd = stage.r.odd.clone()
-    stage.r.until = stage.guard.lasted()
-    let ended = stage.ended.clone()
-    let quit = stage.quit
-    let film = rolling.actor.into_recorder(move stage)
-    finish(move film, setup.dense, dir, if setup.voice.is_empty() { limits.voice } else { setup.voice }, setup.pace)?
-    if lent is .Some(a) { a.back(); lent = .None }
-    let note = caveat(away, ended)
-    if note.is_empty() && !odd.is_empty() { say(odd); rolling.control.report(status, "~$odd") }
-    if !note.is_empty() { say(note); rolling.control.report(status, "~$note"); rolling.control.announce(brief(away, ended), trouble.is_empty()) }
-    // The pill says it without the path, which nobody could read off it.
-    if !trouble.is_empty() { rolling.control.announce("$trouble What was filmed is saved.", true) }
-    if !trouble.is_empty() { fail Oops { why: "$trouble What was filmed is in $dir." } }
-    // Half a script is not what was asked for, unless whoever asked stopped it. The Studio shows what there is.
-    if !whole && !watched && !ended.is_empty() && ended != BY_YOU { fail Oops { why: "The script didn't get to its end. What was filmed is in $dir, and `rolling render` makes a video of it." } }
-    out(dir)
-    if video.make && !quit && !(watched && !ended.is_empty()) { rendered(dir, look, video.to, true, status, ears)? }
-    dir.clone()
-}
-
-fn has(all: Vec<str>, one: str) -> bool { for a in all { if std.text.eq_ignore_ascii_case(a, one) { return true } }; false }
-
-/// Says something to whoever is filming.
-pub fn mark(mut w: Words) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Usage, Oops, std.sys.IoError } {
-    need(w, 1, "mark zoom [SCALE] [SECONDS], mark zoom out, mark camera ANGLE, mark camera path \"0 left, 3 right\", mark camera out, mark say TEXT, or mark NAME")?
-    let first = w.values[0].clone()
-    let rest = std.text.join(w.values.slice(1, w.values.len()), " ")
-    let o = rolling.control.Order { what: "marker", text: std.text.join(w.values, " ") }
-    if (first == "marker" || first == "mark") && !rest.is_empty() { o.text = rest.clone() }
-    if first == "say" {
-        if rest.is_empty() { fail Usage { why: "Say what? rolling mark say \"Text\"" } }
-        o = rolling.control.Order { what: "say", text: rest.clone(), voice: w.take("voice") ?? "", pace: w.number("pace", 0.0, 0.5, 2.0)? }
-        if w.take("caption") is .Some(p) { o.place = caption_place(p)? }
-    } else if first == "camera" {
-        o = rolling.control.Order { what: "camera" }
-        for v in w.values.slice(1, w.values.len()) { o.words.push(worded(v)) }
-        for x in w.options { o.words.push(rolling.path.Said { name: x.0.clone(), value: x.1.clone() }) }
-        w.options = []
-        let tried: Vec<rolling.edit.Cam> = []
-        rolling.path.steer(mut tried, 0.0, o.words) catch { rolling.path.Bad { why } => fail Usage { why } }
-    } else if first == "zoom" && rest == "out" { o = rolling.control.Order { what: "out" }
-    } else if first == "zoom" {
-        o = rolling.control.Order { what: "zoom" }
-        if w.values.len() > 1 { o.scale = ranged(w.values[1], "A zoom", 1.0, 8.0)? }
-        if w.values.len() > 2 { o.seconds = ranged(w.values[2], "How long", 0.0, 3600.0)? }
-        o.scale = w.number("scale", o.scale, 1.0, 8.0)?
-        o.seconds = w.number("for", o.seconds, 0.0, 3600.0)?
-        o.time = w.number("time", 0.0, 0.0, 10.0)?
-        o.curve = curve(mut w)?
-        let x = w.number("x", -1.0, 0.0, 20000.0)?
-        let y = w.number("y", -1.0, 0.0, 20000.0)?
-        if w.take("at") is .Some(at) { let p = pair(at)?; x = p.0; y = p.1 }
-        if (x >= 0.0) != (y >= 0.0) { fail Usage { why: "A place needs both --x and --y." } }
-        if x >= 0.0 { o.spot = true; o.x = x; o.y = y }
-        o.size = w.number("box", 80.0, 8.0, 2000.0)?
-        o.track = w.has("track")
-        if o.track && !o.spot { fail Usage { why: "--track follows what is at --x and --y, so it needs both." } }
-    }
-    w.done()?
-    let .Some(n) = rolling.control.now() else { fail Oops { why: "Nothing is being filmed." } }
-    if n.phase != "filming" { fail Oops { why: if n.phase == "starting" { "Filming hasn't begun yet." } else { "Filming is over; ${n.app} is being saved." } } }
-    rolling.control.order(n.pid, std.json.encode(o))?
-    say("Noted in ${n.app}.")
-}
-
-/// `turn=20` as a name and its value, and anything else as a value alone.
-fn worded(v: str) -> rolling.path.Said {
-    let cut: u64 = v.find("=") ?? 0
-    let space: u64 = v.find(" ") ?? v.len()
-    if cut == 0 || space < cut { return rolling.path.Said { value: v.clone() } }
-    rolling.path.Said { name: v[0..cut].clone(), value: v[cut + 1..v.len()].clone() }
-}
-
-fn curve(mut w: Words) -> str fails { Usage } {
-    let .Some(c) = w.take("curve") else { return "" }
-    if rolling.look.curve_number(c) == 0 { fail Usage { why: "There's no curve called $c. Use smooth, snap, spring, natural, linear, ease-in, ease-out or cut." } }
-    c
-}
-fn pair(at: str) -> (f64, f64) fails { Usage } {
-    let .Some(p) = rolling.script.two(at) else { fail Usage { why: "A place is written like 240,300." } }
-    p
-}
-fn caption_place(p: str) -> str fails { Usage } {
-    let look = rolling.look.Look {}
-    look.set("caption-place", p) catch { rolling.look.Bad { why } => fail Usage { why } }
-    p.clone()
-}
-
-/// Ends the recording being made, and waits until it is saved and its video is made.
-pub fn stop() needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Oops, std.sys.IoError } {
-    let .Some(n) = rolling.control.now() else { fail Oops { why: "Nothing is being filmed." } }
-    rolling.control.order(n.pid, "stop")?
-    let until = rolling.mac.C.now() + 60.0
-    let folder = n.folder.clone()
-    let said = false
-    loop {
-        let .Some(now) = rolling.control.now() else { break }
-        // Another may have begun already.
-        if now.pid != n.pid { break }
-        if !now.folder.is_empty() { folder = now.folder.clone() }
-        // A long video takes as long as it takes.
-        if now.phase == "rendering" {
-            until = rolling.mac.C.now() + 60.0
-            if !said { said = true; say("Filming is over. Making the video.") }
-        }
-        if rolling.mac.C.now() > until { fail Oops { why: "It was asked to stop, but hasn't finished saving yet." } }
-        let _ = rolling.mac.C.usleep(100_000)
-    }
-    if folder.is_empty() || !(std.sys.Fs.exists(folder) ?? false) { say("Stopped before filming began."); return }
-    out(folder)
-    let video = rolling.library.made(folder)
-    if !video.is_empty() { out(video) }
-}
-
-pub fn status(mut w: Words) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Usage } {
-    let json = w.has("json")
-    w.done()?
-    let free = std.f64.max(0.0, rolling.guard.free(standing(home())))
-    let .Some(n) = rolling.control.now() else {
-        out(if json { "{\"filming\":false,\"free\":$free}" } else { "Nothing is being filmed. ${size(free)} free for recordings." })
-        return
-    }
-    let filming = n.phase == "filming"
-    let secs = if filming { rolling.mac.C.wall(0) - n.began } else { 0 }
-    let bytes = if n.folder.is_empty() { 0 } else { rolling.library.weight(n.folder) }
-    let left = if filming && n.limit > 0.0 { std.f64.max(0.0, n.limit - secs.to_f64()) } else { 0.0 }
-    if json { out("{\"filming\":true,\"phase\":${std.json.encode(n.phase)},\"app\":${std.json.encode(n.app)},\"folder\":${std.json.encode(n.folder)},\"seconds\":$secs,\"limit\":${n.limit},\"left\":$left,\"percent\":${n.percent},\"bytes\":$bytes,\"free\":$free}"); return }
-    if n.phase == "starting" { out("Getting ready to film ${n.app}."); return }
-    if n.phase == "saving" { out("Saving the recording of ${n.app}, in ${n.folder}."); return }
-    if n.phase == "rendering" { out("Making the video of ${n.app}: ${n.percent}% done."); return }
-    out("Filming ${n.app} for ${rolling.studio.clock(secs.to_f64())}, into ${n.folder}. ${size(bytes.to_f64())} so far, ${size(free)} free.${if n.limit > 0.0 { " Stops by itself in ${rolling.studio.clock(left)}." } else { "" }}")
-}
-
-/// `1.2 GB`, `34 MB`.
-fn size(bytes: f64) -> str {
-    if bytes >= 1_000_000_000.0 { return "${rolling.look.short(std.f64.round(bytes / 100_000_000.0) / 10.0)} GB" }
-    "${std.f64.round(bytes / 1_000_000.0).to_u64()} MB"
-}
-
-pub fn settings(mut w: Words) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Usage, std.sys.IoError } {
-    let json = w.has("json")
-    w.done()?
-    let s = rolling.settings.load()
-    let v = if w.values.len() > 0 && w.values[0] == "set" { w.values.slice(1, w.values.len()) } else { w.values.clone() }
-    if v.len() == 1 && v[0] == "reset" {
-        let usual = rolling.settings.Settings {}
-        s.max_length = usual.max_length
-        s.idle_stop = usual.idle_stop
-        s.lock_stop = usual.lock_stop
-        s.keep_free = usual.keep_free
-        s.border = usual.border
-        s.tidy = usual.tidy
-        s.asks = usual.asks
-        rolling.settings.save(s)?
-    } else if v.len() == 2 {
-        // A bare number is minutes for the long ones.
-        let long = v[0] == "max-length" || v[0] == "idle-stop"
-        s.set(v[0], if long { rolling.settings.measured(v[1], "m") } else { v[1].clone() }) catch { rolling.settings.Bad { why } => fail Usage { why } }
-        rolling.settings.save(s)?
-    } else if v.len() > 0 { fail Usage { why: "Use it like this: rolling settings max-length 45m" } }
-    if json { out("{\"max-length\":${s.max_length},\"idle-stop\":${s.idle_stop},\"lock-stop\":${s.lock_stop},\"keep-free\":${s.keep_free},\"border\":${s.border},\"clean-up\":${s.tidy},\"permissions\":${s.asks},\"zoom\":${s.zoom}}"); return }
-    out("max-length  ${rolling.settings.spoken(s.max_length)}   how long a recording may be")
-    out("idle-stop   ${rolling.settings.spoken(s.idle_stop)}   stops when nobody touches the Mac")
-    out("lock-stop   ${rolling.settings.spoken(s.lock_stop)}   stops once the screen is locked")
-    out("keep-free   ${if s.keep_free > 0.0 { "${s.keep_free} GB" } else { "off" }}   disk space always left")
-    out("zoom        ${std.f64.round(s.zoom * 100.0).to_u64()}%   how large Rolling's own window is drawn")
-    out("border      ${if s.border { "on" } else { "off" }}   a line around what is being filmed")
-    out("clean-up    ${if s.tidy { "on" } else { "off" }}   files a recording no longer uses go to the Trash")
-    out("permissions ${if s.asks { "on" } else { "off" }}   says so when macOS doesn't allow something Rolling uses")
-}
-
-/// Moves files recordings no longer use to the Trash, or only says which they are.
-pub fn clean(mut w: Words) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Usage, Oops } {
-    let look = w.has("check")
-    w.done()?
-    let dirs: Vec<str> = []
-    if w.values.is_empty() { for t in rolling.library.list(home(), []) { dirs.push(t.dir.clone()) } }
-    for n in w.values { dirs.push(take(n)?) }
-    let n: u64 = 0
-    let bytes: u64 = 0
-    for d in dirs {
-        let name = std.path.file_name(d) ?? d.clone()
-        if rolling.clean.is_held(d) { say("$name is open in the Studio, which may still undo something. Close it there first."); continue }
-        if look { for f in rolling.clean.unused(d, rolling.clean.today()) { out("$name\t${f.0}\t${rolling.clean.weight(f.1)}"); n += 1; bytes += f.1 }; continue }
-        let one = rolling.clean.sweep(d)
-        n += one.0
-        bytes += one.1
-    }
-    out(if n == 0 { "There are no unused files." } else { "${if look { "Unused" } else { "Moved to the Trash" }}: $n ${if n == 1 { "file" } else { "files" }}, ${rolling.clean.weight(bytes)}." })
-}
-
-/// Puts right the recordings a crash or a power cut left unfinished.
-pub fn recover(w: Words) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Usage, Oops } {
-    w.done()?
-    let dirs: Vec<str> = []
-    if w.values.is_empty() { for d in rolling.library.unfinished(home()) { if !is_filmed(d) { dirs.push(d.clone()) } } }
-    for n in w.values {
-        let d = found(n)?
-        if is_filmed(d) { fail Oops { why: "$n is being filmed now. `rolling stop` finishes it." } }
-        if !rolling.take.is_unfinished(d) { fail Oops { why: "$n is whole already." } }
-        dirs.push(d)
-    }
-    if dirs.is_empty() { out("Nothing needs putting right."); return }
-    let failed = ""
-    for d in dirs {
-        try { let long = rolling.take.recover(d)?; out("$d\t${rolling.studio.clock(long)}") } catch {
-            rolling.take.Unreadable { why } => { say(why); failed = "Some couldn't be put right. `rolling delete` removes them." }
-            std.sys.IoError { .. } => { say("Couldn't write to $d."); failed = "Some couldn't be put right." }
-        }
-    }
-    if !failed.is_empty() { fail Oops { why: failed } }
-}
-
-// ---- Videos ----
-
-/// Refuses to go on without the changes made to a take when they can't be read, once: they are put aside, and
-/// after that it is as it was filmed.
-fn intact(dir: str) needs { std.sys.Fs } fails { Oops } {
-    if !rolling.take.is_damaged(dir) { return }
-    let _ = rolling.take.edit(dir, loaded(dir)?)
-    fail Oops { why: rolling.take.LOST }
-}
-
-/// Makes a take's video. `filming` says whether this is the end of a recording, whose progress
-/// `rolling status` shows.
-fn rendered(dir: str, look: rolling.look.Look, to: str, filming: bool, status: str, ears: rolling.control.Ears) needs { rolling.mac.C, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Oops, rolling.export.Failed, std.sys.IoError } {
-    let track = loaded(dir)?
-    let edit = rolling.take.edit(dir, track)
-    let missing = rolling.caption.missing(edit, look)
-    if !missing.is_empty() { say(missing) }
-    let time = rolling.clock.of(track, edit, look)
-    let over: f64 = 0.0
-    if look.voice { for h in rolling.words.heard(edit, time) { over = std.f64.max(over, h.1 + edit.lines[h.0].seconds - time.seconds) } }
-    if over > 0.1 { say("The narration goes on for ${rolling.look.short(std.f64.round(over * 10.0) / 10.0)} seconds after the end of the video, so that much of it isn't heard.") }
-    let place = if to.is_empty() { rolling.library.video_as(dir, look) } else { to.clone() }
-    let live = std.sys.Stdio.is_tty(2) && status.is_empty()
-    let shown: u64 = 101
-    let soft = rolling.export.run(dir, track, edit, look, place) { share =>
-        let now = (share * 100.0).to_u64()
-        if now != shown {
-            shown = now
-            rolling.control.report(status, "$now")
-            if filming { rolling.control.reached("rendering", now) }
-            if live { std.sys.Stdio.write_err_bytes(std.bytes.of_str("\rMaking the video: $now%")) ?? () }
-        }
-        ears.asked() == .Nothing
-    } catch { rolling.export.Failed { why } => {
-        if live { std.sys.Stdio.write_err_bytes(std.bytes.of_str("\n")) ?? () }
-        fail rolling.export.Failed { why: if filming { "$why The recording is saved in $dir." } else { why } }
-    } }
-    if live { std.sys.Stdio.write_err_bytes(std.bytes.of_str("\r                         \r")) ?? () }
-    if !soft.is_empty() { say(soft) }
-    rolling.words.save(place, track, edit, look)?
-    // Subtitles from the last time would no longer match. Beside a video put elsewhere they may be someone's own.
-    if to.is_empty() && rolling.words.cues(track, edit, look).is_empty() { rolling.words.clear_away(place) }
-    if to.is_empty() && rolling.settings.load().tidy { let _ = rolling.clean.sweep(dir) }
-    rolling.control.report(status, if soft.is_empty() { "done $place" } else { "~$soft" })
-    out(place)
-}
-
-pub fn render(mut w: Words, status: str) needs { rolling.mac.C, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Usage, Oops, rolling.export.Failed, std.sys.IoError } {
-    let dir = take(if w.values.is_empty() { "last" } else { w.values[0].clone() })?
-    most(w, 2, "render TAKE [VIDEO]")?
-    intact(dir)?
-    let at = w.take("frame") ?? ""
-    let force = w.has("force")
-    let sheet = full(w.take("sheet") ?? "")
-    let frames = w.number("frames", 12.0, 1.0, 60.0)?
-    let to = full(w.take("output") ?? if w.values.len() > 1 { w.values[1].clone() } else { "" })
-    let look = w.look(rolling.take.look(dir))?
-    if !sheet.is_empty() {
-        let track = loaded(dir)?
-        rolling.export.sheet(dir, track, rolling.take.edit(dir, track), look, frames.to_u64(), sheet)?
-        out(sheet)
-        return
-    }
-    if !at.is_empty() {
-        let track = loaded(dir)?
-        let moment = ranged(at, "--frame", 0.0, rolling.clock.of(track, rolling.take.edit(dir, track), look).seconds)?
-        // Beside the recording, named after the moment.
-        let png = if to.is_empty() { rolling.library.video(dir).replace(".mp4", " at ${rolling.look.short(moment)}s.png") } else { to.clone() }
-        rolling.export.still(dir, track, rolling.take.edit(dir, track), look, moment, png)?
-        out(png)
-        return
-    }
-    // A video asked for by name never replaces one unasked; the take's own is made again.
-    if !to.is_empty() && !force { is_clear(to)? }
-    rendered(dir, look, to, false, status, rolling.control.ears(!status.is_empty()))?
-}
-
-/// How far a line may be from where it belongs: less than a frame at 60 a second.
-const IN_TIME: f64 = 0.012
-
-/// Checks a video's narration and subtitles against where they should be, by listening to it. With
-/// --preview, checks what the Studio plays instead: its sound, and each word lighting as it's heard.
-pub fn sync(mut w: Words) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Usage, Oops } {
-    need(w, 1, "sync TAKE [VIDEO], or sync TAKE --preview [--stills FOLDER]")?
-    let dir = take(w.values[0])?
-    most(w, 2, "sync TAKE [VIDEO]")?
-    intact(dir)?
-    let stills = w.take("stills") ?? ""
-    let preview = w.has("preview") || !stills.is_empty()
-    if preview && w.values.len() > 1 { fail Usage { why: "--preview checks what the Studio plays, so it takes no video." } }
-    let video = if preview { "" } else if w.values.len() > 1 { full(w.values[1]) } else { rolling.library.made(dir) }
-    let look = w.look(rolling.take.look(dir))?
-    if !preview && (video.is_empty() || !(std.sys.Fs.exists(video) ?? false)) { fail Oops { why: "There's no video to check yet. `rolling render ${w.values[0]}` makes it." } }
-    let track = loaded(dir)?
-    let edit = rolling.take.edit(dir, track)
-    let time = rolling.clock.of(track, edit, look)
-    let whole: Vec<f32> = []
-    if preview {
-        let m = rolling.sound.arrange(dir, time, edit, look)
-        whole = m.wave()
-        rolling.mac.C.release(m.whole)
-    } else { whole = rolling.sound.wave(video, 0) }
-    let bad: u64 = 0
-    let n: u64 = 0
-    for h in rolling.words.heard(edit, time) {
-        if !look.voice { continue }
-        let l = edit.lines[h.0].clone()
-        let at = h.1
-        if at >= time.seconds - 0.05 { out("after the end\t${l.text}"); continue }
-        n += 1
-        let (off, like) = rolling.sound.lag(whole, rolling.sound.wave(std.path.join(dir, l.file), 0), at)
-        let ms = std.f64.round(off * 1000.0).to_i64()
-        let good = like > 0.5 && std.f64.abs(off) <= IN_TIME
-        if !good { bad += 1 }
-        out("${rolling.studio.clock(at)}\t${if like <= 0.5 { "not heard" } else if ms == 0 { "in time" } else if ms > 0 { "$ms ms late" } else { "${0 - ms} ms early" }}\t${l.text}")
-    }
-    let cues = rolling.words.cues(track, edit, look)
-    if preview {
-        let words = lit(dir, look, stills, cues)?
-        bad += words
-    } else if cues.len() > 0 {
-        let beside = std.sys.Fs.read_text("${video[0..video.len() - 4]}.srt") ?? ""
-        let match_up = beside == rolling.words.srt(cues)
-        if !match_up { bad += 1 }
-        out("Subtitles\t${if match_up { "in time" } else if beside.is_empty() { "missing" } else { "from another version" }}")
-    }
-    if n == 0 && cues.is_empty() { out("Nothing is said in it."); return }
-    if bad > 0 { fail Oops { why: if preview { "What the Studio plays doesn't keep time with the recording." } else { "The video doesn't match the recording as it is now. `rolling render ${w.values[0]}` makes it again." } } }
-}
-
-/// Goes through the captions as the Studio shows them. Returns how many words light at the wrong
-/// moment, and saves the middle of each caption as a picture when `stills` names a folder.
-fn lit(dir: str, look: rolling.look.Look, stills: str, cues: Vec<(f64, f64, str)>) -> u64 needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Oops } {
-    let p = rolling.player.open(dir) catch {
-        rolling.take.Unreadable { .. } => fail Oops { why: "That recording can't be read." }
-        rolling.reel.Unreadable { why } => fail Oops { why }
-    }
-    defer p.close()
-    let (wide, tall) = look.size(p.track.width, p.track.height)
-    p.dress(look, wide, tall)
-    let words: u64 = 0
-    let bad: u64 = 0
-    let all = rolling.words.shown(p.edit, p.time)
-    for c in 0..all.len() {
-        let cap = all[c].clone()
-        for k in 0..cap.beats.len() {
-            // One whose sound was cut out, or comes after the end, isn't heard.
-            if cap.start + cap.beats[k] >= cap.end || k + 1 < cap.beats.len() && cap.beats[k + 1] - cap.beats[k] < 0.0005 { continue }
-            words += 1
-            let how = p.lights(all, c, k)
-            if how is .Right { continue }
-            bad += 1
-            out("${rolling.studio.clock(cap.start + cap.beats[k])}\tword ${k + 1} ${match how { .Dark => "isn't on screen when it is said", .Early => "lights too early", .Late => "lights too late", .Right => "" }}\t${cap.text}")
-        }
-    }
-    out(if !look.captions { "Captions\toff" } else if bad == 0 { "Captions\t$words ${if words == 1 { "word lights as it is" } else { "words light as they are" }} heard" } else { "Captions\t$bad of $words words out of time" })
-    if stills.is_empty() { return if look.captions { bad } else { 0 } }
-    let folder = full(stills)
-    std.sys.Fs.make_dir_all(folder) catch { std.sys.IoError { .. } => fail Oops { why: "Couldn't make the folder $folder." } }
-    for i in 0..cues.len() {
-        let t = (cues[i].0 + cues[i].1) / 2.0
-        p.seek(t)
-        let _ = p.draw() catch { rolling.reel.Unreadable { why } => fail Oops { why } }
-        let ms = std.f64.round(t * 1000.0).to_u64()
-        let to = std.path.join(folder, "${if i < 9 { "0" } else { "" }}${i + 1} at ${ms / 1000}.${if ms % 1000 < 100 { "0" } else { "" }}${if ms % 1000 < 10 { "0" } else { "" }}${ms % 1000}.png")
-        if !p.save(to) { fail Oops { why: "Couldn't save the picture at $to." } }
-        out(to)
-    }
-    if look.captions { bad } else { 0 }
-}
-
-// ---- Narration ----
-
-pub fn voices(mut w: Words) needs { std.sys.Fs, std.sys.Env, rolling.mac.C, std.sys.Stdio, std.Unsafe } fails { rolling.voice.Mute, Usage } {
-    let json = w.has("json")
-    let theirs = with_eleven(mut w)?
-    w.done()?
-    let parts: Vec<str> = []
-    for v in if theirs { rolling.eleven.voices()? } else { rolling.voice.all() } {
-        let kind = if theirs { "ElevenLabs" } else if v.quality > 3 { "Kokoro" } else if v.quality == 3 { "premium" } else if v.quality == 2 { "enhanced" } else { "" }
-        if json { parts.push("{\"id\":${std.json.encode(v.id)},\"name\":${std.json.encode(v.name)},\"language\":${std.json.encode(v.language)},\"quality\":${std.json.encode(if kind.is_empty() { "plain" } else { kind })}}") } else { out("${v.name}\t${v.language}${if kind.is_empty() { "" } else { "\t$kind" }}") }
-    }
-    if json { out("[${std.text.join(parts, ",")}]") }
-}
-
-/// Whether `--with elevenlabs` was asked for. Nothing goes there otherwise.
-pub fn with_eleven(mut w: Words) -> bool fails { Usage } {
-    let .Some(who) = w.take("with") else { return false }
-    if rolling.look.plain(who) != "elevenlabs" { fail Usage { why: "--with takes elevenlabs, not \"$who\"." } }
-    true
-}
-
-/// Keeps the key to a service in the Keychain, or takes it out. It is read from what is piped in, or
-/// asked for without showing it, and never taken from the command line, where others could see it.
-pub fn key(mut w: Words) needs { rolling.mac.C, std.sys.Env, std.sys.Stdio, std.sys.Tty, std.Unsafe } fails { Usage, Oops } {
-    let gone = w.has("remove")
-    w.done()?
-    let how = "Use it like this: rolling key elevenlabs [--remove]. It asks for the key, or reads it from what is piped in."
-    if w.values.is_empty() || rolling.look.plain(w.values[0]) != "elevenlabs" { fail Usage { why: how } }
-    if w.values.len() > 1 { fail Usage { why: "Leave the key off the command line, where other programs can see it. $how" } }
-    if gone { out(if rolling.eleven.forget() { "The ElevenLabs key is out of your Keychain." } else { "There was no ElevenLabs key in your Keychain." }); return }
-    let raw = if std.sys.Stdio.is_tty(0) {
-        std.sys.Tty.prompt_no_echo("ElevenLabs key: ", 1024) catch { std.sys.IoError { .. } => fail Oops { why: "No key was given, so nothing changed." } }
-    } else { std.sys.Stdio.read_all_bytes(4096) catch { std.sys.IoError { .. } => fail Oops { why: "Couldn't read the key." } } }
-    let why = rolling.eleven.keep(std.text.from_utf8_lossy(raw).trim())
-    if !why.is_empty() { fail Oops { why } }
-    out("The ElevenLabs key is in your Keychain. Rolling sends ElevenLabs only the sound or the words you ask it to.")
-}
-
-/// Lists the voices, or says something to hear how it goes.
-pub fn voice(mut w: Words) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Usage, Oops, rolling.voice.Mute } {
-    let what = if w.values.is_empty() { "list" } else { w.values[0].clone() }
-    if what == "list" { voices(mut w)?; return }
-    if what != "say" || w.values.len() < 2 { fail Usage { why: "Use it like this: rolling voice [list | say TEXT [--voice NAME] [--pace 1] [--out FILE.caf]]" } }
-    let s = rolling.settings.load()
-    let text = std.text.join(w.values.slice(1, w.values.len()), " ")
-    let named = w.take("voice")
-    let v = if with_eleven(mut w)? { rolling.eleven.find(named ?? "")? } else { rolling.voice.find(named ?? s.voice.clone())? }
-    let pace = w.number("pace", s.pace, 0.5, 2.0)?
-    let to = full(w.take("out") ?? "")
-    w.done()?
-    if !to.is_empty() && !to.ends_with(".caf") { fail Usage { why: "The sound is saved as a .caf file, so --out has to end in .caf." } }
-    if !to.is_empty() && (std.sys.Fs.exists(to) ?? true) { fail Oops { why: "There's already a file at $to. Choose another name." } }
-    let file = if to.is_empty() { std.path.join(std.sys.Env.var("TMPDIR") ?? "/tmp", "rolling-${rolling.mac.C.my_pid()}.caf") } else { to.clone() }
-    let said = rolling.voice.speak(text, v, pace, file)?
-    if to.is_empty() { std.sys.Fs.remove(file) ?? () }
-    out("${v.name} says it in ${rolling.look.short(std.f64.round(said.seconds * 100.0) / 100.0)} seconds.")
-    let i: u64 = 0
-    for word in text.replace("\n", " ").split(" ") {
-        if word.trim().is_empty() { continue }
-        if i < said.beats.len() { out("${rolling.look.short(std.f64.round(said.beats[i] * 100.0) / 100.0)}\t${word.trim()}") }
-        i += 1
-    }
-    if !to.is_empty() { out(to) }
-}
-
-// ---- Recordings ----
-
-pub fn list(mut w: Words) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Usage } {
-    let json = w.has("json")
-    let where = full(w.take("folder") ?? home())
-    w.done()?
-    let parts: Vec<str> = []
-    for e in rolling.library.list(where, []) {
-        let video = rolling.library.made(e.dir)
-        let bytes = rolling.library.weight(e.dir)
-        if json { parts.push("{\"name\":${std.json.encode(e.name)},\"app\":${std.json.encode(e.app)},\"seconds\":${e.seconds},\"folder\":${std.json.encode(e.dir)},\"rendered\":${e.rendered},\"video\":${std.json.encode(video)},\"bytes\":$bytes,\"when\":${e.when}}") } else { out("${e.name}\t${e.app}\t${rolling.studio.clock(e.seconds)}\t${size(bytes.to_f64())}${if e.rendered { "\tvideo" } else { "" }}") }
-    }
-    if json { out("[${std.text.join(parts, ",")}]"); return }
-    let cut: u64 = 0
-    for d in rolling.library.unfinished(where) { if is_filmed(d) { out("${std.path.file_name(d) ?? d}\tbeing filmed now") } else { cut += 1 } }
-    if cut > 0 { say("$cut ${if cut == 1 { "was" } else { "were" }} cut off before the end. `rolling recover` puts that right.") }
-}
-
-/// Refuses to pull a recording out from under the Studio, whose changes would have nowhere to go.
-fn not_open(dir: str, what: str) needs { rolling.mac.C, std.sys.Fs } fails { Oops } {
-    if rolling.clean.is_held(dir) { fail Oops { why: "${std.path.file_name(dir) ?? dir} is open in the Studio. $what it there, or open another one first." } }
-}
-
-pub fn rename(w: Words) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Usage, Oops } {
-    w.done()?
-    if w.values.len() != 2 { fail Usage { why: "Use it like this: rolling rename TAKE \"New name\"" } }
-    let dir = take(w.values[0])?
-    not_open(dir, "Rename")?
-    out(rolling.library.rename(dir, w.values[1]) catch { rolling.library.Refused { why } => fail Oops { why } })
-}
-
-pub fn delete(w: Words) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Usage, Oops } {
-    w.done()?
-    need(w, 1, "delete TAKE...")?
-    // All of them are found first, so a slip in one name removes nothing.
-    let dirs: Vec<str> = []
-    for n in w.values {
-        let dir = found(n)?
-        if is_filmed(dir) { fail Oops { why: "$n is being filmed now." } }
-        not_open(dir, "Delete")?
-        if !dirs.contains(dir) { dirs.push(dir) }
-    }
-    for dir in dirs {
-        let name = std.path.file_name(dir) ?? dir.clone()
-        if !rolling.library.trash(dir) { fail Oops { why: "Couldn't move $name to the Trash." } }
-        say("$name is in the Trash.")
-    }
-}
-
-pub fn folder_of(w: Words) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Usage, std.sys.IoError } {
-    w.done()?
-    let s = rolling.settings.load()
-    let what = if w.values.is_empty() { "" } else { w.values[0].clone() }
-    if what == "set" {
-        need(w, 2, "folder set DIR")?
-        let to = full(w.values[1])
-        std.sys.Fs.make_dir_all(to)?
-        s.folder = std.sys.Fs.resolve(to)?
-        rolling.settings.save(s)?
-    } else if what == "reset" { s.folder = ""; rolling.settings.save(s)?
-    } else if what == "open" { std.sys.Fs.make_dir_all(s.recordings())?; rolling.helper.open_folder(s.recordings())
-    } else if !what.is_empty() { fail Usage { why: "Use it like this: rolling folder [set DIR | reset | open]" } }
-    out(s.recordings())
-}
-
-// ---- Looks ----
-
-fn preset(name: str) -> rolling.look.Look needs { std.sys.Env, std.sys.Fs } fails { Oops } {
-    for p in rolling.library.presets(home()) { if std.text.eq_ignore_ascii_case(p.name, name) { return p.look.clone() } }
-    if std.text.eq_ignore_ascii_case(name, "none") { return rolling.look.Look {} }
-    fail Oops { why: "There's no preset called $name. `rolling preset list` shows them." }
-}
-
-pub fn presets(mut w: Words) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Usage, Oops, std.sys.IoError } {
-    let what = if w.values.is_empty() { "list" } else { w.values[0].clone() }
-    let json = w.has("json")
-    if what == "list" {
-        w.done()?
-        most(w, 1, "preset list")?
-        let parts: Vec<str> = []
-        for p in rolling.library.presets(home()) {
-            if json { parts.push("{\"name\":${std.json.encode(p.name)},\"builtIn\":${rolling.library.is_built_in(p.name)},\"options\":${as_json(p.look)}}")
-            } else { out("${p.name}${if rolling.library.is_built_in(p.name) { "" } else { "\tsaved" }}") }
-        }
-        if json { out("[${std.text.join(parts, ",")}]") }
-        return
-    }
-    need(w, 2, "preset [list | show NAME | save NAME | set NAME | delete NAME | apply NAME TAKE | default NAME]")?
-    let name = w.values[1].clone()
-    if what != "apply" { most(w, 2, "preset $what NAME, with quotes round a name of several words")? }
-    if what == "show" {
-        w.done()?
-        if json { out(as_json(preset(name)?)) } else { for p in preset(name)?.pairs() { if p.0 != "preset" { out("--${p.0} ${p.1}") } } }
-        return
-    }
-    if what == "delete" {
-        w.done()?
-        if rolling.library.is_built_in(name) { fail Oops { why: "$name comes with Rolling and stays." } }
-        let _ = preset(name)?
-        if !rolling.library.drop_preset(home(), name) { fail Oops { why: "Couldn't move the preset $name to the Trash." } }
-        out("$name is in the Trash.")
-        return
-    }
-    if what == "apply" {
-        need(w, 3, "preset apply NAME TAKE...")?
-        w.done()?
-        let look = preset(name)?.write()
-        let dirs = [take(t)? for t in w.values.slice(2, w.values.len())]
-        for d in dirs {
-            let was = step_of(d)
-            std.sys.write_text(rolling.take.saved_look(d), look)?
-            let _ = done(d, was)
-            out("${std.path.file_name(d) ?? d} now looks like $name.")
-        }
-        return
-    }
-    if what == "default" {
-        w.done()?
-        let s = rolling.settings.load()
-        s.look = if name == "none" { "" } else { preset(name)?.write() }
-        rolling.settings.save(s)?
-        out(if name == "none" { "New recordings start with the usual look." } else { "New recordings start with $name." })
-        return
-    }
-    if what != "save" && what != "set" { fail Usage { why: "Use it like this: rolling preset [list | show | save | set | delete | apply | default]" } }
-    let base = if what == "set" { preset(name)? } else if w.take("from") is .Some(t) { rolling.take.look(take(t)?) } else if w.take("base") is .Some(b) { preset(b)? } else { rolling.look.Look {} }
-    let force = w.has("force")
-    let look = w.look(base)?
-    if what == "save" && !force {
-        for p in rolling.library.presets(home()) { if std.text.eq_ignore_ascii_case(p.name, rolling.library.tidy(name)) && !rolling.library.is_built_in(p.name) { fail Oops { why: "There's already a preset called ${p.name}. `rolling preset set` changes it, and --force replaces it." } } }
-    }
-    let kept = rolling.library.save_preset(home(), name, look) catch { rolling.library.Refused { why } => fail Oops { why } }
-    out("Saved $kept.")
-}
-
-/// A preset's look as JSON, by the names its options have.
-fn as_json(l: rolling.look.Look) -> str {
-    let out: Vec<str> = []
-    let all = l.pairs()
-    for i in 0..all.len() {
-        // Some are written twice, and the last is the one that counts.
-        let again = all[i].0 == "preset"
-        for k in i + 1..all.len() { if all[k].0 == all[i].0 { again = true } }
-        if !again { out.push("${std.json.encode(all[i].0)}:${std.json.encode(all[i].1)}") }
-    }
-    "{${std.text.join(out, ",")}}"
-}
-
-pub fn shaders(mut w: Words) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Usage, Oops, rolling.shade.Broken, std.sys.IoError } {
-    let what = if w.values.is_empty() { "list" } else { w.values[0].clone() }
-    if what == "list" {
-        let json = w.has("json")
-        w.done()?
-        let all = [n.1.clone() for n in rolling.shade.names()]
-        for n in rolling.shade.over_names() { all.push(n.1.clone()) }
-        for n in rolling.library.shaders(home()) { all.push(n.clone()) }
-        let parts: Vec<str> = []
-        for n in all {
-            if !json { show_dials(n)?; continue }
-            let dials: Vec<str> = []
-            for d in rolling.shade.dials(n)? { if d.part == 0 { dials.push("{\"name\":${std.json.encode(d.name)},\"range\":${std.json.encode(d.range())}}") } }
-            parts.push("{\"name\":${std.json.encode(n)},\"over\":${rolling.shade.reads_picture(rolling.shade.source(n)?)},\"dials\":[${std.text.join(dials, ",")}]}")
-        }
-        if json { out("[${std.text.join(parts, ",")}]") }
-        return
-    }
-    if what == "folder" {
-        let to = rolling.library.shader_folder(home())
-        if w.has("open") || w.values.len() > 1 && w.values[1] == "open" { std.sys.Fs.make_dir_all(to)?; rolling.helper.open_folder(to) }
-        out(to)
-        return
-    }
-    need(w, 2, "shader [list | show NAME | new NAME [--from SHADER] | check NAME | folder]")?
-    let name = w.values[1].clone()
-    if what == "show" { out(rolling.shade.source(shader_named(name)?)?); return }
-    if what == "new" {
-        let from = w.take("from") ?? "aura"
-        let path = std.path.join(rolling.library.shader_folder(home()), "${rolling.library.tidy(name)}.wgsl")
-        if std.sys.Fs.exists(path)? { fail Oops { why: "There's already a shader called $name." } }
-        std.sys.Fs.make_dir_all(rolling.library.shader_folder(home()))?
-        std.sys.write_text(path, rolling.shade.source(shader_named(from)?)?)?
-        out(path)
-        return
-    }
-    if what == "check" {
-        let id = shader_named(name)?
-        let png = full(w.take("png") ?? "")
-        let on = full(w.take("on") ?? "")
-        let at = w.number("time", 2.0, 0.0, 3600.0)?
-        let size = rolling.script.two(w.take("size") ?? "1280x720") ?? (0.0, 0.0)
-        if size.0 < 16.0 || size.1 < 16.0 || size.0 > 7680.0 || size.1 > 7680.0 { fail Usage { why: "A size is written like 1280x720." } }
-        w.done()?
-        show_dials(id)?
-        let card = rolling.shade.Card.open()
-        defer card.close()
-        let w2 = size.0.to_u64()
-        let h2 = size.1.to_u64()
-        let shade = card.shade(id, [], w2, h2)?
-        defer shade.close()
-        // One that goes over the picture is tried on a picture of its own, or on yours.
-        let under = if on.is_empty() { rolling.shade.subject(size.0, size.1) } else { filling(on, size.0, size.1)? }
-        let picture = rolling.image.crop(if card.is_over(id)? { shade.over(card.context, rolling.image.space(), under, 0, at) } else { shade.image(0, at) }, 0.0, 0.0, size.0, size.1)
-        if !png.is_empty() {
-            let format = std.ffi.Ptr.from_raw<i32>(rolling.mac.C.rgba8_at().raw()).read()
-            if !rolling.mac.C.write_png(card.context, rolling.mac.C.sel(c"writePNGRepresentationOfImage:toURL:format:colorSpace:options:error:"), picture, rolling.mac.file_url(png), format, rolling.image.space(), rolling.mac.dict(), 0) { fail Oops { why: "Couldn't save the picture at $png." } }
-            out(png)
-        }
-        say("$name works.")
-        return
-    }
-    fail Usage { why: "Use it like this: rolling shader [list | show | new | check | folder]" }
-}
-
-/// A picture from a file, made to fill `w` by `h`.
-fn filling(path: str, w: f64, h: f64) -> rolling.mac.Obj needs { rolling.mac.C } fails { Oops } {
-    let i = rolling.image.from_file(path)
-    if i.raw == 0 { fail Oops { why: "Couldn't open the picture $path." } }
-    let e = rolling.image.extent(i)
-    let k = std.f64.max(w / e.w, h / e.h)
-    rolling.image.crop(rolling.image.place(i, k, (w - e.w * k) / 2.0, (h - e.h * k) / 2.0), 0.0, 0.0, w, h)
-}
-
-fn show_dials(id: str) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { rolling.shade.Broken } {
-    let name = rolling.shade.known(id) ?? rolling.shade.known_over(id) ?? id.clone()
-    let way = if rolling.shade.reads_picture(rolling.shade.source(name)?) { "effect" } else { "shader" }
-    out("$id\t--$way")
-    for d in rolling.shade.dials(name)? { if d.part == 0 { out("  --$way.${d.name} ${d.range()}") } }
-}
-
-/// A shader by its name, by a file's path, or by the name of one of your own.
-fn shader_named(name: str) -> str needs { std.sys.Env, std.sys.Fs } fails { Oops } {
-    if rolling.shade.known_over(name) is .Some(id) { if !id.contains("/") { return id } }
-    if rolling.shade.known(name) is .Some(id) { if !id.ends_with(".wgsl") || (std.sys.Fs.exists(id) ?? false) { return id } }
-    let file = full(name)
-    if file.ends_with(".wgsl") && (std.sys.Fs.exists(file) ?? false) { return file }
-    for s in rolling.library.shaders(home()) { if std.text.eq_ignore_ascii_case(std.path.file_name(s) ?? "", "$name.wgsl") { return s.clone() } }
-    fail Oops { why: "There's no shader called $name. `rolling shader list` shows them." }
-}
-
-pub fn fonts(mut w: Words) needs { std.sys.Process, rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Usage, Oops, std.sys.IoError } {
-    let what = if w.values.is_empty() { "list" } else { w.values[0].clone() }
-    let json = w.has("json")
-    w.done()?
-    if what == "list" {
-        let mine = rolling.fonts.mine(home())
-        let all = mine.clone()
-        for f in rolling.caption.families() { if !all.contains(f) { all.push(f.clone()) } }
-        if json { out("[${std.text.join(["{\"name\":${std.json.encode(f)},\"yours\":${mine.contains(f)}}" for f in all], ",")}]")
-        } else { for f in all { out(if mine.contains(f) { "$f\tyours" } else { f.clone() }) } }
-        return
-    }
-    if what == "folder" { out(rolling.fonts.folder(home())); return }
-    need(w, 2, "font [list | add FILE… | remove NAME | folder]")?
-    if what == "add" {
-        for i in 1..w.values.len() { out(rolling.fonts.add(home(), full(w.values[i])) catch { rolling.fonts.Bad { why } => fail Oops { why } }) }
-        return
-    }
-    if what == "remove" {
-        for i in 1..w.values.len() { if rolling.fonts.remove(home(), w.values[i]) == 0 { fail Oops { why: "None of your fonts is called ${w.values[i]}." } } }
-        return
-    }
-    fail Usage { why: "Use it like this: rolling font [list | add FILE… | remove NAME | folder]" }
-}
-
-// ---- For the shell, and for agents ----
-
-/// What this program is called on the command line.
-pub const COMMAND: str = "rolling"
-
-fn home_path(rest: str) -> str needs { std.sys.Env } { std.path.join(std.sys.Env.var("HOME") ?? "/", rest) }
-
-/// A line every command file of ours has, so none but ours is ever replaced or removed.
-const OURS: str = "# Runs Rolling. Put here by `rolling install-cli`."
-
-/// What the line was before version 2.
-const WAS_OURS: str = "# The Rolling command line, installed by Rolling.app"
-
-fn is_ours(path: str) -> bool needs { std.sys.Fs } { let text = std.sys.Fs.read_text(path) ?? ""; text.contains(OURS) || text.contains(WAS_OURS) }
-
-/// Where a new terminal window looks for commands, or nothing when its shell didn't say in time. It
-/// is asked as a terminal asks it, knowing nothing of where this program was started from.
-fn looks_in() -> Option<Vec<str>> needs { std.sys.Env, std.sys.Process } {
-    let shell = std.sys.Env.var("SHELL") ?? "/bin/zsh"
-    let c = std.sys.command(shell)
-    c.args = ["-l", "-i", "-c", "printf '\n<%s>\n' \"$$PATH\""]
-    c.env = .Some(["HOME=${std.sys.Env.var("HOME") ?? "/"}", "USER=${std.sys.Env.var("USER") ?? ""}", "SHELL=$shell", "TERM=dumb", "PATH=/usr/bin:/bin:/usr/sbin:/sbin"])
-    c.timeout_ns = 8_000_000_000
-    let o = std.sys.Process.run_status(c) catch { std.sys.IoError { .. } => return .None }
-    // Its own settings may say things too, so ours is the last line of this kind.
-    let found: Option<Vec<str>> = .None
-    for l in o.stdout.lines() { if l.starts_with("<") && l.ends_with(">") { found = .Some(l[1..l.len() - 1].clone().split(":")) } }
-    found
-}
-
-/// The file a login shell reads first, and the line for it that has the folder looked in. Empty for
-/// a shell this doesn't know.
-pub fn shell_line(shell: str, dir: str, had: Vec<str>) -> (str, str) {
-    let parts = shell.split("/")
-    let kind = parts[parts.len() - 1].clone()
-    let quoted = dir.replace("\\", "\\\\").replace("\"", "\\\"").replace("$$", "\\$$").replace("`", "\\`")
-    let line = "export PATH=\"$quoted:$$PATH\""
-    if kind == "zsh" { return (".zprofile", line) }
-    if kind == "fish" { return (".config/fish/conf.d/rolling.fish", "fish_add_path \"$quoted\"") }
-    if kind != "bash" { return ("", "") }
-    // It reads only the first of these there is, so a new one would hide the others.
-    for f in [".bash_profile", ".bash_login", ".profile"] { if had.contains(f) { return (f.clone(), line) } }
-    (".bash_profile", line)
-}
-
-/// Whether an app is where apps are kept. One that is still on a disk image, or in Downloads, will be
-/// somewhere else soon, and a command that runs it would then find nothing.
-pub fn stays(app: str, home: str) -> bool { app.starts_with("/Applications/") || !home.is_empty() && app.starts_with("$home/Applications/") }
-
-/// Has new terminal windows look in a folder, by a line in the shell's own settings. Answers the file.
-fn have_looked_in(dir: str) -> str needs { std.sys.Env, std.sys.Fs } fails { Oops, std.sys.IoError } {
-    let had: Vec<str> = []
-    for f in [".bash_profile", ".bash_login", ".profile"] { if std.sys.Fs.exists(home_path(f)) ?? false { had.push(f.clone()) } }
-    let (file, line) = shell_line(std.sys.Env.var("SHELL") ?? "/bin/zsh", dir, had)
-    if file.is_empty() { fail Oops { why: "Your shell isn't one Rolling knows how to set up. Add $dir to its PATH." } }
-    let path = home_path(file)
-    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
-    if (std.sys.Fs.read_text(path) ?? "").contains(line) { return path }
-    // Added at the end of what is there, which stays as it was.
-    let fd = std.sys.Fs.open(path, .Append)?
-    let good = try { std.sys.Fs.write_all(fd, std.bytes.of_str("\n# Added by Rolling, so that its command is found.\n$line\n"))?; true } catch { std.sys.IoError { .. } => false }
-    std.sys.Fs.close(move fd)?
-    if !good { fail Oops { why: "Couldn't write to $path." } }
-    path
-}
-
-/// Puts a command on the path that runs this very program. With `--add-to-path` it also sees to it that new
-/// terminal windows look where the command is.
-pub fn install(mut w: Words) needs { rolling.mac.C, std.Unsafe, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Usage, Oops, std.sys.IoError } {
-    let mend = w.has("add-to-path")
-    let look = w.has("check")
-    let dir = from_here(full(w.take("dir") ?? home_path(".local/bin")))
-    w.done()?
-    let path = std.path.join(dir, COMMAND)
-    if std.sys.Fs.exists(path)? && !is_ours(path) { fail Oops { why: "There's something else at $path, so it was left alone. Choose another folder with --dir." } }
-    let me = std.sys.Process.self_path() ?? ""
-    if me.is_empty() { fail Oops { why: "Couldn't tell where Rolling is." } }
-    let text = "#!/bin/sh\n$OURS\nexec '${me.replace("'", "'\\''")}' \"$$@\"\n"
-    // Only whether it is all there, and runs this very copy.
-    if look {
-        if (std.sys.Fs.read_text(path) ?? "") != text || !(looks_in() ?? []).contains(dir) { fail Oops { why: "`$COMMAND` isn't set up for new terminal windows. `$COMMAND install-cli --add-to-path` does that." } }
-        out(path)
-        return
-    }
-    std.sys.Fs.make_dir_all(dir)?
-    std.sys.write_text(path, text)?
-    let fd = std.sys.Fs.open(path, .ReadWrite)?
-    let set = try { std.sys.set_file_mode(fd, 493)?; true } catch { std.sys.IoError { .. } => false }
-    std.sys.Fs.close(move fd)?
-    if !set { fail Oops { why: "Couldn't make $path something that can be run." } }
-    out(path)
-    if mend {
-        let .Some(now) = looks_in() else { fail Oops { why: "The command is at $path, but your shell didn't say whether it looks there." } }
-        if now.contains(dir) { return }
-        let file = have_looked_in(dir)?
-        say("Added $dir to your PATH in $file. New terminal windows will find `$COMMAND`.")
-        if !(looks_in() ?? []).contains(dir) { fail Oops { why: "New terminal windows still don't look in $dir. Something in your shell's settings replaces the PATH." } }
-        return
-    }
-    let on_path = false
-    for p in (std.sys.Env.var("PATH") ?? "").split(":") { if p == dir { on_path = true } }
-    if !on_path { say("$dir isn't on your PATH. `$COMMAND install-cli --add-to-path` puts it there.") }
-}
-
-pub fn uninstall(mut w: Words) needs { rolling.mac.C, std.Unsafe, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Usage, Oops, std.sys.IoError } {
-    let path = std.path.join(from_here(full(w.take("dir") ?? home_path(".local/bin"))), COMMAND)
-    w.done()?
-    if !std.sys.Fs.exists(path)? { fail Oops { why: "There's no command at $path." } }
-    if !is_ours(path) { fail Oops { why: "What is at $path isn't Rolling's, so it was left alone." } }
-    std.sys.Fs.remove(path)?
-    say("Removed $path.")
-}
-
-/// Looks for a newer version, and puts it in place of this one unless only asked to look. The app
-/// window passes `status`, and stops it by closing its input.
-pub fn update(mut w: Words, status: str) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Unsafe } fails { Usage, Oops } {
-    let only = w.has("check")
-    w.done()?
-    // The window has just looked, and asks for what it showed.
-    let f = if status.is_empty() || only { rolling.update.check() catch { rolling.update.Failed { why } => fail Oops { why } } } else { rolling.update.found() }
-    let .Some(r) = rolling.update.waiting(f) else { out("Rolling ${rolling.VERSION} is the newest version."); return }
-    if only {
-        out("Rolling ${r.version} is out. You have ${rolling.VERSION}.")
-        for n in r.notes { out("  $n") }
-        if status.is_empty() { say("`rolling update` puts it in.") }
-        return
-    }
-    if rolling.control.now() is .Some(n) { fail Oops { why: "Rolling is filming ${n.app}. Update once that is done." } }
-    let last: u64 = 200
-    let _ = rolling.update.install(r, { p =>
-        if p != last { last = p; if status.is_empty() { if p % 25 == 0 { say("$p%") } } else { rolling.control.report(status, "$p") } }
-        status.is_empty() || !rolling.control.input_closed()
-    }) catch { rolling.update.Failed { why } => fail Oops { why } }
-    out("Rolling is now ${r.version}.")
-    if status.is_empty() { say("If the Studio is open, close it and open it again.") }
-}
-
-/// Installs, or shows, the page that teaches an agent to use Rolling.
-pub fn skill(mut w: Words) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Usage, Oops, std.sys.IoError } {
-    let what = if w.values.is_empty() { "show" } else { w.values[0].clone() }
-    if what == "show" { w.done()?; out(skill.PAGE); return }
-    if what != "install" { fail Usage { why: "Use it like this: rolling skill [show | install [--claude] [--agents] [--dir DIR] [--force | --keep]]" } }
-    let force = w.has("force")
-    // Leaves one that somebody has made their own as it is, and goes on.
-    let keep = w.has("keep")
-    let claude = w.has("claude")
-    let agents = w.has("agents")
-    let dirs: Vec<str> = []
-    if w.take("dir") is .Some(d) { dirs.push(full(d)) } else {
-        // Both kinds of agent, unless one is named.
-        if claude || !agents { dirs.push(home_path(".claude/skills")) }
-        if agents || !claude { dirs.push(home_path(".agents/skills")) }
-    }
-    w.done()?
-    for d in dirs {
-        let path = std.path.join(d, "$COMMAND/SKILL.md")
-        if rolling.agents.state(std.sys.Fs.read_text(path) ?? "") is .Changed && !force {
-            if keep { continue }
-            fail Oops { why: "$path has been changed. Add --force to replace it." }
-        }
-        std.sys.Fs.make_dir_all(std.path.join(d, COMMAND))?
-        std.sys.write_text(path, rolling.agents.page())?
-        out(path)
-    }
-}

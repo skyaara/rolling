@@ -1,0 +1,269 @@
+/// The graphics card, and everything it keeps ready to draw with.
+namespace rolling.shade
+
+/// The graphics card. It keeps every shader it has compiled, and draws shaders and frames through
+/// one queue: each frame's shader is always finished before the frame reads it, and nothing here
+/// has to stop and wait.
+pub struct Card {
+    device: rolling.mac.Obj
+    queue: rolling.mac.Obj
+    /// Draws whole frames, with Core Image.
+    pub context: rolling.mac.Obj
+    kits: Vec<Kit>
+    /// The passes for the effects over the picture, once they have been needed.
+    pipes: Option<rolling.finish.Pipes>
+    /// The pass that smears a moving camera's frames, the same.
+    smear: rolling.mac.Obj = rolling.mac.NIL
+    /// What draws titles, and what lays the welcome's cards, the same.
+    letters: rolling.mac.Obj = rolling.mac.NIL
+    /// Set when backgrounds are only ever drawn straight into a picture, so none need room of their own.
+    pub bare: bool = false
+    table: Option<rolling.cards.Table> = .None
+}
+
+/// The Mac's graphics card. Asking macOS which one the screen is on takes longer than drawing a picture
+/// does, and most have only one.
+fn graphics() -> rolling.mac.Obj needs { rolling.mac.C } {
+    let all = rolling.mac.C.metal_devices()
+    if all.raw == 0 { return rolling.mac.C.metal_device() }
+    defer rolling.mac.C.release(all)
+    if rolling.mac.count(all) != 1 { return rolling.mac.C.metal_device() }
+    rolling.mac.C.retain(rolling.mac.item(all, 0))
+}
+
+pub fn Card.open() -> Card needs { rolling.mac.C } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let device = graphics()
+    if device.raw == 0 {
+        return Card { device, queue: device, context: rolling.mac.make(c"CIContext"), kits: [], pipes: .None }
+    }
+    let queue = rolling.mac.C.get(device, rolling.mac.C.sel(c"newCommandQueue"))
+    // Every frame is different, so keeping steps of the last one would only use up memory.
+    let options = rolling.mac.dict()
+    rolling.mac.put(
+        options,
+        "kCIContextCacheIntermediates",
+        rolling.mac.C.flag(rolling.mac.C.class(c"NSNumber"), rolling.mac.C.sel(c"numberWithBool:"), false),
+    )
+    // With room to spare it needn't give memory back after every step, which other work on the Mac
+    // would have it wait for. In megabytes.
+    rolling.mac.put(options, "kCIContextMemoryLimit", rolling.mac.int(2048))
+    // A recording several times as fine as the video is averaged down, not picked from.
+    rolling.mac.put(
+        options,
+        "kCIContextHighQualityDownsample",
+        rolling.mac.C.flag(rolling.mac.C.class(c"NSNumber"), rolling.mac.C.sel(c"numberWithBool:"), true),
+    )
+    let context = rolling.mac.C.with2(
+        rolling.mac.C.class(c"CIContext"), rolling.mac.C.sel(c"contextWithMTLCommandQueue:options:"), queue, options
+    )
+    Card { device, queue, context: rolling.mac.C.retain(context), kits: [], pipes: .None }
+}
+
+pub fn Card.close(mut c: Card) needs { rolling.mac.C } {
+    for k in c.kits { k.close() }
+    c.kits = []
+    if c.pipes is .Some(p) { p.close() }
+    c.pipes = .None
+    if c.smear.raw != 0 { rolling.mac.C.release(c.smear) }
+    c.smear = rolling.mac.NIL
+    if c.letters.raw != 0 { rolling.mac.C.release(c.letters) }
+    c.letters = rolling.mac.NIL
+    if c.table is .Some(t) { t.close() }
+    c.table = .None
+    rolling.mac.C.release(c.context)
+    if c.device.raw != 0 {
+        rolling.mac.C.release(c.queue)
+        rolling.mac.C.release(c.device)
+    }
+}
+
+/// The effects over the picture, ready to draw at one size.
+pub fn Card.finish(
+    mut c: Card, w: u64, h: u64
+) -> rolling.finish.Finish needs { rolling.mac.C, std.Unsafe } fails { Broken } {
+    if c.device.raw == 0 { fail Broken { why: "This Mac has no graphics card for effects." } }
+    if c.pipes is .None { c.pipes = .Some(rolling.finish.pipes(c.device)?) }
+    let .Some(p) = c.pipes else { fail Broken { why: "This Mac can't draw effects." } }
+    rolling.finish.open(c.device, c.queue, p, w, h)
+}
+
+/// What smears a moving camera's frames, at one size.
+pub fn Card.smear(
+    mut c: Card, w: u64, h: u64
+) -> rolling.smear.Smear needs { rolling.mac.C, std.Unsafe } fails { Broken } {
+    if c.device.raw == 0 { fail Broken { why: "This Mac has no graphics card for that." } }
+    if c.smear.raw == 0 { c.smear = rolling.smear.pipeline(c.device)? }
+    rolling.smear.open(c.device, c.queue, c.smear, w, h)
+}
+
+/// What carries one clip into the next, at one size.
+pub fn Card.cross(
+    mut c: Card, w: u64, h: u64
+) -> rolling.cross.Cross needs { rolling.mac.C, std.Unsafe } fails { Broken } {
+    if c.device.raw == 0 { fail Broken { why: "This Mac has no graphics card for that." } }
+    rolling.cross.open(c.device, c.queue, w, h)?
+}
+
+/// What draws titles, at one size.
+pub fn Card.press(
+    mut c: Card, w: u64, h: u64
+) -> rolling.letters.Press needs { rolling.mac.C, std.Unsafe } fails { Broken } {
+    if c.device.raw == 0 { fail Broken { why: "This Mac has no graphics card for titles." } }
+    if c.letters.raw == 0 { c.letters = rolling.letters.pipeline(c.device)? }
+    rolling.letters.press(c.device, c.queue, c.letters, w, h)
+}
+
+/// What lays the welcome's cards.
+pub fn Card.table(mut c: Card) -> rolling.cards.Table needs { rolling.mac.C, std.Unsafe } fails { Broken } {
+    if c.device.raw == 0 { fail Broken { why: "This Mac has no graphics card for that." } }
+    if c.table is .Some(t) { return t }
+    let t = rolling.cards.table(c.device)?
+    c.table = .Some(t)
+    t
+}
+
+/// A shader compiled for the graphics card, and what it was compiled from.
+struct Kit {
+    id: str, schema: shader.Schema, pipeline: rolling.mac.Obj, part: Part, field: rolling.mac.Obj, once: rolling.mac.Obj
+}
+
+/// Where a shader is among the compiled ones, compiling it the first time.
+fn Card.kit(mut c: Card, id: str) -> u64 needs { rolling.mac.C, std.sys.Fs, std.Unsafe } fails { Broken } {
+    for i in 0..c.kits.len() { if c.kits[i].id == id { return i } }
+    if c.device.raw == 0 { fail Broken { why: "This Mac has no graphics card for shaders." } }
+    let (made, schema, part) = load(id)?
+    let code = made.msl() catch { e => fail Broken { why: "The shader has a mistake: ${e.text()}" } }
+    if part is .Ground { code = meshed(code) }
+    // Where the part being drawn starts, for a close-up of a background.
+    code = code.replace(
+        "float4 pos [[position]], ", "float4 pos [[position]], constant float2 &_start [[buffer(2)]], "
+    ).replace("(pos.xy / _f.resolution, pos.xy", "((pos.xy + _start) / _f.resolution, pos.xy + _start")
+    if part != Part.Ground { code = threaded(code, part is .Cut)? }
+    let pipeline = compile(c.device, code, "shader_fs_pm")?
+    let once = if has_once(code) {
+        compiled(c.device, code, "shader_all", "shader_once", false, RGBA32)?
+    } else {
+        rolling.mac.NIL
+    }
+    let field = if is_meshed(code) {
+        compiled(c.device, code, "shader_vs", "shader_field", false, RGBA32)?
+    } else {
+        rolling.mac.NIL
+    }
+    c.kits.push(Kit { id: id.clone(), schema: move schema, pipeline, part, field, once })
+    c.kits.len() - 1
+}
+
+/// Forgets a shader, so that a changed file is read again.
+pub fn Card.forget(mut c: Card, id: str) needs { rolling.mac.C } {
+    for k in c.kits { if k.id == id { k.close() } }
+    c.kits = c.kits.filter { k => k.id != id }
+}
+
+fn Kit.close(k: Kit) needs { rolling.mac.C } {
+    rolling.mac.C.release(k.pipeline)
+    for o in [k.field, k.once] { if o.raw != 0 { rolling.mac.C.release(o) } }
+}
+
+fn Kit.pack(k: Kit, settings: Vec<rolling.look.Setting>) -> Vec<u8> fails { Broken } {
+    let given: Vec<shader.Setting> = [shader.Setting { name: s.name.clone(), value: s.value.clone() } for s in settings]
+    let values = shader.bind_values(k.schema, given, []) catch {
+        e => fail Broken { why: "The shader can't use a setting: ${e.text()}" }
+    }
+    shader.pack_params(k.schema, values)
+}
+
+/// Where a setting called `beat` is among the packed ones, when there is one: the music moves it, on
+/// top of what it is set to.
+fn Kit.beat_at(k: Kit, settings: Vec<rolling.look.Setting>) -> Option<u64> {
+    if k.schema.find("beat").is_none() { return .None }
+    let low = settings.filter { s => s.name != "beat" }
+    let high = low.clone()
+    low.push(rolling.look.Setting { name: "beat", value: "0" })
+    high.push(rolling.look.Setting { name: "beat", value: "1" })
+    let a = k.pack(low) catch { Broken { .. } => return .None }
+    let b = k.pack(high) catch { Broken { .. } => return .None }
+    for i in 0..a.len() { if a[i] != b[i] { return .Some(i / 4 * 4) } }
+    .None
+}
+
+/// Makes sure that a shader is one for this, and says what it is for when it isn't.
+pub fn Card.wants(mut c: Card, id: str, part: Part) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } fails { Broken } {
+    let k = c.kit(id)?
+    if c.kits[k].part == part { return }
+    fail Broken { why: not_for(c.kits[k].part) }
+}
+
+/// What to say of a shader that was used for something it doesn't do.
+pub fn not_for(is: Part) -> str {
+    match is {
+        .Ground => "That shader is a background: it never reads picture(uv), or before(uv) and after(uv)."
+        .Over => "That shader goes over the whole picture: use it as an effect."
+        .Cut => "That shader is a cut between clips: use it as the way a clip comes in."
+    }
+}
+
+/// How one clip has a cut look: the settings it gives the shader, as the graphics card takes them.
+pub struct Dress { params: Vec<u8>, beat_at: Option<u64> }
+
+/// That, for a clip with this colour and these settings.
+pub fn Card.dress(
+    mut c: Card, id: str, tuned: Vec<rolling.look.Setting>, ink: u64
+) -> Dress needs { rolling.mac.C, std.sys.Fs, std.Unsafe } fails { Broken } {
+    c.wants(id, .Cut)?
+    let k = c.kit(id)?
+    // One that has a colour takes the clip's.
+    if c.kits[k].schema.find("color").is_some() {
+        let all = tuned.filter { s => s.name != "color" }
+        all.push(rolling.look.Setting { name: "color", value: kit.hex_text(ink) })
+        let made: Option<Vec<u8>> = try { .Some(c.kits[k].pack(all)?) } catch { Broken { .. } => .None }
+        if made is .Some(params) { return Dress { params, beat_at: c.kits[k].beat_at(all) } }
+    }
+    Dress { params: c.kits[k].pack(tuned)?, beat_at: c.kits[k].beat_at(tuned) }
+}
+
+pub fn Card.shade(
+    mut c: Card, id: str, settings: Vec<rolling.look.Setting>, w: u64, h: u64
+) -> Shade needs { rolling.mac.C, std.sys.Fs, std.Unsafe } fails { Broken } {
+    let k = c.kit(id)?
+    let params = c.kits[k].pack(settings)?
+    let textures: Vec<rolling.mac.Obj> = if c.bare { [] } else { [texture(c.device, w, h) for _ in 0..3u64] }
+    let s = Shade {
+        id: id.clone()
+        queue: c.queue
+        pipeline: c.kits[k].pipeline
+        field: c.kits[k].field
+        grid: if c.kits[k].field.raw != 0 {
+            room_for(c.device, across(w, h) + 2, across(h, w) + 2, RGBA32)
+        } else {
+            rolling.mac.NIL
+        }
+        once: c.kits[k].once
+        strip: if c.kits[k].once.raw != 0 { room_for(c.device, KEPT, 1, RGBA32) } else { rolling.mac.NIL }
+        textures
+        params
+        beat_at: c.kits[k].beat_at(settings)
+        w
+        h
+        under: if c.kits[k].part is .Ground { rolling.mac.NIL } else { texture(c.device, w, h) }
+        next: if c.kits[k].part is .Cut { texture(c.device, w, h) } else { rolling.mac.NIL }
+    }
+    for t in s.textures {
+        if t.raw == 0 {
+            s.close()
+            fail Broken { why: "macOS ran out of video memory." }
+        }
+    }
+    s
+}
+
+/// Changes the shader's settings and nothing else, which costs no more than drawing a frame.
+pub fn Shade.tune(
+    mut s: Shade, mut c: Card, settings: Vec<rolling.look.Setting>
+) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } fails { Broken } {
+    let k = c.kit(s.id)?
+    s.params = c.kits[k].pack(settings)?
+    s.beat_at = c.kits[k].beat_at(settings)
+}

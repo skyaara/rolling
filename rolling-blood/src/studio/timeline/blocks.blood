@@ -1,0 +1,112 @@
+/// The blocks on the lanes under the clips.
+namespace rolling.studio
+
+/// A name cut short to fit, or nothing when hardly any of it would. It is drawn on every frame, so it
+/// takes no longer for a whole paragraph than for what fits of it.
+fn short_of(mut v: ui.View<Msg>, text: str, room: f32, size: f32) -> str {
+    let font = ui.Font.sized(size, ui.FACE_MEDIUM)
+    if room <= 0.0 || text.is_empty() { return "" }
+    // No letter is narrower than a fifth of its height, so more than this can't fit.
+    let most = (room / (size * 0.2)).to_u64() + 1
+    if text.len() <= most && v.measure_text(text, font) <= room { return text.clone() }
+    let left = room - v.measure_text("…", font)
+    let n: u64 = 0
+    for k in 1..=std.num.min(most, text.len()) {
+        if !text.is_char_boundary(k) { continue }
+        let from = text.floor_char_boundary(k - 1)
+        left -= v.measure_text(text[from..k], font)
+        if left < 0.0 { break }
+        n = k
+    }
+    if n < 3 { "" } else { "${text[0..n].trim()}…" }
+}
+
+/// All there is to say about one, however little of it there is room for.
+fn block_said(b: Block) -> str {
+    let kind = match b.pick {
+        .Zoom(_) => "Zoom"
+        .Auto(_) => "Zoom on a click"
+        .Cam(_) => "Camera move"
+        .Title(_) => "Title"
+        .Line(_) => "Narration"
+        .Caption(_) => "Caption"
+        .Music(_) => "Music"
+        _ => ""
+    }
+    let words = if b.text.is_empty() || b.text == kind { "" } else { ": ${b.text}" }
+    "$kind$words, ${timer(b.from)} to ${timer(b.to)}"
+}
+
+/// A block on a lane. The ones that aren't yours are Rolling's own.
+fn block(s: State, mut v: ui.View<Msg>, i: u64, w: f32, y: f32, lane: f32) {
+    let b = s.blocks[i].clone()
+    let x0 = sharp(s, std.f32.max(0.0, place(s, b.from, w)))
+    let x1 = sharp(s, std.f32.min(w, place(s, b.to, w)))
+    if x1 - x0 < 0.5 { return }
+    let on = s.pick == b.pick
+    let tint = lane_tint(b.lane)
+    let key = "block $i"
+    let k = ui.clamp01(v.spring("$key on", if on { 1.0 } else { 0.0 }, kit.touch()))
+    v.stack(key, ui.Box {
+        h: .Fill, style: v.style(ui.Style { pad: ui.Insets { left: x0, top: y + 2.0, right: 0.0, bottom: 0.0 } })
+    }) { mut v =>
+        // Two that meet are a pixel or two apart.
+        let long = std.f32.max(8.0, x1 - x0 - if x1 < w { 1.0 } else { 0.0 })
+        let bends = match b.pick { .Line(_) => false, _ => true }
+        kit.layer(
+            mut v,
+            "take",
+            block_said(b),
+            short_of(mut v, b.text, long - kit.CLEAR * 2.0 - 1.0, kit.LABEL),
+            tint,
+            on,
+            b.mine,
+            s.near == b.pick,
+            bends,
+            long,
+            lane - 4.0,
+            .Take(b.pick),
+        )
+        // Where it beats, or only the bars when the beats would run together.
+        if b.pick is .Music(n) {
+            if n < s.edit.music.len() && s.edit.music[n].beats.len() > 1 {
+                beat_marks(s, mut v, s.edit.music[n], w, x0, x1, lane)
+            }
+        }
+        if b.pick is .Cam(n) { path_dots(s, mut v, b, n, w, x0, x1, lane, k) }
+    }
+}
+
+fn beat_marks(s: State, mut v: ui.View<Msg>, m: rolling.edit.Music, w: f32, x0: f32, x1: f32, lane: f32) {
+    let apart = place(s, m.beats[1] - m.beats[0], w) - place(s, 0.0, w)
+    let every: u64 = if apart >= 6.0 { 1 } else if apart * 4.0 >= 6.0 { 4 } else { 16 }
+    for j in 0..m.beats.len() {
+        let first = (j + 64 - m.bar % 4) % 4 == 0
+        if every > 1 && (j + 64 - m.bar % 4) % every != 0 { continue }
+        let x = place(s, m.at + m.beats[j] - m.from, w)
+        if x < x0 + 3.0 || x > x1 - 3.0 { continue }
+        let tall: f32 = if first && every == 1 { 8.0 } else { 4.0 }
+        kit.put_at(mut v, "beat $j", x - x0, lane - 4.0 - tall, 1.0, tall, ui.Style {
+            bg: .Some(kit.veil(kit.INK, if first { 0.7 } else { 0.4 }))
+        }) { mut v =>
+            v.decorative()
+        }
+    }
+}
+
+/// The places on a camera's path.
+fn path_dots(s: State, mut v: ui.View<Msg>, b: Block, n: u64, w: f32, x0: f32, x1: f32, lane: f32, k: f32) {
+    let on = s.pick == b.pick
+    let tint = lane_tint(b.lane)
+    let c = s.edit.cams[n].clone()
+    let now = stop_here(s, c) ?? 99
+    for j in 0..c.path.len() {
+        let x = dot_at(s, b, n, j, w)
+        if x < x0 + 4.0 || x > x1 - 4.0 { continue }
+        let size: f32 = if on && j == now { 10.0 } else { 7.0 }
+        let dot = kit.mix(kit.INK, kit.over(tint), k)
+        kit.put_at(mut v, "place $j", x - x0 - size / 2.0, (lane - 4.0 - size) / 2.0, size, size, ui.Style {
+            corners: .Capsule, bg: .Some(dot)
+        }) { mut v => v.decorative() }
+    }
+}

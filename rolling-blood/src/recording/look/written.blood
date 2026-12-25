@@ -1,0 +1,358 @@
+/// The one written form of a look, `name value` pairs. The command line, a recording's saved look
+/// and presets all read and write it.
+namespace rolling.look
+
+/// The one of `all` that `v` names.
+fn choice<T: std.Copy>(name: str, all: [(str, T)], v: str) -> T fails { Bad } {
+    let names: Vec<str> = []
+    for a in all {
+        if plain(a.0) == plain(v) { return a.1 }
+        names.push(plain(a.0))
+    }
+    fail Bad { why: "$name is one of ${std.text.join(names, ", ")}." }
+}
+
+fn chosen<T: std.Copy + std.Eq>(all: [(str, T)], v: T) -> str {
+    for a in all { if a.1 == v { return plain(a.0) } }
+    ""
+}
+
+@derive(Show)
+pub struct Bad { pub why: str }
+
+fn number(name: str, v: str, low: f64, high: f64) -> f64 fails { Bad } {
+    let n = rolling.numbers.parse(v) ?? low - 1.0
+    if !(n >= low && n <= high) { fail Bad { why: "$name takes a number from ${said(low)} to ${said(high)}." } }
+    n
+}
+
+fn switch(name: str, v: str) -> bool fails { Bad } {
+    if v != "on" && v != "off" { fail Bad { why: "$name takes on or off." } }
+    v == "on"
+}
+
+pub fn hex(name: str, v: str) -> u64 fails { Bad } {
+    let n: u64 = 0
+    let digits = if v.starts_with("#") { v[1..v.len()].clone() } else { v.clone() }
+    if digits.len() != 6 { fail Bad { why: "$name takes a colour like #3F66E0." } }
+    for i in 0..6 {
+        let c = digits.byte(i).to_u64()
+        let d = if c >= 48 && c <= 57 {
+            c - 48
+        } else if c >= 65 && c <= 70 {
+            c - 55
+        } else if c >= 97 && c <= 102 {
+            c - 87
+        } else {
+            fail Bad { why: "$name takes a colour like #3F66E0." }
+        }
+        n = n * 16 + d
+    }
+    n
+}
+
+fn set_effect(mut l: Look, v: str) fails { Bad } {
+    if v == "none" || v.is_empty() {
+        l.lay("")
+        return
+    }
+    let .Some(id) = rolling.shade.known_over(v) else {
+        fail Bad {
+            why: "There's no effect called $v. They are ${std.text.join([plain(n.0) for n in rolling.shade.over_names()], ", ")}, or the path of a .wgsl file."
+        }
+    }
+    l.lay(id)
+}
+
+fn set_background(mut l: Look, v: str) fails { Bad } {
+    if named(v) is .Some(i) {
+        l.ground = .Preset
+        l.preset = i
+    } else if v == "desktop" {
+        l.ground = .Wallpaper
+    } else if v == "colours" {
+        l.ground = .Colors
+    } else if v == "picture" {
+        l.ground = .Picture
+    } else if v == "shader" {
+        l.ground = .Shader
+    } else if v == "none" {
+        l.ground = .Nothing
+    } else if v.contains("/") {
+        l.ground = .Picture
+        l.picture = v.clone()
+    } else if v.starts_with("#") {
+        // One colour is a plain ground, and three put the second in the middle.
+        let some = v.split(",")
+        if some.len() > 3 { fail Bad { why: "background takes up to three colours, like #0E4D64,#7FC8B8." } }
+        l.start = hex("background", some[0].trim())?
+        l.end = hex("background", some[some.len() - 1].trim())?
+        l.middle = if some.len() == 3 { hex("background", some[1].trim())? } else { NONE }
+        l.ground = .Colors
+    } else if rolling.shade.known(v) is .Some(id) {
+        l.shade(id)
+    } else { fail Bad { why: "There's no background called $v." } }
+}
+
+fn set_shape(mut l: Look, v: str) fails { Bad } {
+    for s in SHAPES {
+        if std.text.eq_ignore_ascii_case(s.0, v) {
+            l.shape = s.1
+            l.width = 0
+            l.height = 0
+            return
+        }
+    }
+    fail Bad { why: "shape is 16:9, 4:3, 1:1, 9:16, 21:9 or fit." }
+}
+
+fn set_size(mut l: Look, v: str) fails { Bad } {
+    let two = v.split("x")
+    let w = if two.len() == 2 { std.num.parse_u64(two[0]) ?? 0 } else { 0 }
+    let h = if two.len() == 2 { std.num.parse_u64(two[1]) ?? 0 } else { 0 }
+    if w < 320 || h < 320 || w > 7680 || h > 7680 || w % 2 != 0 || h % 2 != 0 {
+        fail Bad { why: "size takes even numbers from 320 to 7680, like 1920x1080." }
+    }
+    l.width = w
+    l.height = h
+}
+
+fn set_caption_place(mut l: Look, v: str) fails { Bad } {
+    if v.contains(",") {
+        let two = v.split(",")
+        l.caption_x = number("caption-place", two[0].trim(), 0.0, 1.0)?
+        l.caption_y = number("caption-place", two[1].trim(), 0.0, 1.0)?
+        l.caption_place = .Spot
+    } else { l.caption_place = choice("caption-place", PLACES, v)? }
+}
+
+/// Changes one setting by its written name.
+pub fn Look.set(mut l: Look, name: str, v: str) fails { Bad } {
+    if name.starts_with("shader.") && name.len() > 7 {
+        l.tune(name[7..name.len()].clone(), v)
+        return
+    }
+    if name.starts_with("effect.") && name.len() > 7 {
+        l.effect_tune(name[7..name.len()].clone(), v)
+        return
+    }
+    match name {
+        "preset" => l.base = v.clone()
+        "shader" => {
+            let .Some(id) = rolling.shade.known(v) else { fail Bad { why: "There's no shader called $v." } }
+            l.shade(id)
+        }
+        "effect" => set_effect(mut l, v)?
+        "background" => set_background(mut l, v)?
+        "shape" => set_shape(mut l, v)?
+        "size" => set_size(mut l, v)?
+        "side" => l.side = number(name, v, 320.0, 2160.0)?.to_u64()
+        "fps" => l.fps = number(name, v, 24.0, 60.0)?.to_u64()
+        "angle" => l.angle = number(name, v, 0.0, 360.0)?
+        "glow" => l.glow = number(name, v, 0.0, 1.0)?
+        "blur" => l.blur = number(name, v, 0.0, 0.1)?
+        "dim" => l.dim = number(name, v, 0.0, 0.9)?
+        "padding" => l.padding = number(name, v, 0.0, 0.4)?
+        "corners" => l.corners = number(name, v, 0.0, 60.0)?
+        "shadow" => l.shadow = number(name, v, 0.0, 1.0)?
+        "rim" => l.rim = number(name, v, 0.0, 1.0)?
+        "softness" => l.softness = number(name, v, 0.0, 0.08)?
+        "zoom" => l.zoom = number(name, v, 1.0, 5.0)?
+        "move-time" => l.move_time = number(name, v, 0.2, 4.0)?
+        "stay" => l.stay = number(name, v, 0.2, 10.0)?
+        "curve" => l.curve = choice(name, CURVES, v)?
+        "smear" => l.smear = number(name, v, 0.0, 1.0)?
+        "camera" => {
+            let .Some(p) = rolling.space.angle(v) else {
+                fail Bad {
+                    why: "camera is one of ${std.text.join([plain(a.0) for a in rolling.space.ANGLES], ", ")}."
+                }
+            }
+            l.pose = p
+        }
+        "camera-turn" => l.pose.turn = number(name, v, 0.0 - rolling.space.FURTHEST, rolling.space.FURTHEST)?
+        "camera-tilt" => l.pose.tilt = number(name, v, 0.0 - rolling.space.FURTHEST, rolling.space.FURTHEST)?
+        "camera-roll" => l.pose.roll = number(name, v, -45.0, 45.0)?
+        "camera-x" => l.pose.x = number(name, v, -1.0, 1.0)?
+        "camera-y" => l.pose.y = number(name, v, -1.0, 1.0)?
+        "camera-size" => l.pose.size = number(name, v, 0.2, 4.0)?
+        "camera-lens" => l.pose.lens = number(name, v, 16.0, 135.0)?
+        "tone" => l.tone = choice(name, TONES, v)?
+        "bloom" => l.bloom = number(name, v, 0.0, 1.0)?
+        "sweep" => l.sweep = number(name, v, 0.0, 1.0)?
+        "edge-blur" => l.edge_blur = number(name, v, 0.0, 1.0)?
+        "vignette" => l.vignette = number(name, v, 0.0, 1.0)?
+        "grain" => l.grain = number(name, v, 0.0, 1.0)?
+        "pauses" => l.pauses = choice(name, PAUSES, v)?
+        "pause-over" => l.pause_over = number(name, v, 0.8, 60.0)?
+        "speed" => l.speed = number(name, v, 0.25, 8.0)?
+        "window-buttons" => l.window_buttons = switch(name, v)?
+        "pointer" => l.pointer = number(name, v, 0.0, 5.0)?
+        "smoothing" => l.smoothing = number(name, v, 0.0, 1.0)?
+        "resting" => l.resting = switch(name, v)?
+        "keys" => l.keys = switch(name, v)?
+        "key-size" => l.key_size = number(name, v, 0.015, 0.09)?
+        "clicks" => l.clicks = switch(name, v)?
+        "captions" => l.captions = switch(name, v)?
+        "caption-size" => l.caption_size = number(name, v, 0.015, 0.09)?
+        "caption-place" => set_caption_place(mut l, v)?
+        "caption-font" => l.caption_font = if v == "system" { "" } else { v.clone() }
+        "caption-weight" => {
+            let _ = choice(name, WEIGHTS, v)?
+            for i in 0..WEIGHTS.len() { if plain(WEIGHTS[i].0) == plain(v) { l.caption_weight = i } }
+        }
+        "caption-color" => l.caption_color = hex(name, v)?
+        "caption-lit" => l.caption_lit = hex(name, v)?
+        "caption-ahead" => l.caption_ahead = number(name, v, 0.0, 1.0)?
+        "caption-plate" => l.caption_plate = hex(name, v)?
+        "caption-solid" => l.caption_solid = number(name, v, 0.0, 1.0)?
+        "sound-level" => l.sound_level = number(name, v, 0.0, 2.0)?
+        "voice" => l.voice = switch(name, v)?
+        "voice-level" => l.voice_level = number(name, v, 0.0, 2.0)?
+        "under" => l.under = number(name, v, 0.0, 1.0)?
+        "codec" => l.codec = choice(name, CODECS, v)?
+        "quality" => l.quality = choice(name, QUALITIES, v)?
+        "sound" => l.sound = switch(name, v)?
+        _ => fail Bad { why: "There's no setting called $name." }
+    }
+}
+
+fn on(b: bool) -> str { if b { "on" } else { "off" } }
+
+/// A number as people write it: 30, not 30.0, and never more than it is.
+pub fn said(v: f64) -> str {
+    let s = short(std.f64.floor(v * 100.0 + 0.0001) / 100.0)
+    if s.ends_with(".0") { s[0..s.len() - 2].clone() } else { s }
+}
+pub fn short(v: f64) -> str { "${std.f64.round(v * 10000.0) / 10000.0}" }
+
+/// Every setting, as name and value, in an order that reads back to the same look.
+pub fn Look.pairs(l: Look) -> Vec<(str, str)> {
+    let shape = "16:9"
+    for s in SHAPES { if s.1 == l.shape { shape = s.0.clone() } }
+    let out: Vec<(str, str)> = []
+    if !l.base.is_empty() { out.push(("preset", l.base.clone())) }
+    out.push(("shape", move shape))
+    out.push(("side", "${l.side}"))
+    out.push(("fps", "${l.fps}"))
+    if l.width > 0 && l.height > 0 { out.push(("size", "${l.width}x${l.height}")) }
+    // Every choice is kept, so switching between them loses nothing. The last named is the one that shows.
+    out.push(("shader", l.shader.clone()))
+    for t in l.tuned { out.push(("shader.${t.name}", t.value.clone())) }
+    out.push(("background", PRESETS[l.preset].0.clone()))
+    out.push(
+        (
+            "background",
+            if l.middle == NONE {
+                "${kit.hex_text(l.start)},${kit.hex_text(l.end)}"
+            } else {
+                "${kit.hex_text(l.start)},${kit.hex_text(l.middle)},${kit.hex_text(l.end)}"
+            },
+        ),
+    )
+    if !l.picture.is_empty() { out.push(("background", l.picture.clone())) }
+    match l.ground {
+        .Preset => out.push(("background", PRESETS[l.preset].0.clone()))
+        .Colors => out.push(("background", "colours"))
+        .Shader => out.push(("background", "shader"))
+        .Picture => out.push(("background", "picture"))
+        .Wallpaper => out.push(("background", "desktop"))
+        .Nothing => out.push(("background", "none"))
+    }
+    out.push(("angle", short(l.angle)))
+    out.push(("glow", short(l.glow)))
+    out.push(("blur", short(l.blur)))
+    out.push(("dim", short(l.dim)))
+    out.push(("padding", short(l.padding)))
+    out.push(("corners", short(l.corners)))
+    out.push(("shadow", short(l.shadow)))
+    out.push(("softness", short(l.softness)))
+    out.push(("rim", short(l.rim)))
+    out.push(("zoom", short(l.zoom)))
+    out.push(("curve", chosen(CURVES, l.curve)))
+    out.push(("smear", short(l.smear)))
+    out.push(("camera-turn", short(l.pose.turn)))
+    out.push(("camera-tilt", short(l.pose.tilt)))
+    out.push(("camera-roll", short(l.pose.roll)))
+    out.push(("camera-x", short(l.pose.x)))
+    out.push(("camera-y", short(l.pose.y)))
+    out.push(("camera-size", short(l.pose.size)))
+    out.push(("camera-lens", short(l.pose.lens)))
+    out.push(("tone", chosen(TONES, l.tone)))
+    out.push(("bloom", short(l.bloom)))
+    out.push(("sweep", short(l.sweep)))
+    out.push(("edge-blur", short(l.edge_blur)))
+    out.push(("vignette", short(l.vignette)))
+    out.push(("grain", short(l.grain)))
+    out.push(("effect", if l.effect.is_empty() { "none" } else { l.effect.clone() }))
+    for t in l.effect_tuned { out.push(("effect.${t.name}", t.value.clone())) }
+    out.push(("pauses", chosen(PAUSES, l.pauses)))
+    out.push(("pause-over", short(l.pause_over)))
+    out.push(("speed", short(l.speed)))
+    out.push(("window-buttons", on(l.window_buttons)))
+    out.push(("move-time", short(l.move_time)))
+    out.push(("stay", short(l.stay)))
+    out.push(("pointer", short(l.pointer)))
+    out.push(("smoothing", short(l.smoothing)))
+    out.push(("resting", on(l.resting)))
+    out.push(("clicks", on(l.clicks)))
+    out.push(("keys", on(l.keys)))
+    out.push(("key-size", short(l.key_size)))
+    out.push(("captions", on(l.captions)))
+    out.push(("caption-size", short(l.caption_size)))
+    // The spot is kept too, so choosing another place loses nothing.
+    out.push(("caption-place", "${short(l.caption_x)},${short(l.caption_y)}"))
+    out.push(("caption-place", chosen(PLACES, l.caption_place)))
+    out.push(("caption-font", if l.caption_font.is_empty() { "system" } else { l.caption_font.clone() }))
+    out.push(("caption-weight", plain(WEIGHTS[l.caption_weight].0)))
+    out.push(("caption-color", kit.hex_text(l.caption_color)))
+    out.push(("caption-lit", kit.hex_text(l.caption_lit)))
+    out.push(("caption-ahead", short(l.caption_ahead)))
+    out.push(("caption-plate", kit.hex_text(l.caption_plate)))
+    out.push(("caption-solid", short(l.caption_solid)))
+    out.push(("sound", on(l.sound)))
+    out.push(("sound-level", short(l.sound_level)))
+    out.push(("voice", on(l.voice)))
+    out.push(("voice-level", short(l.voice_level)))
+    out.push(("under", short(l.under)))
+    out.push(("codec", chosen(CODECS, l.codec)))
+    out.push(("quality", chosen(QUALITIES, l.quality)))
+    out
+}
+
+/// One setting to a line, for a file.
+pub fn Look.write(l: Look) -> str {
+    let out = ""
+    for p in l.pairs() { out.push("${p.0} ${p.1}\n") }
+    out
+}
+
+/// Brings together two looks that were both changed from `base`. Where both changed one setting, ours stays.
+pub fn Look.merged(ours: Look, base: Look, theirs: Look) -> Look {
+    if ours == base { return theirs.clone() }
+    if theirs == base { return ours.clone() }
+    let was = base.write().lines()
+    let text = ""
+    for line in ours.write().lines() {
+        if !was.contains(line) {
+            text.push(line)
+            text.push("\n")
+        }
+    }
+    let both = read(text, theirs)
+    // Taking a preset off writes no line.
+    if ours.base != base.base { both.base = ours.base.clone() }
+    both
+}
+
+/// Reads settings over `base`. A line that means nothing here is passed over, so a file from
+/// another version still opens.
+pub fn read(text: str, base: Look) -> Look {
+    let l = base.clone()
+    for line in text.lines() {
+        let at = line.find(" ") catch { NotFound { .. } => continue }
+        // Written by hand, one line can be a slip: the rest still counts.
+        l.set(line[0..at].clone(), line[at + 1..line.len()].trim()) catch { Bad { .. } => continue }
+    }
+    l
+}

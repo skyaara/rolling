@@ -16,7 +16,10 @@ pub const SHEEN_PX: (u64, u64) = (1280, 80)
 pub fn sheen_slot() -> Option<ui.ExternalSlot> { ui.ExternalSlot.new(SHEEN) }
 
 /// From 0 at `a` to 1 at `b`, gently at both ends.
-fn eased(a: f32, b: f32, x: f32) -> f32 { let k = ui.clamp01((x - a) / (b - a)); k * k * (3.0 - 2.0 * k) }
+fn eased(a: f32, b: f32, x: f32) -> f32 {
+    let k = ui.clamp01((x - a) / (b - a))
+    k * k * (3.0 - 2.0 * k)
+}
 
 /// Light over 0 and shade under it, `x` points from the left and `t` of the way down.
 pub fn lamp(x: f32, t: f32) -> f32 {
@@ -56,5 +59,7 @@ pub fn sheen_pixels() -> Vec<u8> {
 /// whatever has the colour, the edge and the corners, which has to cut off what is over them.
 pub fn sheen<Msg>(mut v: ui.View<Msg>, tall: f32, much: f32) {
     let .Some(slot) = sheen_slot() else { return }
-    v.image_styled("sheen", ui.Size { w: SHEEN_W, h: tall }, ui.ImageId.external(slot), v.style(ui.Style { opacity: much }))
+    v.image_styled(
+        "sheen", ui.Size { w: SHEEN_W, h: tall }, ui.ImageId.external(slot), v.style(ui.Style { opacity: much })
+    )
 }

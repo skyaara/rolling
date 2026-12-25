@@ -1,0 +1,191 @@
+/// The screens for making a recording: choosing what to film, and filming it.
+namespace rolling.studio
+
+/// The narrowest a window's card gets. The cards share the width of the stage between them.
+const CARD_W: f32 = 208.0
+const CARD_H: f32 = 136.0
+
+/// One permission that is missing, and the way to give it.
+fn missing(mut v: ui.View<Msg>, key: str, text: str, which: u64) {
+    v.row(key, ui.Box {
+        h: .Fixed(BAR)
+        align: .Center
+        gap: kit.CLEAR
+        style: v.style(ui.Style { pad: ui.Insets.xy(EDGE, 0.0), bg: .Some(kit.ink(kit.FILL)) })
+    }) { mut v =>
+        kit.mark(mut v, "mark", "exclamationmark.triangle", kit.SMALL, kit.ink(kit.WARN))
+        kit.words(mut v, "say", text, kit.TEXT, ui.FACE_REGULAR, kit.INK)
+        v.space()
+        kit.button(mut v, "open", "Open System Settings", .Soft, .Hug, false, .Allow(which))
+    }
+    kit.rule(mut v, "$key edge")
+}
+
+fn choosing(s: State, mut v: ui.View<Msg>, left: f32) {
+    // The way windows are set out moves to a bar of its own when the header hasn't room for it.
+    let several = s.picked.len() > 1
+    let roomy = s.w - past(left) >= 840.0
+    kit.bar(mut v, "header", kit.TIGHT, header_from(s, left), EDGE) { mut v =>
+        list_back(s, mut v)
+        title(mut v, if s.picked.len() > 1 { "Film ${s.picked.len()} windows" } else { "Choose what to film" })
+        v.space()
+        if several && roomy {
+            layouts(s, mut v)
+        }
+        kit.choice_icon(
+            mut v,
+            "sound",
+            if s.hearing { "Leave out its sound" } else { "Record its sound" },
+            if s.hearing { "speaker.wave.2" } else { "speaker.slash" },
+            .Bare,
+            false,
+            false,
+            .Hearing,
+        )
+        kit.button(mut v, "script", "Use a script", .Bare, .Hug, false, .BrowseScript)
+        kit.button(mut v, "leave", "Cancel", .Bare, .Hug, false, .Leave)
+        kit.button(mut v, "film", "Film", .Main(s.settings.accent), .Fixed(60.0), s.picked.is_empty(), .Film)
+    }
+    kit.rule(mut v, "header-edge")
+    if several && !roomy {
+        kit.bar(mut v, "ways", kit.CLEAR, EDGE, EDGE) { mut v =>
+            kit.words(mut v, "name", "Set them out", kit.TEXT, ui.FACE_REGULAR, kit.SOFT)
+            layouts(s, mut v)
+        }
+        kit.rule(mut v, "ways-edge")
+    }
+    if !s.may_film { missing(mut v, "no screen", "Rolling needs Screen Recording turned on", 0) }
+    let room = s.w - past(left) - EDGE * 2.0
+    let each = std.num.max(1u64, ((room + EDGE) / (CARD_W + EDGE)).to_u64())
+    // To half a point, so that the last one ends where the bar above does.
+    let wide = std.f32.floor((room - EDGE * (each - 1).to_f32()) / each.to_f32() * 2.0) / 2.0
+    let high = std.f32.floor(wide * CARD_H / CARD_W)
+    let n = s.windows.len() + if s.may_film { 1 } else { 0 }
+    v.scroll("windows", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(kit.ink(kit.PIT)) }) }) { mut v =>
+        v.col("cards", ui.Box { gap: kit.WIDE, style: v.style(ui.Style { pad: ui.Insets.all(EDGE) }) }) { mut v =>
+            for row in 0..(n + each - 1) / each {
+                v.row_ix(row, ui.Box { gap: EDGE }) { mut v =>
+                    for i in row * each..std.num.min(n, row * each + each) { film_card(s, mut v, i, wide, high) }
+                }
+            }
+        }
+    }
+}
+
+/// How several windows are set out.
+fn layouts(s: State, mut v: ui.View<Msg>) {
+    kit.segments(mut v, "layout", "Layout", [x.0.clone() for x in LAYOUTS], s.layout, 264.0) { i => .Layout(i) }
+}
+
+fn film_card(s: State, mut v: ui.View<Msg>, i: u64, wide: f32, high: f32) {
+    let whole = i == s.windows.len()
+    let id = if whole { WHOLE } else { s.windows[i].id }
+    let name = if whole { "Whole screen" } else { s.windows[i].app.clone() }
+    let about = if whole {
+        "Every window and the menu bar"
+    } else if s.windows[i].title.is_empty() {
+        "${s.windows[i].width.to_u64()} × ${s.windows[i].height.to_u64()}"
+    } else {
+        s.windows[i].title.clone()
+    }
+    let on = s.picked.contains(id)
+    let seen = ui.ImageId.none()
+    for g in s.glimpses { if g.0 == id { seen = g.1 } }
+    v.stack("card $id", ui.Box {
+        w: .Fixed(wide), style: v.style(ui.Style { fade_enter: true, enter_dy: 10.0, transition: kit.appear() })
+    }) { mut v =>
+        let press = v.scope_id().child("pick")
+        let glow = ui.clamp01(v.spring("lit", if v.is_hovered(press) { 1.0 } else { 0.0 }, kit.touch()))
+        let k = ui.clamp01(v.spring("on", if on { 1.0 } else { 0.0 }, kit.touch()))
+        v.col("inside", ui.Box { gap: kit.NEAR }) { mut v =>
+            v.col("frame", ui.Box {
+                h: .Fixed(high), align: .Center, justify: .Center, style: v.style(ui.Style {
+                    radius: kit.OUTER, bg: .Some(
+                        kit.mix(kit.SHELL, kit.FILL, std.f32.max(glow, k))
+                    ), clip_children: true
+                    border_w: 1.0 + k, border: .Some(
+                        kit.blend(kit.mix(kit.LINE, kit.EDGE_OVER, glow), kit.ink(kit.INK), k)
+                    )
+                })
+            }) { mut v =>
+                v.decorative()
+                if seen.raw != 0 {
+                    v.image_styled(
+                        "picture",
+                        ui.Size { w: wide - kit.WIDE, h: high - kit.WIDE },
+                        seen,
+                        v.style(ui.Style { fade_enter: true, transition: kit.appear() }),
+                    )
+                } else {
+                    kit.mark(mut v, "mark", if whole { "display" } else { "macwindow" }, kit.LARGE, kit.ink(kit.FAINT))
+                }
+            }
+            kit.cut(mut v, "name", name, kit.TEXT, ui.FACE_MEDIUM, kit.INK)
+            kit.cut(mut v, "about", about, kit.LABEL, ui.FACE_REGULAR, kit.SOFT)
+        }
+        kit.press(mut v, "pick", "$name, $about", kit.OUTER, .Choose(id))
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+    }
+}
+
+fn filming(s: State, mut v: ui.View<Msg>, left: f32) {
+    kit.bar(mut v, "header", kit.TIGHT, std.f32.max(EDGE, start_of(s, left)), EDGE) { mut v =>
+        title(mut v, "Filming ${s.app}")
+    }
+    kit.rule(mut v, "header-edge")
+    v.col("time", ui.Box {
+        h: .Fill
+        align: .Center
+        justify: .Center
+        gap: kit.APART
+        style: v.style(ui.Style { bg: .Some(kit.ink(kit.PIT)) })
+    }) { mut v =>
+        if s.rolling {
+            digits(mut v, clock(s.now - s.began))
+        } else {
+            kit.words(
+                mut v, "starting", if s.stopping { "Saving" } else { "Starting" }, kit.DISPLAY, ui.FACE_LIGHT, kit.SOFT
+            )
+        }
+        kit.words(
+            mut v,
+            "hint",
+            if s.scripted {
+                "The script is doing the work. You can stop it at any time."
+            } else {
+                "Click in ${s.app.replace(" and ", " or ")} and the camera will zoom in there"
+            },
+            kit.TEXT,
+            ui.FACE_REGULAR,
+            kit.SOFT,
+        )
+        kit.button(
+            mut v,
+            "stop",
+            "Stop",
+            .Main(s.settings.accent),
+            .Fixed(112.0),
+            s.stopping || !s.rolling && !s.scripted,
+            .Stop,
+        )
+    }
+}
+
+/// A time whose digits rise into place as they change, each keeping its own width.
+fn digits(mut v: ui.View<Msg>, text: str) {
+    v.row("digits", ui.Box { w: .Hug }) { mut v =>
+        let n = text.len()
+        for i in 0..n {
+            let one = text[i..i + 1].clone()
+            // Counted from the right, so a digit stays itself when the time grows longer.
+            v.stack("d${n - i}", ui.Box { w: .Fixed(if one == ":" { 15.0 } else { 31.0 }), h: .Fixed(48.0) }) { mut v =>
+                v.text_box("n$one", one, .Fill, .Fixed(48.0), v.style(ui.Style {
+                    font: ui.Font.aligned(
+                        kit.DISPLAY, ui.FACE_LIGHT, .Center
+                    ), color: .Some(kit.ink(kit.INK)), fade_enter: true, enter_dy: 14.0
+                    transition: .Curve(ui.motion.Spring { duration: 0.34, bounce: 0.1 })
+                }))
+            }
+        }
+    }
+}

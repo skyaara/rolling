@@ -1,0 +1,105 @@
+/// Works out what is on the timeline from the edit.
+namespace rolling.studio
+
+/// Works out what is on the timeline and where, after any change to the edit.
+fn lay_out(mut s: State) {
+    if s.player.is_empty() { return }
+    let p = s.player[0].time
+    s.clips = p.clips.clone()
+    s.spans = p.spans.clone()
+    let all: Vec<Block> = []
+    lay_zooms(s, p, mut all)
+    for i in 0..s.edit.cams.len() {
+        let c = s.edit.cams[i]
+        for x in p.shown(c.start, c.end) {
+            all.push(Block {
+                pick: .Cam(i)
+                lane: .Cams
+                from: x.from
+                to: x.to
+                text: if c.path.is_empty() { angle_name(c.pose) } else { "" }
+                mine: true
+            })
+        }
+    }
+    for i in 0..s.edit.titles.len() {
+        let t = s.edit.titles[i].clone()
+        for x in p.shown(t.start, t.end) {
+            all.push(Block {
+                pick: .Title(i)
+                lane: .Titles
+                from: x.from
+                to: x.to
+                text: rolling.letters.plainly(t).replace("\n", " ")
+                mine: true
+            })
+        }
+    }
+    lay_words(s, p, mut all)
+    for i in 0..s.edit.music.len() {
+        let m = s.edit.music[i].clone()
+        if m.at < s.seconds {
+            all.push(Block {
+                pick: .Music(i)
+                lane: .Music
+                from: m.at
+                to: std.f64.min(s.seconds, m.at + m.seconds)
+                text: m.name
+                mine: true
+            })
+        }
+    }
+    for l in LANES { stack_up(mut all, l) }
+    s.blocks = all
+    // Rows that came or went leave the others more room, or less.
+    s.grown = grown(s)
+}
+
+/// The zooms on clicks, and your own.
+fn lay_zooms(s: State, p: rolling.clock.Clock, mut all: Vec<Block>) {
+    for i in 0..s.autos.len() {
+        for x in p.shown(s.autos[i].start, s.autos[i].end) {
+            all.push(Block { pick: .Auto(i), lane: .Zooms, from: x.from, to: x.to, text: "Click", mine: false })
+        }
+    }
+    for i in 0..s.edit.zooms.len() {
+        let z = s.edit.zooms[i]
+        for x in p.shown(z.start, z.end) {
+            all.push(Block {
+                pick: .Zoom(i)
+                lane: .Zooms
+                from: x.from
+                to: x.to
+                text: "${tenths(if z.scale > 0.0 { z.scale } else { s.look.zoom })}×"
+                mine: true
+            })
+        }
+    }
+}
+
+/// What is said, and the captions that nobody says.
+fn lay_words(s: State, p: rolling.clock.Clock, mut all: Vec<Block>) {
+    for i in 0..s.edit.lines.len() {
+        let l = s.edit.lines[i].clone()
+        // What is said goes on whatever is cut under it.
+        if rolling.words.heard_at(s.edit, p, i) is .Some(at) {
+            all.push(Block { pick: .Line(i), lane: .Words, from: at, to: at + l.seconds, text: l.text, mine: true })
+        }
+    }
+    for i in 0..s.edit.captions.len() {
+        let c = s.edit.captions[i].clone()
+        // Those said aloud belong to their line.
+        if rolling.words.is_said(s.edit.lines, c) { continue }
+        for x in p.shown(c.start, c.end) {
+            all.push(Block {
+                pick: .Caption(i), lane: .Words, from: x.from, to: x.to, text: c.text.clone(), mine: true
+            })
+        }
+    }
+}
+
+/// The name of the ready-made angle a pose is at, or what it is instead.
+fn angle_name(p: rolling.space.Pose) -> str {
+    for a in rolling.space.ANGLES { if rolling.space.angle(a.0) is .Some(q) { if q == p { return a.0.clone() } } }
+    if p.is_flat() { "Front" } else { "Custom" }
+}

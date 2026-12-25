@@ -1,0 +1,251 @@
+/// Pictures as Core Image layers: made from a file, a buffer or a texture, moved, cut, faded, and laid
+/// over each other. Core Image counts up from the bottom left; callers convert from the canvas's top left.
+namespace rolling.image
+
+fn ci(name: str) -> rolling.mac.Obj needs { rolling.mac.C } {
+    rolling.mac.C.with(
+        rolling.mac.C.class(c"CIFilter"), rolling.mac.C.sel(c"filterWithName:"), rolling.mac.string(name)
+    )
+}
+
+fn set(f: rolling.mac.Obj, key: str, v: rolling.mac.Obj) needs { rolling.mac.C } {
+    let _ = rolling.mac.C.with2(f, rolling.mac.C.sel(c"setValue:forKey:"), v, rolling.mac.string(key))
+}
+
+fn out(f: rolling.mac.Obj) -> rolling.mac.Obj needs { rolling.mac.C } {
+    rolling.mac.C.get(f, rolling.mac.C.sel(c"outputImage"))
+}
+
+fn point(x: f64, y: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    rolling.mac.C.set2_f64(rolling.mac.C.class(c"CIVector"), rolling.mac.C.sel(c"vectorWithX:Y:"), x, y)
+}
+
+fn four(a: f64, b: f64, c: f64, d: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    rolling.mac.C.set4_f64(rolling.mac.C.class(c"CIVector"), rolling.mac.C.sel(c"vectorWithX:Y:Z:W:"), a, b, c, d)
+}
+
+fn color(r: f64, g: f64, b: f64, a: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    rolling.mac.C.set4_f64(
+        rolling.mac.C.class(c"CIColor"), rolling.mac.C.sel(c"colorWithRed:green:blue:alpha:"), r, g, b, a
+    )
+}
+
+fn tint(rgb: u64, alpha: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let c = kit.rgb(rgb)
+    color(c.r, c.g, c.b, alpha)
+}
+
+/// One colour, going on for ever.
+fn flood(ink: rolling.mac.Obj) -> rolling.mac.Obj needs { rolling.mac.C } {
+    rolling.mac.C.with(rolling.mac.C.class(c"CIImage"), rolling.mac.C.sel(c"imageWithColor:"), ink)
+}
+
+/// A picture whose edges go on for ever.
+fn endless(i: rolling.mac.Obj) -> rolling.mac.Obj needs { rolling.mac.C } {
+    rolling.mac.C.get(i, rolling.mac.C.sel(c"imageByClampingToExtent"))
+}
+
+pub fn crop(i: rolling.mac.Obj, x: f64, y: f64, w: f64, h: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    rolling.mac.C.set_rect(i, rolling.mac.C.sel(c"imageByCroppingToRect:"), rolling.mac.Rect { x, y, w, h })
+}
+
+pub fn over(top: rolling.mac.Obj, under: rolling.mac.Obj) -> rolling.mac.Obj needs { rolling.mac.C } {
+    rolling.mac.C.with(top, rolling.mac.C.sel(c"imageByCompositingOverImage:"), under)
+}
+
+/// Scales about the origin, then moves.
+pub fn place(i: rolling.mac.Obj, scale: f64, x: f64, y: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    rolling.mac.C.set_affine(i, rolling.mac.C.sel(c"imageByApplyingTransform:"), rolling.mac.Affine {
+        a: scale, b: 0.0, c: 0.0, d: scale, tx: x, ty: y
+    })
+}
+
+pub fn fade(i: rolling.mac.Obj, alpha: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let f = ci("CIColorMatrix")
+    set(f, "inputImage", i)
+    set(f, "inputAVector", four(0.0, 0.0, 0.0, alpha))
+    out(f)
+}
+
+pub fn masked(
+    top: rolling.mac.Obj, under: rolling.mac.Obj, mask: rolling.mac.Obj
+) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let f = ci("CIBlendWithAlphaMask")
+    set(f, "inputImage", top)
+    set(f, "inputBackgroundImage", under)
+    set(f, "inputMaskImage", mask)
+    out(f)
+}
+
+/// The one colour space everything is read, mixed and written in. Reading and writing in the same
+/// space leaves the recording's colours exactly as they were.
+pub fn space() -> rolling.mac.Obj needs { rolling.mac.C } {
+    rolling.mac.C.cf_autorelease(rolling.mac.C.srgb(rolling.mac.string("kCGColorSpaceSRGB")))
+}
+
+pub fn from_buffer(b: rolling.mac.Obj) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let options = rolling.mac.dict()
+    rolling.mac.put(options, "CIImageColorSpace", space())
+    rolling.mac.C.with2(
+        rolling.mac.C.class(c"CIImage"), rolling.mac.C.sel(c"imageWithCVPixelBuffer:options:"), b, options
+    )
+}
+
+/// What was drawn into a texture. Metal counts rows from the top, so it is turned over.
+pub fn from_texture(t: rolling.mac.Obj, h: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let options = rolling.mac.dict()
+    rolling.mac.put(options, "CIImageColorSpace", space())
+    let i = rolling.mac.C.with2(
+        rolling.mac.C.class(c"CIImage"), rolling.mac.C.sel(c"imageWithMTLTexture:options:"), t, options
+    )
+    rolling.mac.C.set_affine(i, rolling.mac.C.sel(c"imageByApplyingTransform:"), rolling.mac.Affine {
+        a: 1.0, b: 0.0, c: 0.0, d: -1.0, tx: 0.0, ty: h
+    })
+}
+
+/// Smears a picture along a move of (`dx`, `dy`) pixels, and in or out from (`x`, `y`) by `grow`.
+pub fn smeared(
+    i: rolling.mac.Obj, dx: f64, dy: f64, grow: f64, x: f64, y: f64, w: f64, h: f64
+) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let all = i
+    let far = std.f64.hypot(dx, dy)
+    if far > 1.5 {
+        let f = ci("CIMotionBlur")
+        set(f, "inputImage", endless(all))
+        set(f, "inputRadius", rolling.mac.real(far / 2.0))
+        set(f, "inputAngle", rolling.mac.real(std.f64.atan2(dy, dx)))
+        all = out(f)
+    }
+    if std.f64.abs(grow) > 0.003 {
+        let f = ci("CIZoomBlur")
+        set(
+            f,
+            "inputImage",
+            if far > 1.5 { all } else { endless(all) },
+        )
+        set(f, "inputCenter", point(x, y))
+        set(f, "inputAmount", rolling.mac.real(std.f64.abs(grow) * 100.0))
+        all = out(f)
+    }
+    crop(all, 0.0, 0.0, w, h)
+}
+
+pub fn from_file(path: str) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let options = rolling.mac.dict()
+    rolling.mac.put(options, "CIImageColorSpace", space())
+    rolling.mac.C.with2(
+        rolling.mac.C.class(c"CIImage"),
+        rolling.mac.C.sel(c"imageWithContentsOfURL:options:"),
+        rolling.mac.file_url(path),
+        options,
+    )
+}
+
+/// A picture from a file the right way up, or nothing.
+pub fn upright(path: str) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let options = rolling.mac.dict()
+    rolling.mac.put(options, "CIImageApplyOrientationProperty", rolling.mac.yes())
+    let i = rolling.mac.C.with2(
+        rolling.mac.C.class(c"CIImage"),
+        rolling.mac.C.sel(c"imageWithContentsOfURL:options:"),
+        rolling.mac.file_url(path),
+        options,
+    )
+    if i.raw == 0 || extent(i).w < 1.0 || extent(i).h < 1.0 { rolling.mac.NIL } else { cornered(i) }
+}
+
+/// How large a picture is, and where its bottom left is.
+pub fn extent(i: rolling.mac.Obj) -> rolling.mac.Rect needs { rolling.mac.C } {
+    rolling.mac.C.get_rect(i, rolling.mac.C.sel(c"extent"))
+}
+
+/// The same picture with its corner at 0.
+fn cornered(i: rolling.mac.Obj) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let e = extent(i)
+    if e.x == 0.0 && e.y == 0.0 { i } else { place(i, 1.0, 0.0 - e.x, 0.0 - e.y) }
+}
+
+/// A picture turned the way it was held.
+pub fn turned(i: rolling.mac.Obj, way: i32) -> rolling.mac.Obj needs { rolling.mac.C } {
+    if way == 1 { i } else { cornered(rolling.mac.C.facing(i, rolling.mac.C.sel(c"imageByApplyingOrientation:"), way)) }
+}
+
+/// One colour, `w` by `h`.
+pub fn plain(rgb: u64, alpha: f64, w: f64, h: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    crop(flood(tint(rgb, alpha)), 0.0, 0.0, w, h)
+}
+
+/// A picture gone soft, for as far as it reaches past its own edges.
+pub fn softened(i: rolling.mac.Obj, radius: f64) -> rolling.mac.Obj needs { rolling.mac.C } { blurred(i, radius) }
+
+fn blurred(i: rolling.mac.Obj, radius: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let f = ci("CIGaussianBlur")
+    set(f, "inputImage", i)
+    set(f, "inputRadius", rolling.mac.real(radius))
+    out(f)
+}
+
+pub fn empty() -> rolling.mac.Obj needs { rolling.mac.C } {
+    rolling.mac.C.get(rolling.mac.C.class(c"CIImage"), rolling.mac.C.sel(c"emptyImage"))
+}
+
+/// A part of a flat picture as the 3D camera sees it. What it brings nearer is drawn `fine` times
+/// as large first, so that nothing is lost when it is stretched.
+pub fn seen(
+    flat: rolling.mac.Obj, m: rolling.space.Plane, part: rolling.space.Part, fine: f64 = 1.0
+) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let p = m.ahead(part)
+    let (x0, y0) = (std.f64.floor(p.x0), std.f64.floor(p.y0))
+    let (x1, y1) = (std.f64.ceil(p.x1), std.f64.ceil(p.y1))
+    if x1 - x0 < 2.0 || y1 - y0 < 2.0 { return empty() }
+    if m.is_straight() {
+        // Seen straight on it is only larger and elsewhere, which needs no picture in between.
+        let (left, low) = m.at(x0, y0)
+        let (right, high) = m.at(x1, y1)
+        let (zx, zy) = m.at(0.0, 0.0)
+        return crop(place(flat, (right - left) / (x1 - x0), zx, zy), left, low, right - left, high - low)
+    }
+    let f = ci("CIPerspectiveTransform")
+    let i = if fine == 1.0 { flat } else { place(flat, fine, 0.0, 0.0) }
+    let (left, low, long, high) = (x0 * fine, y0 * fine, (x1 - x0) * fine, (y1 - y0) * fine)
+    set(
+        f,
+        "inputImage",
+        crop(
+            over(
+                i,
+                crop(flood(color(0.0, 0.0, 0.0, 0.0)), left, low, long, high),
+            ),
+            left,
+            low,
+            long,
+            high,
+        ),
+    )
+    for c in [
+        ("inputTopLeft", x0, y1), ("inputTopRight", x1, y1), ("inputBottomLeft", x0, y0), ("inputBottomRight", x1, y0)
+    ] {
+        let (x, y) = m.at(c.1, c.2)
+        set(f, c.0, point(x, y))
+    }
+    out(f)
+}
+
+/// The kind of pixels that are read back: red, green, blue and alpha, a byte each.
+pub fn rgba8() -> i32 needs { rolling.mac.C, std.Unsafe } {
+    std.ffi.Ptr.from_raw<i32>(rolling.mac.C.rgba8_at().raw()).read()
+}
+
+/// Saves a picture as a PNG. `false` when it couldn't be.
+pub fn save(context: rolling.mac.Obj, i: rolling.mac.Obj, to: str) -> bool needs { rolling.mac.C, std.Unsafe } {
+    rolling.mac.C.write_png(
+        context,
+        rolling.mac.C.sel(c"writePNGRepresentationOfImage:toURL:format:colorSpace:options:error:"),
+        i,
+        rolling.mac.file_url(to),
+        rgba8(),
+        space(),
+        rolling.mac.dict(),
+        0,
+    )
+}

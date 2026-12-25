@@ -1,0 +1,505 @@
+/// The macOS boundary. Everything foreign the app calls is declared here, by its C signature.
+///
+/// Objective-C methods go through `objc_msgSend`, declared once per argument shape. Structs are
+/// `move` so they cross by value: a bare struct parameter is a borrow, and C would see a pointer.
+namespace rolling.mac
+
+/// An Objective-C or CoreFoundation object. `raw == 0` is nil.
+@derive(Copy, Eq)
+@repr(transparent) pub struct Obj { pub raw: u64 }
+@derive(Copy)
+@repr(transparent) pub struct Sel { pub raw: u64 }
+
+@derive(Copy, Show) @repr(C) pub struct Point { pub x: f64, pub y: f64 }
+@derive(Copy, Show) @repr(C) pub struct Rect { pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
+@derive(Copy) @repr(C) pub struct Size { pub w: f64, pub h: f64 }
+@derive(Copy) @repr(C) pub struct Range { pub at: u64, pub length: u64 }
+@derive(Copy) @repr(C) pub struct Affine { pub a: f64, pub b: f64, pub c: f64, pub d: f64, pub tx: f64, pub ty: f64 }
+@derive(Copy) @repr(C) pub struct Time { pub value: i64, pub scale: i32, pub flags: u32, pub epoch: i64 }
+
+@derive(Copy) @repr(C) pub struct Span { pub start: Time, pub length: Time }
+
+pub const NIL: Obj = Obj { raw: 0 }
+/// Any kind of event.
+pub const EVERY: u64 = 0xFFFF_FFFF_FFFF_FFFF
+pub const BGRA: i64 = 1111970369
+/// How video is stored: brightness for each pixel, and colour for every four. '420v'
+pub const STORED: i64 = 875704438
+
+pub extern service C {
+    fn calloc(n: u64, size: u64) -> u64 = "calloc"
+    fn free(p: u64) = "free"
+    fn strlen(p: std.ffi.Ptr<u8>) -> u64 = "strlen"
+    fn usleep(us: u32) -> i32 = "usleep"
+    // Whose program macOS holds this one to be part of, and starting one that is nobody's but its own.
+    fn answers_for(pid: i32) -> i32 = "responsibility_get_pid_responsible_for_pid"
+    fn path_of(pid: i32, @ptr mut into: [u8], most: u32) -> i32 = "proc_pidpath"
+    fn set_env(name: std.ffi.CStr, value: u64, over: i32) -> i32 = "setenv"
+    fn environment() -> u64 = "_NSGetEnviron"
+    fn spawn_plan(at: u64) -> i32 = "posix_spawnattr_init"
+    fn spawn_flags(at: u64, flags: i16) -> i32 = "posix_spawnattr_setflags"
+    fn spawn_alone(at: u64, on: i32) -> i32 = "responsibility_spawnattrs_setdisclaim"
+    fn spawn(pid: u64, path: u64, files: u64, plan: u64, args: u64, env: u64) -> i32 = "posix_spawn"
+    fn pool_push() -> u64 = "objc_autoreleasePoolPush"
+    fn pool_pop(p: u64) = "objc_autoreleasePoolPop"
+    fn retain(o: Obj) -> Obj = "objc_retain"
+    fn release(o: Obj) = "objc_release"
+    fn cf_release(o: Obj) = "CFRelease"
+    fn cf_autorelease(o: Obj) -> Obj = "CFAutorelease"
+    fn class(name: std.ffi.CStr) -> Obj = "objc_getClass"
+    fn sel(name: std.ffi.CStr) -> Sel = "sel_registerName"
+    fn new_class(parent: Obj, name: std.ffi.CStr, extra: u64) -> Obj = "objc_allocateClassPair"
+    fn add_method(c: Obj, s: Sel, imp: u64, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn register_class(c: Obj) = "objc_registerClassPair"
+    fn create_instance(c: Obj, extra: u64) -> Obj = "class_createInstance"
+    fn extra_bytes(o: Obj) -> u64 = "object_getIndexedIvars"
+
+    fn get(o: Obj, s: Sel) -> Obj = "objc_msgSend"
+    fn get_ptr(o: Obj, s: Sel) -> std.ffi.Ptr<u8> = "objc_msgSend"
+    fn get_u64(o: Obj, s: Sel) -> u64 = "objc_msgSend"
+    fn get_i64(o: Obj, s: Sel) -> i64 = "objc_msgSend"
+    fn get_u32(o: Obj, s: Sel) -> u32 = "objc_msgSend"
+    fn get_i32(o: Obj, s: Sel) -> i32 = "objc_msgSend"
+    fn get_f64(o: Obj, s: Sel) -> f64 = "objc_msgSend"
+    fn get_f32(o: Obj, s: Sel) -> f32 = "objc_msgSend"
+    fn get_bool(o: Obj, s: Sel) -> bool = "objc_msgSend"
+    fn get_rect(o: Obj, s: Sel) -> Rect = "objc_msgSend"
+    fn get_affine(o: Obj, s: Sel) -> Affine = "objc_msgSend"
+    fn facing(o: Obj, s: Sel, way: i32) -> Obj = "objc_msgSend"
+    fn copied(o: Obj, s: Sel, from: Obj, to: Obj, err: u64) -> bool = "objc_msgSend"
+    fn with(o: Obj, s: Sel, a: Obj) -> Obj = "objc_msgSend"
+    fn color_at(o: Obj, s: Sel, x: i64, y: i64) -> Obj = "objc_msgSend"
+    fn with_bool(o: Obj, s: Sel, a: Obj) -> bool = "objc_msgSend"
+    fn with2(o: Obj, s: Sel, a: Obj, b: Obj) -> Obj = "objc_msgSend"
+    fn with3(o: Obj, s: Sel, a: Obj, b: Obj, c: Obj) -> Obj = "objc_msgSend"
+    fn with_err(o: Obj, s: Sel, a: Obj, b: Obj, err: u64) -> Obj = "objc_msgSend"
+    fn with_err1(o: Obj, s: Sel, a: Obj, err: u64) -> Obj = "objc_msgSend"
+    fn shaped(o: Obj, s: Sel, a: Obj, kind: i64, err: u64) -> Obj = "objc_msgSend"
+    fn room_for(o: Obj, s: Sel, format: Obj, frames: u32) -> Obj = "objc_msgSend"
+    fn add_output(o: Obj, s: Sel, a: Obj, kind: i64, queue: Obj, err: u64) -> bool = "objc_msgSend"
+    fn share(o: Obj, s: Sel, a: bool, b: bool, reply: Obj) = "objc_msgSend"
+    fn at(o: Obj, s: Sel, i: u64) -> Obj = "objc_msgSend"
+    fn set_i64(o: Obj, s: Sel, v: i64) -> Obj = "objc_msgSend"
+    fn set_f64(o: Obj, s: Sel, v: f64) -> Obj = "objc_msgSend"
+    fn set2_f64(o: Obj, s: Sel, a: f64, b: f64) -> Obj = "objc_msgSend"
+    fn set4_f64(o: Obj, s: Sel, a: f64, b: f64, c: f64, d: f64) -> Obj = "objc_msgSend"
+    fn flag(o: Obj, s: Sel, v: bool) -> Obj = "objc_msgSend"
+    fn set_bool(o: Obj, s: Sel, v: bool) = "objc_msgSend"
+    fn set_u32(o: Obj, s: Sel, v: u32) = "objc_msgSend"
+    fn for_pid(o: Obj, s: Sel, pid: i32) -> Obj = "objc_msgSend"
+    fn activate(o: Obj, s: Sel, options: u64) -> bool = "objc_msgSend"
+    fn trash(o: Obj, s: Sel, url: Obj, put: u64, err: u64) -> bool = "objc_msgSend"
+    fn set_time(o: Obj, s: Sel, move t: Time) = "objc_msgSend"
+    fn set_span(o: Obj, s: Sel, move t: Span) = "objc_msgSend"
+    fn boxed_span(o: Obj, s: Sel, move t: Span) -> Obj = "objc_msgSend"
+    fn get_time(o: Obj, s: Sel) -> Time = "objc_msgSend"
+    fn copy_still(o: Obj, s: Sel, move t: Time, actual: u64, err: u64) -> Obj = "objc_msgSend"
+    fn set_size(o: Obj, s: Sel, move size: Size) = "objc_msgSend"
+    fn drop_still(image: Obj) = "CGImageRelease"
+    fn still_width(image: Obj) -> u64 = "CGImageGetWidth"
+    fn still_height(image: Obj) -> u64 = "CGImageGetHeight"
+    fn seek(o: Obj, s: Sel, move to: Time, move before: Time, move after: Time) = "objc_msgSend"
+    fn set_rect(o: Obj, s: Sel, move r: Rect) -> Obj = "objc_msgSend"
+    fn font_of(o: Obj, s: Sel, family: Obj, traits: u64, weight: i64, size: f64) -> Obj = "objc_msgSend"
+    fn sized(o: Obj, s: Sel, a: Obj, size: f64) -> Obj = "objc_msgSend"
+    fn insert(o: Obj, s: Sel, move span: Span, track: Obj, move at: Time, err: u64) -> bool = "objc_msgSend"
+    fn stretch(o: Obj, s: Sel, move span: Span, move to: Time) = "objc_msgSend"
+    fn add_track(o: Obj, s: Sel, kind: Obj, id: i32) -> Obj = "objc_msgSend"
+    fn volume_at(o: Obj, s: Sel, volume: f32, move at: Time) = "objc_msgSend"
+    fn volume_ramp(o: Obj, s: Sel, from: f32, to: f32, move over: Span) = "objc_msgSend"
+    fn packed(o: Obj, s: Sel, kind: u64, properties: Obj) -> Obj = "objc_msgSend"
+    fn saved(o: Obj, s: Sel, to: Obj, whole: bool) -> bool = "objc_msgSend"
+    fn applied(o: Obj, s: Sel, move extent: Rect, arguments: Obj) -> Obj = "objc_msgSend"
+    fn write_png(
+        o: Obj, s: Sel, image: Obj, url: Obj, format: i32, space: Obj, options: Obj, err: u64
+    ) -> bool = "objc_msgSend"
+    fn set_affine(o: Obj, s: Sel, move t: Affine) -> Obj = "objc_msgSend"
+    fn put_rect(o: Obj, s: Sel, move r: Rect) = "objc_msgSend"
+    fn append_at(o: Obj, s: Sel, a: Obj, move t: Time) -> bool = "objc_msgSend"
+    fn render(o: Obj, s: Sel, image: Obj, buffer: Obj, move r: Rect, space: Obj) = "objc_msgSend"
+
+    fn at_index(o: Obj, s: Sel, a: Obj, i: u64) -> Obj = "objc_msgSend"
+    fn begin(o: Obj, s: Sel, image: Obj, move from: Rect, to: Obj, move at: Point, err: u64) -> Obj = "objc_msgSend"
+    fn render_bytes(
+        o: Obj, s: Sel, image: Obj, @ptr mut into: [u8], row: i64, move r: Rect, format: i32, space: Obj
+    ) = "objc_msgSend"
+
+    fn metal_device() -> Obj = "MTLCreateSystemDefaultDevice"
+    fn metal_devices() -> Obj = "MTLCopyAllDevices"
+    fn texture_plan(o: Obj, s: Sel, format: u64, w: u64, h: u64, small: bool) -> Obj = "objc_msgSend"
+    fn set_bytes(o: Obj, s: Sel, bytes: [u8], at: u64) = "objc_msgSend"
+    fn draw_shapes(o: Obj, s: Sel, kind: u64, first: u64, count: u64) = "objc_msgSend"
+    fn draw_many(o: Obj, s: Sel, kind: u64, first: u64, count: u64, times: u64) = "objc_msgSend"
+
+    fn sem_new(n: i64) -> Obj = "dispatch_semaphore_create"
+    fn sem_wait(s: Obj, until: u64) -> i64 = "dispatch_semaphore_wait"
+    fn sem_signal(s: Obj) -> i64 = "dispatch_semaphore_signal"
+    fn after(from: u64, ns: i64) -> u64 = "dispatch_time"
+    fn queue_new(name: std.ffi.CStr, attr: u64) -> Obj = "dispatch_queue_create"
+
+    fn cf_data(alloc: u64, bytes: [u8], n: i64) -> Obj = "CFDataCreate"
+    fn picture_of(o: Obj, s: Sel, data: Obj, row: u64, move size: Size, format: i32, space: Obj) -> Obj = "objc_msgSend"
+    fn cf_string(alloc: u64, text: [u8], encoding: u32, external: bool) -> Obj = "CFStringCreateWithBytes"
+    fn now() -> f64 = "CACurrentMediaTime"
+    fn time_make(value: i64, scale: i32) -> Time = "CMTimeMake"
+    fn time_seconds(move t: Time) -> f64 = "CMTimeGetSeconds"
+    fn time_from(seconds: f64, scale: i32) -> Time = "CMTimeMakeWithSeconds"
+
+    fn sample_pts(s: Obj) -> Time = "CMSampleBufferGetPresentationTimeStamp"
+    fn sample_ok(s: Obj) -> bool = "CMSampleBufferDataIsReady"
+    fn sample_count(s: Obj) -> i64 = "CMSampleBufferGetNumSamples"
+    fn sample_image(s: Obj) -> Obj = "CMSampleBufferGetImageBuffer"
+    fn sample_notes(s: Obj, make: bool) -> Obj = "CMSampleBufferGetSampleAttachmentsArray"
+    fn sample_bytes(s: Obj) -> Obj = "CMSampleBufferGetDataBuffer"
+    fn bytes_length(b: Obj) -> u64 = "CMBlockBufferGetDataLength"
+    fn bytes_copy(b: Obj, from: u64, n: u64, to: u64) -> i32 = "CMBlockBufferCopyDataBytes"
+    fn buffer_new(alloc: u64, w: u64, h: u64, format: u32, attrs: Obj, out: u64) -> i32 = "CVPixelBufferCreate"
+    fn buffer_width(b: Obj) -> u64 = "CVPixelBufferGetWidth"
+    fn buffer_height(b: Obj) -> u64 = "CVPixelBufferGetHeight"
+    fn surface_of(b: Obj) -> Obj = "CVPixelBufferGetIOSurface"
+    fn cf_count(o: Obj) -> i64 = "CFGetRetainCount"
+    fn texture_on(o: Obj, s: Sel, plan: Obj, surface: Obj, plane: u64) -> Obj = "objc_msgSend"
+    fn pool_buffer(alloc: u64, pool: Obj, out: u64) -> i32 = "CVPixelBufferPoolCreatePixelBuffer"
+    fn srgb(name: Obj) -> Obj = "CGColorSpaceCreateWithName"
+
+    fn event_new(source: u64) -> Obj = "CGEventCreate"
+    fn event_at(e: Obj) -> Point = "CGEventGetLocation"
+    fn button_down(state: i32, button: u32) -> bool = "CGEventSourceButtonState"
+    fn window_info(option: u32, id: u32) -> Obj = "CGWindowListCopyWindowInfo"
+    fn rect_from(dict: Obj, out: u64) -> bool = "CGRectMakeWithDictionaryRepresentation"
+    fn my_pid() -> i32 = "getpid"
+    fn parent_pid() -> i32 = "getppid"
+    fn may_record() -> bool = "CGPreflightScreenCaptureAccess"
+    fn ask_record() -> bool = "CGRequestScreenCaptureAccess"
+
+    fn bitmap(data: u64, w: u64, h: u64, bits: u64, row: u64, space: Obj, info: u32) -> Obj = "CGBitmapContextCreate"
+    fn bitmap_image(ctx: Obj) -> Obj = "CGBitmapContextCreateImage"
+    fn fill_color(ctx: Obj, r: f64, g: f64, b: f64, a: f64) = "CGContextSetRGBFillColor"
+    fn stroke_color(ctx: Obj, r: f64, g: f64, b: f64, a: f64) = "CGContextSetRGBStrokeColor"
+    fn line_width(ctx: Obj, w: f64) = "CGContextSetLineWidth"
+    fn blend_mode(c: Obj, mode: i32) = "CGContextSetBlendMode"
+    fn scale_by(ctx: Obj, x: f64, y: f64) = "CGContextScaleCTM"
+    fn clip(ctx: Obj) = "CGContextClip"
+    fn line_join(ctx: Obj, join: i32) = "CGContextSetLineJoin"
+    fn move_to(ctx: Obj, x: f64, y: f64) = "CGContextMoveToPoint"
+    fn line_to(ctx: Obj, x: f64, y: f64) = "CGContextAddLineToPoint"
+    fn close_path(ctx: Obj) = "CGContextClosePath"
+    fn draw_path(ctx: Obj, mode: i32) = "CGContextDrawPath"
+    fn add_path(ctx: Obj, path: Obj) = "CGContextAddPath"
+    fn add_ellipse(ctx: Obj, move r: Rect) = "CGContextAddEllipseInRect"
+    fn round_rect(move r: Rect, rx: f64, ry: f64, t: u64) -> Obj = "CGPathCreateWithRoundedRect"
+    fn shadow(ctx: Obj, x: f64, y: f64, blur: f64, color: Obj) = "CGContextSetShadowWithColor"
+    fn line_width_of(line: Obj, ascent: u64, descent: u64, leading: u64) -> f64 = "CTLineGetTypographicBounds"
+    fn text_position(ctx: Obj, x: f64, y: f64) = "CGContextSetTextPosition"
+    fn color(r: f64, g: f64, b: f64, a: f64) -> Obj = "CGColorCreateSRGB"
+    fn font_in(url: Obj, scope: u32, err: u64) -> bool = "CTFontManagerRegisterFontsForURL"
+    fn font_out(url: Obj, scope: u32, err: u64) -> bool = "CTFontManagerUnregisterFontsForURL"
+    fn font_faces(url: Obj) -> Obj = "CTFontManagerCreateFontDescriptorsFromURL"
+    fn font_about(face: Obj, what: Obj) -> Obj = "CTFontDescriptorCopyAttribute"
+    fn text_line(attributed: Obj) -> Obj = "CTLineCreateWithAttributedString"
+    fn line_bounds(line: Obj, options: u64) -> Rect = "CTLineGetBoundsWithOptions"
+    fn draw_line(line: Obj, ctx: Obj) = "CTLineDraw"
+    fn tokens(
+        allocator: u64, text: Obj, at: u64, length: u64, options: u64, locale: u64
+    ) -> Obj = "CFStringTokenizerCreate"
+    fn token_next(tokens: Obj) -> u64 = "CFStringTokenizerAdvanceToNextToken"
+    fn token_at(tokens: Obj) -> Range = "CFStringTokenizerGetCurrentTokenRange"
+
+    fn ax_trusted() -> bool = "AXIsProcessTrusted"
+    fn ax_ask(options: Obj) -> bool = "AXIsProcessTrustedWithOptions"
+    fn ax_app(pid: i32) -> Obj = "AXUIElementCreateApplication"
+    fn ax_copy(e: Obj, name: Obj, out: u64) -> i32 = "AXUIElementCopyAttributeValue"
+    fn ax_at(app: Obj, x: f32, y: f32, out: u64) -> i32 = "AXUIElementCopyElementAtPosition"
+    fn ax_set(e: Obj, name: Obj, value: Obj) -> i32 = "AXUIElementSetAttributeValue"
+    fn ax_do(e: Obj, action: Obj) -> i32 = "AXUIElementPerformAction"
+    fn ax_patience(e: Obj, seconds: f32) -> i32 = "AXUIElementSetMessagingTimeout"
+    fn ax_value(v: Obj, kind: u32, out: u64) -> bool = "AXValueGetValue"
+    fn ax_window(e: Obj, out: u64) -> i32 = "_AXUIElementGetWindow"
+    fn ax_many(e: Obj, names: Obj, options: u32, out: u64) -> i32 = "AXUIElementCopyMultipleAttributeValues"
+    fn ax_make(kind: u32, from: u64) -> Obj = "AXValueCreate"
+    fn cf_number_type() -> u64 = "CFNumberGetTypeID"
+    fn cf_type(o: Obj) -> u64 = "CFGetTypeID"
+    fn cf_string_type() -> u64 = "CFStringGetTypeID"
+    fn cf_array_type() -> u64 = "CFArrayGetTypeID"
+    fn key_event(source: u64, key: u16, down: bool) -> Obj = "CGEventCreateKeyboardEvent"
+    fn key_flags(e: Obj, flags: u64) = "CGEventSetFlags"
+    fn key_text(e: Obj, units: u64, text: u64) = "CGEventKeyboardSetUnicodeString"
+    fn post_to(pid: i32, e: Obj) = "CGEventPostToPid"
+
+    fn post(tap: u32, e: Obj) = "CGEventPost"
+    fn mouse_event(source: u64, kind: u32, move at: Point, button: u32) -> Obj = "CGEventCreateMouseEvent"
+    fn event_note(e: Obj, field: u32, v: i64) = "CGEventSetIntegerValueField"
+    /// Where in its window an event is. Not public, but without it a click sent to one app lands nowhere.
+    fn event_move(e: Obj, move at: Point) = "CGEventSetLocation"
+    fn event_place(e: Obj, move at: Point) = "CGEventSetWindowLocation"
+    fn scroll_event(
+        source: u64, units: u32, wheels: u32, down: i32, across: i32, third: i32
+    ) -> Obj = "CGEventCreateScrollWheelEvent2"
+    fn warp(move to: Point) -> i32 = "CGWarpMouseCursorPosition"
+    fn key_held(state: i32, key: u16) -> bool = "CGEventSourceKeyState"
+    fn flags_held(state: i32) -> u64 = "CGEventSourceFlagsState"
+    fn quiet_for(state: i32, kind: u32) -> f64 = "CGEventSourceSecondsSinceLastEventType"
+    fn session() -> Obj = "CGSessionCopyCurrentDictionary"
+    fn main_display() -> u32 = "CGMainDisplayID"
+    fn kill(pid: i32, signal: i32) -> i32 = "kill"
+    fn trade(a: u64, b: u64, how: u32) -> i32 = "renamex_np"
+    fn wall(out: u64) -> i64 = "time"
+
+    fn turn(mode: Obj, seconds: f64, once: bool) -> i32 = "CFRunLoopRunInMode"
+    fn get_span(o: Obj, s: Sel) -> Range = "objc_msgSend"
+    fn put_f32(o: Obj, s: Sel, v: f32) = "objc_msgSend"
+    fn speak(o: Obj, s: Sel, a: Obj, sound: Obj, marks: Obj) = "objc_msgSend"
+
+    fn block_signals(how: i32, set: u64, was: u64) -> i32 = "sigprocmask"
+    fn on_signal(which: i32, does: u64) -> u64 = "signal"
+    fn waiting_signals(set: u64) -> i32 = "sigpending"
+
+    fn poll(fds: u64, n: u32, ms: i32) -> i32 = "poll"
+    fn read(fd: i32, into: u64, n: u64) -> i64 = "read"
+    fn try_do(o: Obj, s: Sel, err: u64) -> bool = "objc_msgSend"
+
+    // What is kept in the Keychain. Each name is where the word for it is.
+    fn keep_secret(what: Obj, out: u64) -> i32 = "SecItemAdd"
+    fn find_secret(what: Obj, out: u64) -> i32 = "SecItemCopyMatching"
+    fn drop_secret(what: Obj) -> i32 = "SecItemDelete"
+    fn change_secret(what: Obj, to: Obj) -> i32 = "SecItemUpdate"
+    @c_symbol("kSecClass") fn sec_kind() -> std.ffi.Ptr<u8>
+    @c_symbol("kSecClassGenericPassword") fn sec_password() -> std.ffi.Ptr<u8>
+    @c_symbol("kSecAttrService") fn sec_service() -> std.ffi.Ptr<u8>
+    @c_symbol("kSecAttrAccount") fn sec_account() -> std.ffi.Ptr<u8>
+    @c_symbol("kSecValueData") fn sec_value() -> std.ffi.Ptr<u8>
+    @c_symbol("kSecReturnData") fn sec_give() -> std.ffi.Ptr<u8>
+
+    @c_symbol("kCIFormatRGBA8") fn rgba8_at() -> std.ffi.Ptr<u8>
+    @c_symbol("_NSConcreteGlobalBlock") fn block_isa() -> std.ffi.Ptr<u8>
+    @c_symbol("rolling_on_value") fn on_value_fn() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, Obj, Obj) -> ()>
+    @c_symbol("rolling_on_sound") fn on_sound_fn() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, Obj) -> ()>
+    @c_symbol("rolling_on_marks") fn on_marks_fn() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, Obj) -> ()>
+    @c_symbol("rolling_on_end") fn on_end_fn() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>) -> ()>
+    @c_symbol("rolling_on_done") fn on_done_fn() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, Obj) -> ()>
+}
+
+/// Reads and writes at raw addresses, for out-parameters and callback state.
+pub fn peek<T: std.Copy>(at: u64) -> T needs { std.Unsafe } { std.ffi.Ptr.from_raw<T>(at).read() }
+pub fn poke<T: std.Copy>(at: u64, move value: T) needs { std.Unsafe } {
+    std.ffi.MutPtr.from_raw<T>(at).write(move value)
+}
+
+/// The smallest box around both of these.
+pub fn joined(a: Rect, b: Rect) -> Rect {
+    let right = std.f64.max(a.x + a.w, b.x + b.w)
+    let low = std.f64.max(a.y + a.h, b.y + b.h)
+    let x = std.f64.min(a.x, b.x)
+    let y = std.f64.min(a.y, b.y)
+    Rect { x, y, w: right - x, h: low - y }
+}
+
+/// The smallest box around all of these, or an empty one without any.
+pub fn around(all: Vec<Rect>) -> Rect {
+    let out = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    for i in 0..all.len() { out = if i == 0 { all[i] } else { joined(out, all[i]) } }
+    out
+}
+
+/// An autoreleased NSString.
+pub fn string(s: str) -> Obj needs { C } {
+    C.cf_autorelease(C.cf_string(0, std.bytes.of_str(s), 0x0800_0100, false))
+}
+
+pub fn text(s: Obj) -> str needs { C, std.Unsafe } {
+    if s.raw == 0 { return "" }
+    let p = C.get_ptr(s, C.sel(c"UTF8String"))
+    if p.is_null() { return "" }
+    let n = C.strlen(p)
+    let out = std.bytes.Bytes.with_capacity(n)
+    for i in 0..n { out.push_byte(p.read_at(i)) }
+    out.to_str() ?? ""
+}
+
+pub fn alloc(name: std.ffi.CStr) -> Obj needs { C } { C.get(C.class(name), C.sel(c"alloc")) }
+pub fn make(name: std.ffi.CStr) -> Obj needs { C } { C.get(C.class(name), C.sel(c"new")) }
+pub fn int(v: i64) -> Obj needs { C } { C.set_i64(C.class(c"NSNumber"), C.sel(c"numberWithLongLong:"), v) }
+pub fn real(v: f64) -> Obj needs { C } { C.set_f64(C.class(c"NSNumber"), C.sel(c"numberWithDouble:"), v) }
+pub fn yes() -> Obj needs { C } { C.flag(C.class(c"NSNumber"), C.sel(c"numberWithBool:"), true) }
+pub fn dict() -> Obj needs { C } { C.get(C.class(c"NSMutableDictionary"), C.sel(c"dictionary")) }
+pub fn put(d: Obj, key: str, value: Obj) needs { C } {
+    let _ = C.with2(d, C.sel(c"setObject:forKey:"), value, string(key))
+}
+pub fn file_url(path: str) -> Obj needs { C } { C.with(C.class(c"NSURL"), C.sel(c"fileURLWithPath:"), string(path)) }
+pub fn count(a: Obj) -> u64 needs { C } { if a.raw == 0 { 0 } else { C.get_u64(a, C.sel(c"count")) } }
+pub fn item(a: Obj, i: u64) -> Obj needs { C } { C.at(a, C.sel(c"objectAtIndex:"), i) }
+/// Sends a pass to the graphics card, and keeps it until `sent` is asked for, so that one that fails is seen.
+pub fn send(work: Obj) needs { C } {
+    let _ = C.get(work, C.sel(c"commit"))
+    let kept = C.get(C.get(C.class(c"NSThread"), C.sel(c"currentThread")), C.sel(c"threadDictionary"))
+    let all = C.with(kept, C.sel(c"objectForKey:"), string("rolling-passes"))
+    if all.raw == 0 {
+        all = C.get(C.class(c"NSMutableArray"), C.sel(c"array"))
+        put(kept, "rolling-passes", all)
+    }
+    let _ = C.with(all, C.sel(c"addObject:"), work)
+    // Nobody asked for those of a frame that was given up.
+    if count(all) > 48 { let _ = C.at(all, C.sel(c"removeObjectAtIndex:"), 0) }
+}
+
+/// The passes sent since the last time, which the caller releases.
+pub fn sent() -> Obj needs { C } {
+    let kept = C.get(C.get(C.class(c"NSThread"), C.sel(c"currentThread")), C.sel(c"threadDictionary"))
+    let all = C.with(kept, C.sel(c"objectForKey:"), string("rolling-passes"))
+    if all.raw == 0 { return all }
+    let out = C.retain(all)
+    let _ = C.with(kept, C.sel(c"removeObjectForKey:"), string("rolling-passes"))
+    out
+}
+
+/// What an NSError says, or `fallback` when there is none.
+pub fn why(err: Obj, fallback: str) -> str needs { C, std.Unsafe } {
+    if err.raw == 0 { return fallback.clone() }
+    text(C.get(err, C.sel(c"localizedDescription")))
+}
+
+// A block is a C struct: isa, flags, function, descriptor. These are global blocks, which the
+// runtime never copies or frees, with room after the header for the answer they are waiting for.
+const VALUE: u64 = 32
+const ERROR: u64 = 40
+const READY: u64 = 48
+
+/// A completion handler something will call once, on any thread.
+@derive(Copy)
+pub struct Reply { pub block: Obj }
+
+fn keep(o: Obj) -> Obj needs { C } { if o.raw == 0 { o } else { C.retain(o) } }
+
+@c_fn("rolling_on_value")
+pub fn on_value(block: std.ffi.Ptr<u8>, value: Obj, error: Obj) {
+    provide { std.Unsafe, C } {
+        poke<Obj>(block.raw() + VALUE, keep(value))
+        poke<Obj>(block.raw() + ERROR, keep(error))
+        let _ = C.sem_signal(peek<Obj>(block.raw() + READY))
+    }
+}
+
+@c_fn("rolling_on_done")
+pub fn on_done(block: std.ffi.Ptr<u8>, error: Obj) {
+    provide { std.Unsafe, C } {
+        poke<Obj>(block.raw() + ERROR, keep(error))
+        let _ = C.sem_signal(peek<Obj>(block.raw() + READY))
+    }
+}
+
+@c_fn("rolling_on_end")
+pub fn on_end(block: std.ffi.Ptr<u8>) {
+    provide { std.Unsafe, C } { let _ = C.sem_signal(peek<Obj>(block.raw() + READY)) }
+}
+
+/// Speech arrives a piece at a time. The first piece opens the file its path names; an empty one ends it.
+@c_fn("rolling_on_sound")
+pub fn on_sound(block: std.ffi.Ptr<u8>, piece: Obj) {
+    provide { std.Unsafe, C } {
+        let at = block.raw()
+        if C.get_u32(piece, C.sel(c"frameLength")) == 0 {
+            poke<u64>(at + ENDED, 1)
+            return
+        }
+        let format = C.get(piece, C.sel(c"format"))
+        if peek<u64>(at + VALUE) == 0 {
+            let file = C.with_err(
+                alloc(c"AVAudioFile"),
+                C.sel(c"initForWriting:settings:error:"),
+                peek<Obj>(at + PATH),
+                C.get(format, C.sel(c"settings")),
+                0,
+            )
+            poke<Obj>(at + VALUE, file)
+            poke<f64>(at + RATE, C.get_f64(format, C.sel(c"sampleRate")))
+        }
+        let _ = C.with_err1(peek<Obj>(at + VALUE), C.sel(c"writeFromBuffer:error:"), piece, 0)
+        poke<u64>(at + LENGTH, peek<u64>(at + LENGTH) + C.get_u32(piece, C.sel(c"frameLength")).to_u64())
+    }
+}
+
+/// Where each word starts, kept as (character, byte of sound) pairs.
+@c_fn("rolling_on_marks")
+pub fn on_marks(block: std.ffi.Ptr<u8>, marks: Obj) {
+    provide { std.Unsafe, C } {
+        let at = block.raw()
+        for i in 0..count(marks) {
+            let m = item(marks, i)
+            // 1 is a word.
+            if C.get_i64(m, C.sel(c"mark")) != 1 { continue }
+            let n = peek<u64>(at + LENGTH)
+            if n >= WORDS { return }
+            poke<u64>(peek<u64>(at + VALUE) + n * 16, C.get_span(m, C.sel(c"textRange")).at)
+            poke<u64>(peek<u64>(at + VALUE) + n * 16 + 8, C.get_u64(m, C.sel(c"byteSampleOffset")))
+            poke<u64>(at + LENGTH, n + 1)
+        }
+    }
+}
+
+pub const PATH: u64 = 80
+pub const RATE: u64 = 88
+pub const LENGTH: u64 = 96
+pub const ENDED: u64 = 104
+pub const WORDS: u64 = 4000
+
+/// The pair of handlers a synthesizer calls: one for sound, written to `path`, and one for words.
+pub fn listeners(path: Obj) -> (Obj, Obj) needs { C, std.Unsafe } {
+    let sound = reply(C.on_sound_fn().raw())
+    poke<Obj>(sound.block.raw + PATH, path)
+    let marks = reply(C.on_marks_fn().raw())
+    poke<u64>(marks.block.raw + VALUE, C.calloc(WORDS, 16))
+    (sound.block, marks.block)
+}
+
+fn reply(function: u64) -> Reply needs { C, std.Unsafe } {
+    let at = C.calloc(1, 128)
+    poke<u64>(at, C.block_isa().raw())
+    poke<u64>(at + 8, 0x1000_0000)
+    poke<u64>(at + 16, function)
+    poke<u64>(at + 24, at + 64)
+    poke<Obj>(at + READY, C.sem_new(0))
+    poke<u64>(at + 72, 64)
+    Reply { block: Obj { raw: at } }
+}
+
+/// For handlers taking `(value, error)`.
+pub fn Reply.value() -> Reply needs { C, std.Unsafe } { reply(C.on_value_fn().raw()) }
+/// For handlers taking `(error)`.
+pub fn Reply.done() -> Reply needs { C, std.Unsafe } { reply(C.on_done_fn().raw()) }
+/// For handlers taking nothing.
+pub fn Reply.end() -> Reply needs { C, std.Unsafe } { reply(C.on_end_fn().raw()) }
+
+/// Waits for the call. `false` when `seconds` pass first.
+pub fn Reply.wait(r: Reply, seconds: i64) -> bool needs { C, std.Unsafe } {
+    C.sem_wait(peek<Obj>(r.block.raw + READY), C.after(0, seconds * 1_000_000_000)) == 0
+}
+pub fn Reply.got(r: Reply) -> Obj needs { std.Unsafe } { peek<Obj>(r.block.raw + VALUE) }
+pub fn Reply.error(r: Reply) -> Obj needs { std.Unsafe } { peek<Obj>(r.block.raw + ERROR) }
+
+/// Has the program live on when whoever reads what it says goes away. Otherwise the next word ends it at once.
+pub fn talk_on() needs { C } {
+    // SIGPIPE, SIG_IGN
+    let _ = C.on_signal(13, 1)
+}
+
+/// Holds back control-C and requests to quit, so the program can finish its work first. A second
+/// control-C can't get through either, so whoever calls this must keep asking `asked_to_quit`.
+pub fn quit_quietly() -> u64 needs { C, std.Unsafe } {
+    let set = C.calloc(1, 8)
+    // SIGHUP 1, SIGINT 2, SIGTERM 15: bit n - 1 each.
+    poke<u32>(set, 1 | 2 | 16384)
+    let _ = C.block_signals(1, set, 0)
+    set
+}
+pub fn asked_to_quit(set: u64) -> bool needs { C, std.Unsafe } {
+    let _ = C.waiting_signals(set + 4)
+    peek<u32>(set + 4) & (1 | 2 | 16384) != 0
+}
+
+/// The path of the program that has a number, or nothing when none does.
+pub fn program_of(pid: i32) -> str needs { C } {
+    let b: Vec<u8> = Vec.zeroed_u8(4096)
+    let n = C.path_of(pid, mut b.items.slice_mut(0, 4096), 4096)
+    if n <= 0 { return "" }
+    std.text.from_utf8_slice(b[0..n.to_u64()]) catch { std.Malformed { .. } => "" }
+}

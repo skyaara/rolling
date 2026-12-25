@@ -1,78 +1,170 @@
 /// What teaches a coding agent to use Rolling. The app puts it where agents look, and the site serves it.
 namespace skill
 
-/// The page `rolling skill install` leaves for agents.
+/// The page `rolling skill install` leaves for agents. It holds how to go about it and what is easy to
+/// get wrong; the rest is a `rolling help` page away, so that it is only read when it is needed.
 pub const PAGE: str = """
 ---
 name: rolling
-description: Record a polished demo video of any Mac app's real window, driven by a script or by live computer use, and edit it - clips, titles, zooms, a 3D camera, music, effects - with the rolling command. Use when asked to record, film, make or edit a demo or video of an app.
+description: Make a polished video of any Mac app's real window with the rolling command. Film it with a script or while you use the app, then edit without filming again - clips, shader cuts and other transitions, titles, zooms, a 3D camera, captions, narration, music, shaders. Use when asked to record, film, make, edit or export a video, demo, walkthrough, tutorial or launch clip of an app, or to change one that Rolling made.
 ---
 
-# Filming a demo with Rolling
+# Rolling
 
-1. `rolling check`. If something is off, ask the user to turn it on. If there is no `rolling`, use
-   `~/.local/bin/rolling` or `/Applications/Rolling.app/Contents/MacOS/rolling`.
-2. Open the app, then `rolling elements APP` for what a script can click.
-3. Write a Psychoscript, `demo.js`:
+Rolling films an app's real window and keeps the recording, so every cut, title, camera move and look can
+change later without filming again. Work in a loop: rehearse, film, look, edit, look again. Never hand over a
+video you haven't looked at.
 
-       app('Calculator', { size: [460, 820] })
-       render({ background: 'sunset' })
-       say('Watch this.', { overlap: true })
-       click('Clear')
-       type('12*34')
-       press('return')
-       wait('408')
-       pause(1.5)
+`TAKE` below is a recording's name, its folder, or `last`.
 
-4. `rolling check demo.js`, then `rolling run demo.js`. It prints the recording and its video.
-5. Look before handing it over: `rolling render last --sheet all.png`, then read the picture. One
-   moment in full is `--frame 3 --output f.png`. When a take is bad, change the script and run it again.
-6. A new look needs no new take: `rolling render last --shape 9:16 --shader aura`.
+# Before filming
 
-# Editing
+1. Run `rolling check`. If something is off, ask the user to turn it on: you can't. If there is no `rolling`,
+   use `~/.local/bin/rolling` or `/Applications/Rolling.app/Contents/MacOS/rolling`.
+2. Know which app, what it should show, and where the video will be seen. 15 to 40 seconds is enough for most
+   things, and one idea to a video. Ask only for what you can't work out.
+3. Everything in the window ends up in the video. Use made-up data, and keep passwords, messages and other
+   people's names out of it.
 
-A finished recording can be edited as in a video editor, without filming again:
+# Film
 
-1. `rolling timeline last` draws what is where. `rolling edit last --json` says all there is: clips,
-   zooms, camera moves, titles, captions, lines, music and look, each with its number, and when things
-   were clicked and typed. Times are seconds into the video as it plays now.
-2. One change is one command: `rolling title last "Hi" --at 2`, `rolling cut last 0 1.2`. What is there
-   goes by kind and number: `rolling change last title 1 --size 0.1`, `rolling move last title 1 --at 4`,
-   `rolling copy last zoom 2`, `rolling remove last camera 1,3`.
-3. For several, write a Psychoscript and run `rolling edit last changes.js`, or type it after `--do`:
+Open the app, then `rolling elements APP` lists what a script can click. Write a Psychoscript, `film.js`:
 
+    app('Calculator', { size: [460, 820] })
+    render({ background: 'sunset' })
+    say('Watch this.', { overlap: true })
+    click('Clear')
+    type('12*34')
+    press('return')
+    wait('408')
+    pause(1.5)
+
+`rolling check film.js` rehearses it without filming, and `rolling run film.js` films it and prints the recording
+and its video.
+
+- Wait for what the app shows, never for a guessed time: `wait('Results')`, `waitGone('Loading')`,
+  `wait('Status', { value: 'Done' })`. Keep `pause` for giving people time to read.
+- Click by label. When two things share one, say which: `click({ text: 'Save', role: 'button', index: 1 })`.
+- `set({ mouse: 'quiet' })` leaves the user's own pointer alone while it films.
+- A script can loop and decide by what the app shows: `for (const n of names) type(n)`,
+  `if (has('Error')) click('OK')`, `read('Total')`.
+- To do the clicking yourself: `rolling record APP`, act, then `rolling stop`. `--capture display` films
+  everything on the screen, so tell the user first.
+- One recording is made at a time. `rolling status --json` says whether one is.
+
+# Look
+
+- `rolling render TAKE --sheet all.png` lays frames from all through it on one picture. Read that picture. To find
+  a moment, look closer at one part: `--from 4 --to 7`.
+- `rolling render TAKE --frame 3 --output f.png` is one moment in full. Check small text and every title this way.
+
+Look for words cut off or covered, a zoom that misses what matters, a dead stretch, and anything private. If
+the app itself did the wrong thing, change the script and film again. Anything else is an edit.
+
+# Edit
+
+1. `rolling timeline TAKE` draws what is where. `rolling edit TAKE --json` says all there is, with numbers, and
+   when things were clicked and typed. Times are seconds into the video as it plays now. A recording may have
+   been edited already: keep what is there and change it, unless the user wants to start over.
+2. Make your edits in one Psychoscript, and run `rolling edit TAKE changes.js --sheet all.png`:
+
+       cut(12.5, 14)
        cut(0, 1.2)
        add('card', { at: 0, for: 2.5 })
-       const t = title('Orders in a minute', { at: 0.2, for: 2, size: 0.12 })
-       t.change({ enter: 'melt', metal: 1 })
-       change('clip', 2, { join: 'dissolve' })
+       title('Orders in a minute', { at: 0.2, for: 2, size: 0.12, enter: 'melt', metal: 1 })
+       change('clip', 2, { join: 'liquid', joinTime: 0.9 })
+       zoom({ clicks: 'off' })
        for (const c of video().clicks) zoom({ from: c.at - 0.3, to: c.at + 1, x: c.x, y: c.y, scale: 2 })
        camera('left', { from: 9, to: 12, drift: 6 })
        look({ background: 'aura', vignette: 0.3 })
 
-   Each change sees the video as those above left it. If one is wrong nothing is changed, and it says which.
-4. `rolling render last --sheet all.png`, look, and change more. `rolling undo last` takes back a whole file.
-5. `rolling render last` makes the video. If the Studio is open it shows each change as it is made.
+   Each change sees the video as those above left it, so cut from the end back and the earlier times stay true.
+   If one is wrong nothing is changed, and it says which. An option like `--caption-place` is `captionPlace` here.
+   It zooms in on clicks by itself, so turn that off before you place zooms of your own.
 
-If one part came out badly, film only that: `rolling run part.js --into last --over 4-7.5`. A longer
-video can be made of several recordings: `rolling add last OTHER --at 12`.
+   Read the picture it makes: it is the video with your edits. `--from 4 --to 7` looks closer at one part, and
+   `--frame 3 --output f.png` is one moment in full. Add `--try` to see it without saving anything. A few
+   changes need no file: `rolling edit TAKE --do "cut(0, 1.2); title('Hi', { at: 1 })" --sheet all.png`.
+3. For one small fix there is a command: `rolling title TAKE "Hi" --at 2`, `rolling cut TAKE 0 1.2`. What is there
+   goes by kind and number: `rolling change TAKE title 1 --size 0.1`, and `move`, `copy` and `remove` alike.
+4. A spoken line that starts in a part you cut goes with it, and Rolling says so. A title, zoom or camera move
+   stays for whatever is left of it, so move or remove it if that looks wrong. Draw the timeline again after.
+5. Music: `rolling music TAKE song.wav`, then `rolling beat TAKE` lists its beats, and any time can be one: `b8` is
+   beat 8, counted from 0.
+6. `rolling undo TAKE` takes back the last command, or a whole file of changes.
+7. `rolling render TAKE film.mp4` makes the video, with its subtitles beside it as .srt and .vtt.
 
-Titles can arrive letter by letter, torn, in blocks, or full of a moving shader: `rolling help title`.
-With music, times can be beats (`at: 'b8', for: '4b'`) and `beat last --snap all` puts it all in time:
-`rolling help beat`. Joins are cut dissolve fade slide liquid dive whip.
+If one part came out badly, film only that: `rolling run part.js --into TAKE --over 4-7.5`. To make one video
+of several recordings: `rolling add TAKE OTHER --at 12`.
 
-Keep effects light: one camera move or two in a short video, a transition only where the scene changes.
-Everything that can be changed: `rolling help edit`.
+For another shape, `rolling look TAKE --shape 9:16` keeps it, and `render --shape 9:16` is only for that video.
+Look at every title again after: words that fit a wide picture break into more lines in a tall one, so bring
+`size` down to about two thirds. A wide window fills only a third of a tall picture, so zoom in on the part that
+matters, and put captions below it with `--caption-place 0.5,0.88`.
 
-To do the clicking yourself: `rolling record APP`, act, then `rolling stop`.
-`--capture display` films everything on the screen, so tell the user first.
+# Shader cuts
 
-Wait for things rather than guessing: `wait('Results')`, `waitGone('Loading')`, `wait('Status', { value: 'Done' })`.
-Several apps, or several things at once: `rolling help together`.
-The 3D camera can be moved while filming: `camera('left')`, `camera({ path: '0 left, 3 right' })`, `cameraOut()`.
-Your own shaders and fonts: `rolling help shader`, `rolling help font`.
-A script can loop, share functions and decide by what the app shows: `for (const n of names) { click('Add');
-type(n) }`, `if (has('Error')) ...`, `read('Total')`.
-Every step: `rolling help script`. Every look: `rolling help look`.
-One recording is made at a time; `rolling status --json` says whether one is.
+How one clip takes over from the last. It belongs to the clip that comes in, so clip 1 has none, and a
+recording is one clip until you split it:
+
+    split(6.2).change({ join: 'liquid', joinTime: 0.9, joinColor: '#DC1F3A' })
+
+| Join | What it does | Use it for | Seconds |
+|---|---|---|---|
+| `liquid` | Liquid metal in `joinColor` pours across and covers everything half way | A title card into the app, or a new chapter | 0.8 to 1.2 |
+| `dive` | Into the middle of one picture and out of the next, through a ring of `joinColor` | Going into a detail, or into another app | 0.6 to 0.9 |
+| `whip` | Swept aside in a streak | A quick jump ahead, on a beat | 0.3 to 0.5 |
+| `burn` | The picture burns away from the middle, with embers in `joinColor` | A dramatic change of scene | 0.8 to 1.2 |
+| Your own | Anything a shader can draw | A look the user asks for, or one that suits the app | Up to you |
+
+The plain ones are `cut`, `dissolve`, `fade` and `slide`. Use `cut` inside one scene: a dissolve there shows
+words twice. Unless the user asks for more, pick one shader cut for a video and use it only where the scene
+changes, in a colour from the app.
+
+To write one, make a `.wgsl` file with a function `shade`. It reads both pictures with `before(uv)` and `after(uv)`,
+and `progress()` goes from 0 to 1:
+
+    fn shade(uv: vec2f, px: vec2f) -> vec4f {
+      let d = length(aspect_uv(px)) - progress() * 1.2;
+      return mix(after(uv), before(uv), smoothstep(0.0, 0.01, d));
+    }
+
+At 0 it has to look just like `before`, and at 1 just like `after`. `rolling shader check iris.wgsl --png half.png` shows it
+half way. Then `change('clip', 2, { join: './iris.wgsl', joinTime: 0.8 })`. `rolling help shader` shows how to give
+it settings.
+
+With music, let its middle fall on the beat by starting half its length before:
+`split('b16-0.2').change({ join: 'whip', joinTime: 0.4 })`.
+
+Then look at the middle of each, which is the clip's `at` and half its `join_time`:
+`rolling render TAKE --frame 6.65 --output middle.png`. More: `rolling help cuts`.
+
+# What makes it good
+
+- Start on what matters. Cut the wait before the first click, and end soon after the result shows.
+- One or two camera moves in a short video, and time to read between them. Zoom in to show something small.
+- A title says one thing in a few words. Leave it up long enough to read twice.
+- One background, one font and one accent colour all through.
+- Captions whenever something is said, since many people watch without sound.
+
+# When you're done
+
+Tell the user where the video is, how long it is and what you left out, and that `rolling studio TAKE` opens it to edit by hand.
+If the Studio is open, it shows each change as you make it.
+
+# More
+
+Read the page for what you need, when you need it:
+
+| For | Run |
+|---|---|
+| Every step of a script, and what it can point at | `rolling help script`, `rolling help targets` |
+| Every change to a recording | `rolling help edit` |
+| Shader cuts and other joins | `rolling help cuts` |
+| Titles that move letter by letter, tear, or fill with a shader | `rolling help title` |
+| Backgrounds, effects, shapes, camera, captions | `rolling help look` |
+| Putting a video on its music | `rolling help beat` |
+| Narration, voices, captions from sound | `rolling help narration` |
+| Several apps, or several things at once | `rolling help together` |
+| Your own backgrounds, effects, cuts and fonts | `rolling help shader`, `rolling help font` |
 """

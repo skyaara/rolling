@@ -1,0 +1,120 @@
+/// The page of cards and menus, and what the menus hold.
+namespace showcase.pages
+
+const PRESETS: [str; 3] = ["Clean", "Dusk", "Night"]
+
+const NOTES: [str; 3] = [
+    "Plain, for the documentation", "Warm, for videos about a new version, with slow moves of the camera", ""
+]
+
+fn preset_of(s: Show) -> u64 { std.f64.clamp(tried(s, "preset", 1.0), 0.0, 2.0).to_u64() }
+
+/// What the menus of the kit window hold.
+pub fn menu<M: Says + std.Clone>(s: Show, key: str, at: ui.Rect) -> kit.Hung<M> {
+    let h: kit.Hung<M> = kit.menu_at(key, at)
+    if key == "fonts" {
+        for i in 0..40u64 {
+            h.add("Font ${i + 1}", tried(s, "font", 6.0) == i.to_f64(), Says.said(.Try("font", i.to_f64())))
+        }
+        return h
+    }
+    for i in 0..PRESETS.len() {
+        h.add_noted(PRESETS[i], NOTES[i], i == preset_of(s), Says.said(.Try("preset", i.to_f64())))
+    }
+    h.part(Says.said(.Try("", 0.0)))
+    h.add("Save as new preset…", false, Says.said(.Try("", 0.0)))
+    h.add_drop("Delete ${PRESETS[preset_of(s)]}", Says.said(.Try("", 0.0)))
+    h
+}
+
+fn menus<M: Says + std.Clone>(s: Show, mut v: ui.View<M>, w: f32) {
+    let field = w - kit.NAME
+    shown(mut v, "23  Dropdowns") { mut v =>
+        let kinds: Vec<str> = ["None", "Fade", "Slide", "Zoom", "Spin", "Wipe", "Flip"]
+        kit.choice(
+            mut v,
+            "few",
+            "Join",
+            kinds,
+            tried(s, "join", 1.0).to_u64(),
+            kit.Room { w, open: s.open == "few" },
+            { i => Says.said(.Try("join", i.to_f64())) },
+            { move menu => Says.opened(move menu) },
+        )
+        kit.setting(mut v, "Preset") { mut v =>
+            kit.opener(
+                mut v,
+                "presets",
+                "Preset",
+                PRESETS[preset_of(s)],
+                if tried(s, "preset", -1.0) < 0.0 { "Edited" } else { "" },
+                field,
+                s.open == "presets",
+            ) { at =>
+                Says.said(.Hang("presets", at))
+            }
+        }
+        kit.setting(mut v, "Font") { mut v =>
+            kit.opener(
+                mut v, "many", "Font", "Font ${tried(s, "font", 6.0).to_u64() + 1}", "", field, s.open == "fonts"
+            ) { at => Says.said(.Hang("fonts", at)) }
+        }
+        for t in [
+            "The arrow keys, Home, End, Return and Escape work in all of them"
+            "Preset has groups, notes under names, and something that is taken away"
+            "Font has more than fits, so it scrolls to the one in use"
+        ] {
+            kit.words(mut v, t, t, kit.LABEL, ui.FACE_REGULAR, kit.SOFT)
+        }
+    }
+    shown(mut v, "24  A menu, open") { mut v =>
+        let m: kit.Hung<M> = menu(s, "presets", ui.Rect.zero())
+        m.state.highlighted = .Some(tried(s, "line", 0.0).to_u32())
+        kit.standing(mut v, "menu", m, std.f32.min(w, 240.0)) { how =>
+            match how {
+                .Point(i) => Says.said(.Try("line", i.to_f64()))
+                .Take(i) => if i < 3 { Says.said(.Try("preset", i.to_f64())) } else { Says.said(.Try("", 0.0)) }
+                _ => Says.said(.Try("", 0.0))
+            }
+        }
+        v.spacer("under", .Fill, .Fixed(kit.APART))
+    }
+}
+
+fn floats<M: Says + std.Clone>(s: Show, mut v: ui.View<M>, w: f32) {
+    shown(mut v, "25  Cards and messages") { mut v =>
+        let all: Vec<str> = ["Open a card", "Show a message", "Show a problem"]
+        let tall = kit.stacks(mut v, all, w)
+        let one = if tall { w } else { kit.each(w, 3) }
+        let cols: Vec<ui.GridTrack> = if tall { [.Fixed(one)] } else { [.Fixed(one), .Fixed(one), .Fixed(one)] }
+        v.grid("floats", ui.Box { gap: kit.NEAR }, cols) { mut v =>
+            kit.button(mut v, "card", all[0], .Soft, .Fixed(one), false, Says.said(.Try("card", 1.0)))
+            kit.button(mut v, "note", all[1], .Soft, .Fixed(one), false, Says.said(.Try("note", 1.0)))
+            kit.button(mut v, "bad", all[2], .Soft, .Fixed(one), false, Says.said(.Try("note", 2.0)))
+        }
+    }
+    shown(mut v, "26  Two cards, open") { mut v =>
+        card_at(mut v, "asks", std.f32.min(w, 400.0)) { mut v => card_of(s, mut v) }
+        v.spacer("between", .Fill, .Fixed(kit.APART))
+        card_at(mut v, "names", std.f32.min(w, 280.0)) { mut v =>
+            kit.card_name(mut v, "Save as new preset")
+            kit.field(mut v, "name", "Name", s.field, .Fill) { move c => Says.typed(move c) }
+            kit.beside(mut v, "answers") { mut v =>
+                v.space()
+                kit.button(mut v, "no", "Cancel", .Bare, .Hug, false, Says.said(.Try("", 0.0)))
+                kit.button(mut v, "yes", "Save", .Main(s.accent), .Hug, false, Says.said(.Try("", 0.0)))
+            }
+        }
+        v.spacer("under", .Fill, .Fixed(kit.WIDE))
+    }
+}
+
+/// A card standing among everything else, as it would float.
+@inline
+fn card_at<M: Says + std.Clone>(mut v: ui.View<M>, key: str, w: f32, body: |mut ui.View<M>| -> ()) {
+    v.col(key, ui.Box {
+        w: .Fixed(w)
+        gap: kit.APART
+        style: v.style(ui.Style { overlay: false, ..kit.card_style(kit.WIDE, kit.CARD, 1.0) })
+    }) { mut v => body(mut v) }
+}

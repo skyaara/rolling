@@ -1,0 +1,16 @@
+/// What Rolling asks of macOS, function by function, and the few things needed to ask it: strings,
+/// dictionaries, selectors. It decides nothing.
+Package {
+    name: "rolling.mac"
+    src: "src"
+    ffi: Ffi {
+        symbols: ["*"]
+        macos: Link {
+            frameworks: [
+                "Foundation", "AppKit", "ApplicationServices", "CoreGraphics", "CoreText", "QuartzCore"
+                "CoreImage", "CoreMedia", "CoreVideo", "AVFoundation", "ScreenCaptureKit", "UniformTypeIdentifiers"
+                "Metal", "CoreML", "Carbon", "Security"
+            ]
+        }
+    }
+}

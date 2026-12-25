@@ -3,72 +3,125 @@ namespace rolling.studio
 
 fn take_at(dir: str, look: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all(dir)?
-    std.sys.write_text(rolling.take.notes(dir), std.json.encode(rolling.track.Track { app: "Orders", width: 100.0, height: 80.0, seconds: 5.0, captions: [], samples: [] }))?
+    std.sys.write_text(
+        rolling.take.notes(dir),
+        std.json.encode(rolling.track.Track {
+            app: "Orders", width: 100.0, height: 80.0, seconds: 5.0, captions: [], samples: []
+        }),
+    )?
     std.sys.write_text(rolling.take.saved_look(dir), look)?
 }
 
 test "what recordings already use is listed once, and stays away once it is removed" {
-    provide { std.sys.Host, rolling.mac.C, std.Unsafe } { provide { std.sys.MemFs } {
-        std.sys.Fs.make_dir_all("/p")?
-        for f in ["/p/river.jpg", "/p/other.png"] { std.sys.write_text(f, "x")? }
-        std.sys.write_text("/p/smoke.wgsl", "fn color() {}")?
-        take_at("/r/One.take", "background /p/river.jpg\n")?
-        take_at("/r/Two.take", "background /p/river.jpg\nshader /p/smoke.wgsl\n")?
-        take_at("/r/Three.take", "background /p/gone.jpg\n")?
-        let s = State {}
-        s.folder = "/r"
-        relist(mut s)
-        assert s.pictures.is_empty()
-        gather(mut s)
-        assert s.pictures == ["/p/river.jpg"]
-        assert s.own.len() == 1 && s.own[0].0 == "/p/smoke.wgsl"
-        // The newest is at the head, and adding it twice lists it once.
-        add_own(mut s, "/p/other.png")
-        add_own(mut s, "/p/river.jpg")
-        add_own(mut s, "/p/river.jpg")
-        assert s.pictures == ["/p/river.jpg", "/p/other.png"]
-        // It is kept for next time.
-        assert rolling.settings.load().added.contains("/p/other.png")
-        forget(mut s, "/p/river.jpg")
-        assert s.pictures == ["/p/other.png"]
-        // Somebody's own file is never touched.
-        assert std.sys.Fs.read_text("/p/river.jpg")? == "x"
-        assert s.note.text == "Removed river.jpg from Rolling. The file is still in p" && !s.note.bad
-        gather(mut s)
-        assert s.pictures == ["/p/other.png"]
-        forget(mut s, "/p/smoke.wgsl")
-        assert s.own.is_empty() && std.sys.Fs.exists("/p/smoke.wgsl")?
-        // One that can't be put in the Trash stays on the list.
-        std.sys.Fs.make_dir_all("/r/Shaders")?
-        std.sys.write_text("/r/Shaders/mine.wgsl", "fn color() {}")?
-        relist(mut s)
-        forget(mut s, "/r/Shaders/mine.wgsl")
-        assert s.own.len() == 1 && s.note.bad
-        // One whose file has already gone has nothing to put there.
-        forget(mut s, "/r/Shaders/gone.wgsl")
-        assert !s.note.bad && s.note.text == "Removed gone.wgsl"
-    } }
+    provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
+        provide { std.sys.MemFs } {
+            std.sys.Fs.make_dir_all("/p")?
+            for f in ["/p/river.jpg", "/p/other.png"] { std.sys.write_text(f, "x")? }
+            std.sys.write_text("/p/smoke.wgsl", "fn color() {}")?
+            take_at("/r/One.take", "background /p/river.jpg\n")?
+            take_at("/r/Two.take", "background /p/river.jpg\nshader /p/smoke.wgsl\n")?
+            take_at("/r/Three.take", "background /p/gone.jpg\n")?
+            let s = State {}
+            s.folder = "/r"
+            relist(mut s)
+            assert s.pictures.is_empty()
+            gather(mut s)
+            assert s.pictures == ["/p/river.jpg"]
+            assert s.own.len() == 1 && s.own[0].0 == "/p/smoke.wgsl"
+            // The newest is at the head, and adding it twice lists it once.
+            add_own(mut s, "/p/other.png")
+            add_own(mut s, "/p/river.jpg")
+            add_own(mut s, "/p/river.jpg")
+            assert s.pictures == ["/p/river.jpg", "/p/other.png"]
+            // It is kept for next time.
+            assert rolling.settings.load().added.contains("/p/other.png")
+            forget(mut s, "/p/river.jpg")
+            assert s.pictures == ["/p/other.png"]
+            // Somebody's own file is never touched.
+            assert std.sys.Fs.read_text("/p/river.jpg")? == "x"
+            assert s.note.text == "Removed river.jpg from Rolling. The file is still in p" && !s.note.bad
+            gather(mut s)
+            assert s.pictures == ["/p/other.png"]
+            forget(mut s, "/p/smoke.wgsl")
+            assert s.own.is_empty() && std.sys.Fs.exists("/p/smoke.wgsl")?
+            // One that can't be put in the Trash stays on the list.
+            std.sys.Fs.make_dir_all("/r/Shaders")?
+            std.sys.write_text("/r/Shaders/mine.wgsl", "fn color() {}")?
+            relist(mut s)
+            forget(mut s, "/r/Shaders/mine.wgsl")
+            assert s.own.len() == 1 && s.note.bad
+            // One whose file has already gone has nothing to put there.
+            forget(mut s, "/r/Shaders/gone.wgsl")
+            assert !s.note.bad && s.note.text == "Removed gone.wgsl"
+        }
+    }
 }
 
 test "a recording is new until it is opened, and those there before are not" {
-    provide { std.sys.Host, rolling.mac.C, std.Unsafe } { provide { std.sys.MemFs } {
-        take_at("/r/One.take", "")?
-        let s = State {}
-        s.folder = "/r"
-        relist(mut s)
-        gather(mut s)
-        assert !is_new(s, s.takes[0])
-        let later = s.takes[0].clone()
-        later.when = s.settings.new_after + 5
-        assert is_new(s, later)
-        std.sys.write_text(rolling.take.opened("/r/One.take"), "")?
-        relist(mut s)
-        assert s.takes[0].opened
-        later.opened = true
-        assert !is_new(s, later)
-        // The sample says that it is one, and never that it is new.
-        later.opened = false
-        later.sample = true
-        assert !is_new(s, later)
-    } }
+    provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
+        provide { std.sys.MemFs } {
+            take_at("/r/One.take", "")?
+            let s = State {}
+            s.folder = "/r"
+            relist(mut s)
+            gather(mut s)
+            assert !is_new(s, s.takes[0])
+            let later = s.takes[0].clone()
+            later.when = s.settings.new_after + 5
+            assert is_new(s, later)
+            std.sys.write_text(rolling.take.opened("/r/One.take"), "")?
+            relist(mut s)
+            assert s.takes[0].opened
+            later.opened = true
+            assert !is_new(s, later)
+            // The sample says that it is one, and never that it is new.
+            later.opened = false
+            later.sample = true
+            assert !is_new(s, later)
+        }
+    }
+}
+
+test "a cut of your own is on its own list, and leaves the clips that use it when it is removed" {
+    provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
+        provide { std.sys.MemFs } {
+            std.sys.Fs.make_dir_all("/p")?
+            std.sys.write_text(
+                "/p/tear.wgsl",
+                "struct Params {\n  // @range(0, 1) default(0.3)\n  soft: f32,\n  // @color\n  color: vec3f,\n}\nfn shade(uv: vec2f, px: vec2f) -> vec4f { return mix(before(uv), after(uv), progress() * params.soft); }\n",
+            )?
+            take_at("/r/One.take", "")?
+            let s = State {}
+            s.folder = "/r"
+            s.chosen = "/r/One.take"
+            add_own(mut s, "/p/tear.wgsl")
+            assert cuts(s, "").len() == rolling.shade.cut_names().len() + 1
+            for over in [true, false] { for x in shaders(s, over) { assert x.1 != "/p/tear.wgsl" } }
+            // One in use is there to see wherever it is.
+            assert cuts(s, "/q/other.wgsl").len() == cuts(s, "").len() + 1
+                && cuts(s, "/p/tear.wgsl").len() == cuts(s, "").len()
+            s.edit.clips = [rolling.edit.Clip { from: 0.0, to: 2.0 }, rolling.edit.Clip { from: 2.0, to: 5.0 }]
+            s.edit.clips[1].cross("/p/tear.wgsl")
+            s.clips = s.edit.clips.clone()
+            s.pick = .Clip(1)
+            learn(mut s)
+            // What it lets you change is shown, but for its colour, which is the clip's.
+            assert s.cut_colour && s.dials.len() == s.cut_from + 1 && s.dials[s.cut_from].name == "soft"
+            // The mixer follows what is chosen.
+            s.edit.clips.push(rolling.edit.Clip { from: 5.0, to: 7.0, join_color: 0x0000FF })
+            s.edit.clips[2].cross("/p/tear.wgsl")
+            s.clips = s.edit.clips.clone()
+            s.well = "join-color"
+            read_well(mut s)
+            s.pick = .Clip(2)
+            learn(mut s)
+            assert std.f64.abs(s.hue - 240.0) < 1.0 || std.f64.abs(s.hue - 2.0 / 3.0) < 0.01
+            s.well = ""
+            s.pick = .Clip(0)
+            learn(mut s)
+            assert !s.cut_colour && s.dials.len() == s.cut_from
+            forget(mut s, "/p/tear.wgsl")
+            assert s.edit.clips[1].join is .Cut && s.own.is_empty()
+        }
+    }
 }

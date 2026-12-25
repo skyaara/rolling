@@ -1,0 +1,98 @@
+/// Looking for a newer Rolling, and putting it in.
+namespace rolling.studio
+
+/// Has a copy of the program look for a newer version, or put in the one that was found.
+fn ask_updater(mut s: State, what: Updating) needs { rolling.mac.C, std.sys.Process, std.sys.Fs, std.Unsafe } {
+    if s.updater.is_some() || !s.can_update { return }
+    let file = std.path.join(s.peeks, "update")
+    std.sys.Fs.make_dir_all(s.peeks) ?? ()
+    std.sys.write_text(file, "") ?? ()
+    let args: Vec<str> = ["--status", file, "update"]
+    if !(what is .Installing) { args.push("--check") }
+    s.updater = rolling.helper.start(args)
+    s.update_percent = 0
+    s.updating = if s.updater.is_some() { what } else { .Nothing }
+}
+
+/// Takes in what is known about newer versions. One that was skipped is only shown when asked for.
+fn learn_news(mut s: State, all: bool) needs { std.sys.Env, std.sys.Fs } {
+    let f = rolling.update.found()
+    s.checked = f.checked
+    s.news = rolling.update.waiting(f)
+    if s.news is .Some(r) { if !all && r.version == s.settings.skipped { s.news = .None } }
+}
+
+fn hear_updater(mut s: State) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    let .Some(job) = s.updater else {
+        // Once a day, when nothing else is going on.
+        let quiet = s.job.is_none() && !s.playing && s.updating is .Nothing
+        if s.can_update
+                && s.settings.updates
+                && quiet
+                && s.now > s.retry
+                && rolling.mac.C.wall(0) - s.checked > rolling.update.DAY {
+            s.retry = s.now + 3600.0
+            ask_updater(mut s, .Looking)
+        }
+        return
+    }
+    let file = std.path.join(s.peeks, "update")
+    let word = std.sys.Fs.read_text(file) ?? ""
+    if s.updating is .Installing {
+        s.update_percent = std.num.max(s.update_percent, std.num.parse_u64(word) ?? s.update_percent)
+    }
+    if job.is_running() { return }
+    let what = s.updating
+    s.updater = .None
+    s.updating = .Nothing
+    std.sys.Fs.remove(file) ?? ()
+    let why = if word.len() > 1 && word.starts_with("!") { word[1..word.len()].clone() } else { "" }
+    if what is .Installing {
+        // Closing this copy opens the new one.
+        if job.worked() {
+            s.updated = rolling.update.home()
+            return
+        }
+        if !why.is_empty() {
+            s.sheet = .Nothing
+            warn(mut s, why)
+        }
+        return
+    }
+    if job.worked() { learn_news(mut s, what is .Asked) }
+    if what is .Asked {
+        if !job.worked() {
+            warn(mut s, if why.is_empty() { "Couldn't look for updates. Try again later." } else { why })
+        } else if s.news.is_some() {
+            s.sheet = .Update
+        } else {
+            s.sheet = .Nothing
+            tell(mut s, "Rolling ${rolling.VERSION} is the newest version", "")
+        }
+    }
+}
+
+fn skip_update(mut s: State) needs { std.sys.Env, std.sys.Fs } {
+    if s.news is .Some(r) {
+        s.settings.skipped = r.version.clone()
+        keep_settings(mut s)
+    }
+    s.news = .None
+    s.sheet = .Nothing
+}
+
+/// Finds out whether this copy can be updated, and says so when it has been.
+fn see_version(mut s: State) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    s.can_update = rolling.update.can()
+    if s.can_update {
+        learn_news(mut s, false)
+        if !s.settings.version.is_empty() && rolling.update.is_newer(rolling.VERSION, s.settings.version) {
+            tell(mut s, "Rolling is now ${rolling.VERSION}", "")
+        }
+        if s.settings.version != rolling.VERSION {
+            s.settings.version = rolling.VERSION
+            keep_settings(mut s)
+            rolling.agents.renew()
+        }
+    }
+}

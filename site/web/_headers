@@ -1,5 +1,13 @@
 /clips/*
   Cache-Control: public, max-age=604800
+/*.js
+  Cache-Control: public, max-age=604800
+/studio/*
+  Cache-Control: public, max-age=604800
+/surface.wasm
+  Cache-Control: public, max-age=604800
+/OpenMono.woff2
+  Cache-Control: public, max-age=604800
 /*.md
   Content-Type: text/markdown; charset=utf-8
 /llms.txt

@@ -6,7 +6,6 @@ Rolling films an app's window and turns it into a polished video.
 
   rolling                          open the Studio; `rolling studio TAKE` opens it at one recording,
                                    and `rolling welcome` shows what Rolling does
-  rolling kit                      every colour, size and part the app is made of, to look at and press
   rolling record APP               film what you do in it, until `rolling stop`
   rolling run SCRIPT               film while a script does the work, then make the video
   rolling render TAKE              make the video again, with any look you like
@@ -24,17 +23,18 @@ Rolling films an app's window and turns it into a polished video.
   title, caption, say, music       words, narration and sound; beat puts the video on the music
   change, move, copy, remove       anything on the timeline, by its kind and number: move TAKE title 2 --at 5
   look TAKE                        how it all looks
-  edit TAKE CHANGES.js             many changes at once; undo, redo
+  edit TAKE CHANGES.js             many changes at once, and with --sheet a picture of them; --try saves
+                                   nothing; undo, redo
 
   voices, voice say, sync          narration, and whether a video keeps time with it
   key elevenlabs                   for captions from sound, and its voices
-  preset, shader, font, settings   looks, moving backgrounds and effects, your own fonts, limits
+  preset, shader, font, settings   looks, limits, and your own backgrounds, effects, cuts and fonts
   install-cli, skill               a command for the shell, and a page for agents
   update                           put in the newest version; --check only looks
 
 Learn more with rolling help and one of:
-  record  script  targets  together  edit  title  beat  look  narration  recordings  preset  shader
-  font  settings  agents  all
+  record  script  targets  together  edit  cuts  title  beat  look  narration  recordings  preset
+  shader  font  settings  agents  all
 
 Exit codes: 0 is done, 1 is that it couldn't be, 2 is a mistake in what was typed.
 
@@ -224,14 +224,15 @@ How the video looks. Use these with render, run, record and preset save:
   --pauses keep cut fast    --pause-over 1.4    --speed 1
   --captions on|off    --caption-place bottom top below above X,Y    --caption-size
                        --caption-font a family or a font file --caption-weight --caption-color --caption-lit
-                       --caption-ahead --caption-plate --caption-solid (0 is outlined words)
+                       --caption-ahead --caption-plate --caption-solid (0 is none, only a soft shade)
   --sound on|off --sound-level --voice on|off --voice-level --under
   --codec hevc h264 prores    --quality 1 to 3
   --preset NAME        put on a preset whole; what else is given goes over it (rolling help preset)
 
 rolling render [TAKE] [VIDEO] [--force]               the newest recording when none is named
 rolling render TAKE --frame 3 --output frame.png     one moment as a picture
-rolling render TAKE --sheet all.png [--frames 12]    frames from all through it on one picture
+rolling render TAKE --sheet all.png [--frames 12] [--from 4 --to 7]     frames from all through it, or
+                                                     from one part, on one picture
 
 """
 
@@ -249,7 +250,7 @@ rolling caption TAKE --from-sound --with elevenlabs    captions for the words in
 rolling caption TAKE FILE --from-sound --with elevenlabs [--at 0]    or in another file's
 
 ElevenLabs is a paid service. Rolling sends it only the sound, or the words, of a command that names
-it or a voice of its (`eleven:...`), or that speaks when the voice you chose in Settings is one of its. ELEVENLABS_API_KEY is used ahead of the Keychain.
+it or a voice of its (`eleven:...`), or that speaks when the voice you chose in Settings is one of its.
 
 rolling sync TAKE                       listens to the video, and checks each line and the subtitles
 rolling sync TAKE --preview             the same for what the Studio plays, word by word
@@ -263,11 +264,16 @@ it is spoken, and videos come with .srt and .vtt subtitles beside them.
 const PRESET: str = """
 rolling preset list [--json]
 rolling preset show NAME
-rolling preset save NAME [look options] [--from TAKE] [--base PRESET] [--force]
-rolling preset set NAME [look options]      change a saved one
+rolling preset save NAME [look options] [--note TEXT] [--from TAKE] [--base PRESET] [--force]
+rolling preset set NAME [look options] [--note TEXT]     change a saved one
 rolling preset apply NAME TAKE...
 rolling preset default NAME                 what new recordings start with; none to undo
 rolling preset delete NAME
+
+A preset is a look you saved, to use again. Rolling comes with none. Give each a note that says what it is
+for, which `preset list` and the Studio show with its name:
+
+  rolling preset save "Phone clip" --shape 9:16 --padding 0.06 --note "Tall, for phones, with a thin edge"
 
 A recording remembers the preset its look was made from, also after the look is changed. `rolling look
 TAKE` says which.
@@ -281,9 +287,12 @@ rolling shader check NAME [--png FILE] [--time 2] [--size 1280x720] [--on PICTUR
 rolling shader show NAME
 rolling shader folder
 
-There are two kinds, both WGSL with a function `shade`. One draws a moving background: `--shader`.
-One that calls `picture(uv)` goes over the finished picture, and gives back what is seen there
-instead: `--effect`. uv runs from 0,0 at the top left to 1,1:
+There are three kinds, all WGSL with a function `shade`. What it calls says which it is:
+  nothing                      a moving background: `--shader`
+  picture(uv)                  an effect over the finished picture, giving back what is seen there
+                               instead: `--effect`
+  before(uv) and after(uv)     a cut from one clip to the next, with progress() from 0 to 1: `--join`
+uv runs from 0,0 at the top left to 1,1. An effect:
 
     struct Params {
       // @range(0, 1) step(0.01) default(0.5)
@@ -294,7 +303,21 @@ instead: `--effect`. uv runs from 0,0 at the top left to 1,1:
       return vec4f(mix(c.rgb, c.bgr, params.amount), c.a);
     }
 
-What takes long to work out but changes gently from place to place can go in `fn field(px: vec2f) ->
+A cut, which slides a soft edge across. A colour called `color` is set by --join-color:
+
+    struct Params {
+      // @range(0, 0.5) step(0.01) default(0.1)
+      soft: f32,
+    }
+    fn shade(uv: vec2f, px: vec2f) -> vec4f {
+      let edge = progress() * (1.0 + params.soft * 2.0) - params.soft;
+      return mix(after(uv), before(uv), smoothstep(edge - params.soft, edge + params.soft + 0.001, uv.x));
+    }
+
+`rolling shader new NAME --from burn` starts from a cut that comes with Rolling, and `rolling shader check
+NAME --png half.png` shows yours half way; --time 0.2 shows it earlier. `rolling help cuts` puts it in a video.
+
+For a background, what takes long to work out but changes gently from place to place can go in `fn field(px: vec2f) ->
 vec4f`. `shade` then reads field(px), which is worked out on a fine mesh and blended in between.
 
 `frame.time` is the second. A video using a file draws it again as the file changes.
@@ -345,6 +368,11 @@ rolling timeline TAKE                   its timeline, drawn: a row for each kind
 rolling edit TAKE [--json]              all that is in it, with numbers, and what was clicked and typed when
 rolling edit TAKE CHANGES.js            many changes at once: all, or none when one can't be made
 rolling edit TAKE --do "title('Hi', { at: 1 })"     the same, typed here; - reads them from another program
+    --sheet all.png [--frames 12] [--from 4 --to 7]     and see what they come to, in one go
+    --frame 3 [--output f.png]          the same for one moment in full
+    --json                              and tell all that is in it then
+    --try                               do all that but save nothing, to see it first. Words it says are
+                                        still spoken for it, which ElevenLabs counts
 rolling undo TAKE     rolling redo TAKE     what was done in the Studio since counts as one step
 
 Clips
@@ -385,9 +413,9 @@ Anything that is there: clip zoom camera title caption say music
 rolling change TAKE title 2 ["New words"] --size 0.1     any of the options it can be made with
 rolling change TAKE clip 2 --speed 2 --volume 0 --fill on
                     --from S --to S, or --for S      which part of the recording or file it plays
-                    --join cut dissolve fade slide liquid dive whip  --join-time 0.5
-                                        how it takes over from the last; liquid pours over the
-                                        picture, in --join-color "#DC1F3A"
+                    --join cut dissolve fade slide liquid dive whip burn, or a shader of your own
+                    --join-time 0.5 --join-color "#DC1F3A"
+                                        how it takes over from the last; `rolling help cuts`
                     --refresh           a clip that is another recording, as that one is now
 rolling move TAKE title 2 --at 5        or --by -0.5; clips go by their order: --to 1
 rolling copy TAKE title 2 [--at 8]      right after the first one, unless you say
@@ -399,8 +427,9 @@ Every time is in seconds into the video as it plays now, so cuts and speed count
 points from the window's top left, as `clicks` in `rolling edit --json` gives them; --place is shares
 of the picture.
 
-To see it: `rolling render TAKE --sheet all.png` lays frames from all through it on one picture, with
-their times; --frames 12 is how many. `--frame 3 --output f.png` is one moment in full.
+To see it as it is: `rolling render TAKE --sheet all.png` lays frames from all through it on one picture, with
+their times; --frames 12 is how many, and --from 4 --to 7 looks closer at one part.
+`--frame 3 --output f.png` is one moment in full.
 
 Filming part of it again: `rolling run part.js --into TAKE --over 4-7.5` films a script and puts it in
 place of that stretch, looking like the rest. It stays a recording of its own: change it like any
@@ -440,8 +469,52 @@ rolling beat TAKE --snap all           moves cuts, titles, cameras and zooms to 
 rolling beat TAKE --bpm 120 --first 0.2 [--music N]     says it by hand
 
 Once there is music, any time in an edit can be a beat: `--at b12` is beat 12 and `bar3` the start of
-bar 3, both counted from 0, `b12+0.1` is a little after one, and `--for 2b` lasts two beats. A shader with a dial
+bar 3, both counted from 0, `b12+0.1` and `b12-0.4` are seconds after and before one, and `--for 2b` lasts two beats. A shader with a dial
 called `beat` pulses with the music by itself, as `blood` and `murk` do.
+
+"""
+
+const CUTS: str = """
+How one clip takes over from the one before. It belongs to the clip that comes in, so clip 1 has none. It
+plays over that clip's start while the last picture of the other stands still, and no clip gets longer
+or shorter by it.
+
+rolling change TAKE clip 2 --join liquid [--join-time 0.9] [--join-color "#DC1F3A"]
+rolling add TAKE FILE --at 6 --join dive             a picture, a video, `card` or another recording
+rolling run part.js --into TAKE --at 6 --join whip   filmed, and put in with it
+
+Shader cuts, drawn on the graphics card:
+  liquid     liquid metal in --join-color pours across. Half way it covers the whole picture, so it can
+             hide any change of scene. Give it 0.8 to 1.2 seconds
+  dive       into the middle of one picture and out of the middle of the next, through a ring of light in
+             --join-color. 0.6 to 0.9 seconds
+  whip       swept aside in a streak. 0.3 to 0.5 seconds
+  burn       the picture burns away from the middle, with embers in --join-color. 0.8 to 1.2 seconds.
+             --join.grain, --join.edge and --join.middle change how
+Your own:
+  NAME       a shader of yours, by its name or its .wgsl file, and --join.SETTING for what it lets you
+             change. It is handed both pictures and how far along it is, and draws whatever is in
+             between. `rolling shader new NAME --from burn` starts one, and `rolling help shader` says
+             how they are written
+Plain ones:
+  cut        at once, as it is unless you say
+  dissolve   one shows through the other. For pictures that differ: inside one recording, words double
+  fade       down to black and up again
+  slide      the next pushes the last out to the left
+
+--join-time is 0.1 to 3 seconds, 0.5 unless you say, and at most nine tenths of the shorter of the two clips.
+
+A recording is one clip until it is split, so split it where the scene changes:
+
+    split(6.2).change({ join: 'liquid', joinTime: 0.9, joinColor: '#DC1F3A' })
+    split(9.4).change({ join: './tear.wgsl', joinTime: 0.7, 'join.soft': 0.2 })
+
+With music, let the middle fall on the beat, by starting half its length before:
+
+    split('b16-0.2').change({ join: 'whip', joinTime: 0.4 })
+
+To look at one, take its middle: the clip's `at` and half its `join_time`, from `rolling edit TAKE --json`.
+rolling render TAKE --frame 6.65 --output middle.png
 
 """
 
@@ -462,33 +535,69 @@ take --json. What went wrong is said on the error output. One recording is made 
 
 """
 
-const TOPICS: [(str, str); 86] = [
+const TOPICS: [(str, str); 93] = [
+    ("cuts", "cuts"), ("shadercut", "cuts"), ("shadercuts", "cuts"), ("transition", "cuts"), ("transitions", "cuts"), (
+        "join", "cuts"
+    ), ("joins", "cuts")
     ("key", "narration"), ("elevenlabs", "narration")
-    ("", "main"), ("record", "record"), ("stop", "record"), ("status", "record"), ("mark", "record"), ("windows", "record"), ("displays", "record")
-    ("script", "script"), ("scripts", "script"), ("run", "script"), ("text", "script"), ("check", "script"), ("targets", "targets"), ("elements", "targets")
-    ("together", "together"), ("apps", "together"), ("look", "look"), ("looks", "look"), ("render", "look"), ("export", "look")
-    ("narration", "narration"), ("say", "narration"), ("voices", "narration"), ("voice", "narration"), ("sync", "narration"), ("captions", "narration"), ("edit", "edit"), ("editing", "edit"), ("undo", "edit"), ("redo", "edit"), ("caption", "edit"), ("effects", "look")
-    ("recordings", "recordings"), ("list", "recordings"), ("ls", "recordings"), ("rename", "recordings"), ("mv", "recordings"), ("delete", "recordings"), ("rm", "recordings")
-    ("recover", "recordings"), ("folder", "recordings"), ("cut", "edit"), ("timeline", "edit"), ("merge", "edit"), ("change", "edit"), ("move", "edit"), ("copy", "edit"), ("remove", "edit"), ("retake", "edit"), ("clean", "recordings"), ("clean-up", "recordings"), ("clip", "edit"), ("split", "edit"), ("add", "edit"), ("title", "title"), ("titles", "title"), ("beat", "beat"), ("music", "edit"), ("camera", "edit"), ("zoom", "edit"), ("track", "edit"), ("preset", "preset"), ("presets", "preset")
-    ("shader", "shader"), ("shaders", "shader"), ("effect", "shader"), ("font", "font"), ("fonts", "font"), ("path", "edit"), ("settings", "settings"), ("agents", "agents"), ("skill", "agents"), ("installcli", "agents"), ("uninstallcli", "agents"), ("update", "agents")
-    ("program", "script"), ("javascript", "script"), ("js", "script"), ("typescript", "script"), ("psychoscript", "script")
+    ("", "main"), ("record", "record"), ("stop", "record"), ("status", "record"), ("mark", "record"), (
+        "windows", "record"
+    ), ("displays", "record")
+    ("script", "script"), ("scripts", "script"), ("run", "script"), ("text", "script"), ("check", "script"), (
+        "targets", "targets"
+    ), ("elements", "targets")
+    ("together", "together"), ("apps", "together"), ("look", "look"), ("looks", "look"), ("render", "look"), (
+        "export", "look"
+    )
+    ("narration", "narration"), ("say", "narration"), ("voices", "narration"), ("voice", "narration"), (
+        "sync", "narration"
+    ), ("captions", "narration"), ("edit", "edit"), ("editing", "edit"), ("undo", "edit"), ("redo", "edit"), (
+        "caption", "edit"
+    ), ("effects", "look")
+    ("recordings", "recordings"), ("list", "recordings"), ("ls", "recordings"), ("rename", "recordings"), (
+        "mv", "recordings"
+    ), ("delete", "recordings"), ("rm", "recordings")
+    ("recover", "recordings"), ("folder", "recordings"), ("cut", "edit"), ("timeline", "edit"), ("merge", "edit"), (
+        "change", "edit"
+    ), ("move", "edit"), ("copy", "edit"), ("remove", "edit"), ("retake", "edit"), ("clean", "recordings"), (
+        "clean-up", "recordings"
+    ), ("clip", "edit"), ("split", "edit"), ("add", "edit"), ("title", "title"), ("titles", "title"), (
+        "beat", "beat"
+    ), ("music", "edit"), ("camera", "edit"), ("zoom", "edit"), ("track", "edit"), ("preset", "preset"), (
+        "presets", "preset"
+    )
+    ("shader", "shader"), ("shaders", "shader"), ("effect", "shader"), ("font", "font"), ("fonts", "font"), (
+        "path", "edit"
+    ), ("settings", "settings"), ("agents", "agents"), ("skill", "agents"), ("installcli", "agents"), (
+        "uninstallcli", "agents"
+    ), ("update", "agents")
+    ("program", "script"), ("javascript", "script"), ("js", "script"), ("typescript", "script"), (
+        "psychoscript", "script"
+    )
     ("commands", "main"), ("studio", "main"), ("welcome", "main"), ("all", "all")
 ]
-const PAGES: [(str, str); 16] = [
-    ("main", MAIN), ("record", RECORD), ("script", SCRIPT), ("targets", TARGETS), ("together", TOGETHER), ("look", LOOK), ("narration", NARRATION)
-    ("recordings", RECORDINGS), ("edit", EDIT), ("preset", PRESET), ("shader", SHADER), ("font", FONT), ("settings", SETTINGS), ("title", TITLE), ("beat", BEAT), ("agents", AGENTS)
+const PAGES: [(str, str); 17] = [
+    ("main", MAIN), ("record", RECORD), ("script", SCRIPT), ("targets", TARGETS), ("together", TOGETHER), (
+        "look", LOOK
+    ), ("narration", NARRATION)
+    ("recordings", RECORDINGS), ("edit", EDIT), ("preset", PRESET), ("shader", SHADER), ("font", FONT), (
+        "settings", SETTINGS
+    ), ("title", TITLE), ("beat", BEAT), ("cuts", CUTS), ("agents", AGENTS)
 ]
 
 /// Every command, to tell which one a mistyped one may have been.
 pub fn commands() -> Vec<str> {
     [
-        "studio", "welcome", "kit", "record", "run", "render", "check", "windows", "displays", "elements", "stop", "status", "mark", "list", "rename", "delete", "folder", "recover"
+        "studio", "welcome", "record", "run", "render", "check", "windows", "displays", "elements", "stop", "status", "mark", "list", "rename", "delete", "folder", "recover"
         "clean", "edit", "timeline", "undo", "redo", "cut", "split", "merge", "add", "zoom", "track", "camera", "title", "caption", "say", "music", "beat", "look", "change", "move", "copy"
         "remove", "voices", "voice", "sync", "key", "preset", "shader", "font", "settings", "install-cli", "uninstall-cli", "skill", "update", "version", "help"
     ]
 }
 
-pub fn knows(name: str) -> bool { for t in TOPICS { if t.0 == rolling.script.plain(name) { return true } }; false }
+pub fn knows(name: str) -> bool {
+    for t in TOPICS { if t.0 == rolling.script.plain(name) { return true } }
+    false
+}
 
 /// The page on a topic or a command. One nobody has heard of gets the first page.
 pub fn topic(name: str) -> str {

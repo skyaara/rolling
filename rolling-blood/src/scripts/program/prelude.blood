@@ -1,0 +1,238 @@
+/// The functions programs use, in JavaScript.
+namespace rolling.program
+
+/// What filming and editing share. No dollar signs or backslashes in these, so they can be written
+/// as they are.
+const BOTH: str = """
+const G = globalThis
+const NL = String.fromCharCode(10)
+const give = all => { for (const k in all) G[k] = all[k] }
+const is = v => v !== null && typeof v === 'object' && !Array.isArray(v)
+const num = n => typeof n === 'number' ? String(Math.round(n * 1000) / 1000) : String(n)
+
+// Object.assign, spreading and split slow down as a script goes on, so what every step goes through
+// does without them.
+const put = (a, b) => { for (const k in b) a[k] = b[k]; return a }
+
+// Notes which line of whose file is being run.
+const where = o => {
+  const all = new Error('here').stack
+  let from = 0
+  while (from < all.length) {
+    let end = all.indexOf(NL, from)
+    if (end < 0) end = all.length
+    const t = all.slice(from, end).trim()
+    from = end + 1
+    if (!t.startsWith('at ')) continue
+    const p = t.includes('(') ? t.slice(t.lastIndexOf('(') + 1) : t.slice(3)
+    const b = p.lastIndexOf(':')
+    const a = p.lastIndexOf(':', b - 1)
+    const file = p.slice(0, a)
+    if (a < 1 || file === 'rolling.js') continue
+    o.line = Number(p.slice(a + 1, b))
+    if (file !== __main) o.file = file
+    break
+  }
+  return o
+}
+
+// A place on a camera path: [1.5, 'left'], [1.5, { turn: 5 }] or { at: 1.5, turn: 5 }.
+const place = p => {
+  if (typeof p === 'string') return p
+  const out = []
+  const more = o => {
+    for (const k in o) {
+      if (k === 'at' || o[k] === undefined) continue
+      if (k === 'angle' || k === 'view') out.splice(1, 0, o[k]); else out.push(k + '=' + num(o[k]))
+    }
+  }
+  if (Array.isArray(p)) { out.push(num(p[0])); for (const x of p.slice(1)) is(x) ? more(x) : out.push(String(x)) }
+  else { out.push(num(p.at)); more(p) }
+  return out.join(' ')
+}
+// The places as text. A function of the seconds is asked for one every so often.
+const route = o => {
+  if (o.path === undefined) return o
+  const { every, ...rest } = o
+  let path = o.path
+  if (typeof path === 'function') {
+    const long = o.for
+    if (!(long > 0)) throw new Error('a camera path made by a function needs how long it is, as in { for: 4 }')
+    const gap = every > 0 ? every : 0.5
+    const n = Math.max(1, Math.round(long / gap))
+    const f = path
+    path = []
+    for (let i = 0; i <= n; i++) { const t = long * i / n; path.push([t, f(t, t / long)]) }
+    delete rest.for
+  }
+  rest.path = Array.isArray(path) ? path.map(place).join(', ') : path
+  return rest
+}
+
+// Chance that falls the same way each time.
+let seed = 1
+Math.random = () => {
+  seed = (seed + 0x6D2B79F5) | 0
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+}
+Date.now = () => { throw new Error('a script has no clock; pass the time in with --set') }
+
+const join = (a, b) => {
+  if (b.startsWith('/')) return b
+  const out = []
+  for (const p of (a ? a + '/' + b : b).split('/')) {
+    if (p === '.' || p === '') continue
+    if (p === '..' && out.length && out[out.length - 1] !== '..') out.pop(); else out.push(p)
+  }
+  return out.join('/')
+}
+const args = JSON.parse(__args)
+give({ args, print: (...all) => console.log(...all), __use: from => name => __ps_module(join(from, name)) })
+"""
+
+const FILMING: str = """
+let list = null
+let begun = false
+let app = ''
+let last = ''
+let first = ''
+
+// Something to point at: 'Save', [240, 300], 'cursor', or { text, role, id, index, dx, dy }.
+const at = (t, what) => {
+  if (typeof t === 'string' && t !== '') return t === 'cursor' ? t : { text: t }
+  if (Array.isArray(t) && t.length === 2) return [t[0], t[1]]
+  // What find gives back can be pointed at too.
+  if (is(t) && t.found) return [t.x, t.y]
+  if (is(t)) return t
+  throw new Error(what + ' needs something to point at: a name, [x, y] or { text, role, id }')
+}
+const step = s => {
+  if (app !== last) { s.in = app || first; last = app }
+  where(s)
+  if (list) list.push(s); else { begun = true; __do('step', JSON.stringify(s)) }
+}
+const setup = s => {
+  if (begun || list) throw new Error('how it is filmed is set before the first step')
+  __do('set', JSON.stringify(s))
+}
+// click(240, 300) is the same as click([240, 300]).
+const aimed = (verb, what) => (a, b, c) => {
+  const two = typeof a === 'number' && typeof b === 'number'
+  step(put({ [verb]: at(two ? [a, b] : a, what) }, two ? c : b))
+}
+const text = (t, what) => { if (t === undefined || t === null || t === '') throw new Error(what + ' needs some text'); return String(t) }
+const spot = o => { const s = put({}, o); if (s.at !== undefined) s.at = at(s.at, 'at'); return s }
+
+const look = (t, all, what) => {
+  if (list) throw new Error(what + ' can not be used inside together')
+  begun = true
+  const want = t === undefined ? {} : at(t, what)
+  if (typeof want === 'string' || Array.isArray(want)) throw new Error(what + ' finds things by name, role or id')
+  const got = JSON.parse(__ask(JSON.stringify({ app: app || '', all, text: '', role: '', id: '', index: 0, ...want })))
+  for (const g of got) g.found = true
+  return got
+}
+const find = t => look(t, false, 'find')[0] || null
+
+give({
+  app: (name, o) => { if (!first) first = (o && o.name) || name; setup({ apps: [{ app: text(name, 'app'), ...o }] }) },
+  apps: (...names) => { for (const n of names.flat()) G.app(n) },
+  render: o => setup({ render: o }),
+  set: o => setup(o),
+
+  click: aimed('click', 'click'), doubleClick: aimed('doubleclick', 'doubleClick'), rightClick: aimed('rightclick', 'rightClick'), move: aimed('move', 'move'),
+  type: (t, o) => step(put({ type: text(t, 'type') }, o)),
+  press: (keys, o) => step(put({ press: text(keys, 'press') }, o)),
+  hold: (keys, seconds, o) => step({ hold: text(keys, 'hold'), duration: seconds === undefined ? 1 : seconds, ...o }),
+  scroll: (dy, o) => step({ scroll: spot({ dy, ...o }) }),
+  drag: (from, to, o) => step({ drag: { from: at(from, 'drag'), to: at(to, 'drag') }, ...o }),
+  pause: s => step({ pause: s === undefined ? 1 : s }),
+  wait: (t, o) => typeof t === 'number' ? step({ pause: t }) : step({ wait: at(t, 'wait'), ...o }),
+  waitGone: (t, o) => step({ wait: at(t, 'waitGone'), gone: true, ...o }),
+  zoom: (scale, o) => is(scale) ? step({ zoom: spot(scale) }) : step({ zoom: spot({ scale, ...o }) }),
+  zoomOut: o => step({ zoomout: 1, ...o }),
+  camera: (a, o) => step({ camera: is(a) ? route(a) : a === undefined ? route({ ...o }) : { '': a, ...route({ ...o }) } }),
+  cameraOut: o => step({ camera: { '': 'out', ...o } }),
+  say: (t, o) => step({ say: text(t, 'say'), ...o }),
+  caption: (t, o) => step({ caption: text(t, 'caption'), ...o }),
+  marker: t => step({ marker: text(t, 'marker') }),
+
+  // Everything done in one app. What it returns is passed on.
+  inApp: (name, f) => {
+    const was = app
+    app = name
+    try { return f() } finally { app = was }
+  },
+  // Several things at the same time, a function for each.
+  together: (...all) => {
+    if (list) throw new Error('one together can not hold another')
+    const was = last
+    const lists = []
+    let after = last
+    for (const f of all.flat()) {
+      list = []
+      last = was
+      try { f() } finally { lists.push(list); list = null }
+      if (lists.length === 1) after = last
+    }
+    last = after
+    begun = true
+    __do('step', JSON.stringify(where({ together: lists })))
+  },
+
+  find, findAll: t => look(t, true, 'findAll'),
+  has: t => find(t) !== null,
+  read: t => { const f = find(t); if (!f) throw new Error('there is ' + (is(t) ? 'no ' + (t.role || 'thing') + (t.text ? ' called ' + JSON.stringify(t.text) : '') + (t.id ? ' with the id ' + t.id : '') : 'nothing called ' + JSON.stringify(t)) + ' to read'); return f.value || f.text },
+})
+"""
+
+const EDITING: str = """
+let known = null
+// Something on the timeline that a script was given or made, to do more to. It stays the same thing as
+// others come and go, however its number changes.
+let made = 0
+const what = { clip: 'clip', zoom: 'zoom', camera: 'camera', title: 'title', caption: 'caption', say: 'say', music: 'music', add: 'clip', split: 'clip', track: 'zoom' }
+const holds = (kind, id, thing) => {
+  const act = (name, f) => Object.defineProperty(thing, name, { value: f })
+  act('change', (...all) => { const o = is(all[all.length - 1]) ? all.pop() : {}; emit('change', [kind, id, ...all], kind === 'camera' ? route(o) : o); return thing })
+  act('move', to => { emit('move', [kind, id], is(to) ? to : kind === 'clip' ? { to } : { at: to }); return thing })
+  act('copy', to => fresh('copy', kind, [kind, id], is(to) ? to : to === undefined ? {} : kind === 'clip' ? { to } : { at: to }))
+  act('remove', () => emit('remove', [kind, id], {}))
+  if (kind === 'clip') act('merge', () => { emit('merge', [id], {}); return thing })
+  return thing
+}
+const fresh = (verb, kind, values, o) => {
+  const id = '#' + (++made)
+  emit(verb, values, o, id)
+  return holds(kind, id, {})
+}
+const flat = v => v === true ? 'on' : v === false ? 'off' : Array.isArray(v) ? v.map(flat).join(',') : num(v)
+// These mean something just by being there.
+const switches = ['refresh', 'auto', 'preview', 'clear', 'from-sound', 'fromSound']
+const emit = (verb, values, o, id) => {
+  const options = []
+  for (const k in o) {
+    if (o[k] === undefined || o[k] === null || o[k] === false && switches.includes(k)) continue
+    options.push([k.replace(/[A-Z]/g, c => '-' + c.toLowerCase()), flat(o[k])])
+  }
+  known = null
+  __do('change', JSON.stringify(where({ verb, values: values.map(flat), options, made: id || '', line: 0, file: '' })))
+}
+// The last thing passed is its options.
+const verb = name => (...all) => {
+  let o = is(all[all.length - 1]) ? all.pop() : {}
+  if (name === 'camera') { if (typeof all[0] === 'string') o = { angle: all.shift(), ...o }; o = route(o) }
+  if (name === 'change' && String(all[0]).startsWith('camera')) o = route(o)
+  all = all.filter(v => v !== undefined)
+  const kind = what[name] || name === 'copy' && what[all[0]]
+  if (kind) return fresh(name, kind, all, o)
+  emit(name, all, o)
+}
+for (const v of ['cut', 'split', 'merge', 'add', 'zoom', 'track', 'camera', 'title', 'caption', 'music', 'beat', 'say', 'look', 'change', 'move', 'copy', 'remove']) G[v] = verb(v)
+const lists = { clips: 'clip', zooms: 'zoom', cameras: 'camera', titles: 'title', captions: 'caption', lines: 'say', music: 'music' }
+const seen = v => { for (const k in lists) for (const x of v[k] || []) if (x.id) holds(lists[k], x.id, x); return v }
+// The video as it is now, looked up again after each change.
+G.video = () => known || (known = seen(JSON.parse(__ask('video'))))
+"""

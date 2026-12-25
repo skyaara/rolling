@@ -1,0 +1,105 @@
+/// All that is in a video, as lines to read.
+namespace rolling.cli
+
+/// A line for each thing in the edit, or all of it as JSON.
+fn tell_all(o: Open, json: bool) needs { std.sys.Stdio } {
+    if json {
+        out(all_json(o))
+        return
+    }
+    let e = o.edit.clone()
+    let t = o.time
+    for i in 0..t.clips.len() { out(clip_line(o, i)) }
+    for i in 0..e.zooms.len() {
+        let z = e.zooms[i]
+        out(
+            "zoom ${i + 1}\t${spanned(t, z.start, z.end)}\t${if z.scale > 0.0 { "${round2(z.scale)} times" } else { "as the look says" }}, on ${aim_name(z)}",
+        )
+    }
+    for i in 0..e.cams.len() {
+        let c = e.cams[i].clone()
+        out(
+            "camera ${i + 1}\t${spanned(t, c.start, c.end)}\t${if c.path.is_empty() { rolling.path.said(c.pose) } else { "path ${path_text(t, c)}" }}",
+        )
+    }
+    for i in 0..e.titles.len() {
+        let x = e.titles[i].clone()
+        out("title ${i + 1}\t${spanned(t, x.start, x.end)}\t${x.text.replace("\n", " / ")}")
+    }
+    for i in 0..e.lines.len() {
+        let l = e.lines[i].clone()
+        out("say ${i + 1}\t${said_at(t, e, i)}\t${l.text}")
+    }
+    let mute = silent(e)
+    for i in 0..mute.len() {
+        let c = e.captions[mute[i]].clone()
+        out("caption ${i + 1}\t${spanned(t, c.start, c.end)}\t${c.text}")
+    }
+    for i in 0..e.music.len() {
+        let m = e.music[i].clone()
+        out(
+            "music ${i + 1}\t${round2(m.at)} to ${round2(std.f64.min(t.seconds, m.at + m.seconds))}\t${m.name}, volume ${round2(m.level)}",
+        )
+    }
+    o.tell_length()
+}
+
+fn clip_line(o: Open, i: u64) -> str {
+    let c = o.time.clips[i].clone()
+    let s = o.time.spans[i]
+    let more = ""
+    if c.kind is .Film || c.kind is .Video {
+        more = ", ${round2(rolling.edit.into(c.from))} to ${round2(rolling.edit.into(c.to))} of it"
+    }
+    if c.speed != 1.0 { more = "$more, ${round2(c.speed)} times as fast" }
+    if c.level != 1.0 { more = "$more, volume ${round2(c.level)}" }
+    if !(c.join is .Cut) {
+        more = "$more, comes in with ${if c.crossed().is_empty() { "a ${join_name(c)}" } else { (std.path.file_name(c.join_shader) ?? c.join_shader).clone() }}"
+    }
+    "clip ${i + 1}\t${round2(s.from)} to ${round2(s.to)}\t${kind_name(c)}${if !c.take.is_empty() { " of ${called(c.take)}" } else if c.file.is_empty() { "" } else { " ${c.file}" }}$more"
+}
+
+fn spanned(t: rolling.clock.Clock, a: f64, b: f64) -> str {
+    let all = t.shown(a, b)
+    if all.is_empty() {
+        "not in the video"
+    } else {
+        std.text.join(["${round2(x.from)} to ${round2(x.to)}" for x in all], ", ")
+    }
+}
+
+/// When a line is heard. One that starts in a stretch left out never is, and one that starts goes on to its end.
+fn said_at(t: rolling.clock.Clock, e: rolling.edit.Edit, i: u64) -> str {
+    if rolling.words.heard_at(e, t, i) is .Some(at) {
+        "${round2(at)} to ${round2(at + e.lines[i].seconds)}"
+    } else {
+        "not in the video"
+    }
+}
+
+fn join_name(c: rolling.edit.Clip) -> str {
+    if !c.crossed().is_empty() { return c.join_shader.clone() }
+    for x in rolling.edit.JOINS { if x.1 == c.join { return named(x.0) } }
+    "cut"
+}
+
+/// What a clip is, in a word.
+fn kind_name(c: rolling.edit.Clip) -> str {
+    match c.kind { .Film => "recording", .Card => "card", .Picture => "picture", .Video => "video" }
+}
+
+fn aim_name(z: rolling.track.Zoom) -> str {
+    match z.aim { .Clicks => "clicks", .Pointer => "pointer", .Spot => "spot", .Thing => "thing" }
+}
+
+/// Where a path's place comes in the video, in seconds from where the move starts.
+fn stop_at(t: rolling.clock.Clock, c: rolling.edit.Cam, at: f64) -> f64 {
+    t.video(c.start + at * (c.end - c.start) - 0.0001) - t.video(c.start)
+}
+
+/// A path as `camera --path` takes it.
+fn path_text(t: rolling.clock.Clock, c: rolling.edit.Cam) -> str {
+    rolling.path.written(c.path, [stop_at(t, c, s.at) for s in c.path])
+}
+
+fn named(name: str) -> str { rolling.look.plain(name) }

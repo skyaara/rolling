@@ -1,0 +1,171 @@
+/// Tests of narration: how text is read out, when each line and word is heard, and its subtitles.
+namespace rolling.engine_tests
+
+test "a line waits for the ones it would talk over" {
+    let l = rolling.track.Line { t: 2.0, text: "a", seconds: 1.0 }
+    let m = rolling.track.Line { t: 3.4, text: "b", seconds: 1.0 }
+    let at = rolling.words.free_at([l.clone(), m.clone()], 2.5, 1.0)
+    assert std.f64.abs(at - 4.55) < 0.001
+    assert rolling.words.free_at([l, m], 0.5, 1.0) == 0.5
+}
+
+test "how late a line is heard can be measured" {
+    let piece: Vec<f32> = []
+    // Bursts of different lengths, as words are.
+    for i in 0..8000u64 {
+        let on = i < 1200 || i > 2000 && i < 2600 || i > 4000 && i < 6800
+        piece.push(if on { if i % 8 < 4 { 0.5f32 } else { -0.5f32 } } else { 0.0f32 })
+    }
+    let whole: Vec<f32> = []
+    for _i in 0..16800u64 { whole.push(0.0f32) }
+    for p in piece { whole.push(p) }
+    for _i in 0..8000u64 { whole.push(0.0f32) }
+    let (off, like) = rolling.sound.lag(whole, piece, 2.0)
+    assert std.f64.abs(off - 0.1) < 0.011 && like > 0.95
+    // To the sample, not only to the hundredth.
+    let (close, _) = rolling.sound.lag(whole, piece, 2.0965)
+    assert std.f64.abs(close - 0.0035) < 0.0005
+    let (_, silent) = rolling.sound.lag([0.0f32 for _i in 0..30000u64], piece, 1.0)
+    assert silent == 0.0
+}
+
+test "a line that was cut out takes its caption with it" {
+    let t = rolling.track.Track {
+        app: "A", width: 100.0, height: 100.0, seconds: 10.0, captions: [], samples: [at(0.0, false), at(10.0, false)]
+    }
+    let e = rolling.edit.Edit {}
+    e.lines = [
+        rolling.track.Line { t: 1.0, text: "One two", seconds: 1.0, file: "a.caf" }
+        rolling.track.Line { t: 5.0, text: "Three four", seconds: 2.0, file: "b.caf" }
+    ]
+    e.captions = [
+        rolling.track.Caption { start: 1.0, end: 2.0, text: "One two", beats: [0.0, 0.5] }
+        rolling.track.Caption { start: 5.0, end: 7.0, text: "Three four", beats: [0.0, 0.5] }
+    ]
+    let look = rolling.look.Look {}
+    look.pauses = .Keep
+    assert rolling.words.cues(t, e, look).len() == 2
+    e.cut(4.5, 5.5, 10.0)
+    let cues = rolling.words.cues(t, e, look)
+    assert cues.len() == 1 && cues[0].2 == "One two"
+}
+
+test "a subtitle makes way for the next one" {
+    let t = rolling.track.Track {
+        app: "A", width: 100.0, height: 100.0, seconds: 10.0, samples: [], captions: [
+            rolling.track.Caption { start: 1.0, end: 3.2, text: "one" }, rolling.track.Caption {
+                start: 3.0, end: 5.0, text: "two"
+            }, rolling.track.Caption { start: 6.0, end: 7.0, text: "three" }
+        ]
+    }
+    let c = rolling.words.cues(t, rolling.edit.from(t), rolling.look.Look { pauses: .Keep })
+    assert c.len() == 3 && c[0].1 == c[1].0 && c[1].1 == 5.0 && c[2].1 == 7.0
+}
+
+fn as_said(text: str) -> str { std.text.join(rolling.phonemes.spoken(rolling.phonemes.written(text)), " ") }
+
+test "numbers, times and money are read as people say them" {
+    assert as_said("At 3:30 PM on May 5, 2024.") == "At three thirty P M on May fifth, twenty twenty four."
+    assert as_said("Call at 10:05, 9 a.m. or 5pm.") == "Call at ten oh five, nine A M or five P M."
+    assert as_said("$42.50, $5 million or £1.") == "forty two dollars fifty cents, five million dollars or one pound."
+    assert as_said("1,200 of 3.14 and 15%") == "one thousand two hundred of three point one four and fifteen percent"
+    assert as_said("The 1st, 22nd and 1990s") == "The first, twenty second and nineteen nineties"
+    assert as_said(
+        "5 km, 3.5MB, 72°F and 1 ft"
+    ) == "five kilometers, three point five megabytes, seventy two degrees Fahrenheit and one foot"
+    assert rolling.phonemes.year(2005) == "two thousand five"
+    assert rolling.phonemes.year(1905) == "nineteen oh five"
+    assert rolling.phonemes.ordinal(120) == "one hundred twentieth"
+    assert rolling.phonemes.cardinal(1_000_015) == "one million fifteen"
+}
+
+test "short forms, links and signs are read out" {
+    assert as_said(
+        "Dr. Smith vs. Mr. Lee, e.g. tall & strong."
+    ) == "doctor Smith versus mister Lee, for example tall and strong."
+    assert as_said("Open example.com/docs and press Cmd+S.") == "Open example dot com slash docs and press command S."
+    assert as_said("He lives on 5th St. near St. Paul.") == "He lives on fifth street near saint Paul."
+    assert as_said("I said no. Then 1080p.") == "I said no. Then ten eighty p."
+    // One entry for each written word, so captions stay in step.
+    assert rolling.phonemes.spoken(rolling.phonemes.written("a  b\n1,200 — c")).len() == 5
+}
+
+test "a text is said a sentence at a time" {
+    let words = rolling.phonemes.written(
+        "Dr. Smith left. Version 2.0 is out! J. Lee, e.g. a friend, stayed? yes. The end."
+    )
+    let parts = [std.text.join(words.slice(p.0, p.1), " ") for p in rolling.phonemes.sentences(words)]
+    assert parts == ["Dr. Smith left.", "Version 2.0 is out!", "J. Lee, e.g. a friend, stayed? yes.", "The end."]
+    assert rolling.phonemes.sentences([]).is_empty()
+}
+
+fn book() -> rolling.phonemes.Dictionary {
+    let d = rolling.phonemes.Dictionary {}
+    for w in [("hello", "həlˈO"), ("there", "ðɛɹ"), ("roll", "ɹˈOl"), ("boss", "bˈɔs"), ("bath", "bˈæθ")] {
+        let _ = d.lower.insert(w.0.clone(), w.1.clone())
+    }
+    for w in [("A", "ˈA"), ("P", "pˈi"), ("I", "ˈI")] { let _ = d.cased.insert(w.0.clone(), w.1.clone()) }
+    d
+}
+
+/// The numbers of the sounds in `text`.
+fn sounds(text: str, british: bool = false) -> Vec<u32> {
+    let unknown: Vec<str> = []
+    rolling.phonemes.sounds(
+        book(), rolling.phonemes.spoken(rolling.phonemes.written(text)), 0, british, mut unknown
+    ).ids
+}
+
+test "words become the numbers the voice knows sounds by" {
+    // h ə l ˈ O , and a space, then ð ɛ ɹ .
+    assert sounds("Hello, there.") == [50, 83, 54, 156, 31, 3, 16, 81, 86, 123, 4]
+    assert sounds("RollBoss") == sounds("roll boss")
+    assert sounds("API") == sounds("A P I")
+    assert sounds("APIs").len() == sounds("API").len() + 1
+    // An s after a hiss is a syllable of its own.
+    assert sounds("boss's").len() == sounds("boss").len() + 2
+    assert sounds("rolls").len() == sounds("roll").len() + 1
+    assert rolling.phonemes.british("bath", "bˈæθ") == "bˈɑːθ"
+    assert rolling.phonemes.british("water", "wˈɔɾəɹ") == "wˈɔːtə"
+    assert rolling.phonemes.british("new", "nˈu") == "njˈuː"
+    assert sounds("bath", true) != sounds("bath")
+}
+
+test "a word nobody knows is asked about once" {
+    let unknown: Vec<str> = []
+    let l = rolling.phonemes.sounds(book(), ["hello", "Zorblax", "zorblax."], 0, false, mut unknown)
+    assert unknown == ["zorblax"]
+    assert l.of[0] == 0
+}
+
+test "a line too long to say at once parts at a pause" {
+    let words = rolling.phonemes.written("hello there hello, there hello there hello")
+    let unknown: Vec<str> = []
+    let (a, b) = rolling.phonemes.halves(words, rolling.phonemes.sounds(book(), words, 0, false, mut unknown))
+    assert a.of[a.of.len() - 1] == 2
+    assert b.of[0] == 3
+}
+
+test "pieces of speech meet without a click" {
+    let all: Vec<f32> = Vec.filled(1000, 0.5f32)
+    assert rolling.kokoro.join(mut all, Vec.filled(1000, 0.5f32)) == 880
+    assert all.len() == 1880
+    for i in 1..all.len() { assert std.f32.abs(all[i] - all[i - 1]) < 0.02 }
+    let none: Vec<f32> = []
+    assert rolling.kokoro.join(mut none, [0.1f32, 0.2]) == 0
+    assert none.len() == 2
+}
+
+test "a word lights up when its sound starts" {
+    // Quiet, sound from 0.1 s to 0.2 s, quiet, and sound again from 0.3 s.
+    let s: Vec<f32> = []
+    for i in 0..9600u64 { s.push(if i >= 2400 && i < 4800 || i >= 7200 { 0.5f32 } else { 0.0 }) }
+    let w = rolling.kokoro.fitted(s, [(0u64, 6000u64), (7440u64, 9600u64)])
+    assert w == [(2400, 4800), (7200, 9600)]
+}
+
+test "Kokoro's voices have names people can read" {
+    assert rolling.kokoro.called("bm_george") == ("George", "British man")
+    assert rolling.kokoro.is_ours("af_heart")
+    assert !rolling.kokoro.is_ours("com.apple.voice.compact.en-US.Samantha")
+}

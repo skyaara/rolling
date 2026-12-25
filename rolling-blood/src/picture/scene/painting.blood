@@ -1,0 +1,120 @@
+/// Has the graphics card draw a finished image: into a buffer, or into plain bytes.
+namespace rolling.scene
+
+fn new_buffer(w: u64, h: u64) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } {
+    let attrs = rolling.mac.dict()
+    rolling.mac.put(attrs, "IOSurfaceProperties", rolling.mac.dict())
+    let slot = rolling.mac.C.calloc(1, 8)
+    let _ = rolling.mac.C.buffer_new(0, w, h, rolling.mac.BGRA.to_u32(), attrs, slot)
+    let b = rolling.mac.peek<rolling.mac.Obj>(slot)
+    rolling.mac.C.free(slot)
+    b
+}
+
+fn paint_with(
+    context: rolling.mac.Obj, space: rolling.mac.Obj, image: rolling.mac.Obj, into: rolling.mac.Obj, w: f64, h: f64
+) needs { rolling.mac.C } {
+    rolling.mac.C.render(
+        context,
+        rolling.mac.C.sel(c"render:toCVPixelBuffer:bounds:colorSpace:"),
+        image,
+        into,
+        rolling.mac.Rect { x: 0.0, y: 0.0, w, h },
+        space,
+    )
+}
+
+/// A frame the graphics card is drawing, and the recorded pictures it reads, which have to be kept for it.
+@derive(Copy)
+pub struct Job {
+    task: rolling.mac.Obj
+    mark: rolling.mac.Obj
+    held: rolling.mac.Obj = rolling.mac.NIL
+    passes: rolling.mac.Obj = rolling.mac.NIL
+    begun: bool = true
+}
+
+/// Whether it is finished, without waiting to see.
+pub fn Job.is_done(j: Job) -> bool needs { rolling.mac.C } {
+    // MTLCommandBufferStatusCompleted, or the one after it, which says it failed.
+    j.mark.raw == 0 || rolling.mac.C.get_u64(j.mark, rolling.mac.C.sel(c"status")) >= 4
+}
+
+/// Waits until it is finished. The answer is whether all of it was drawn: macOS stops work that takes too long.
+pub fn Job.wait(j: Job) -> bool needs { rolling.mac.C } {
+    let good = j.begun
+    if j.task.raw != 0 {
+        good = rolling.mac.C.with(
+            j.task, rolling.mac.C.sel(c"waitUntilCompletedAndReturnError:"), rolling.mac.NIL
+        ).raw != 0
+    }
+    if j.mark.raw != 0 { let _ = rolling.mac.C.get(j.mark, rolling.mac.C.sel(c"waitUntilCompleted")) }
+    // MTLCommandBufferStatusError
+    for i in 0..rolling.mac.count(j.passes) {
+        if rolling.mac.C.get_u64(rolling.mac.item(j.passes, i), rolling.mac.C.sel(c"status")) == 5 { good = false }
+    }
+    good && (j.mark.raw == 0 || rolling.mac.C.get_u64(j.mark, rolling.mac.C.sel(c"status")) != 5)
+}
+
+/// Waits until it is finished, and lets it go.
+pub fn Job.close(j: Job) needs { rolling.mac.C } {
+    let _ = j.wait()
+    if j.passes.raw != 0 { rolling.mac.C.release(j.passes) }
+    if j.task.raw != 0 { rolling.mac.C.release(j.task) }
+    if j.mark.raw != 0 { rolling.mac.C.release(j.mark) }
+    if j.held.raw != 0 { rolling.mac.C.release(j.held) }
+}
+
+/// Starts drawing `image` into a buffer, and comes back at once. `held` is what the shelf lent for it.
+pub fn Scene.start(
+    s: Scene, image: rolling.mac.Obj, into: rolling.mac.Obj, held: rolling.mac.Obj
+) -> Job needs { rolling.mac.C } {
+    let place = rolling.mac.C.with(
+        rolling.mac.alloc(c"CIRenderDestination"), rolling.mac.C.sel(c"initWithPixelBuffer:"), into
+    )
+    let _ = rolling.mac.C.with(place, rolling.mac.C.sel(c"setColorSpace:"), s.space)
+    let task = rolling.mac.C.begin(
+        s.context,
+        rolling.mac.C.sel(c"startTaskToRender:fromRect:toDestination:atPoint:error:"),
+        image,
+        rolling.mac.Rect { x: 0.0, y: 0.0, w: s.w, h: s.h },
+        place,
+        rolling.mac.Point { x: 0.0, y: 0.0 },
+        0,
+    )
+    rolling.mac.C.release(place)
+    let mark = rolling.mac.NIL
+    if s.queue.raw != 0 {
+        // Work on one queue is finished in order, so this is done when the frame is.
+        mark = rolling.mac.C.retain(rolling.mac.C.get(s.queue, rolling.mac.C.sel(c"commandBuffer")))
+        let _ = rolling.mac.C.get(mark, rolling.mac.C.sel(c"commit"))
+    }
+    Job {
+        task: if task.raw == 0 { task } else { rolling.mac.C.retain(task) }
+        mark
+        held
+        passes: rolling.mac.sent()
+        begun: task.raw != 0
+    }
+}
+
+/// Paints an image into plain red, green, blue, alpha bytes, top row first.
+pub fn bytes(
+    context: rolling.mac.Obj, space: rolling.mac.Obj, image: rolling.mac.Obj, w: f64, h: f64, mut into: Vec<u8>
+) needs { rolling.mac.C, std.Unsafe } {
+    let n = into.len()
+    rolling.mac.C.render_bytes(
+        context,
+        rolling.mac.C.sel(c"render:toBitmap:rowBytes:bounds:format:colorSpace:"),
+        image,
+        mut into.items.slice_mut(0, n),
+        (w * 4.0).to_i64(),
+        rolling.mac.Rect { x: 0.0, y: 0.0, w, h },
+        rolling.image.rgba8(),
+        space,
+    )
+}
+
+pub fn Scene.paint_bytes(s: Scene, image: rolling.mac.Obj, mut into: Vec<u8>) needs { rolling.mac.C, std.Unsafe } {
+    bytes(s.context, s.space, image, s.w, s.h, mut into)
+}

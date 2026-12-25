@@ -1,4 +1,4 @@
-/// The recordings and saved looks in Movies/Rolling.
+/// The recordings and saved looks in Documents/Rolling.
 namespace rolling.library
 
 pub struct Entry {
@@ -14,6 +14,17 @@ pub struct Entry {
     pub sample: bool = false
 }
 
+/// Whether macOS or the folder itself keeps Rolling out of it. macOS asks before it lets an app into
+/// Documents, and remembers a no.
+pub fn is_shut(dir: str) -> bool needs { std.sys.Fs } {
+    try {
+        let _ = std.sys.Fs.list(dir)?
+        false
+    } catch {
+        std.sys.IoError { kind, .. } => kind is .Denied || kind is .Other { code: 1 }
+    }
+}
+
 pub fn root() -> str needs { std.sys.Env, std.sys.Fs } { rolling.settings.load().recordings() }
 
 const END: str = ".take"
@@ -21,9 +32,9 @@ const END: str = ".take"
 fn stem(file: str) -> str { file[0..file.len() - END.len()].clone() }
 
 /// Where a take's finished video goes: beside it, with its name.
-pub fn video(dir: str) -> str { if dir.ends_with(END) { "${stem(dir)}.mp4" } else { "$dir.mp4" } }
+pub fn video(dir: str) -> str { beside(dir, "mp4") }
 /// The same, for a look that needs another kind of file.
-pub fn video_as(dir: str, look: rolling.look.Look) -> str { if dir.ends_with(END) { "${stem(dir)}.${look.ending()}" } else { "$dir.${look.ending()}" } }
+pub fn video_as(dir: str, look: rolling.look.Look) -> str { beside(dir, look.ending()) }
 
 /// What a take's name is followed by in the names of the files beside it.
 const BESIDE: [str; 4] = ["mp4", "mov", "srt", "vtt"]
@@ -35,7 +46,10 @@ pub fn made(dir: str) -> str needs { std.sys.Fs } {
     let out = ""
     for end in ["mp4", "mov"] {
         let when = try { std.sys.Fs.stat(beside(dir, end))?.modified.ns } catch { std.sys.IoError { .. } => continue }
-        if when > best { best = when; out = beside(dir, end) }
+        if when > best {
+            best = when
+            out = beside(dir, end)
+        }
     }
     out
 }
@@ -43,7 +57,9 @@ pub fn made(dir: str) -> str needs { std.sys.Fs } {
 /// How many bytes a take and its video take up.
 pub fn weight(dir: str) -> u64 needs { std.sys.Fs } {
     let sum: u64 = 0
-    for e in std.sys.Fs.list(dir) ?? [] { sum += try { std.sys.Fs.stat(std.path.join(dir, e.name))?.len } catch { std.sys.IoError { .. } => 0 } }
+    for e in std.sys.Fs.list(dir) ?? [] {
+        sum += try { std.sys.Fs.stat(std.path.join(dir, e.name))?.len } catch { std.sys.IoError { .. } => 0 }
+    }
     for end in BESIDE { sum += try { std.sys.Fs.stat(beside(dir, end))?.len } catch { std.sys.IoError { .. } => 0 } }
     sum
 }
@@ -52,7 +68,9 @@ pub fn shader_folder(dir: str) -> str { std.path.join(dir, "Shaders") }
 /// Your own shaders, by their files' paths.
 pub fn shaders(dir: str) -> Vec<str> needs { std.sys.Fs } {
     let out: Vec<str> = []
-    for e in std.sys.Fs.list(shader_folder(dir)) ?? [] { if e.name.ends_with(".wgsl") { out.push(std.path.join(shader_folder(dir), e.name)) } }
+    for e in std.sys.Fs.list(shader_folder(dir)) ?? [] {
+        if e.name.ends_with(".wgsl") { out.push(std.path.join(shader_folder(dir), e.name)) }
+    }
     out.sort()
     out
 }
@@ -66,8 +84,12 @@ pub fn entry(dir: str) -> Entry needs { std.sys.Fs } fails { rolling.take.Unread
     let t = rolling.take.load(dir)?
     let file = file_name(dir)
     let name = if file.ends_with(END) { stem(file) } else { move file }
-    Entry { dir: dir.clone(), name, app: t.app.clone(), seconds: t.seconds, rendered: !made(dir).is_empty()
-        opened: std.sys.Fs.exists(rolling.take.opened(dir)) ?? true, sample: std.sys.Fs.exists(rolling.take.sample(dir)) ?? false }
+    Entry {
+        dir: dir.clone(), name, app: t.app.clone(), seconds: t.seconds, rendered: !made(dir).is_empty()
+        opened: std.sys.Fs.exists(rolling.take.opened(dir)) ?? true, sample: std.sys.Fs.exists(
+            rolling.take.sample(dir)
+        ) ?? false
+    }
 }
 
 /// The takes in `dir`, newest first. Ones already in `known` aren't read again.
@@ -80,7 +102,15 @@ pub fn list(dir: str, known: Vec<Entry>) -> Vec<Entry> needs { std.sys.Fs } {
         if rolling.take.is_unfinished(path) { continue }
         // By when it was filmed. The notes are written again when something in it is followed.
         if !(std.sys.Fs.exists(rolling.take.notes(path)) ?? false) { continue }
-        let made = try { std.sys.Fs.stat(rolling.take.movie(path))?.modified.ns } catch { std.sys.IoError { .. } => try { std.sys.Fs.stat(rolling.take.notes(path))?.modified.ns } catch { std.sys.IoError { .. } => continue } }
+        let made = try {
+            std.sys.Fs.stat(rolling.take.movie(path))?.modified.ns
+        } catch {
+            std.sys.IoError { .. } => try {
+                std.sys.Fs.stat(rolling.take.notes(path))?.modified.ns
+            } catch {
+                std.sys.IoError { .. } => continue
+            }
+        }
         let old = known.filter { k => k.dir == path }
         if old.len() > 0 {
             let same = old[0].clone()
@@ -115,13 +145,13 @@ pub const STATUS: str = "status"
 /// Whether anything a recording there would write over is there. An empty folder made for it is fine, and so
 /// is one that only has the Studio's own note of how it is going.
 pub fn is_taken(dir: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
-    if std.sys.Fs.exists(dir)? { for e in std.sys.Fs.list(dir)? { if !e.name.starts_with(".") && e.name != STATUS { return true } } }
-    for end in BESIDE { if std.sys.Fs.exists(beside(dir, end))? { return true } }
-    false
+    if std.sys.Fs.exists(dir)? {
+        for e in std.sys.Fs.list(dir)? { if !e.name.starts_with(".") && e.name != STATUS { return true } }
+    }
+    has_beside(dir)?
 }
 
-fn is_had(dir: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
-    if std.sys.Fs.exists(dir)? { return true }
+fn has_beside(dir: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
     for end in BESIDE { if std.sys.Fs.exists(beside(dir, end))? { return true } }
     false
 }
@@ -130,7 +160,9 @@ fn is_had(dir: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
 pub fn fresh(dir: str, app: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let base = app.replace("/", "-")
     let n: u64 = 1
-    while is_had(std.path.join(dir, "$base $n$END"))? { n += 1 }
+    while std.sys.Fs.exists(std.path.join(dir, "$base $n$END"))? || has_beside(std.path.join(dir, "$base $n$END"))? {
+        n += 1
+    }
     let take = std.path.join(dir, "$base $n$END")
     std.sys.Fs.make_dir_all(take)?
     take
@@ -142,7 +174,9 @@ pub struct Refused { pub why: str }
 /// A name that is safe as a file's.
 pub fn tidy(name: str) -> str {
     let out = ""
-    for c in name.trim().chars() { if c < ' ' { out.push(" ") } else if c == '/' || c == ':' { out.push("-") } else { out.push_char(c) } }
+    for c in name.trim().chars() {
+        if c < ' ' { out.push(" ") } else if c == '/' || c == ':' { out.push("-") } else { out.push_char(c) }
+    }
     out
 }
 
@@ -160,76 +194,106 @@ pub fn rename(dir: str, to: str) -> str needs { std.sys.Fs } fails { Refused } {
     fits(name)?
     let there = std.path.join(std.path.parent(dir) ?? "/", "$name$END")
     if there == dir { return there }
-    if rolling.take.is_unfinished(dir) { fail Refused { why: "That recording isn't finished. Stop it first, or `rolling recover` it if it was cut off." } }
+    if rolling.take.is_unfinished(dir) {
+        fail Refused { why: "That recording isn't finished. Stop it first, or `rolling recover` it if it was cut off." }
+    }
     // On a Mac's disk, a change of capitals is the same name.
     let same = std.text.eq_ignore_ascii_case(there, dir)
     if !same {
         if std.sys.Fs.exists(there) ?? true { fail Refused { why: "There's already a recording called $name." } }
-        for end in BESIDE { if std.sys.Fs.exists(beside(there, end)) ?? true { fail Refused { why: "There's already a file called $name.$end." } } }
+        for end in BESIDE {
+            if std.sys.Fs.exists(beside(there, end)) ?? true {
+                fail Refused { why: "There's already a file called $name.$end." }
+            }
+        }
     }
-    std.sys.Fs.rename(dir, there) catch { std.sys.IoError { .. } => fail Refused { why: "Couldn't rename the recording." } }
+    std.sys.Fs.rename(dir, there) catch {
+        std.sys.IoError { .. } => fail Refused { why: "Couldn't rename the recording." }
+    }
     let moved: Vec<str> = []
     for end in BESIDE {
-        try { if std.sys.Fs.exists(beside(dir, end))? { std.sys.Fs.rename(beside(dir, end), beside(there, end))?; moved.push(end.clone()) } } catch { std.sys.IoError { .. } => {
-            // All of it goes, or none of it, so a recording is never parted from its video.
-            for m in moved { std.sys.Fs.rename(beside(there, m), beside(dir, m)) ?? () }
-            std.sys.Fs.rename(there, dir) ?? ()
-            fail Refused { why: "Couldn't rename the recording's .$end file, so nothing was renamed." }
-        } }
+        try {
+            if std.sys.Fs.exists(beside(dir, end))? {
+                std.sys.Fs.rename(beside(dir, end), beside(there, end))?
+                moved.push(end.clone())
+            }
+        } catch {
+            std.sys.IoError {
+                ..
+            } =>
+            {
+                // All of it goes, or none of it, so a recording is never parted from its video.
+                for m in moved { std.sys.Fs.rename(beside(there, m), beside(dir, m)) ?? () }
+                std.sys.Fs.rename(there, dir) ?? ()
+                fail Refused { why: "Couldn't rename the recording's .$end file, so nothing was renamed." }
+            }
+        }
     }
     there
 }
 
 /// Moves a take, its video and its subtitles to the Trash.
 pub fn trash(dir: str) -> bool needs { rolling.mac.C, std.sys.Fs } {
-    let files = rolling.mac.C.get(rolling.mac.C.class(c"NSFileManager"), rolling.mac.C.sel(c"defaultManager"))
-    let gone = rolling.mac.C.trash(files, rolling.mac.C.sel(c"trashItemAtURL:resultingItemURL:error:"), rolling.mac.file_url(dir), 0, 0)
+    let gone = discard(dir)
     for end in BESIDE {
-        if !gone || !(std.sys.Fs.exists(beside(dir, end)) ?? false) { continue }
-        let _ = rolling.mac.C.trash(files, rolling.mac.C.sel(c"trashItemAtURL:resultingItemURL:error:"), rolling.mac.file_url(beside(dir, end)), 0, 0)
+        if gone && (std.sys.Fs.exists(beside(dir, end)) ?? false) { let _ = discard(beside(dir, end)) }
     }
     gone
 }
 
 fn shelf(dir: str) -> str { std.path.join(dir, "Presets") }
 
-/// The looks you can pick: Rolling's own, then the saved ones by name.
+/// The looks that were saved, by name. None come with Rolling.
 pub fn presets(dir: str) -> Vec<rolling.look.Preset> needs { std.sys.Fs } {
-    let out = [rolling.look.preset_of(p.0, p.1) for p in rolling.look.built_in()]
-    let saved: Vec<(str, str)> = []
+    let out: Vec<rolling.look.Preset> = []
     for e in std.sys.Fs.list(shelf(dir)) ?? [] {
         if !e.name.ends_with(".txt") { continue }
-        let text = std.sys.Fs.read_text(std.path.join(shelf(dir), e.name)) ?? ""
-        saved.push((e.name[0..e.name.len() - 4].clone(), text))
+        out.push(
+            rolling.look.preset_of(
+                e.name[0..e.name.len() - 4].clone(), std.sys.Fs.read_text(std.path.join(shelf(dir), e.name)) ?? ""
+            ),
+        )
     }
-    saved.sort_by { a, b => a.0.cmp(b.0) }
-    for p in saved { out.push(rolling.look.preset_of(p.0, p.1)) }
+    out.sort_by { a, b => a.name.cmp(b.name) }
     out
 }
 
-pub fn is_built_in(name: str) -> bool {
-    for p in rolling.look.built_in() { if std.text.eq_ignore_ascii_case(p.0, name) { return true } }
-    false
-}
+/// The longest a preset's note may be, which is a few sentences.
+const NOTED: u64 = 400
 
-pub fn save_preset(dir: str, name: str, look: rolling.look.Look) -> str needs { std.sys.Fs } fails { Refused } {
+/// Saves a look under a name, with a note about what it is for, or an empty one.
+pub fn save_preset(
+    dir: str, name: str, look: rolling.look.Look, note: str
+) -> str needs { std.sys.Fs } fails { Refused } {
     let kept = tidy(name)
     fits(kept)?
-    if std.text.eq_ignore_ascii_case(kept, "none") { fail Refused { why: "None means no preset. Choose another name." } }
-    if is_built_in(kept) { fail Refused { why: "$kept comes with Rolling. Choose another name." } }
+    if std.text.eq_ignore_ascii_case(kept, "none") {
+        fail Refused { why: "None means no preset. Choose another name." }
+    }
+    // It is one line of the file.
+    let about = ""
+    for c in note.trim().chars() { if c < ' ' { about.push(" ") } else { about.push_char(c) } }
+    if about.len() > NOTED { fail Refused { why: "That note is too long." } }
     let own = look.clone()
     own.base = kept.clone()
+    let text = own.write()
+    if !text.is_empty() && !text.ends_with("\n") { text.push("\n") }
+    if !about.is_empty() { text.push("${rolling.look.NOTE}$about\n") }
     try {
         std.sys.Fs.make_dir_all(shelf(dir))?
-        std.sys.write_text(std.path.join(shelf(dir), "$kept.txt"), own.write())?
+        std.sys.write_text(std.path.join(shelf(dir), "$kept.txt"), text)?
     } catch { std.sys.IoError { .. } => fail Refused { why: "Couldn't save the preset." } }
     kept
 }
 
-pub fn drop_preset(dir: str, name: str) -> bool needs { rolling.mac.C } { discard(std.path.join(shelf(dir), "$name.txt")) }
+pub fn drop_preset(dir: str, name: str) -> bool needs { rolling.mac.C } {
+    discard(std.path.join(shelf(dir), "$name.txt"))
+}
 
-/// Moves one file to the Trash.
+/// Moves one file or folder to the Trash.
 pub fn discard(file: str) -> bool needs { rolling.mac.C } {
     let files = rolling.mac.C.get(rolling.mac.C.class(c"NSFileManager"), rolling.mac.C.sel(c"defaultManager"))
-    rolling.mac.C.trash(files, rolling.mac.C.sel(c"trashItemAtURL:resultingItemURL:error:"), rolling.mac.file_url(file), 0, 0)
+    rolling.mac.C.trash(
+        files, rolling.mac.C.sel(c"trashItemAtURL:resultingItemURL:error:"), rolling.mac.file_url(file), 0, 0
+    )
 }

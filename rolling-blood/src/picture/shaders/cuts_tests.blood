@@ -1,0 +1,50 @@
+/// A cut whose look is changed while it is on screen.
+namespace rolling.player
+
+fn cut_at(e: rolling.edit.Edit, seconds: f64) -> rolling.edit.Edit {
+    let out = e.clone()
+    out.clips = [
+        rolling.edit.Clip { from: 0.0, to: seconds / 2.0 }
+        rolling.edit.Clip { from: seconds / 2.0, to: seconds, join_time: 1.0 }
+    ]
+    out.clips[1].cross("burn")
+    out
+}
+
+test "changing how a cut looks gives the picture that opening it afresh does" {
+    provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
+        let p = open("app/sample.take")?
+        defer p.close()
+        if p.card.device.raw != 0 {
+            let was = cut_at(p.edit, p.track.seconds)
+            p.change(was)
+            p.dress(rolling.look.Look {}, 640, 360)
+            p.seek(p.time.spans[1].from + 0.5)
+            assert p.draw()?
+            let red = p.pixels.clone()
+            let now = was.clone()
+            now.clips[1].join_color = 0x2060FF
+            now.clips[1].tune("edge", "0.2")
+            p.change(now)
+            assert p.scene.len() == 1 && p.draw()?
+            let quick = p.pixels.clone()
+            assert quick != red
+            p.drop_scene()
+            // The first picture of a new scene is drawn a little differently from the rest.
+            for _ in 0..2u64 {
+                p.drawn = .None
+                assert p.draw()?
+            }
+            let most: u64 = 0
+            for i in 0..quick.len() {
+                let x = quick[i].to_i64() - p.pixels[i].to_i64()
+                most = std.num.max(most, (if x < 0 { 0 - x } else { x }).to_u64())
+            }
+            assert most <= 2
+            // Another way of coming in isn't a matter of numbers.
+            now.clips[1].join = .Dissolve
+            p.change(now)
+            assert p.scene.is_empty()
+        }
+    }
+}

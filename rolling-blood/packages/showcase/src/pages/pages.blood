@@ -1,0 +1,141 @@
+/// The pages that show the whole kit: every size, colour and part of it, to look at and to press.
+/// They are drawn with the kit itself, so they can't show anything it doesn't have. Whatever window
+/// they are in says what its messages are (`Says`) and keeps what has been set (`Show`).
+namespace showcase.pages
+
+/// What the pages are drawn from. A window fills in what is its own each time it draws.
+pub struct Show {
+    /// What has been set, by its name.
+    pub tried: Vec<(str, f64)> = []
+    /// How wide the window is.
+    pub w: f32 = 0.0
+    pub accent: u64 = kit.ACCENT
+    pub field: ui.TextField
+    pub poster: ui.ImageId = ui.ImageId.none()
+    /// The menu that is open, if one is.
+    pub open: str = ""
+}
+
+/// What pressing something on the pages asks for.
+pub enum Tap {
+    /// Something set to a number, by its name.
+    Try(str, f64)
+    /// The colour picker's square, along and up.
+    Mixed(f64, f64)
+    /// One of the menus, from where it hangs.
+    Hang(str, ui.Rect)
+    Accent(u64)
+}
+
+/// A window's messages, as far as the pages need them.
+pub trait Says {
+    fn said(move tap: Tap) -> Self from {}
+    fn opened(move menu: kit.Hung<Self>) -> Self from {}
+    fn typed(move change: ui.FieldChange) -> Self from {}
+}
+
+pub fn Show.set(mut s: Show, name: str, x: f64) {
+    s.tried = s.tried.filter { t => t.0 != name }
+    s.tried.push((name.clone(), x))
+}
+
+/// How something here has been set, or how it comes.
+pub fn tried(s: Show, name: str, usual: f64) -> f64 {
+    for t in s.tried { if t.0 == name { return t.1 } }
+    usual
+}
+
+fn is_tried(s: Show, name: str, usual: bool) -> bool { tried(s, name, if usual { 1.0 } else { 0.0 }) > 0.5 }
+
+/// What pressing something that is on or off sends.
+fn turned<M: Says + std.Clone>(s: Show, name: str, usual: bool) -> M {
+    Says.said(.Try(name.clone(), if is_tried(s, name, usual) { 0.0 } else { 1.0 }))
+}
+
+pub const PAGES: [str; 6] = ["Basics", "Controls", "Pictures and lists", "Cards and menus", "Widths", "Timeline"]
+
+/// One group of the window, under its number and name, so that it can be talked about.
+@inline
+pub fn shown<M: Says + std.Clone>(mut v: ui.View<M>, name: str, body: |mut ui.View<M>| -> ()) {
+    let key = name.clone()
+    kit.group(mut v, key, true) { mut v =>
+        kit.group_name(mut v, name) { mut _v => }
+        body(mut v)
+    }
+}
+
+pub fn sized<M: Says + std.Clone>(mut v: ui.View<M>, name: str) {
+    kit.words(mut v, "name", name, kit.LABEL, ui.FACE_REGULAR, kit.SOFT)
+}
+
+/// Which page it is on.
+pub fn page_of(s: Show) -> u64 { std.num.min(tried(s, "page", 0.0).to_u64(), PAGES.len() - 1) }
+
+/// Chooses the page, in `room`: all of them beside each other while there is room.
+pub fn chooser<M: Says + std.Clone>(s: Show, mut v: ui.View<M>, room: f32) {
+    let names: Vec<str> = [n.clone() for n in PAGES]
+    if room >= 720.0 {
+        kit.segments(mut v, "page", "Page", names, page_of(s), 720.0) { i => Says.said(.Try("page", i.to_f64())) }
+    } else {
+        kit.choice(
+            mut v,
+            "page",
+            "",
+            names,
+            page_of(s),
+            kit.Room { w: room, open: s.open == "page" },
+            { i => Says.said(.Try("page", i.to_f64())) },
+            { move menu => Says.opened(move menu) },
+        )
+    }
+}
+
+/// The page it is on, in two halves beside each other where there is room. `own` draws what only the
+/// window itself can show: how it divides its width (page 4) and its timeline (page 5), `w` wide.
+@inline
+pub fn body<M: Says + std.Clone>(s: Show, mut v: ui.View<M>, own: |mut ui.View<M>, u64, f32| -> ()) {
+    let page = page_of(s)
+    let two = s.w >= 900.0 && page < 4
+    let w = if two { std.f32.floor((s.w - 1.0) / 2.0) } else { s.w }
+    let one = w - kit.APART * 2.0
+    // The second one has the point left over.
+    let last = s.w - 1.0 - w - kit.APART * 2.0
+    v.row("body $page", ui.Box { h: .Fill }) { mut v =>
+        v.scroll("first", ui.Box { w: .Fixed(w), h: .Fill }) { mut v =>
+            if page < 5 { half(s, mut v, page, true, one) }
+            if page >= 4 { own(mut v, page, one) } else if !two { half(s, mut v, page, false, one) }
+            if page == 5 { ends(s, mut v, one) }
+        }
+        if two {
+            kit.wall(mut v, "wall")
+            v.scroll("second", ui.Box { h: .Fill }) { mut v => half(s, mut v, page, false, last) }
+        }
+    }
+}
+
+fn half<M: Says + std.Clone>(s: Show, mut v: ui.View<M>, page: u64, first: bool, w: f32) {
+    match page {
+        0 => if first { colours(s, mut v, w) } else { sizes(s, mut v, w) }
+        1 => if first { buttons(s, mut v, w) } else { settings(s, mut v, w) }
+        2 => if first { pictures(s, mut v, w) } else { lists(s, mut v, w) }
+        3 => if first { menus(s, mut v, w) } else { floats(s, mut v, w) }
+        _ => widths(s, mut v, w)
+    }
+}
+
+/// The card that a button on the pages opens, over all of it.
+pub fn card<M: Says + std.Clone>(s: Show, mut v: ui.View<M>) {
+    kit.sheet(
+        mut v, "sample card", is_tried(s, "card", false), 400.0, Says.said(.Try("card", 0.0))
+    ) { mut v => card_of(s, mut v) }
+}
+
+fn card_of<M: Says + std.Clone>(s: Show, mut v: ui.View<M>) {
+    kit.card_name(mut v, "Delete this recording?")
+    kit.prose(mut v, "say", "It goes to the Trash, and can be put back from there.", kit.SOFT)
+    kit.beside(mut v, "answers") { mut v =>
+        v.space()
+        kit.button(mut v, "no", "Cancel", .Bare, .Hug, false, Says.said(.Try("card", 0.0)))
+        kit.button(mut v, "yes", "Delete", .Main(s.accent), .Hug, false, Says.said(.Try("card", 0.0)))
+    }
+}

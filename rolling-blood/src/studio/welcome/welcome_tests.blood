@@ -1,0 +1,228 @@
+/// Tests for the welcome: every screen, in any order, at any window size.
+namespace rolling.studio
+
+/// A welcome in a window this large, with no recording.
+fn welcomed(w: f32, h: f32) -> State {
+    let s = State {}
+    s.screen = .Hello
+    s.w = w
+    s.h = h
+    s
+}
+
+test "each screen shows its own clips whole, between its heading and its buttons, and none of the others" {
+    verify.property(verify.TrialOptions { seed: 41, trials: 4000, name: "welcome room" }) { mut t =>
+        let s = welcomed(720.0 + t.pick(1880).to_f32(), 520.0 + t.pick(1080).to_f32())
+        s.hello.step = t.pick(PAGES.len())
+        s.hello.way = s.hello.step.to_f64()
+        s.hello.at = hello_stand(s, s.hello.step)
+        let brim = hello_brim(s.w)
+        let button = hello_top(AT_HELLO, s.w, s.h) + hello_type(AT_HELLO, s.h) + HELLO_UNDER
+        if s.hello.step == AT_HELLO && hello_top(AT_HELLO, s.w, s.h) < 28.0 { return false }
+        let good = true
+        for i in 0..hello_panes(s).len() {
+            let a = ABLE[i]
+            let (x, y, w, h) = hello_spot(s, a.x, a.y, a.w, a.h)
+            let mine = s.hello.step == if i < ABLE_FIRST { AT_HELLO } else { AT_ABLE }
+            let (over, under) = if s.hello.step == AT_HELLO {
+                (button + 23.9, s.h - 28.0)
+            } else {
+                (hello_under(AT_ABLE, s.w, s.h) - 0.1, s.h - HELLO_FOOT - HELLO_ROW)
+            }
+            if mine {
+                if x < brim - 0.1 || x + w > s.w - brim + 0.1 || y < over || y + h > under { good = false }
+            } else if y + h > 0.0 {
+                good = false
+            }
+        }
+        good
+    }
+}
+
+test "the words on a clip are where the camera draws it" {
+    verify.property(verify.TrialOptions { seed: 45, trials: 4000, name: "welcome words" }) { mut t =>
+        let s = welcomed(720.0 + t.pick(1880).to_f32(), 520.0 + t.pick(1080).to_f32())
+        s.hello.step = AT_ABLE
+        s.hello.at = hello_stand(s, s.hello.step)
+        let w = s.w.to_f64()
+        let h = s.h.to_f64()
+        let stage = rolling.camera.stage(ABLE_W, ABLE_H, w, h, 0.08)
+        let m = s.hello.at.plane(w, h, 0.0)
+        let good = true
+        for a in ABLE {
+            // The picture is counted up from its foot.
+            let (sx, sy) = stage.at(a.x, a.y)
+            let (px, py) = m.at(sx, h - sy)
+            let (x, y, _, _) = hello_spot(s, a.x, a.y, a.w, a.h)
+            if std.f64.abs(px - x.to_f64()) > 1.5 || std.f64.abs(h - py - y.to_f64()) > 1.5 { good = false }
+        }
+        good
+    }
+}
+
+test "the camera doesn't have to hold the clips back from where they belong" {
+    verify.property(verify.TrialOptions { seed: 44, trials: 4000, name: "welcome limits" }) { mut t =>
+        let s = welcomed(720.0 + t.pick(1880).to_f32(), 520.0 + t.pick(1080).to_f32())
+        s.hello.step = t.pick(PAGES.len())
+        let p = hello_stand(s, s.hello.step)
+        p.kept() == p
+    }
+}
+
+test "no clip lies over another, and all are inside the recording" {
+    for i in 0..ABLE.len() {
+        let a = ABLE[i]
+        assert a.x >= 0.0 && a.y >= 0.0 && a.x + a.w <= ABLE_W && a.y + a.h <= ABLE_H
+        for j in 0..i {
+            let b = ABLE[j]
+            assert a.x >= b.x + b.w || b.x >= a.x + a.w || a.y >= b.y + b.h || b.y >= a.y + a.h
+        }
+    }
+}
+
+test "the recording of the clips is the one the welcome is laid out for" {
+    provide { std.sys.Host } {
+        let t = rolling.take.load("app/bento.take")?
+        assert t.width == ABLE_W && t.height == ABLE_H && t.panes.len() == ABLE.len()
+        for i in 0..ABLE.len() {
+            assert t.panes[i].x == ABLE[i].x
+                && t.panes[i].y == ABLE[i].y
+                && t.panes[i].w == ABLE[i].w
+                && t.panes[i].h == ABLE[i].h
+        }
+    }
+}
+
+test "the camera always arrives, never flies past, and a slow frame can't upset it" {
+    verify.property(verify.TrialOptions { seed: 42, trials: 3000, name: "welcome camera" }) { mut t =>
+        let to = t.pick(200).to_f64() - 100.0
+        let x = t.pick(200).to_f64() - 100.0
+        let v: f64 = 0.0
+        let from = x
+        let good = true
+        for _ in 0..400u64 {
+            let (nx, nv) = sprung(x, v, to, 5.2, (1 + t.pick(50)).to_f64() / 1000.0)
+            // Always between where it set off and where it is going.
+            if nx < std.f64.min(from, to) - 0.000001 || nx > std.f64.max(from, to) + 0.000001 { good = false }
+            x = nx
+            v = nv
+        }
+        good && std.f64.abs(x - to) < 0.01
+    }
+}
+
+test "going through the welcome in any order leaves nothing out of range" {
+    provide { std.sys.Host, rolling.mac.C, rolling.bar.Native, std.Unsafe } {
+        verify.property(verify.TrialOptions { seed: 43, trials: 300, name: "welcome order" }) { mut t =>
+            let s = welcomed(1200.0, 800.0)
+            for _ in 0..30u64 {
+                hello_do(mut s, .Go(t.pick(6)))
+                if s.hello.step > AT_READY || !(s.screen is .Hello) { return false }
+                let l = hello_look(s)
+                if l.width != 1200 || l.height != 800 { return false }
+            }
+            true
+        }
+    }
+}
+
+test "the background goes on through every screen, and never starts over or leaps" {
+    let s = welcomed(1320.0, 860.0)
+    let last: f64 = 0.0
+    for i in 0..400u64 {
+        s.was = s.now
+        // A frame now and then takes far too long.
+        s.now += if i % 50 == 49 { 3.0 } else { 0.016 }
+        s.hello.step = i / 7 % PAGES.len()
+        let _ = hello_fly(mut s)
+        assert s.hello.flow > last && s.hello.flow - last <= 0.0501
+        last = s.hello.flow
+    }
+}
+
+test "the clips go from one screen to the next without a leap, and only the first ones are there at first" {
+    let s = welcomed(1470.0, 923.0)
+    s.hello.at = hello_stand(s, 0)
+    assert hello_panes(s).len() == ABLE_FIRST
+    s.hello.step = AT_ABLE
+    assert hello_panes(s).len() == ABLE.len()
+    for _ in 0..200u64 {
+        let was = s.hello.at.y
+        s.was = s.now
+        s.now += 0.016
+        let _ = hello_fly(mut s)
+        assert std.f64.abs(s.hello.at.y - was) < 0.05
+    }
+    assert std.f64.abs(s.hello.at.y - hello_stand(s, AT_ABLE).y) < 0.001
+}
+
+test "the lamp flickers only at first, never more than three times in a second, and not for whoever asked for less movement" {
+    let s = welcomed(1470.0, 923.0)
+    let l = hello_look(s)
+    let came_on: Vec<f64> = []
+    let was: f64 = 0.0
+    for i in 0..3000u64 {
+        let now = i.to_f64() / 300.0
+        let power = rolling.shade.lit(l, now)
+        assert power >= 0.0 && power <= 1.0
+        if now > CATCHES + 0.1 { assert power == 1.0 }
+        if was < 0.4 && power >= 0.4 { came_on.push(now) }
+        was = power
+    }
+    assert came_on.len() >= 4
+    for i in 3..came_on.len() { assert came_on[i] - came_on[i - 3] > 1.0 }
+    s.hello.still = true
+    assert rolling.shade.lit(hello_look(s), 0.0) == 1.0
+    assert rolling.shade.lit(rolling.look.Look {}, 0.0) == 1.0
+}
+
+test "words go on to the next line whole, and none is lost" {
+    assert lines("one two three", 7) == ["one two", "three"]
+    assert lines("one two three", 100) == ["one two three"]
+    assert lines("one two three", 1) == ["one", "two", "three"]
+    assert lines("Rolling’s é", 11) == ["Rolling’s é"]
+}
+
+test "what is said of a clip fits at its foot, however large the window" {
+    // OpenMono is six tenths as wide as it is tall.
+    let wide: f32 = 0.6
+    for w in 72..260u64 {
+        for h in 52..160u64 {
+            let s = welcomed(w.to_f32() * 10.0, h.to_f32() * 10.0)
+            for step in 0..2u64 {
+                s.hello.step = step
+                s.hello.at = hello_stand(s, step)
+                let scale = hello_spot(s, 0.0, 0.0, 1.0, 1.0).2
+                let side = std.f32.max(12.0, ABLE_IN.to_f32() * scale)
+                let (name, what) = hello_words(scale)
+                for i in 0..ABLE.len() {
+                    if (i < ABLE_FIRST) != (step == AT_HELLO) { continue }
+                    let room = ABLE[i].w.to_f32() * scale - side * 2.0
+                    let high = ABLE_WORDS.to_f32() * scale
+                    if scale >= 0.4 { assert ABLE[i].name.len().to_f32() * wide * name <= room }
+                    if scale >= ABLE_ALL {
+                        assert lines(ABLE[i].what, std.f32.floor(room / (wide * what)).to_u64()).len() <= 2
+                        assert halved(22.0 * scale) + name * 0.72 + halved(6.0 * scale) + led(what) * 2.0 + 8.0 <= high
+                    } else if high >= ABLE_LINE { assert ABLE[i].brief.len().to_f32() * wide * what <= room }
+                }
+            }
+        }
+    }
+}
+
+test "the blood keeps clear of the name when there is room beside it, and stays large in a wide window" {
+    assert hello_blood(1410.0, 860.0).1 == 1.2 && hello_blood(1920.0, 1080.0).1 == 1.2
+    verify.property(verify.TrialOptions { seed: 77, trials: 4000, name: "welcome blood" }) { mut t =>
+        let w = 720.0 + t.pick(1880).to_f32()
+        let h = 520.0 + t.pick(1080).to_f32()
+        let (aside, size) = hello_blood(w, h)
+        let words = (hello_brim(w) + HELLO_LONG).to_f64() / std.f64.min(
+            w.to_f64(), h.to_f64()
+        ) - w.to_f64() / std.f64.min(w.to_f64(), h.to_f64()) / 2.0
+        aside >= 0.42
+            && aside <= 1.0
+            && size >= 0.6
+            && size <= 1.2
+            && (aside == 1.0 || aside - size * 0.52 > words - 0.02)
+    }
+}

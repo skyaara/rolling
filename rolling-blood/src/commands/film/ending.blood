@@ -1,0 +1,108 @@
+/// The end of a recording: closing it, doing what was put off until then, and saying what went wrong.
+namespace rolling.cli
+
+const BY_YOU: str = "you stopped it"
+
+/// What went wrong with a take that was still saved, or empty.
+fn caveat(away: f64, ended: str) -> str {
+    if !ended.is_empty() && ended != BY_YOU { return "Filming stopped by itself: $ended. What was filmed is saved." }
+    if away > 0.3 {
+        return "The window was off screen for ${std.f64.round(away)} seconds, so the video is blank there. Stay on its desktop while filming."
+    }
+    ""
+}
+
+/// The same for the pill, which says when it stopped by itself.
+pub fn brief(away: f64, ended: str) -> str {
+    if ended.is_empty() || ended == BY_YOU { return caveat(away, ended) }
+    let why = if ended.starts_with("macOS") { ended.clone() } else { rolling.look.capital(ended) }
+    "$why. What was filmed is saved."
+}
+
+/// Finishes a take: closes the movie, notes what could be heard, and does what was asked for along
+/// the way that needs the whole of it. It is marked as finished only at the very end.
+fn finish(
+    move r: rolling.capture.Recorder, dense: f64, dir: str, voice: str, pace: f64
+) needs {
+    rolling.mac.C, rolling.follow.Pixels, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
+} fails { rolling.capture.Failed, std.sys.IoError } {
+    rolling.control.reached("saving")
+    let asked = std.mem.replace(mut r.asked, [])
+    let chases = r.chases.clone()
+    let track = rolling.capture.stop(move r)?
+    for z in mut track.zooms { z.end = std.f64.min(z.end, track.seconds) }
+    rolling.path.stop(mut track.cams, track.seconds)
+    track.heard = rolling.sound.audible(rolling.sound.wave(rolling.take.movie(dir), 0))
+    rolling.take.save(dir, track)?
+    // Lines asked for while filming are spoken now, so their sound isn't in the recording.
+    for a in asked {
+        spoken(
+            dir,
+            mut track,
+            a,
+            if a.voice.is_empty() { voice } else { a.voice },
+            if a.pace > 0.0 { a.pace } else { pace },
+        ) catch {
+            rolling.voice.Mute { why } => say("${why} \"${a.text}\" was left out.")
+        }
+    }
+    for c in chases {
+        let until: f64 = 0.0
+        for z in track.zooms { if z.aim is .Thing && z.path == c.path { until = z.end } }
+        if !followed(dir, mut track, c, until) {
+            say(
+                "Nothing at ${(c.x / dense).to_i64()},${(c.y / dense).to_i64()} stood out enough to follow, so the camera stays on that spot.",
+            )
+        }
+    }
+    track.denser(dense)
+    rolling.take.save(dir, track)?
+    rolling.take.finished(dir)
+}
+
+/// Finds where the thing at a spot went, and has the camera follow it. `false` when there is
+/// nothing there to follow, and the camera only looks at the spot.
+fn followed(
+    dir: str, mut track: rolling.track.Track, c: rolling.capture.Chase, until: f64
+) -> bool needs { rolling.mac.C, rolling.follow.Pixels, std.Unsafe } {
+    let start = track.paths[c.path].samples[0].t
+    let path = rolling.follow.path(rolling.take.movie(dir), track.width, c.x, c.y, c.size, start, until) catch {
+        rolling.reel.Unreadable { .. } => return false
+    }
+    if path.len() < 2 { return false }
+    track.paths[c.path].samples = path
+    true
+}
+
+/// Speaks a line and adds it to a track where it was asked for, or once the one before is over.
+fn spoken(
+    dir: str, mut track: rolling.track.Track, a: rolling.capture.Asked, voice: str, pace: f64
+) needs { std.sys.Env, rolling.mac.C, std.sys.Fs, std.Unsafe } fails { rolling.voice.Mute } {
+    let v = rolling.voice.find(voice)?
+    let file = rolling.voice.fresh(dir)
+    errdefer std.sys.Fs.remove(std.path.join(dir, file)) ?? ()
+    let s = rolling.voice.speak(a.text, v, pace, std.path.join(dir, file))?
+    let t = rolling.words.free_at(track.lines, a.t, s.seconds)
+    track.lines.push(rolling.track.Line { t, text: a.text.clone(), voice: v.id.clone(), file, seconds: s.seconds })
+    for c in rolling.voice.captions(a.text, s, t, a.place) { track.captions.push(c.clone()) }
+    track.captions.sort_by { a, b =>
+        if a.start < b.start { .Less } else if a.start > b.start { .Greater } else { .Equal }
+    }
+}
+
+/// Says what went wrong, if anything did, to whoever typed the command, the app window and the pill. `odd` is
+/// what the camera noticed, said only when there is nothing worse. `last` is whether the pill has no more to say.
+fn tell_trouble(
+    away: f64, ended: str, odd: str, status: str, last: bool
+) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let note = caveat(away, ended)
+    if note.is_empty() && !odd.is_empty() {
+        say(odd)
+        rolling.control.report(status, "~$odd")
+    }
+    if !note.is_empty() {
+        say(note)
+        rolling.control.report(status, "~$note")
+        rolling.control.announce(brief(away, ended), last)
+    }
+}

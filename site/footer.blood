@@ -1,58 +1,64 @@
-/// The foot of every page: what this is, where everything else is, and whose it is.
+/// The foot of every page: what this is, where everything else is, and whose it is. The blood runs on behind it.
 namespace site
 
 /// The links, by the column each is in.
 const COLUMNS: [str; 3] = ["Docs", "Source", "Legal"]
-const SHELF: [(u64, str, u32); 9] = [
+const SHELF: [(u64, str, u32); 10] = [
     (0, "CLI", PAGES + 1), (0, "Scripting", PAGES + 2), (0, "Setup guide", GUIDE), (0, "For agents", AGENTS_FILE)
-    (1, "GitHub", SOURCE), (1, "Releases", GET), (1, "Psychoscript", PSYCHO)
+    (1, "GitHub", SOURCE), (1, "Releases", GET), (1, "Psychoscript", PSYCHO), (1, "Site layers", LAYERS)
     (2, "Terms", PAGES + 3), (2, "Privacy", PAGES + 4)
 ]
-const RIGHTS: str = "© 2026 Kondampally Aakash Reddy"
+const RIGHTS: str = "© 2026 Rolling"
+const BY: str = "Built by Aakash Reddy"
 /// How wide a column is, how tall a line of one, and the room for its name.
 const COLUMN_W: f32 = 168.0
 const SHELF_ROW: f32 = 32.0
 const SHELF_NAME: f32 = 38.0
-/// The room over the footer, inside it, and for the line at its end, which what floats at the corner is beside.
+/// The room over the footer, inside it, and for the line at its end, which on a phone is three under each other.
 const BEFORE_FOOT: f32 = 100.0
 const FOOT_PAD: f32 = 48.0
 const LAST_LINE: f32 = 66.0
+const LAST_LINES: f32 = 132.0
 
-fn about_us(w: f32) -> Vec<str> { lines(LINE, SMALL, 0.61, std.f32.min(w - brim_of(w) * 2.0, 260.0)) }
+/// What is said under the name, short of the first column where that is beside it.
+fn about_us(w: f32) -> Vec<str> {
+    let beside = if w < 700.0 { w - brim_of(w) } else { w - brim_of(w) - COLUMN_W * 3.0 + 40.0 - 16.0 }
+    lines(LINE, SMALL, 0.61, std.f32.min(beside - brim_of(w), 260.0))
+}
 
 fn footer_tall(w: f32) -> f32 {
     let tallest = SHELF_NAME + 4.0 * SHELF_ROW
     if w >= 700.0 { return FOOT_PAD + tallest + 36.0 + LAST_LINE }
     let us = 44.0 + about_us(w).len().to_f32() * LEAD
-    FOOT_PAD + us + 32.0 + tallest + 24.0 + SHELF_NAME + 2.0 * SHELF_ROW + 28.0 + 72.0 + LAST_LINE
+    FOOT_PAD + us + 32.0 + tallest + 24.0 + SHELF_NAME + 2.0 * SHELF_ROW + 28.0 + LAST_LINES
 }
 
 /// Some words that lead somewhere, and an arrow after them if that is away from here.
 fn leads(mut v: ui.View<Msg>, key: str, label: str, x: f32, y: f32, what: u32, mark: u32, rgb: u32) {
     let long = label.len().to_f32() * 14.0 * EACH
     let away = what < GUIDE
-    put(mut v, key, Spot { x: x - 8.0, y, w: long + 16.0 + (if away { ARROW + 7.0 } else { 0.0 }), h: SHELF_ROW }, ui.Style {}) { mut v =>
+    put(mut v, key, Spot { x: x - 8.0, y, w: long + 16.0 + (if away { 20.0 } else { 0.0 }), h: SHELF_ROW }, ui.Style {}) { mut v =>
         v.button_box("press", label, .Fill, .Fill, v.style(ui.Style {
             pad: ui.Insets { left: 8.0, top: 0.0, right: 0.0, bottom: 0.0 }
             font: ui.Font.aligned(14.0, MONO, .Left), color: .Some(ink(rgb)), hover_color: .Some(ink(WHITE)), radius: 6.0
             bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.from_rgb(WHITE, 0.06)), pressed_bg: .Some(ui.Color.from_rgb(WHITE, 0.10))
         }), Msg.Go(what))
     }
-    if away { drawn(mut v, "$key mark", mark, Spot { x: x + long + 7.0, y: y + (SHELF_ROW - ARROW) / 2.0, w: ARROW, h: ARROW }) }
+    // The logo has less room to be made out in than the arrow has.
+    let size = if mark == X_LOGO { 13.0 } else { ARROW }
+    if away { drawn(mut v, "$key mark", mark, Spot { x: x + long + 7.0, y: y + (SHELF_ROW - size) / 2.0, w: size, h: size }) }
+    if away { dotted(mut v, "$key dots", mark, x, y + SHELF_ROW / 2.0 + 9.0, long) }
 }
 
 fn footer(mut v: ui.View<Msg>, s: Page, p: Plan) {
     let f = p.foot
     let small = s.w < 700.0
     let right = s.w - p.brim
-    put(mut v, "foot", f, ui.Style { bg: .Some(ink(CARD)) }) { _ => () }
-    put(mut v, "foot edge", Spot { h: 1.0, ..f }, ui.Style { bg: .Some(ink(EDGE)) }) { _ => () }
-
     let y = f.y + FOOT_PAD
     drawn(mut v, "sign", SIGN, Spot { x: p.brim - 2.0, y: y - 4.0, w: 32.0, h: 32.0 })
     let _ = say(mut v, "foot name", ["Rolling"], p.brim + 40.0, y, 200.0, NAME, MONO, WHITE, 24.0)
     let us = about_us(s.w)
-    let _ = say(mut v, "foot line", us, p.brim, y + 44.0, 270.0, SMALL, MONO, SOFTER, LEAD)
+    let _ = say(mut v, "foot line", us, p.brim, y + 44.0, 270.0, SMALL, MONO, INK, LEAD)
 
     // The three side by side at the right, and on a phone two and then one, under the rest.
     let top = if small { y + 44.0 + us.len().to_f32() * LEAD + 32.0 } else { y }
@@ -65,19 +71,21 @@ fn footer(mut v: ui.View<Msg>, s: Page, p: Plan) {
         for i in 0..SHELF.len() {
             let one = SHELF[i]
             if one.0 != c { continue }
-            leads(mut v, "foot $i", one.1, x, at + SHELF_NAME - 5.0 + n * SHELF_ROW, one.2, AWAY + 1 + i.to_u32(), SOFTER)
+            leads(mut v, "foot $i", one.1, x, at + SHELF_NAME - 5.0 + n * SHELF_ROW, one.2, AWAY + 1 + i.to_u32(), INK)
             n += 1.0
         }
     }
 
-    let end = f.y + f.h - LAST_LINE
+    let end = f.y + f.h - (if small { LAST_LINES } else { LAST_LINE })
+    put(mut v, "foot rule", Spot { x: p.brim, y: end, w: right - p.brim, h: 1.0 }, ui.Style { bg: .Some(ink(RULE)) }) { _ => () }
     if small {
-        put(mut v, "foot rule", Spot { x: p.brim, y: end - 72.0, w: right - p.brim, h: 1.0 }, ui.Style { bg: .Some(ink(RULE)) }) { _ => () }
-        let _ = say(mut v, "rights", [RIGHTS.clone()], p.brim, end - 56.0, right - p.brim, 13.0, MONO, SOFTER, LEAD)
-        leads(mut v, "blood", "Made with Blood", p.brim, end - 30.0, BLOOD, AWAY + 10, SOFTER)
+        let _ = say(mut v, "rights", [RIGHTS.clone()], p.brim, end + 16.0, right - p.brim, 14.0, MONO, INK, LEAD)
+        leads(mut v, "by", BY, p.brim, end + 44.0, BUILDER, X_LOGO, INK)
+        leads(mut v, "blood", "Made with Blood", p.brim, end + 44.0 + SHELF_ROW, BLOOD, AWAY + 10, INK)
     } else {
-        put(mut v, "foot rule", Spot { x: p.brim, y: end, w: right - p.brim, h: 1.0 }, ui.Style { bg: .Some(ink(RULE)) }) { _ => () }
-        let _ = say(mut v, "rights", [RIGHTS.clone()], p.brim, end + (LAST_LINE - LEAD) / 2.0, 280.0, 14.0, MONO, SOFTER, LEAD)
-        leads(mut v, "blood", "Made with Blood", p.brim + 300.0, end + (LAST_LINE - SHELF_ROW) / 2.0, BLOOD, AWAY + 10, SOFTER)
+        let line = end + (LAST_LINE - SHELF_ROW) / 2.0
+        let _ = say(mut v, "rights", [RIGHTS.clone()], p.brim, end + (LAST_LINE - LEAD) / 2.0, 280.0, 14.0, MONO, INK, LEAD)
+        leads(mut v, "blood", "Made with Blood", p.brim + 156.0, line, BLOOD, AWAY + 10, INK)
+        leads(mut v, "by", BY, right - BY.len().to_f32() * 14.0 * EACH - 20.0, line, BUILDER, X_LOGO, INK)
     }
 }

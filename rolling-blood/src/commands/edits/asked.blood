@@ -1,0 +1,99 @@
+/// Reading what was typed after a change: which thing, when, on which beat, and one of a list.
+namespace rolling.cli
+
+/// The place of the thing an option names by its number, if the option is there.
+fn numbered(mut w: Words, option: str, count: u64, what: str) -> Option<u64> fails { Usage } {
+    let .Some(v) = w.take(option) else { return .None }
+    let n = std.num.parse_u64(v) ?? 0
+    if n >= 1 && n <= count { return .Some(n - 1) }
+    fail Usage {
+        why: if count == 0 {
+            "There's no $what in it yet."
+        } else {
+            "--$option takes a number from 1 to $count here. `rolling edit` lists them."
+        }
+    }
+}
+
+/// A moment of a video `most` long. A start just before it, as round a click, is its own start, and an end
+/// just after it its end.
+fn Words.near(mut w: Words, name: str, fallback: f64, most: f64, ends: bool) -> f64 fails { Usage } {
+    for o in mut w.options {
+        if o.0 != name { continue }
+        let v = rolling.numbers.parse(o.1) ?? continue
+        if !ends && v < 0.0 && v >= -2.0 { o.1 = "0" } else if ends && v > most && v <= most + 2.0 { o.1 = "$most" }
+    }
+    w.number(name, fallback, 0.0, most)?
+}
+
+/// The moments a thing takes, from --from and --to or --at and --for. What isn't said stays as it was.
+fn Open.moments(o: Open, mut w: Words, was: Option<(f64, f64)>, usual: f64, what: str) -> (f64, f64) fails { Usage } {
+    let most = o.time.seconds
+    let start: f64 = -1.0
+    let long = usual
+    if was is .Some(m) {
+        let all = o.time.shown(m.0, m.1)
+        if !all.is_empty() {
+            start = all[0].from
+            long = all[0].to - start
+        }
+    }
+    let from = w.near("from", w.number("at", -1.0, 0.0, most)?, most, false)?
+    let to = w.near("to", -1.0, most, true)?
+    let wide = w.number("for", -1.0, 0.1, 3600.0)?
+    if was is .Some(m) { if from < 0.0 && to < 0.0 && wide < 0.0 { return m } }
+    if from >= 0.0 { start = from }
+    if start < 0.0 { fail Usage { why: "Say when $what starts: --at SECONDS, up to ${round2(most)}." } }
+    if wide > 0.0 { long = wide }
+    if to >= 0.0 { long = to - start }
+    if long < 0.05 { fail Usage { why: "The end has to come after the start." } }
+    (o.time.source(start), o.time.until(start, long))
+}
+
+const TIMES: [str; 10] = ["at", "from", "to", "for", "start", "end", "time", "each", "join-time", "path"]
+
+/// Turns times written as beats into seconds: `--at b12`, `--from bar2`, `--for 2b`, and the same in
+/// a camera's path.
+fn timed(o: Open, mut w: Words) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { Usage, Oops } {
+    let beats: Vec<f64> = []
+    let bars: Vec<f64> = []
+    let looked = false
+    for x in mut w.options {
+        if !one_of(TIMES, x.0) || !x.1.contains("b") { continue }
+        let words: Vec<str> = []
+        for word in x.1.split(" ") {
+            let bare = if word.ends_with(",") { word[0..word.len() - 1].clone() } else { word.clone() }
+            // Only what is written like one needs the music.
+            if rolling.beat.read(bare, [0.0, 1.0], [0.0, 1.0]).is_none() {
+                words.push(word.clone())
+                continue
+            }
+            if !looked {
+                looked = true
+                beats = rolling.beat.heard(o.edit.music, 1_000_000.0)
+                bars = rolling.beat.bars(o.edit.music, 1_000_000.0)
+            }
+            if beats.is_empty() {
+                fail Usage {
+                    why: "$bare counts beats, and there's no music with a beat in this video yet: rolling music TAKE FILE."
+                }
+            }
+            if rolling.beat.read(bare, beats, bars) is .Some(t) {
+                let .Some(when) = t else { fail Usage { why: "There's no $bare in the music." } }
+                words.push("${rolling.look.short(when)}${if word.ends_with(",") { "," } else { "" }}")
+            }
+        }
+        x.1 = std.text.join(words, " ")
+    }
+}
+
+fn rest(w: Words) -> str { if w.values.len() < 2 { "" } else { std.text.join(w.values.slice(1, w.values.len()), " ") } }
+
+/// One of a list by its name, as `option` says, or what it was.
+fn picked<T: std.Copy>(mut w: Words, option: str, all: [(str, T)], was: T) -> T fails { Usage } {
+    let .Some(name) = w.take(option) else { return was }
+    for a in all {
+        if std.text.eq_ignore_ascii_case(a.0, name) || std.text.eq_ignore_ascii_case(a.0, "${name}s") { return a.1 }
+    }
+    fail Usage { why: "--$option is one of ${std.text.join([std.text.ascii_lower_str(a.0) for a in all], ", ")}." }
+}

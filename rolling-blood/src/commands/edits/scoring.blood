@@ -1,0 +1,215 @@
+/// Music, and putting what is in the video on its beat.
+namespace rolling.cli
+
+fn music(
+    mut o: Open, mut w: Words
+) needs { std.sys.Stdio, rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } fails { Usage, Oops, std.sys.IoError } {
+    if w.has("clear") {
+        o.edit.music = []
+    } else if numbered(mut w, "remove", o.edit.music.len(), "music")? is .Some(i) {
+        o.edit.music = left_of(o.edit.music, i)
+    } else {
+        let at = numbered(mut w, "change", o.edit.music.len(), "music")?
+        let m = if at is .Some(i) { o.edit.music[i].clone() } else { rolling.edit.Music { file: "", seconds: 36000.0 } }
+        if at.is_none() && w.values.len() < 2 { fail Usage { why: "Say which sound file: rolling music TAKE FILE." } }
+        m.at = w.number("at", m.at, 0.0, o.time.seconds)?
+        m.from = w.number("from", m.from, 0.0, 36000.0)?
+        m.seconds = w.number("for", m.seconds, 0.2, 36000.0)?
+        m.level = w.number("volume", m.level, 0.0, 2.0)?
+        if w.take("fade") is .Some(f) { m.fade = is_on(f) }
+        w.done()?
+        if w.values.len() > 1 {
+            let b = o.bring(w.values[1])?
+            m.file = b.file.clone()
+            m.name = b.name.clone()
+        }
+        let there = std.path.join(o.dir, m.file)
+        let (_seen, heard) = rolling.sound.holds(there)
+        m.long = rolling.sound.length(there)
+        m.seconds = std.f64.min(m.seconds, m.long - m.from)
+        if !heard || m.seconds < 0.1 {
+            if at.is_none() { let _ = std.sys.Fs.remove(there) ?? () }
+            fail Oops {
+                why: if heard { "That sound is over before --from." } else { "There's no sound in ${m.name}." }
+            }
+        }
+        if w.values.len() > 1 || m.beats.is_empty() {
+            let b = rolling.beat.find(rolling.beat.samples(there))
+            m.beats = b.at.clone()
+            m.bar = b.bar
+        }
+        if at is .Some(i) { o.edit.music[i] = m } else { o.edit.music.push(m) }
+    }
+    w.done()?
+    o.moved()
+}
+
+/// Tells when the music beats, sets it by hand, or moves what is in the video onto the beat.
+fn beat(
+    mut o: Open, mut w: Words
+) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Usage, Oops, std.sys.IoError } {
+    let json = w.has("json")
+    let n = numbered(mut w, "music", o.edit.music.len(), "music")? ?? 0
+    if o.edit.music.is_empty() { fail Oops { why: "There's no music in it yet: rolling music TAKE FILE." } }
+    if w.take("bpm") is .Some(b) {
+        let g = rolling.beat.grid(
+            ranged(b, "--bpm", 30.0, 300.0)?, w.number("first", 0.0, 0.0, 3600.0)?, o.edit.music[n].long
+        )
+        w.done()?
+        o.edit.music[n].beats = g.at.clone()
+        o.edit.music[n].bar = 0
+        o.moved()
+        return
+    }
+    let every = w.number("every", 1.0, 1.0, 64.0)?.to_u64()
+    let snap = w.take("snap")
+    w.done()?
+    let beats = rolling.beat.heard(o.edit.music, o.time.seconds)
+    if beats.len() < 2 {
+        fail Oops { why: "Rolling can't hear a beat in that music. Say how fast it is: --bpm 120 --first 0." }
+    }
+    let .Some(what) = snap else {
+        tell_beats(o, beats, json)
+        return
+    }
+    let some: Vec<f64> = if every == 4 {
+        rolling.beat.bars(o.edit.music, o.time.seconds)
+    } else {
+        [beats[i] for i in 0..beats.len() if i % every == 0]
+    }
+    let picks = what.replace(" ", "").split(",")
+    for p in picks {
+        if !one_of(["all", "cuts", "titles", "cameras", "zooms"], p.trim()) {
+            fail Usage { why: "--snap takes all, cuts, titles, cameras or zooms." }
+        }
+    }
+    let all = picks.contains("all")
+    rolling.cli.snap(
+        mut o.edit,
+        o.track,
+        o.look,
+        some,
+        all || picks.contains("cuts"),
+        all || picks.contains("titles"),
+        all || picks.contains("cameras"),
+        all || picks.contains("zooms"),
+    )
+    o.moved()
+}
+
+/// Moves starts and ends to the nearest of `beats`, keeping each thing on the clip it is on.
+pub fn snap(
+    mut e: rolling.edit.Edit,
+    track: rolling.track.Track,
+    look: rolling.look.Look,
+    beats: Vec<f64>,
+    cuts: bool,
+    titles: bool,
+    cams: bool,
+    zooms: bool,
+) {
+    let time = rolling.clock.of(track, e, look)
+    // Where each thing is in the video, before the cuts move.
+    let a = [time.shown(x.start, x.end) for x in e.titles]
+    let b = [time.shown(x.start, x.end) for x in e.cams]
+    let c = [time.shown(x.start, x.end) for x in e.zooms]
+    if cuts { time = snap_cuts(mut e, track, look, beats) }
+    if titles {
+        for i in 0..a.len() {
+            if on_beat(time, beats, a[i]) is .Some(m) {
+                e.titles[i].start = m.0
+                e.titles[i].end = m.1
+            }
+        }
+    }
+    if cams {
+        for i in 0..b.len() {
+            if on_beat(time, beats, b[i]) is .Some(m) {
+                e.cams[i].start = m.0
+                e.cams[i].end = m.1
+            }
+        }
+    }
+    if zooms {
+        for i in 0..c.len() {
+            if on_beat(time, beats, c[i]) is .Some(m) {
+                e.zooms[i].start = m.0
+                e.zooms[i].end = m.1
+            }
+        }
+    }
+}
+
+/// Says how fast the music is, and when each beat falls.
+fn tell_beats(o: Open, beats: Vec<f64>, json: bool) needs { std.sys.Stdio } {
+    let bars = rolling.beat.bars(o.edit.music, o.time.seconds)
+    let bpm = 60.0 * (beats.len() - 1).to_f64() / (beats[beats.len() - 1] - beats[0])
+    if json {
+        out(
+            "{\"bpm\":${round2(bpm)},\"beats\":[${std.text.join([rolling.look.short(b) for b in beats], ",")}],\"bars\":[${std.text.join([rolling.look.short(b) for b in bars], ",")}]}",
+        )
+    } else {
+        out(
+            "${rolling.look.short(std.f64.round(bpm * 10.0) / 10.0)} beats a minute, ${beats.len()} beats, ${bars.len()} bars.",
+        )
+        out(std.text.join([rolling.look.short(std.f64.round(b * 1000.0) / 1000.0) for b in beats], " "))
+    }
+}
+
+/// Where something starts and ends once both are on a beat, from where it shows in the video, if it does.
+fn on_beat(time: rolling.clock.Clock, beats: Vec<f64>, shown: Vec<rolling.track.Span>) -> Option<(f64, f64)> {
+    if shown.is_empty() { return .None }
+    let from = rolling.beat.nearest(beats, shown[0].from)
+    let to = rolling.beat.nearest(beats, shown[0].to)
+    if to <= from {
+        for x in beats {
+            if x > from {
+                to = x
+                break
+            }
+        }
+    }
+    if to <= from { return .None }
+    .Some((time.source(from), time.until(from, to - from)))
+}
+
+/// Puts each cut on the nearest beat. Where one clip carries on from the last, the two still meet, so
+/// nothing is shown twice or lost.
+fn snap_cuts(
+    mut e: rolling.edit.Edit, track: rolling.track.Track, look: rolling.look.Look, beats: Vec<f64>
+) -> rolling.clock.Clock {
+    let time = rolling.clock.of(track, e, look)
+    if time.clips.len() < 2 { return time }
+    e.clips = time.clips.clone()
+    for i in 0..e.clips.len() - 1 {
+        let meets = e.clips[i + 1].from == e.clips[i].to
+            && e.clips[i + 1].kind == e.clips[i].kind
+            && e.clips[i + 1].file == e.clips[i].file
+        // Pauses that are cut or hurried make the way to the beat uneven, so it is closed in on.
+        for _ in 0..4 {
+            let end = rolling.beat.nearest(beats, time.spans[i].to)
+            if end <= time.spans[i].from + rolling.edit.LEAST || std.f64.abs(end - time.spans[i].to) < 0.0005 { break }
+            let c = e.clips[i].clone()
+            // It can end sooner, or go on as far as there is more of it.
+            let most = if meets {
+                e.clips[i + 1].to - rolling.edit.LEAST * e.clips[i + 1].speed
+            } else if c.kind is .Film {
+                track.seconds
+            } else if c.kind is .Video && c.long > 0.0 {
+                c.from - rolling.edit.into(c.from) + c.long
+            } else {
+                c.from + 3600.0
+            }
+            let to = std.f64.clamp(
+                c.to + (end - time.spans[i].to) * c.speed,
+                c.from + rolling.edit.LEAST * c.speed,
+                std.f64.max(c.to, most),
+            )
+            if to == c.to { break }
+            e.clips[i].to = to
+            if meets { e.clips[i + 1].from = to }
+            time = rolling.clock.of(track, e, look)
+        }
+    }
+    time
+}

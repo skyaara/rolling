@@ -1,0 +1,279 @@
+/// Rolling itself: its settings, its command in the shell, newer versions, and the page that teaches agents to use it.
+namespace rolling.cli
+
+/// Changes one setting, or puts back those that are about filming, and answers all of them.
+fn settled(
+    v: Vec<str>
+) -> rolling.settings.Settings needs { std.sys.Env, std.sys.Fs } fails { Usage, std.sys.IoError } {
+    let turn = rolling.settings.turn()?
+    defer rolling.settings.over(move turn)
+    let s = rolling.settings.load()
+    if v.len() == 1 && v[0] == "reset" {
+        let usual = rolling.settings.Settings {}
+        s.max_length = usual.max_length
+        s.idle_stop = usual.idle_stop
+        s.lock_stop = usual.lock_stop
+        s.keep_free = usual.keep_free
+        s.border = usual.border
+        s.tidy = usual.tidy
+        s.asks = usual.asks
+        rolling.settings.save(s)?
+    } else if v.len() == 2 {
+        // A bare number is minutes for the long ones.
+        let long = v[0] == "max-length" || v[0] == "idle-stop"
+        s.set(v[0], if long { rolling.settings.measured(v[1], "m") } else { v[1].clone() }) catch {
+            rolling.settings.Bad { why } => fail Usage { why }
+        }
+        rolling.settings.save(s)?
+    } else if v.len() > 0 { fail Usage { why: "Use it like this: rolling settings max-length 45m" } }
+    s
+}
+
+pub fn settings(mut w: Words) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Usage, std.sys.IoError } {
+    let json = w.has("json")
+    w.done()?
+    let v = if w.values.len() > 0 && w.values[0] == "set" {
+        w.values.slice(1, w.values.len())
+    } else {
+        w.values.clone()
+    }
+    let s = if v.is_empty() { rolling.settings.load() } else { settled(v)? }
+    if json {
+        out(
+            "{\"max-length\":${s.max_length},\"idle-stop\":${s.idle_stop},\"lock-stop\":${s.lock_stop},\"keep-free\":${s.keep_free},\"border\":${s.border},\"clean-up\":${s.tidy},\"permissions\":${s.asks},\"zoom\":${s.zoom}}",
+        )
+        return
+    }
+    out("max-length  ${rolling.settings.spoken(s.max_length)}   how long a recording may be")
+    out("idle-stop   ${rolling.settings.spoken(s.idle_stop)}   stops when nobody touches the Mac")
+    out("lock-stop   ${rolling.settings.spoken(s.lock_stop)}   stops once the screen is locked")
+    out("keep-free   ${if s.keep_free > 0.0 { "${s.keep_free} GB" } else { "off" }}   disk space always left")
+    out("zoom        ${std.f64.round(s.zoom * 100.0).to_u64()}%   how large Rolling's own window is drawn")
+    out("border      ${if s.border { "on" } else { "off" }}   a line around what is being filmed")
+    out("clean-up    ${if s.tidy { "on" } else { "off" }}   files a recording no longer uses go to the Trash")
+    out("permissions ${if s.asks { "on" } else { "off" }}   says so when macOS doesn't allow something Rolling uses")
+}
+
+/// What this program is called on the command line.
+pub const COMMAND: str = "rolling"
+
+fn home_path(rest: str) -> str needs { std.sys.Env } { std.path.join(std.sys.Env.var("HOME") ?? "/", rest) }
+
+/// A line every command file of ours has, so none but ours is ever replaced or removed.
+const OURS: str = "# Runs Rolling. Put here by `rolling install-cli`."
+
+/// What the line was before version 2.
+const WAS_OURS: str = "# The Rolling command line, installed by Rolling.app"
+
+fn is_ours(path: str) -> bool needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) ?? ""
+    text.contains(OURS) || text.contains(WAS_OURS)
+}
+
+/// Where a new terminal window looks for commands, or nothing when its shell didn't say in time. It
+/// is asked as a terminal asks it, knowing nothing of where this program was started from.
+fn looks_in() -> Option<Vec<str>> needs { std.sys.Env, std.sys.Process } {
+    let shell = std.sys.Env.var("SHELL") ?? "/bin/zsh"
+    let c = std.sys.command(shell)
+    c.args = ["-l", "-i", "-c", "printf '\n<%s>\n' \"$$PATH\""]
+    c.env = .Some([
+        "HOME=${std.sys.Env.var("HOME") ?? "/"}", "USER=${std.sys.Env.var("USER") ?? ""}", "SHELL=$shell", "TERM=dumb"
+        "PATH=/usr/bin:/bin:/usr/sbin:/sbin"
+    ])
+    c.timeout_ns = 8_000_000_000
+    let o = std.sys.Process.run_status(c) catch { std.sys.IoError { .. } => return .None }
+    // Its own settings may say things too, so ours is the last line of this kind.
+    let found: Option<Vec<str>> = .None
+    for l in o.stdout.lines() {
+        if l.starts_with("<") && l.ends_with(">") { found = .Some(l[1..l.len() - 1].clone().split(":")) }
+    }
+    found
+}
+
+/// The file a login shell reads first, and the line for it that has the folder looked in. Empty for
+/// a shell this doesn't know.
+pub fn shell_line(shell: str, dir: str, had: Vec<str>) -> (str, str) {
+    let parts = shell.split("/")
+    let kind = parts[parts.len() - 1].clone()
+    let quoted = dir.replace("\\", "\\\\").replace("\"", "\\\"").replace("$$", "\\$$").replace("`", "\\`")
+    let line = "export PATH=\"$quoted:$$PATH\""
+    if kind == "zsh" { return (".zprofile", line) }
+    if kind == "fish" { return (".config/fish/conf.d/rolling.fish", "fish_add_path \"$quoted\"") }
+    if kind != "bash" { return ("", "") }
+    // It reads only the first of these there is, so a new one would hide the others.
+    for f in [".bash_profile", ".bash_login", ".profile"] { if had.contains(f) { return (f.clone(), line) } }
+    (".bash_profile", line)
+}
+
+/// Whether an app is where apps are kept. One that is still on a disk image, or in Downloads, will be
+/// somewhere else soon, and a command that runs it would then find nothing.
+pub fn stays(app: str, home: str) -> bool {
+    app.starts_with("/Applications/") || !home.is_empty() && app.starts_with("$home/Applications/")
+}
+
+/// Has new terminal windows look in a folder, by a line in the shell's own settings. Answers the file.
+fn have_looked_in(dir: str) -> str needs { std.sys.Env, std.sys.Fs } fails { Oops, std.sys.IoError } {
+    let had: Vec<str> = []
+    for f in [".bash_profile", ".bash_login", ".profile"] {
+        if std.sys.Fs.exists(home_path(f)) ?? false { had.push(f.clone()) }
+    }
+    let (file, line) = shell_line(std.sys.Env.var("SHELL") ?? "/bin/zsh", dir, had)
+    if file.is_empty() { fail Oops { why: "Your shell isn't one Rolling knows how to set up. Add $dir to its PATH." } }
+    let path = home_path(file)
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+    if (std.sys.Fs.read_text(path) ?? "").contains(line) { return path }
+    // Added at the end of what is there, which stays as it was.
+    let fd = std.sys.Fs.open(path, .Append)?
+    let good = try {
+        std.sys.Fs.write_all(fd, std.bytes.of_str("\n# Added by Rolling, so that its command is found.\n$line\n"))?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    std.sys.Fs.close(move fd)?
+    if !good { fail Oops { why: "Couldn't write to $path." } }
+    path
+}
+
+/// Puts a command on the path that runs this very program. With `--add-to-path` it also sees to it that new
+/// terminal windows look where the command is.
+pub fn install(
+    mut w: Words
+) needs {
+    rolling.mac.C, std.Unsafe, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio
+} fails { Usage, Oops, std.sys.IoError } {
+    let mend = w.has("add-to-path")
+    let look = w.has("check")
+    let dir = from_here(full(w.take("dir") ?? home_path(".local/bin")))
+    w.done()?
+    let path = std.path.join(dir, COMMAND)
+    if std.sys.Fs.exists(path)? && !is_ours(path) {
+        fail Oops { why: "There's something else at $path, so it was left alone. Choose another folder with --dir." }
+    }
+    let me = std.sys.Process.self_path() ?? ""
+    if me.is_empty() { fail Oops { why: "Couldn't tell where Rolling is." } }
+    let text = "#!/bin/sh\n$OURS\nexec '${me.replace("'", "'\\''")}' \"$$@\"\n"
+    // Only whether it is all there, and runs this very copy.
+    if look {
+        if (std.sys.Fs.read_text(path) ?? "") != text || !(looks_in() ?? []).contains(dir) {
+            fail Oops {
+                why: "`$COMMAND` isn't set up for new terminal windows. `$COMMAND install-cli --add-to-path` does that."
+            }
+        }
+        out(path)
+        return
+    }
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.write_text(path, text)?
+    let fd = std.sys.Fs.open(path, .ReadWrite)?
+    let set = try {
+        std.sys.set_file_mode(fd, 493)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    std.sys.Fs.close(move fd)?
+    if !set { fail Oops { why: "Couldn't make $path something that can be run." } }
+    out(path)
+    if mend {
+        let .Some(now) = looks_in() else {
+            fail Oops { why: "The command is at $path, but your shell didn't say whether it looks there." }
+        }
+        if now.contains(dir) { return }
+        let file = have_looked_in(dir)?
+        say("Added $dir to your PATH in $file. New terminal windows will find `$COMMAND`.")
+        if !(looks_in() ?? []).contains(dir) {
+            fail Oops {
+                why: "New terminal windows still don't look in $dir. Something in your shell's settings replaces the PATH."
+            }
+        }
+        return
+    }
+    let on_path = false
+    for p in (std.sys.Env.var("PATH") ?? "").split(":") { if p == dir { on_path = true } }
+    if !on_path { say("$dir isn't on your PATH. `$COMMAND install-cli --add-to-path` puts it there.") }
+}
+
+pub fn uninstall(
+    mut w: Words
+) needs { rolling.mac.C, std.Unsafe, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Usage, Oops, std.sys.IoError } {
+    let path = std.path.join(from_here(full(w.take("dir") ?? home_path(".local/bin"))), COMMAND)
+    w.done()?
+    if !std.sys.Fs.exists(path)? { fail Oops { why: "There's no command at $path." } }
+    if !is_ours(path) { fail Oops { why: "What is at $path isn't Rolling's, so it was left alone." } }
+    std.sys.Fs.remove(path)?
+    say("Removed $path.")
+}
+
+/// Looks for a newer version, and puts it in place of this one unless only asked to look. The app
+/// window passes `status`, and stops it by closing its input.
+pub fn update(
+    mut w: Words, status: str
+) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Unsafe } fails { Usage, Oops } {
+    let only = w.has("check")
+    w.done()?
+    // The window has just looked, and asks for what it showed.
+    let f = if status.is_empty() || only {
+        rolling.update.check() catch { rolling.update.Failed { why } => fail Oops { why } }
+    } else {
+        rolling.update.found()
+    }
+    let .Some(r) = rolling.update.waiting(f) else {
+        out("Rolling ${rolling.VERSION} is the newest version.")
+        return
+    }
+    if only {
+        out("Rolling ${r.version} is out. You have ${rolling.VERSION}.")
+        for n in r.notes { out("  $n") }
+        if status.is_empty() { say("`rolling update` puts it in.") }
+        return
+    }
+    if rolling.control.now() is .Some(n) { fail Oops { why: "Rolling is filming ${n.app}. Update once that is done." } }
+    let last: u64 = 200
+    let _ = rolling.update.install(r, { p =>
+        if p != last {
+            last = p
+            if status.is_empty() { if p % 25 == 0 { say("$p%") } } else { rolling.control.report(status, "$p") }
+        }
+        status.is_empty() || !rolling.control.input_closed()
+    }) catch { rolling.update.Failed { why } => fail Oops { why } }
+    out("Rolling is now ${r.version}.")
+    if status.is_empty() { say("If the Studio is open, close it and open it again.") }
+}
+
+/// Installs, or shows, the page that teaches an agent to use Rolling.
+pub fn skill(mut w: Words) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Usage, Oops, std.sys.IoError } {
+    let what = if w.values.is_empty() { "show" } else { w.values[0].clone() }
+    if what == "show" {
+        w.done()?
+        out(skill.PAGE)
+        return
+    }
+    if what != "install" {
+        fail Usage {
+            why: "Use it like this: rolling skill [show | install [--claude] [--agents] [--dir DIR] [--force | --keep]]"
+        }
+    }
+    let force = w.has("force")
+    // Leaves one that somebody has made their own as it is, and goes on.
+    let keep = w.has("keep")
+    let claude = w.has("claude")
+    let agents = w.has("agents")
+    let dirs: Vec<str> = []
+    if w.take("dir") is .Some(d) { dirs.push(full(d)) } else {
+        // Both kinds of agent, unless one is named.
+        if claude || !agents { dirs.push(home_path(".claude/skills")) }
+        if agents || !claude { dirs.push(home_path(".agents/skills")) }
+    }
+    w.done()?
+    for d in dirs {
+        let path = std.path.join(d, "$COMMAND/SKILL.md")
+        if rolling.agents.state(std.sys.Fs.read_text(path) ?? "") is .Changed && !force {
+            if keep { continue }
+            fail Oops { why: "$path has been changed. Add --force to replace it." }
+        }
+        std.sys.Fs.make_dir_all(std.path.join(d, COMMAND))?
+        std.sys.write_text(path, rolling.agents.page())?
+        out(path)
+    }
+}

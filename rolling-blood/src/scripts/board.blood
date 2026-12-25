@@ -8,7 +8,9 @@ pub extern service Native {
     fn layout() -> rolling.mac.Obj = "TISCopyCurrentKeyboardLayoutInputSource"
     fn property(source: rolling.mac.Obj, key: rolling.mac.Obj) -> rolling.mac.Obj = "TISGetInputSourceProperty"
     fn kind() -> u8 = "LMGetKbdType"
-    fn made(layout: u64, code: u16, action: u16, held: u32, kind: u32, options: u32, dead: u64, room: u64, n: u64, out: u64) -> i32 = "UCKeyTranslate"
+    fn made(
+        layout: u64, code: u16, action: u16, held: u32, kind: u32, options: u32, dead: u64, room: u64, n: u64, out: u64
+    ) -> i32 = "UCKeyTranslate"
     fn bytes(data: rolling.mac.Obj) -> u64 = "CFDataGetBytePtr"
     @c_symbol("kTISPropertyUnicodeKeyLayoutData") fn data_key_at() -> std.ffi.Ptr<u8>
 }
@@ -39,10 +41,17 @@ pub fn read() -> Vec<Key> needs { rolling.mac.C, Native, std.Unsafe } {
             if code == 36 || code == 48 { continue }
             rolling.mac.poke<u32>(room, 0)
             rolling.mac.poke<u64>(room + 8, 0)
-            if Native.made(layout, code.to_u16(), 0, held, kind, 0, room, 4, room + 8, room + 16) != 0 || rolling.mac.peek<u64>(room + 8) != 1 { continue }
+            if Native.made(layout, code.to_u16(), 0, held, kind, 0, room, 4, room + 8, room + 16) != 0
+                    || rolling.mac.peek<u64>(room + 8) != 1 {
+                continue
+            }
             let c = rolling.mac.peek<u16>(room + 16).to_u32()
             if c < 32 || c >= 0xD800 && c < 0xE000 || find(out, c).is_some() { continue }
-            out.push(Key { character: c, code: code.to_u16(), flags: (if held & 2 != 0 { SHIFT } else { 0 }) | if held & 8 != 0 { OPTION } else { 0 } })
+            out.push(Key {
+                character: c
+                code: code.to_u16()
+                flags: (if held & 2 != 0 { SHIFT } else { 0 }) | if held & 8 != 0 { OPTION } else { 0 }
+            })
         }
     }
     out
@@ -57,5 +66,8 @@ pub fn find(all: Vec<Key>, c: u32) -> Option<Key> {
 pub fn settle(all: Vec<Key>, c: rolling.keys.Chord) -> rolling.keys.Chord {
     let name = rolling.keys.name_of(c.code)
     if name.len() != 1 { return c }
-    match find(all, name.byte(0).to_u32()) { .Some(k) => if k.flags == 0 { rolling.keys.Chord { code: k.code, flags: c.flags } } else { c }, .None => c }
+    match find(all, name.byte(0).to_u32()) {
+        .Some(k) => if k.flags == 0 { rolling.keys.Chord { code: k.code, flags: c.flags } } else { c }
+        .None => c
+    }
 }

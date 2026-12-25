@@ -1,0 +1,127 @@
+/// How the parts of a title come, go and lie about: where each is at a moment, and what it looks like there.
+namespace rolling.letters
+
+/// Where a part is against its place, in type sizes and turns, and what it looks like there.
+@derive(Copy, Show)
+pub struct Move {
+    pub x: f64 = 0.0, pub y: f64 = 0.0, pub grow: f64 = 1.0
+    /// Degrees: over towards you, round like a door, and round like a clock.
+    pub tip: f64 = 0.0, pub swing: f64 = 0.0, pub spin: f64 = 0.0
+    pub alpha: f64 = 1.0, pub soft: f64 = 0.0, pub melt: f64 = 0.0
+    /// How far it smears, along each way.
+    pub smear_x: f64 = 0.0, pub smear_y: f64 = 0.0
+}
+
+/// A number from 0 to 1 that is always the same for the same three.
+pub fn chance(seed: u64, i: u64, k: u64) -> f64 {
+    let x = std.f64.sin(
+        (seed % 100_003).to_f64() * 12.9898 + (i % 100_003).to_f64() * 78.233 + k.to_f64() * 37.719
+    ) * 43758.5453
+    x - std.f64.floor(x)
+}
+
+/// In quickly and settling, exactly there at the end.
+fn out_expo(u: f64) -> f64 {
+    if u >= 1.0 { 1.0 } else { (1.0 - std.f64.exp(0.0 - 6.9 * u)) / (1.0 - std.f64.exp(-6.9)) }
+}
+
+fn out_cubic(u: f64) -> f64 { 1.0 - (1.0 - u) * (1.0 - u) * (1.0 - u) }
+
+/// Part `i` a share `u` of the way in, from gone to there.
+pub fn motion(how: rolling.edit.Enter, u: f64, seed: u64, i: u64) -> Move {
+    if u >= 1.0 || how is .Still { return Move {} }
+    if u <= 0.0 { return Move { alpha: 0.0 } }
+    let e = out_expo(u)
+    let c = out_cubic(u)
+    let left = 1.0 - e
+    let shown = std.f64.smoothstep(0.0, 0.5, u)
+    match how {
+        .Rise => Move { y: (c - 1.0) * 0.55, alpha: std.f64.smoothstep(0.0, 0.8, u) }
+        .Fade => Move { alpha: std.f64.smoothstep(0.0, 0.8, u) }
+        .Grow => Move { grow: 0.86 + 0.14 * c, alpha: std.f64.smoothstep(0.0, 0.8, u) }
+        .Drop => Move { y: left * 1.5, alpha: shown, smear_y: left * 0.5 }
+        .Slide => Move { x: 0.0 - left * 3.2, alpha: shown, smear_x: left * 0.9 }
+        .Slam => Move { grow: 1.0 + left * 1.7, alpha: std.f64.smoothstep(0.0, 0.25, u), soft: left }
+        .Blur => Move { grow: 1.0 + (1.0 - c) * 0.1, alpha: shown, soft: 1.0 - std.f64.smoothstep(0.1, 1.0, u) }
+        .Flip => Move { y: 0.0 - left * 0.4, tip: 0.0 - left * 92.0, alpha: std.f64.smoothstep(0.0, 0.2, u) }
+        .Spin => Move { swing: left * 100.0, alpha: std.f64.smoothstep(0.0, 0.2, u) }
+        .Type => Move {}
+        .Melt => Move {
+            y: (1.0 - c) * 0.12, melt: 1.0 - std.f64.smoothstep(0.0, 1.0, u), alpha: std.f64.smoothstep(0.0, 0.15, u)
+        }
+        .Scatter => Move {
+            x: (chance(seed, i, 1) - 0.5) * 9.0 * left, y: (chance(seed, i, 2) - 0.5) * 6.0 * left, grow: 1.0 + (
+                chance(seed, i, 3) * 2.2 - 0.6
+            ) * left
+            tip: (chance(seed, i, 4) - 0.5) * 220.0 * left, swing: (chance(seed, i, 5) - 0.5) * 220.0 * left, spin: (
+                chance(seed, i, 6) - 0.5
+            ) * 180.0 * left
+            alpha: shown, soft: left * 0.5
+        }
+        .Still => Move {}
+    }
+}
+
+/// How many parts go before part `i` of `n`.
+pub fn rank(order: rolling.edit.Order, n: u64, i: u64, seed: u64) -> u64 {
+    match order {
+        .First => i
+        .Last => n - 1 - i
+        // The middle ones together, then outwards on both sides.
+        .Middle => {
+            let d = if i * 2 + 1 >= n { i * 2 + 1 - n } else { n - i * 2 - 1 }
+            d / 2
+        }
+        .Random => {
+            let mine = chance(seed, i, 7)
+            let before: u64 = 0
+            for j in 0..n {
+                let x = chance(seed, j, 7)
+                if x < mine || x == mine && j < i { before += 1 }
+            }
+            before
+        }
+    }
+}
+
+/// How far in part `i` of `n` is at `at`, and how far it still is from being gone, both from 0 to 1.
+pub fn progress(t: rolling.edit.Title, n: u64, i: u64, at: f64) -> (f64, f64) {
+    let life = std.f64.max(0.001, t.end - t.start)
+    let last = if n > 1 { if t.order is .Middle { ((n - 1) / 2).to_f64() } else { (n - 1).to_f64() } } else { 0.0 }
+    let long = std.f64.max(0.001, std.f64.min(t.time, life / 3.0))
+    // However many there are, they are all in by the middle, and away in the last third.
+    let gap = if last > 0.0 { std.f64.min(t.each, std.f64.max(0.0, life * 0.5 - long) / last) } else { 0.0 }
+    let r = rank(t.order, n, i, t.seed).to_f64()
+    let come = (at - t.start - r * gap) / long
+    let off = long * 0.7
+    let part = if last > 0.0 { std.f64.min(t.each * 0.5, std.f64.max(0.0, life * 0.3 - off) / last) } else { 0.0 }
+    let left = (t.end - at - (last - r) * part) / off
+    // One that only appears does so at its moment.
+    let come = if t.enter is .Type { if come >= 0.0 { 1.0 } else { 0.0 } } else { come }
+    let left = if t.leave is .Type { if left > 0.0 { 1.0 } else { 0.0 } } else { left }
+    (std.f64.clamp(come, 0.0, 1.0), std.f64.clamp(left, 0.0, 1.0))
+}
+
+/// Everything about part `i` at a moment.
+pub fn moved(t: rolling.edit.Title, n: u64, i: u64, at: f64) -> Move {
+    let (come, left) = progress(t, n, i, at)
+    if come <= 0.0 && !(t.enter is .Still) { return Move { alpha: 0.0 } }
+    let m = motion(t.enter, come, t.seed, i)
+    if left < 1.0 && !(t.leave is .Still) {
+        // It leaves the way another would come in, going on in the same direction.
+        let o = motion(t.leave, left, t.seed + 17, i)
+        m = Move {
+            x: m.x - o.x, y: m.y - o.y, grow: m.grow * o.grow, tip: m.tip - o.tip, swing: m.swing - o.swing, spin: m.spin - o.spin
+            alpha: m.alpha * o.alpha, soft: std.f64.max(m.soft, o.soft), melt: std.f64.max(
+                m.melt, o.melt
+            ), smear_x: m.smear_x + o.smear_x, smear_y: m.smear_y + o.smear_y
+        }
+    }
+    if t.scatter > 0.0 {
+        m.x += (chance(t.seed, i, 11) - 0.5) * 3.4 * t.scatter
+        m.y += (chance(t.seed, i, 12) - 0.5) * 3.4 * t.scatter
+        m.spin += (chance(t.seed, i, 13) - 0.5) * 90.0 * t.scatter
+        m.grow *= 1.0 + (chance(t.seed, i, 14) - 0.5) * 0.9 * t.scatter
+    }
+    m
+}

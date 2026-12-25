@@ -1,0 +1,273 @@
+/// The list of recordings: opening one, closing it, naming it and throwing it away.
+namespace rolling.studio
+
+fn open_take(mut s: State, dir: str) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } { reopen_take(mut s, dir, [], []) }
+
+/// Opens the recording at `i` in the list.
+fn open_listed(mut s: State, i: u64) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if i >= s.takes.len() || s.screen is .Filming { return }
+    s.screen = .Studio
+    if s.takes[i].dir != s.chosen { open_take(mut s, s.takes[i].dir.clone()) }
+}
+
+/// The same for one that has only moved: what was done to it can still be undone.
+fn reopen_take(
+    mut s: State, dir: str, past: Vec<Moment>, future: Vec<Moment>
+) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    close_take(mut s)
+    try {
+        let lost = rolling.take.is_damaged(dir)
+        let p = rolling.player.open(dir)?
+        if lost { warn(mut s, rolling.take.LOST) }
+        s.chosen = dir.clone()
+        s.length = std.f64.max(0.05, p.track.seconds)
+        s.window_w = p.track.width
+        s.window_h = p.track.height
+        s.clicks = [c.t for c in rolling.track.clicks(p.track)]
+        s.at = 0.0
+        s.strip_done = 0
+        s.look = rolling.take.look(dir)
+        s.edit = p.edit.clone()
+        for i in 0..s.takes.len() {
+            if s.takes[i].dir != dir || s.takes[i].opened { continue }
+            s.takes[i].opened = true
+            std.sys.write_text(rolling.take.opened(dir), "") ?? ()
+        }
+        s.kept_look = s.look.clone()
+        s.kept_edit = s.edit.clone()
+        s.file_look = std.sys.Fs.read_text(rolling.take.saved_look(dir)) ?? ""
+        s.file_edit = std.sys.Fs.read_text(rolling.take.changes(dir)) ?? ""
+        s.player.push(move p)
+        s.past = past.clone()
+        s.future = future.clone()
+        // When nothing can be undone here yet, what is unused now stays unused.
+        if s.settings.tidy && past.is_empty() && future.is_empty() { let _ = rolling.clean.sweep(dir) }
+        rolling.clean.hold(dir)
+        s.shown = s.look.clone()
+        let (w, h) = s.look.size(s.window_w, s.window_h)
+        s.shown_w = w.to_f64()
+        s.shown_h = h.to_f64()
+        s.fade = s.picture.raw != 0
+        s.last = ""
+        s.well = ""
+        settle(mut s)
+        s.close = 1.0
+        s.view_from = 0.0
+        s.view_to = 0.0
+        s.view_long = std.f64.max(0.1, s.seconds)
+        read_well(mut s)
+    } catch {
+        rolling.take.Unreadable { why } => warn(mut s, why)
+        rolling.reel.Unreadable { why } => warn(mut s, why)
+    }
+}
+
+fn close_take(mut s: State) needs { std.Unsafe, rolling.mac.C, std.sys.Fs } {
+    keep(mut s)
+    if !s.chosen.is_empty() { rolling.clean.let_go(s.chosen) }
+    drop_faces(mut s)
+    if s.player.len() > 0 { s.player[0].close() }
+    s.player = []
+    s.chosen = ""
+    s.playing = false
+    s.typing = .Nothing
+    s.sheet = .Nothing
+    shut(mut s)
+    s.pick = .Nothing
+    s.staged = .Nothing
+    s.staging = false
+    s.orbit = .None
+    s.past = []
+    s.future = []
+}
+
+/// Puts right the recordings a crash or a power cut left unfinished.
+fn mend_all(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.sys.Env, std.Unsafe } {
+    let mended: u64 = 0
+    for dir in rolling.library.unfinished(s.folder) {
+        if rolling.control.now() is .Some(n) { if n.folder == dir { continue } }
+        try {
+            let _ = rolling.take.recover(dir)?
+            mended += 1
+        } catch {
+            // Nothing of it was saved. It stays in the folder, and out of the list.
+            rolling.take.Unreadable { .. } => continue
+            std.sys.IoError { .. } => continue
+        }
+    }
+    if mended == 1 { tell(mut s, "Kept a recording that was cut off", "") }
+    if mended > 1 { tell(mut s, "Kept $mended recordings that were cut off", "") }
+}
+
+/// Opens the first recording an agent makes, when one was asked for.
+fn welcome_first(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if !s.awaiting || !(s.screen is .Studio) || s.job.is_some() { return }
+    let later = s.takes.filter { t => t.when > s.awaited_since && !t.sample }
+    if later.is_empty() { return }
+    let new = later[0].clone()
+    s.awaiting = false
+    // Whoever has gone on to something else is only told.
+    if s.chosen == s.awaited_over && s.typing is .Nothing { open_take(mut s, new.dir.clone()) }
+    tell(mut s, "Your agent filmed ${new.app}", "")
+}
+
+/// Looks into the recordings folder for the first time: puts right what was cut off, and lists what is
+/// there. It waits until the welcome is over, since macOS asks about Documents the moment it is looked into.
+fn move_in(mut s: State) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    s.looked = true
+    mend_all(mut s)
+    relist(mut s)
+    gather(mut s)
+    rolling.fonts.ready(rolling.library.root())
+}
+
+fn relist(mut s: State) needs { std.sys.Fs } {
+    s.shut_out = rolling.library.is_shut(s.folder)
+    s.presets = rolling.library.presets(s.folder)
+    s.takes = rolling.library.list(s.folder, s.takes)
+    let shaders = rolling.library.shaders(s.folder)
+    s.pictures = []
+    for f in s.settings.added {
+        // One that has been moved or thrown away since has nothing to show.
+        if shaders.contains(f) || !(std.sys.Fs.exists(f) ?? false) { continue }
+        if f.ends_with(".wgsl") { shaders.push(f.clone()) } else { s.pictures.push(f.clone()) }
+    }
+    s.own = [(f.clone(), rolling.shade.part_of(std.sys.Fs.read_text(f) ?? "")) for f in shaders]
+}
+
+/// Moves what no recording uses to the Trash. What the open one can still undo stays.
+fn sweep_all(mut s: State) needs { rolling.mac.C, std.sys.Fs } {
+    let n: u64 = 0
+    let bytes: u64 = 0
+    for t in s.takes {
+        if t.dir == s.chosen && !(s.past.is_empty() && s.future.is_empty()) { continue }
+        let one = rolling.clean.sweep(t.dir)
+        n += one.0
+        bytes += one.1
+    }
+    tell(
+        mut s,
+        if n == 0 {
+            "There are no unused files"
+        } else {
+            "Moved $n unused ${if n == 1 { "file" } else { "files" }} to the Trash, ${rolling.clean.weight(bytes)}"
+        },
+        "",
+    )
+}
+
+/// Whether a recording is still to be opened for the first time.
+fn is_new(s: State, e: rolling.library.Entry) -> bool { !e.opened && !e.sample && e.when > s.settings.new_after }
+
+/// The recording to show once `dir` is gone: the next one down, or up.
+fn beside(s: State, dir: str) -> str {
+    let last = ""
+    let passed = false
+    for e in s.takes {
+        if passed { return e.dir.clone() }
+        if e.dir == dir { passed = true } else { last = e.dir.clone() }
+    }
+    last
+}
+
+/// Whether no command is changing a recording or making its video, which would be left without it.
+fn is_free(mut s: State, dir: str) -> bool needs { rolling.mac.C, std.sys.Fs } {
+    if rolling.export.is_making(dir) {
+        warn(mut s, "Its video is being made. Try again once that is done.")
+        return false
+    }
+    let fd = std.sys.Fs.open(dir, .Read) catch { std.sys.IoError { .. } => return true }
+    let ok = rolling.take.has_turn(fd, 40)
+    std.sys.Fs.close(move fd) ?? ()
+    if !ok { warn(mut s, "A command is changing that recording. Try again once it is done.") }
+    ok
+}
+
+/// Whether nothing is being made from the open recording, which would lose its way if it were renamed.
+fn may_rename(s: State) -> bool { !(s.rendering && s.work == s.chosen) && s.talk.is_none() && s.changer.is_none() }
+
+/// Whether there's a video of the recording that is open.
+fn rendered(s: State) -> bool {
+    for e in s.takes { if e.dir == s.chosen { return e.rendered } }
+    false
+}
+
+/// Asks for another name for the open recording.
+fn ask_name(mut s: State) {
+    if !may_rename(s) { return }
+    for e in s.takes {
+        if e.dir == s.chosen {
+            s.sheet = .Naming
+            write_in(mut s, .Take, e.name.clone())
+        }
+    }
+}
+
+/// Gives the open recording another name. `false` when it still has to be given one.
+fn rename_open(mut s: State, said: str) -> bool needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if !may_rename(s) {
+        warn(mut s, "That recording is being worked on. Rename it once that is done.")
+        return false
+    }
+    keep(mut s)
+    if s.look != s.kept_look || s.edit != s.kept_edit || !is_free(mut s, s.chosen.clone()) { return false }
+    try {
+        let there = rolling.library.rename(s.chosen, said)?
+        if there == s.chosen {
+            s.sheet = .Nothing
+            return true
+        }
+        let past = s.past.clone()
+        let future = s.future.clone()
+        let at = s.at
+        // The poster goes with it to its new name.
+        for p in mut s.posters { if p.0 == s.chosen { p.0 = there.clone() } }
+        if s.work == s.chosen { s.work = there.clone() }
+        s.chosen = ""
+        s.takes = []
+        relist(mut s)
+        reopen_take(mut s, there, past, future)
+        s.fade = false
+        if s.player.len() > 0 {
+            s.player[0].seek(at)
+            s.at = at
+        }
+        s.sheet = .Nothing
+    } catch {
+        rolling.library.Refused { why } => {
+            warn(mut s, why)
+            return false
+        }
+    }
+    true
+}
+
+/// Moves the open recording to the Trash, and opens the one beside it.
+fn trash_open(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if !is_open(s) || s.rendering && s.work == s.chosen { return }
+    let dir = s.chosen.clone()
+    if !is_free(mut s, dir) { return }
+    let next = beside(s, dir)
+    close_take(mut s)
+    if rolling.library.trash(dir) {
+        // The next one filmed may have its name.
+        s.posters = s.posters.filter { p => p.0 != dir }
+        relist(mut s)
+        if !next.is_empty() { open_take(mut s, next) }
+        tell(mut s, "Moved the recording to the Trash", "")
+    } else { warn(mut s, "Couldn't move the recording to the Trash.") }
+}
+
+/// Asks for another folder to keep recordings in, and lists what is there.
+fn pick_folder(mut s: State) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } {
+    let path = rolling.bar.choose("folder")
+    if path.is_empty() { return }
+    s.settings.folder = path.clone()
+    keep_settings(mut s)
+    close_take(mut s)
+    // Closing a recording closes this too.
+    s.sheet = .Settings
+    s.folder = path
+    s.takes = []
+    relist(mut s)
+}

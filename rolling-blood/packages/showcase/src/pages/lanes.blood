@@ -1,0 +1,32 @@
+/// What the page about the timeline shows of the kit's own: a layer in all its states, and the times over it.
+namespace showcase.pages
+
+fn ends<M: Says + std.Clone>(s: Show, mut v: ui.View<M>, w: f32) {
+    shown(mut v, "33  A layer: Rolling's own, yours, pointed at, chosen") { mut v =>
+        let one = kit.each(w, 4)
+        for l in LAYERS {
+            v.row(l.0, ui.Box { gap: kit.NEAR }) { mut v =>
+                kit.layer(
+                    mut v, "own", l.0, l.0, l.1, false, false, false, true, one, kit.SLIM, Says.said(.Try("", 0.0))
+                )
+                kit.layer(
+                    mut v, "yours", l.0, l.0, l.1, false, true, false, true, one, kit.SLIM, Says.said(.Try("", 0.0))
+                )
+                kit.layer(
+                    mut v, "over", l.0, l.0, l.1, false, true, true, true, one, kit.SLIM, Says.said(.Try("", 0.0))
+                )
+                kit.layer(
+                    mut v, "chosen", l.0, l.0, l.1, true, true, false, true, one, kit.SLIM, Says.said(.Try("", 0.0))
+                )
+            }
+        }
+    }
+    shown(mut v, "34  Times: under the pointer, and while dragging") { mut v =>
+        kit.beside(mut v, "times") { mut v =>
+            for x in [("0:07.2", false), ("0:07.2", true), ("3.4 s", true)] {
+                let long = kit.stamp_w(mut v, x.0)
+                kit.stamp(mut v, "${x.0} ${x.1}", x.0, x.1, long, 1.0)
+            }
+        }
+    }
+}

@@ -1,0 +1,250 @@
+/// What is laid over the picture or behind the window: titles, pointers and the light under their
+/// clicks, captions, and shortcuts.
+namespace rolling.scene
+
+/// Seconds the light under a click lasts, and how it opens out.
+const GLOW_SECONDS: f64 = 0.45
+const GLOW: motion.Spring = motion.Spring { duration: 0.32, bounce: 0.0 }
+
+struct Hand { tips: Vec<rolling.motion.Tip>, clicks: Vec<rolling.track.Click>, arrow: rolling.image.Sprite }
+
+/// Every pointer there is, the main one first, drawn `size` pixels tall.
+fn pointers_of(
+    track: rolling.track.Track,
+    move clicks: Vec<rolling.track.Click>,
+    time: rolling.clock.Clock,
+    look: rolling.look.Look,
+    size: f64,
+) -> Vec<Hand> needs { rolling.mac.C } {
+    let hands: Vec<Hand> = []
+    if look.pointer > 0.0 {
+        hands.push(Hand {
+            tips: rolling.motion.pointer(track.samples, clicks, time, look), clicks, arrow: rolling.image.arrow(size, 0)
+        })
+        for i in 0..track.others.len() {
+            let own = rolling.track.presses(track, track.others[i].samples)
+            hands.push(Hand {
+                tips: rolling.motion.pointer(track.others[i].samples, own, time, look)
+                clicks: own
+                arrow: rolling.image.arrow(size, i + 1)
+            })
+        }
+    }
+    hands
+}
+
+struct Caps { text: str, sprite: rolling.image.Sprite }
+
+/// How long a shortcut stays up.
+const KEY_SECONDS: f64 = 1.3
+const KEY_IN: motion.Spring = motion.Spring { duration: 0.3, bounce: 0.35 }
+
+/// How much of its size a pointer or its light takes on a frame, against how large it was drawn.
+fn relative(s: Scene, sprite_w: f64, points: f64, k: f64) -> f64 { points * s.stage.scale * k / sprite_w }
+
+/// Whether any title goes behind the window, and whether one is there now.
+fn any_behind(titles: Vec<rolling.edit.Title>) -> bool {
+    for t in titles { if t.behind { return true } }
+    false
+}
+
+fn is_behind(titles: Vec<rolling.edit.Title>, at: f64) -> bool {
+    for t in titles { if t.behind && at >= t.start && at < t.end { return true } }
+    false
+}
+
+/// Lays the titles showing at a moment over the frame: those in front of the window, or those behind.
+fn Scene.titled(
+    mut s: Scene, behind: bool, i: u64, at: f64, under: rolling.mac.Obj
+) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } {
+    if s.press.is_empty() { return under }
+    let jobs = s.jobs(behind, i, at)
+    if jobs.is_empty() { return under }
+    // By the video's own time: a put-in clip's moments are too far along to tell one frame from the next.
+    let flow = s.flow ?? i.to_f64() / s.look.fps.to_f64()
+    rolling.image.over(
+        rolling.image.from_texture(
+            s.press[0].draw(jobs, s.signs, at, flow, rolling.shade.lit(s.look, flow), i, behind), s.h
+        ),
+        under,
+    )
+}
+
+/// The titles there are on frame `i`, on one side of the window.
+fn Scene.jobs(
+    mut s: Scene, behind: bool, i: u64, at: f64
+) -> Vec<rolling.letters.Job> needs { rolling.mac.C, std.Unsafe } {
+    let jobs: Vec<rolling.letters.Job> = []
+    let now = i.to_f64() / s.look.fps.to_f64()
+    for k in 0..s.titles.len() {
+        let t = s.titles[k].clone()
+        if at < t.start || at >= t.end || t.behind != behind { continue }
+        let sign = s.sign(k)
+        let rows: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+        if t.space {
+            let v = s.views[i]
+            let near = s.w / v.w
+            rows = s.pose(i).plane(s.w, s.h, 0.0 - t.depth * s.h).rows(near, 0.0 - v.x * near, s.h - (s.h - v.y) * near)
+        }
+        let fill = rolling.mac.NIL
+        for q in s.inks { if q.0 == t.shader && q.1 == t.tuned { fill = q.2.fill(i, s.flow ?? now) } }
+        jobs.push(rolling.letters.Job { title: t, sign, rows, fill, swell: rolling.beat.hit(s.beats, now) })
+    }
+    jobs
+}
+
+/// Where title `i` is among those laid out, laying it out the first time.
+fn Scene.sign(mut s: Scene, i: u64) -> u64 needs { rolling.mac.C, std.Unsafe } {
+    for k in 0..s.signs.len() { if s.signs[k].0 == i { return k } }
+    s.signs.push((i, rolling.letters.sign(s.press[0], s.context, s.space, s.titles[i], s.w, s.h, s.near)))
+    s.signs.len() - 1
+}
+
+/// The title under a point of frame `n`, given as shares of its size, the top one first.
+pub fn Scene.title_at(mut s: Scene, n: u64, x: f64, y: f64) -> Option<u64> needs { rolling.mac.C, std.Unsafe } {
+    if s.press.is_empty() { return .None }
+    let at = s.moment(n)
+    for k in 0..s.titles.len() {
+        let i = s.titles.len() - 1 - k
+        let t = s.titles[i].clone()
+        if at < t.start || at >= t.end { continue }
+        let p = s.sign(i)
+        let (ax, ay) = (x * s.w, y * s.h)
+        if t.space {
+            // Back through both cameras, to where it lies.
+            let v = s.views[std.num.min(n, s.views.len() - 1)]
+            let (ux, uy) = s.pose(n).plane(s.w, s.h, 0.0 - t.depth * s.h).under(ax, s.h - ay)
+            ax = v.x + ux * v.w / s.w
+            ay = v.y + (s.h - uy) * v.w / s.w
+        }
+        let lean = t.turn * std.f64.PI / 180.0
+        let (dx, dy) = (ax - t.middle(s.signs[p].1.w / s.w) * s.w, ay - t.y * s.h)
+        let across = dx * std.f64.cos(lean) + dy * std.f64.sin(lean)
+        let down = dy * std.f64.cos(lean) - dx * std.f64.sin(lean)
+        if std.f64.abs(across) < s.signs[p].1.w && std.f64.abs(down) < s.signs[p].1.h { return .Some(i) }
+    }
+    .None
+}
+
+/// Lays the pointers and the light under their clicks over what the flat camera sees.
+fn pointers(
+    mut s: Scene, i: u64, at: f64, view: rolling.camera.View, under: rolling.mac.Obj
+) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let drawn = under
+    let k = s.w / view.w
+    for hand in s.hands {
+        if s.look.clicks {
+            for c in hand.clicks {
+                // Timed in the recording, so a click is lit however fast the video runs.
+                let age = at - c.t
+                if age < 0.0 || age >= GLOW_SECONDS { continue }
+                if s.glow.is_empty() { s.glow.push(rolling.image.glow(s.glow_size)) }
+                let glow = s.glow[0]
+                let open = motion.sample(GLOW, 0.45, 0.0, 1.0, age.to_f32()).x.to_f64() * relative(s, glow.w, 92.0, k)
+                // Up at once, then away gently.
+                let left = 1.0 - age / GLOW_SECONDS
+                let (cx, cy) = s.stage.at(c.x, c.y)
+                drawn = rolling.image.over(
+                    rolling.image.fade(
+                        rolling.image.place(
+                            glow.image,
+                            open,
+                            (cx - view.x) * k - glow.ax * open,
+                            s.h - (cy - view.y) * k - glow.ay * open,
+                        ),
+                        left * left,
+                    ),
+                    drawn,
+                )
+            }
+        }
+        if i >= hand.tips.len() || hand.tips[i].shown <= 0.01 { continue }
+        let p = hand.tips[i]
+        let size = p.press * relative(s, hand.arrow.w, hand.arrow.w / hand.arrow.h * 26.0 * s.look.pointer, k)
+        let (px, py) = s.stage.at(p.x, p.y)
+        let tip = rolling.image.place(
+            hand.arrow.image,
+            size,
+            (px - view.x) * k - hand.arrow.ax * size,
+            s.h - (py - view.y) * k - hand.arrow.ay * size,
+        )
+        if p.shown < 0.99 { tip = rolling.image.fade(tip, p.shown) }
+        drawn = rolling.image.over(tip, drawn)
+    }
+    drawn
+}
+
+/// Lays caption `c` over the frame. Also says how much of the frame's bottom it takes.
+fn words(
+    mut s: Scene, c: u64, at: f64, drawn: rolling.mac.Obj
+) -> (rolling.mac.Obj, f64) needs { rolling.mac.C, std.Unsafe } {
+    if s.set.is_empty() || s.set[0].index != c {
+        for old in s.set { old.close() }
+        s.set = [rolling.caption.set(c, s.captions[c], s.look, s.w, s.h)]
+    }
+    let from = s.captions[c].start
+    let to = s.captions[c].end
+    // One straight after another takes its place at once; otherwise it rises in and fades.
+    let follows = c > 0 && from - s.captions[c - 1].end < 0.05
+    let leads = c + 1 < s.captions.len() && s.captions[c + 1].start - to < 0.05
+    let shown = std.f64.smoothstep(0.0, if follows { 0.12 } else { 0.3 }, at - from) * std.f64.smoothstep(
+        0.0, if leads { 0.08 } else { 0.3 }, to - at
+    )
+    let plate_w = s.set[0].w
+    let plate_h = s.set[0].h
+    let under = s.h - s.stage.y - s.stage.h
+    let place = s.look.caption_place
+    let spot_x = s.look.caption_x
+    let spot_y = s.look.caption_y
+    if !s.captions[c].place.is_empty() {
+        let own = rolling.look.Look {}
+        own.set("caption-place", s.captions[c].place) catch { rolling.look.Bad { .. } => own.caption_place = place }
+        place = own.caption_place
+        spot_x = own.caption_x
+        spot_y = own.caption_y
+    }
+    let x = s.w / 2.0
+    let low = s.h * 0.055
+    let high = s.h * 0.945 - plate_h
+    let y = match place {
+        .Bottom => low
+        .Top => high
+        // Beside the window while there's room there, else over the edge of the frame.
+        .Below => if under > plate_h * 1.15 { (under - plate_h) / 2.0 } else { low }
+        .Above => if s.stage.y > plate_h * 1.15 { s.h - (s.stage.y + plate_h) / 2.0 } else { high }
+        .Spot => {
+            x = std.f64.clamp(s.w * spot_x, plate_w / 2.0, std.f64.max(plate_w / 2.0, s.w - plate_w / 2.0))
+            std.f64.clamp(s.h * (1.0 - spot_y) - plate_h / 2.0, 0.0, std.f64.max(0.0, s.h - plate_h))
+        }
+    }
+    let up = place is .Top || place is .Above
+    let rise = if follows || leads { 0.0 } else { 1.0 - shown } * s.h * 0.012 * if up { -1.0 } else { 1.0 }
+    let (ax, ay) = s.set[0].anchor()
+    let image = s.set[0].draw(at - from, drawn, x - ax, y - rise - ay)
+    if shown < 0.99 { image = rolling.image.fade(image, shown) }
+    (rolling.image.over(image, drawn), if y < s.h * 0.3 { y + plate_h } else { 0.0 })
+}
+
+/// Shows the shortcut last pressed, clear of any caption below it.
+fn shortcut(mut s: Scene, at: f64, taken: f64, drawn: rolling.mac.Obj) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let found: Option<u64> = .None
+    for i in 0..s.keys.len() { if s.keys[i].t <= at && at < s.keys[i].t + KEY_SECONDS { found = .Some(i) } }
+    let .Some(i) = found else { return drawn }
+    let text = s.keys[i].text.clone()
+    if s.caps.is_empty() || s.caps[0].text != text {
+        for old in s.caps { old.sprite.close() }
+        s.caps = [
+            Caps { text: text.clone(), sprite: rolling.caption.keys(text, std.f64.min(s.w, s.h) * s.look.key_size) }
+        ]
+    }
+    let age = at - s.keys[i].t
+    let p = s.caps[0].sprite
+    let size = motion.sample(KEY_IN, 0.86, 0.0, 1.0, age.to_f32()).x.to_f64()
+    let shown = std.f64.min(
+        std.f64.smoothstep(0.0, 0.08, age), 1.0 - std.f64.smoothstep(KEY_SECONDS - 0.25, KEY_SECONDS, age)
+    )
+    let y = std.f64.max(s.h * 0.05, taken + s.h * 0.018)
+    rolling.image.over(
+        rolling.image.fade(rolling.image.place(p.image, size, s.w / 2.0 - p.ax * size, y - p.ay * size), shown), drawn
+    )
+}

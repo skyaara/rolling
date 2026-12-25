@@ -7,7 +7,10 @@ fn tenth(mut t: std.Tape, high: u64) -> f64 { t.uint_span(0, high).to_f64() / 10
 fn some_lines(mut t: std.Tape) -> Vec<rolling.track.Line> {
     let at: f64 = 0.0
     let out: Vec<rolling.track.Line> = []
-    for i in 0..t.pick(6) { at += tenth(mut t, 40); out.push(rolling.track.Line { t: at, text: "line $i", file: "say-$i.caf", seconds: 0.2 + tenth(mut t, 40) }) }
+    for i in 0..t.pick(6) {
+        at += tenth(mut t, 40)
+        out.push(rolling.track.Line { t: at, text: "line $i", file: "say-$i.caf", seconds: 0.2 + tenth(mut t, 40) })
+    }
     out
 }
 
@@ -18,7 +21,10 @@ test "lines that would talk over each other are moved, and no further than they 
         spread(mut now)
         for i in 0..now.len() {
             if now[i].t < was[i].t { return false }
-            if i == 0 { if now[i].t != was[i].t { return false }; continue }
+            if i == 0 {
+                if now[i].t != was[i].t { return false }
+                continue
+            }
             let free = now[i - 1].t + now[i - 1].seconds + BREATH
             if now[i].t < free { return false }
             if now[i].t > was[i].t && now[i].t != free { return false }
@@ -33,17 +39,27 @@ test "lines that would talk over each other are moved, and no further than they 
     }
 }
 
-const SAID: [str; 12] = ["Hello", "there.", "Really?", "a", "wonderful", "é", "🎬", "\t", "\n", "  ", "extraordinarily-long-compound-word", "ok!"]
+const SAID: [str; 12] = [
+    "Hello", "there.", "Really?", "a", "wonderful", "é", "🎬", "\t", "\n", "  ", "extraordinarily-long-compound-word"
+    "ok!"
+]
 
 test "captions hold every word once, in order, and light them as they are said" {
     verify.property(verify.TrialOptions { seed: 42, trials: 8000, name: "captions" }) { mut t =>
         let text = ""
-        for _i in 0..t.uint_span(1, 50) { text.push(SAID[t.pick(SAID.len())]); if t.pick(5) != 0 { text.push(" ") } }
+        for _i in 0..t.uint_span(1, 50) {
+            text.push(SAID[t.pick(SAID.len())])
+            if t.pick(5) != 0 { text.push(" ") }
+        }
         // A voice says where it is now and then, skipping words as it likes.
         let heard: Vec<(u64, f64)> = []
         let unit: u64 = 0
         let when: f64 = 0.0
-        for c in text.chars() { if t.pick(4) == 0 { heard.push((unit, when)) }; when += 0.07; unit += if c > 0xFFFF { 2 } else { 1 } }
+        for c in text.chars() {
+            if t.pick(4) == 0 { heard.push((unit, when)) }
+            when += 0.07
+            unit += if c > 0xFFFF { 2 } else { 1 }
+        }
         let spoken = rolling.voice.Spoken { seconds: when + 0.3, beats: rolling.voice.matched(text, heard, when + 0.3) }
         let words: Vec<str> = []
         for w in text.replace("\n", " ").replace("\t", " ").split(" ") { if !w.is_empty() { words.push(w.clone()) } }
@@ -54,14 +70,22 @@ test "captions hold every word once, in order, and light them as they are said" 
         let back: Vec<str> = []
         for c in all {
             let mine: u64 = 0
-            for w in c.text.replace("\t", " ").split(" ") { if !w.is_empty() { back.push(w.clone()); mine += 1 } }
+            for w in c.text.replace("\t", " ").split(" ") {
+                if !w.is_empty() {
+                    back.push(w.clone())
+                    mine += 1
+                }
+            }
             if c.beats.len() != mine || !(c.end > c.start) { return false }
             for b in c.beats { if b < 0.0 { return false } }
         }
         for i in 1..all.len() { if all[i].start < all[i - 1].start { return false } }
         if back != words { return false }
         // They are the line's own, so they go where it goes and leave when it does.
-        let e = rolling.edit.Edit { lines: [rolling.track.Line { t: at, text: text.clone(), seconds: spoken.seconds }], captions: [c.clone() for c in all] }
+        let e = rolling.edit.Edit {
+            lines: [rolling.track.Line { t: at, text: text.clone(), seconds: spoken.seconds }]
+            captions: [c.clone() for c in all]
+        }
         move_to(mut e, 0, at + 3.0)
         for i in 0..all.len() { if std.f64.abs(e.captions[i].start - all[i].start - 3.0) > 1e-9 { return false } }
         drop(mut e, 0)
@@ -80,9 +104,16 @@ test "subtitles come in order, inside the video, and one at a time" {
             e.captions.push(rolling.track.Caption { start: at, end: at + long + tenth(mut t, 5), text: "c$i" })
             at += long
         }
-        for _i in 0..t.pick(3) { let from = tenth(mut t, 110); e.cut(from, from + tenth(mut t, 30), 12.0) }
+        for _i in 0..t.pick(3) {
+            let from = tenth(mut t, 110)
+            e.cut(from, from + tenth(mut t, 30), 12.0)
+        }
         // Moved clips play their captions where they are now.
-        for _i in 0..t.pick(3) { let n = e.laid(12.0).len(); let _ = e.split(t.pick(n), tenth(mut t, 120), 12.0); e.move_clip(t.pick(n + 1), t.pick(n + 1), 12.0) }
+        for _i in 0..t.pick(3) {
+            let n = e.laid(12.0).len()
+            let _ = e.split(t.pick(n), tenth(mut t, 120), 12.0)
+            e.move_clip(t.pick(n + 1), t.pick(n + 1), 12.0)
+        }
         let look = rolling.look.Look { pauses: [rolling.look.Pauses.Keep, rolling.look.Pauses.Cut][t.pick(2)] }
         let long = rolling.clock.of(k, e, look).seconds
         let all = cues(k, e, look)
@@ -93,12 +124,18 @@ test "subtitles come in order, inside the video, and one at a time" {
             let t = i.to_f64() * 0.1 + 0.05
             let here: Option<str> = .None
             for q in all { if q.0 <= t && t < q.1 { here = .Some(q.2.clone()) } }
-            let want: Option<str> = match rolling.track.caption_at(seen, t) { .Some(c) => .Some(seen[c].text.clone()), .None => .None }
+            let want: Option<str> = match rolling.track.caption_at(seen, t) {
+                .Some(c) => .Some(seen[c].text.clone())
+                .None => .None
+            }
             if here == want { continue }
             // A blink: other words a twentieth of a second either way.
             let blink = false
             for d in [0.0 - 0.051f64, 0.051] {
-                let near: Option<str> = match rolling.track.caption_at(seen, std.f64.clamp(t + d, 0.0, long)) { .Some(c) => .Some(seen[c].text.clone()), .None => .None }
+                let near: Option<str> = match rolling.track.caption_at(seen, std.f64.clamp(t + d, 0.0, long)) {
+                    .Some(c) => .Some(seen[c].text.clone())
+                    .None => .None
+                }
                 if near != want { blink = true }
             }
             if !blink { return false }
@@ -122,12 +159,20 @@ test "subtitles come in order, inside the video, and one at a time" {
 test "of captions that are up together, the one that began last is shown" {
     verify.property(verify.TrialOptions { seed: 45, trials: 8000, name: "last" }) { mut t =>
         let all: Vec<rolling.track.Caption> = []
-        for i in 0..t.pick(6) { let a = tenth(mut t, 40); all.push(rolling.track.Caption { start: a, end: a + 0.1 + tenth(mut t, 40), text: "$i" }) }
+        for i in 0..t.pick(6) {
+            let a = tenth(mut t, 40)
+            all.push(rolling.track.Caption { start: a, end: a + 0.1 + tenth(mut t, 40), text: "$i" })
+        }
         let at = tenth(mut t, 80)
         let up = all.filter { c => c.start <= at && at < c.end }
         match rolling.track.caption_at(all, at) {
             .None => up.is_empty()
-            .Some(i) => { let c = all[i].clone(); if !(c.start <= at && at < c.end) { return false }; for u in up { if u.start > c.start { return false } }; true }
+            .Some(i) => {
+                let c = all[i].clone()
+                if !(c.start <= at && at < c.end) { return false }
+                for u in up { if u.start > c.start { return false } }
+                true
+            }
         }
     }
 }
@@ -136,7 +181,11 @@ test "every moment is written the way subtitles want it" {
     for n in 0..200_000u64 {
         let ms = n * 1801
         let s = stamp(ms.to_f64() / 1000.0, ",")
-        let back = std.num.parse_u64(s[0..s.len() - 10])? * 3_600_000 + std.num.parse_u64(s[s.len() - 9..s.len() - 7])? * 60_000 + std.num.parse_u64(s[s.len() - 6..s.len() - 4])? * 1000 + std.num.parse_u64(s[s.len() - 3..s.len()])?
+        let back = std.num.parse_u64(s[0..s.len() - 10])? * 3_600_000 + std.num.parse_u64(s[
+            s.len() - 9..s.len() - 7
+        ])? * 60_000 + std.num.parse_u64(s[s.len() - 6..s.len() - 4])? * 1000 + std.num.parse_u64(s[
+            s.len() - 3..s.len()
+        ])?
         assert back == ms
     }
 }
@@ -144,7 +193,10 @@ test "every moment is written the way subtitles want it" {
 test "sound makes way for a voice, and music comes and goes, between nothing and all" {
     verify.property(verify.TrialOptions { seed: 44, trials: 8000, name: "sound" }) { mut t =>
         let said: Vec<(f64, f64)> = []
-        for _i in 0..t.pick(5) { let from = tenth(mut t, 100); said.push((from, from + tenth(mut t, 30))) }
+        for _i in 0..t.pick(5) {
+            let from = tenth(mut t, 100)
+            said.push((from, from + tenth(mut t, 30)))
+        }
         let all = rolling.sound.together(said)
         for i in 1..all.len() { if all[i].0 <= all[i - 1].1 { return false } }
         let x = tenth(mut t, 150)

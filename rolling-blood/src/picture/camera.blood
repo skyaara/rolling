@@ -96,7 +96,9 @@ pub fn Stage.at(s: Stage, x: f64, y: f64) -> (f64, f64) { (s.x + x * s.scale, s.
 
 /// Fits a window on the canvas leaving `padding` (a share of the shorter side) around it. `above`
 /// and `below` are pixels kept clear for a caption, where they are more than the padding.
-pub fn stage(window_w: f64, window_h: f64, canvas_w: f64, canvas_h: f64, padding: f64, above: f64 = 0.0, below: f64 = 0.0) -> Stage {
+pub fn stage(
+    window_w: f64, window_h: f64, canvas_w: f64, canvas_h: f64, padding: f64, above: f64 = 0.0, below: f64 = 0.0
+) -> Stage {
     let edge = padding * std.f64.min(canvas_w, canvas_h)
     let top = std.f64.max(edge, above)
     let bottom = std.f64.max(edge, below)
@@ -106,14 +108,17 @@ pub fn stage(window_w: f64, window_h: f64, canvas_w: f64, canvas_h: f64, padding
     // A video cut to the window's own shape is only a pixel or two off, since its sides are even
     // numbers. The window covers that, so no line of background shows along an edge.
     if edge == 0.0 && top == 0.0 && bottom == 0.0 && canvas_w - w <= 2.0 && canvas_h - h <= 2.0 {
-        return Stage { x: 0.0, y: 0.0, w: canvas_w, h: canvas_h, scale: std.f64.max(canvas_w / window_w, canvas_h / window_h) }
+        return Stage {
+            x: 0.0, y: 0.0, w: canvas_w, h: canvas_h, scale: std.f64.max(canvas_w / window_w, canvas_h / window_h)
+        }
     }
-    Stage { x: std.f64.round((canvas_w - w) / 2.0), y: std.f64.round(top + (canvas_h - top - bottom - h) / 2.0), w, h, scale }
+    Stage {
+        x: std.f64.round((canvas_w - w) / 2.0), y: std.f64.round(top + (canvas_h - top - bottom - h) / 2.0), w, h, scale
+    }
 }
 
-/// How far in a view can be and still show every one of `points` with room around them.
-pub fn reach(points: Vec<(f64, f64)>, view_w: f64, view_h: f64) -> f64 {
-    if points.is_empty() { return 99.0 }
+/// The box round one or more points: its left, top, right and bottom.
+fn bounds(points: Vec<(f64, f64)>) -> (f64, f64, f64, f64) {
     let (x0, y0) = points[0]
     let (x1, y1) = points[0]
     for p in points {
@@ -122,7 +127,15 @@ pub fn reach(points: Vec<(f64, f64)>, view_w: f64, view_h: f64) -> f64 {
         y0 = std.f64.min(y0, p.1)
         y1 = std.f64.max(y1, p.1)
     }
-    std.f64.min(view_w * ROOM / std.f64.max(1.0, x1 - x0), view_h * ROOM / std.f64.max(1.0, y1 - y0))
+    (x0, y0, x1, y1)
 }
+
 /// The share of a view its points may spread over.
 const ROOM: f64 = 0.6
+
+/// How far in a view can be and still show every one of `points` with room around them.
+pub fn reach(points: Vec<(f64, f64)>, view_w: f64, view_h: f64) -> f64 {
+    if points.is_empty() { return 99.0 }
+    let (x0, y0, x1, y1) = bounds(points)
+    std.f64.min(view_w * ROOM / std.f64.max(1.0, x1 - x0), view_h * ROOM / std.f64.max(1.0, y1 - y0))
+}

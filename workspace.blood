@@ -1,5 +1,8 @@
 /// Rolling, the packages it is made of, and its site, which shares two of them.
 Workspace {
-    members: ["rolling-blood", "rolling-blood/packages/kit", "rolling-blood/packages/skill", "rolling-blood/packages/psychoscript", "site"]
-    toolchain: "0.0.20"
+    members: [
+        "rolling-blood", "rolling-blood/packages/kit", "rolling-blood/packages/mac", "rolling-blood/packages/phonemes"
+        "rolling-blood/packages/psychoscript", "rolling-blood/packages/showcase", "rolling-blood/packages/skill", "site"
+    ]
+    toolchain: "0.0.22"
 }

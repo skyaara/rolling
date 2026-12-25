@@ -1,0 +1,518 @@
+/// The Studio in a browser: the app's own Studio on a sample recording, with macOS left out. What it
+/// draws the video with is written down by the easel, for the page's script to hand to the graphics card.
+namespace rolling.studio
+
+pub struct Shown { app: Page, window: ui.web.Surface<Msg> }
+
+struct Page {
+    page: State
+    easel: u64
+    /// Where the video is drawn: one on show, one fading away under it, one to spare.
+    faces: Vec<Face3> = []
+    face: u64 = 0
+    /// A page on the web to open.
+    link: str = ""
+    /// Where the pointer was last.
+    x: f32 = 0.0
+    y: f32 = 0.0
+    /// Something was done since the video was last drawn.
+    stirred: bool = false
+}
+struct Face3 { room: rolling.mac.Obj, w: u64, h: u64 }
+
+const FOLDER: str = "/Documents/Rolling"
+const TAKE: str = "/Documents/Rolling/Longway.take"
+/// The numbers the page's own pictures begin at: the film strip's, then the recording's in the list.
+const STILLS: u32 = 1048576
+
+/// The files of the recording and the presets saved so far, put back in memory for as long as something needs them.
+fn lay_files(saved: Vec<rolling.look.Preset>) needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all(TAKE) ?? ()
+    std.sys.write_text(std.path.join(TAKE, "track.json"), SAMPLE_TRACK) ?? ()
+    std.sys.write_text(rolling.take.changes(TAKE), SAMPLE_EDIT) ?? ()
+    std.sys.write_text(rolling.take.saved_look(TAKE), SAMPLE_LOOK) ?? ()
+    for p in saved { let _ = rolling.library.save_preset(FOLDER, p.name, p.look, p.note) catch { rolling.library.Refused { .. } => "" } }
+}
+
+fn sample(w: f32, h: f32, easel: u64) -> State needs { std.Unsafe } {
+    let s = State {}
+    s.left = w >= BOTH
+    s.w = w
+    s.h = h
+    s.folder = FOLDER
+    s.takes = [rolling.library.Entry { dir: TAKE, name: "Longway", app: "Longway", seconds: 0.0, rendered: true, sample: true, opened: true }]
+    s.posters = [(TAKE, ui.ImageId { raw: STILLS + STRIP.to_u32() })]
+    for c in rolling.look.CURVES { s.curves.push(rolling.motion.traced(c.1, 40)) }
+    provide { rolling.mac.C.Quiet(0.0, easel), std.sys.MemFs } {
+        lay_files([])
+        open_take(mut s, TAKE)
+        arrange(mut s)
+        // Its first moment is only a background. This is where the title is up.
+        go(mut s, 2.0)
+    }
+    if s.player.len() > 0 {
+        s.player[0].silent = true
+        s.takes[0].seconds = s.player[0].time.seconds
+    }
+    s.strip = [ui.ImageId { raw: STILLS + i.to_u32() } for i in 0..STRIP]
+    s.strip_done = STRIP
+    s.seen = true
+    s
+}
+
+/// What only the Mac app can do, in a few words, or nothing.
+fn elsewhere(msg: Msg) -> str {
+    match msg {
+        .Render => "Rolling renders the video on your Mac"
+        .New => "Rolling films windows on your Mac"
+        .Film => "Rolling films windows on your Mac"
+        .Sample => "This is the sample recording"
+        .Folder => "Recordings are kept in a folder on your Mac"
+        .Reveal => "Finished videos are saved on your Mac"
+        .Trash => "This recording comes with the page"
+        .Rename => "This recording comes with the page"
+        .Browse => "Your own pictures go in on your Mac"
+        .BrowseShade => "Your own shaders go in on your Mac"
+        .BrowseScript => "Scripts run on your Mac"
+        .BrowseFont => "Your own fonts go in on your Mac"
+        .Dropper => "Picking a colour from the screen works on your Mac"
+        .PickFolder => "Recordings are kept in a folder on your Mac"
+        .AddLine => "Narration is spoken on your Mac"
+        .Revoice => "Narration is spoken on your Mac"
+        .Hear => "Captions are made from the sound on your Mac"
+        .TheirVoices => "ElevenLabs is set up on your Mac"
+        .Key(_) => "ElevenLabs is set up on your Mac"
+        .Allow(_) => "Rolling asks for this on your Mac"
+        .LookForUpdate => "The Mac app keeps itself up to date"
+        .Update => "The Mac app keeps itself up to date"
+        .Forget(_) => "Your own files are kept on your Mac"
+        .DropFont(_) => "Your own files are kept on your Mac"
+        .SweepNow => "Recordings are tidied on your Mac"
+        .Type(.Line(_)) => "Narration is spoken on your Mac"
+        .Type(.Take) => "This recording comes with the page"
+        .Type(.Fresh) => "Narration is spoken on your Mac"
+        .Order(what) => ordered(what)
+        _ => ""
+    }
+}
+/// The same for something in a menu.
+fn ordered(what: str) -> str {
+    match what {
+        "render" => elsewhere(.Render)
+        "reveal" => elsewhere(.Reveal)
+        "rename" => elsewhere(.Rename)
+        "trash" => elsewhere(.Trash)
+        "new" => elsewhere(.New)
+        "folder" => elsewhere(.Folder)
+        "sample" => elsewhere(.Sample)
+        "script" => elsewhere(.BrowseScript)
+        "add media" => elsewhere(.Browse)
+        "add recording" => "Recordings are joined on your Mac"
+        "add sound" => "Music goes in on your Mac"
+        "add line" => elsewhere(.AddLine)
+        "welcome" => "The welcome is in the Mac app"
+        "update" => elsewhere(.LookForUpdate)
+        _ => ""
+    }
+}
+
+/// What the app itself does with everything that can be pressed, dragged or typed.
+fn web_on(mut o: Page, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> needs { std.Unsafe } {
+    web_do(mut o, move msg)
+    // What was asked for is drawn before this is looked at, so there is nothing to wait for.
+    if o.page.focus { o.page.focus = false; o.page.patience = 0; cmds.focus(typing_field(o.page)); o.stirred = true }
+    cmds
+}
+fn web_draw(o: Page, mut v: ui.View<Msg>) { draw(o.page, mut v) }
+
+fn web_do(mut o: Page, move msg: Msg) needs { std.Unsafe } {
+    o.stirred = true
+    if msg is .Tick { return }
+    // What is chosen in a menu comes through here as well, so that it is looked at like the rest.
+    if msg is .Steer(how) {
+        if o.page.hung.steer(how) is .Some(next) { web_do(mut o, move next); return }
+        match how {
+            .Roll(by) => o.page.hung.roll(by, o.page.w, o.page.h)
+            .Point(_) | .Away => ()
+            _ => o.page.hung.bring(false, o.page.w, o.page.h)
+        }
+        return
+    }
+    let why = elsewhere(msg)
+    if !why.is_empty() { shut(mut o.page); tell(mut o.page, why, "Get the Mac app"); return }
+    if msg is .Link(to) { o.link = "https://$to"; return }
+    if msg is .Follow { o.link = "https://github.com/skyaara/rolling/releases/latest"; o.page.note.until = 0.0; return }
+    if msg is .DropSaved(name) {
+        shut(mut o.page)
+        o.page.presets = [p.clone() for p in o.page.presets if p.name != name]
+        tell(mut o.page, "Removed the preset $name", "")
+        return
+    }
+    provide { rolling.mac.C.Quiet(o.page.now, o.easel), rolling.bar.Native.Quiet(0.0), std.sys.MemFs, std.sys.Env.Empty, std.sys.Process.Test } {
+        lay_files(o.page.presets)
+        on(mut o.page, move msg)
+        hold_clips(mut o.page)
+    }
+    sync(mut o.page)
+    web_menu(mut o)
+}
+fn sync(mut s: State) { if s.player.len() > 0 { s.at = s.player[0].at; s.playing = s.player[0].playing } }
+
+/// Hangs the menu that was asked for where the pointer is.
+fn web_menu(mut o: Page) needs { std.Unsafe } {
+    if o.page.asking == 0 { return }
+    let h: kit.Hung<Msg> = kit.menu_at("asked ${o.page.asking}", ui.Rect { x: o.x, y: o.y, w: 0.0, h: 0.0 })
+    for i in choices(o.page) {
+        if i.title.is_empty() { h.part(.Dismiss); continue }
+        if i.order == "add this" || i.order == "none" { continue }
+        if i.on { h.add(i.title, false, .Order(i.order.clone())) }
+    }
+    o.page.asking = 0
+    o.page.hung = move h
+    o.page.hung.bring(true, o.page.w, o.page.h)
+}
+
+/// Draws the video as it is now, if that is not what is on show. `again` is for the same moment once more.
+fn web_stage(mut o: Page, again: bool) needs { std.Unsafe } {
+    if o.page.player.is_empty() { return }
+    provide { rolling.mac.C.Quiet(o.page.now, o.easel), std.sys.MemFs } {
+        if !again { rolling.easel.between(o.easel) }
+        learn(mut o.page)
+        let settled = ease(mut o.page)
+        if glide(mut o.page) { settled = false }
+        let s = o.page
+        let holding = !(s.grab is .Nothing) && !(s.grab is .Seek) || s.stage_moved && s.staging || s.orbit.is_some()
+        let moving = !settled || holding || s.now - s.changed < 0.15
+        o.page.busy = moving
+        let (pw, ph) = fit(o.page, if o.page.left { o.page.left_w + SEAM } else { 0.0 }, if has_panel(o.page) { o.page.right_w } else { 0.0 }, timeline_h(o.page))
+        let most: f32 = if moving { 1200.0 } else { 1920.0 }
+        let k = std.f32.min(o.page.scale, most / std.f32.max(pw, ph))
+        let (wide, tall) = (std.num.max(1u64, (pw * k / 2.0).to_u64()) * 2, std.num.max(1u64, (ph * k / 2.0).to_u64()) * 2)
+        o.page.player[0].dress(o.page.shown, wide, tall)
+        if o.page.player[0].time.seconds != o.page.seconds { settle(mut o.page) }
+        if o.page.player[0].is_behind() {
+            // The one on show may be written over, unless it is to fade away under this one.
+            if !again && o.page.fade && o.page.picture.raw != 0 {
+                o.page.under = o.page.picture
+                o.page.under_shape = o.page.picture_shape
+                o.page.fades += 1
+                o.face = 1 - o.face
+            }
+            if !again { o.page.fade = false }
+            while o.faces.len() < 2 { o.faces.push(Face3 { room: rolling.mac.NIL, w: 0, h: 0 }) }
+            let f = o.faces[o.face]
+            if f.w != wide || f.h != tall {
+                if f.room.raw != 0 { rolling.mac.C.release(f.room) }
+                o.faces[o.face] = Face3 { room: rolling.mac.C.room(wide, tall, 80), w: wide, h: tall }
+            }
+            let bad = ""
+            let room = o.faces[o.face].room
+            let _ = o.page.player[0].start(room) catch { rolling.reel.Unreadable { why } => { bad = why; .None } }
+            if !bad.is_empty() { warn(mut o.page, bad) }
+            if !o.page.player[0].trouble.is_empty() && o.page.note.text != o.page.player[0].trouble { let why = o.page.player[0].trouble.clone(); warn(mut o.page, why) }
+            o.page.picture = ui.ImageId { raw: rolling.easel.number(room) }
+            o.page.picture_shape = wide.to_f32() / tall.to_f32()
+            o.page.busy = true
+        } else if !o.page.playing && !o.page.busy { web_sample(mut o) }
+    }
+}
+
+/// Makes the next small picture of a shader that is wanted.
+fn web_sample(mut o: Page) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if !(o.page.tab is .Scene) || !o.page.right { return }
+    let all: Vec<(str, str)> = []
+    if o.page.settings.folds.contains(OVER_VIDEO) { for x in shaders(o.page, true) { all.push(x.clone()) } }
+    if o.page.look.ground is .Shader && o.page.settings.folds.contains("Background") { for x in shaders(o.page, false) { all.push(x.clone()) } }
+    for x in all {
+        let known = false
+        for y in o.page.samples { if y.0 == x.1 { known = true } }
+        if known { continue }
+        let (w, h): (u64, u64) = (176, 112)
+        let room = rolling.mac.C.room(w, h, 80)
+        o.page.player[0].card.sample_into(x.1, w, h, room) catch { rolling.shade.Broken { .. } => () }
+        o.page.samples.push((x.1.clone(), ui.ImageId { raw: rolling.easel.number(room) }))
+        o.page.busy = true
+        return
+    }
+}
+
+/// Does something with what is shown, and puts it back.
+fn with<T>(at: u64, f: |mut Shown| -> T) -> T {
+    let o = std.hot.box_take<Shown>(at)
+    let out = f(mut o)
+    std.hot.box_put(at, move o)
+    out
+}
+
+@export("open_surface")
+pub fn web_open(w: f32, h: f32, still: u32) -> u64 {
+    provide { std.Unsafe } {
+        let easel = std.hot.box_new(rolling.easel.new())
+        let page = sample(w, h, easel)
+        // A phone shows the video first, and the settings once something is chosen.
+        if w < 700.0 { page.right = false; arrange(mut page) }
+        std.hot.box_new(Shown { app: Page { page: move page, easel }, window: ui.web.Surface.open<Msg>(w, h, still != 0) })
+    }
+}
+
+@export("close_surface")
+pub fn web_close(at: u64) {
+    let easel = with<u64>(at, |mut o| { o.app.easel })
+    let _ = std.hot.try_box_drop<Shown>(at)
+    let _ = std.hot.try_box_drop<rolling.easel.Easel>(easel)
+}
+
+/// Moves everything on to `t`.
+fn web_clock(mut o: Page, t: f64) needs { std.Unsafe } {
+    if t <= o.page.now { return }
+    o.page.was = o.page.now
+    o.page.now = t
+    if o.page.player.len() > 0 { provide { rolling.mac.C.Quiet(t, o.easel) } { o.page.player[0].tick() } }
+    sync(mut o.page)
+    if !o.page.note.text.is_empty() && t > o.page.note.until { o.page.note.until = 0.0 }
+}
+
+/// One turn: what was done, and the window round the video. The video itself is drawn once for each picture the
+/// screen shows, which is when nothing else is the reason for the turn.
+@export("step_surface")
+pub fn web_step(at: u64, now: u64, kind: u32, mods: u32, a: i32, b: i32, mut header: [u32]) -> u32 {
+    let o = std.hot.box_take<Shown>(at)
+    let h = provide { std.Unsafe } { web_turn(mut o, now, kind, mods, a, b) }
+    std.hot.box_put(at, move o)
+    ui.web.write_header(h, mut header)
+}
+
+fn web_turn(mut o: Shown, now: u64, kind: u32, mods: u32, a: i32, b: i32) -> ui.web.FrameHeader needs { std.Unsafe } {
+    if kind == ui.engine.EV_RESIZE { o.app.page.w = a.to_f32() / 16.0; o.app.page.h = b.to_f32() / 16.0; arrange(mut o.app.page); o.app.stirred = true }
+    if kind == ui.engine.EV_MOVE || kind == ui.engine.EV_DOWN || kind == ui.engine.EV_UP { o.app.x = a.to_f32() / 16.0; o.app.y = b.to_f32() / 16.0 }
+    let played = o.app.page.playing
+    web_clock(mut o.app, now.to_f64() / 1.0e9)
+    if kind == 0 { o.app.stirred = false; web_stage(mut o.app, false) }
+    if played || o.app.page.playing || o.app.page.busy || !o.app.page.note.text.is_empty() { o.window.win.invalidate() }
+    let h = o.window.step_with(mut o.app, now, kind, mods, a, b, web_draw, web_on)
+    // What the pointer rests on says what it is, as in the app.
+    let on = kit.under(o.window.win)
+    let keyed = if on.keyed.is_none() { kit.Tip {} } else { kit.about_keyed(o.window.win) }
+    if rest_on(mut o.app.page, move on, move keyed) { o.window.win.invalidate(); o.app.stirred = true }
+    if is_resting(o.app.page) { o.app.stirred = true }
+    if o.app.stirred || o.app.page.busy || o.app.page.playing || o.app.page.note.until > 0.0 { h.wakeup = .Now }
+    h
+}
+
+@export("edit_surface")
+pub fn edit_surface(at: u64, id: u64, now: u64, basis: u64, command: u32, anchor: u32, caret: u32, data: [u8]) -> u32 {
+    let o = std.hot.box_take<Shown>(at)
+    let ok = provide { std.Unsafe } { o.window.edit_with(mut o.app, id, now, basis, command, anchor, caret, data, web_draw, web_on) }
+    std.hot.box_put(at, move o)
+    if ok { 1 } else { 0 }
+}
+
+/// A right click.
+@export("ask_surface")
+pub fn ask_surface(at: u64, x: f32, y: f32) {
+    let o = std.hot.box_take<Shown>(at)
+    o.app.x = x
+    o.app.y = y
+    provide { std.Unsafe, rolling.mac.C.Quiet(o.app.page.now, o.app.easel), std.sys.MemFs, std.sys.Env.Empty, std.sys.Process.Test } {
+        lay_files(o.app.page.presets)
+        if o.app.page.sheet is .Nothing { ask_at(mut o.app.page, x, y) }
+        web_menu(mut o.app)
+    }
+    o.app.stirred = true
+    o.window.win.invalidate()
+    std.hot.box_put(at, move o)
+}
+/// What a menu of the Mac's would have asked for.
+@export("order_surface")
+pub fn order_surface(at: u64, data: [u8]) {
+    let what = std.text.from_utf8_slice(data) catch { std.Malformed { .. } => "" }
+    let o = std.hot.box_take<Shown>(at)
+    provide { std.Unsafe } { web_do(mut o.app, .Order(what)) }
+    o.window.win.invalidate()
+    std.hot.box_put(at, move o)
+}
+
+// ---- What the page's script needs for the video ----
+
+/// Lets the picture be drawn again for the moment on show: a frame of the recording came, or the size of some words.
+@export("studio_again")
+pub fn studio_again(at: u64, all: u32) {
+    let o = std.hot.box_take<Shown>(at)
+    if !o.app.page.player.is_empty() {
+        provide { std.Unsafe } {
+            provide { rolling.mac.C.Quiet(o.app.page.now, o.app.easel) } { if all != 0 { o.app.page.player[0].drop_scene() } else { o.app.page.player[0].stale() } }
+            if all != 0 { web_stage(mut o.app, true) } else { o.app.stirred = true; o.window.win.invalidate() }
+        }
+    }
+    std.hot.box_put(at, move o)
+}
+@export("studio_words")
+pub fn studio_words(at: u64, mut out: [u32]) -> u32 { rolling.easel.take_words(easel_of(at), mut out) }
+@export("studio_bytes")
+pub fn studio_bytes(at: u64, mut out: [u8]) -> u32 { rolling.easel.take_bytes(easel_of(at), mut out) }
+/// What to measure, one to a line, and an answer to one of them.
+@export("studio_asks")
+pub fn studio_asks(at: u64, mut out: [u8]) -> u32 { put_out(rolling.easel.questions(easel_of(at)), mut out) }
+@export("studio_answer")
+pub fn studio_answer(at: u64, i: u32, w: f64, left: f64, right: f64, up: f64, down: f64) { rolling.easel.answer(easel_of(at), i.to_u64(), w, left, right, up, down) }
+@export("studio_answered")
+pub fn studio_answered(at: u64) { rolling.easel.answered(easel_of(at)) }
+/// Where in the recording film `k` is to be, how lately that was asked for, whether the video goes, and how loud.
+@export("studio_film")
+pub fn studio_film(at: u64, k: u32) -> f64 { rolling.easel.film_at(easel_of(at), k.to_u64()) }
+@export("studio_turn")
+pub fn studio_turn(at: u64, k: u32) -> f64 { rolling.easel.film_turn(easel_of(at), k.to_u64()).to_f64() }
+@export("studio_plays")
+pub fn studio_plays(at: u64) -> u32 { with<u32>(at, |mut o| { if o.app.page.playing { 1 } else { 0 } }) }
+@export("studio_volume")
+pub fn studio_volume(at: u64) -> f64 { with<f64>(at, |mut o| { o.app.page.settings.volume }) }
+/// How far into its narration the video is, in seconds, or less than none while nobody speaks.
+@export("studio_says")
+pub fn studio_says(at: u64) -> f64 {
+    with<f64>(at, |mut o| {
+        let s = o.app.page
+        if s.player.is_empty() || !s.look.voice { return -1.0 }
+        for h in rolling.words.heard(s.edit, s.player[0].time) {
+            let l = s.edit.lines[h.0].clone()
+            if s.at >= h.1 && s.at < h.1 + l.seconds { return spoken_at(l.file) + s.at - h.1 }
+        }
+        -1.0
+    })
+}
+/// Where a line's file begins in the one that has them all: tools/sample.sh puts say-N.caf at N - 1 times eight seconds.
+fn spoken_at(file: str) -> f64 {
+    let n = std.num.parse_u64(file.replace("say-", "").replace(".caf", "")) ?? 1
+    std.num.max(1u64, n).to_f64() * 8.0 - 8.0
+}
+/// How far into the music the video is, in seconds, or less than none while there is none.
+@export("studio_music")
+pub fn studio_music(at: u64) -> f64 {
+    with<f64>(at, |mut o| {
+        let s = o.app.page
+        for m in s.edit.music { if s.at >= m.at && s.at < m.at + m.seconds { return m.from + s.at - m.at } }
+        -1.0
+    })
+}
+/// How loud that is, which is less while somebody speaks, as in the finished video.
+@export("studio_score")
+pub fn studio_score(at: u64) -> f64 {
+    with<f64>(at, |mut o| {
+        let s = o.app.page
+        if s.player.is_empty() { return 0.0 }
+        let time = s.player[0].time
+        let spoken: Vec<(f64, f64)> = []
+        if s.look.voice { for h in rolling.words.heard(s.edit, time) { spoken.push((h.1, h.1 + s.edit.lines[h.0].seconds)) } }
+        for m in s.edit.music {
+            if s.at < m.at || s.at >= m.at + m.seconds { continue }
+            let long = std.f64.min(m.seconds, time.seconds - m.at)
+            return m.level * rolling.sound.swelling(s.at - m.at, long, m.fade) * rolling.sound.duck(rolling.sound.together(spoken), s.at, s.look.under)
+        }
+        0.0
+    })
+}
+/// How loud the voice is.
+@export("studio_voice")
+pub fn studio_voice(at: u64) -> f64 { with<f64>(at, |mut o| { o.app.page.look.voice_level }) }
+/// Where the video is, in seconds.
+@export("studio_at")
+pub fn studio_at(at: u64) -> f64 { with<f64>(at, |mut o| { o.app.page.at }) }
+/// What shape the pointer has: 1 to press, 2 to type, 3 and 4 to pull an edge across and up or down.
+@export("studio_shape")
+pub fn studio_shape(at: u64) -> u32 { with<u32>(at, |mut o| { shape(o.app.page) }) }
+/// How many of the screen's points go to one of the window's.
+@export("studio_scale")
+pub fn studio_scale(at: u64, scale: f32) { with<()>(at, |mut o| { o.app.page.scale = scale }) }
+/// A page to open, once.
+@export("studio_link")
+pub fn studio_link(at: u64, mut out: [u8]) -> u32 { let to = with<str>(at, |mut o| { std.mem.take(mut o.app.link) }); put_out(to, mut out) }
+/// The metal that some of the window is made of.
+@export("studio_metal")
+pub fn studio_metal(mut out: [u8]) -> u32 { let all = kit.sheen_pixels(); if all.len() <= out.len() { let _ = std.slice.copy_from<u8>(mut out[0..all.len()], all) }; all.len().to_u32() }
+
+fn easel_of(at: u64) -> u64 { with<u64>(at, |mut o| { o.app.easel }) }
+fn put_out(s: str, mut out: [u8]) -> u32 { let all = std.bytes.of_str(s); if all.len() <= out.len() { let _ = std.slice.copy_from<u8>(mut out[0..all.len()], all) }; all.len().to_u32() }
+
+@export("read_surface_quads")
+pub fn read_quads(at: u64, mut out: [ui.engine.QuadInst]) -> u32 {
+    let o = std.hot.box_take<Shown>(at)
+    let n = o.window.copy_quads(mut out)
+    std.hot.box_put(at, move o)
+    n
+}
+@export("read_surface_tris")
+pub fn read_tris(at: u64, mut out: [ui.engine.TriInst]) -> u32 {
+    let o = std.hot.box_take<Shown>(at)
+    let n = o.window.copy_tris(mut out)
+    std.hot.box_put(at, move o)
+    n
+}
+@export("read_surface_icons")
+pub fn read_icons(at: u64, mut out: [ui.engine.IconRun]) -> u32 {
+    let o = std.hot.box_take<Shown>(at)
+    let n = o.window.copy_icons(mut out)
+    std.hot.box_put(at, move o)
+    n
+}
+@export("read_surface_runs")
+pub fn read_runs(at: u64, mut out: [ui.engine.TextRun]) -> u32 {
+    let o = std.hot.box_take<Shown>(at)
+    let n = o.window.copy_runs(mut out)
+    std.hot.box_put(at, move o)
+    n
+}
+@export("read_surface_glyphs")
+pub fn read_glyphs(at: u64, mut out: [ui.engine.GlyphInst]) -> u32 {
+    let o = std.hot.box_take<Shown>(at)
+    let n = o.window.copy_glyphs(mut out)
+    std.hot.box_put(at, move o)
+    n
+}
+@export("read_surface_strokes")
+pub fn read_strokes(at: u64, mut out: [ui.engine.StrokeInst]) -> u32 {
+    let o = std.hot.box_take<Shown>(at)
+    let n = o.window.copy_strokes(mut out)
+    std.hot.box_put(at, move o)
+    n
+}
+@export("read_surface_images")
+pub fn read_images(at: u64, mut out: [ui.engine.ImageInst]) -> u32 {
+    let o = std.hot.box_take<Shown>(at)
+    let n = o.window.copy_images(mut out)
+    std.hot.box_put(at, move o)
+    n
+}
+@export("read_surface_clips")
+pub fn read_clips(at: u64, mut out: [ui.engine.ClipRect]) -> u32 {
+    let o = std.hot.box_take<Shown>(at)
+    let n = o.window.copy_clips(mut out)
+    std.hot.box_put(at, move o)
+    n
+}
+@export("read_surface_text")
+pub fn read_text(at: u64, mut out: [u8]) -> u32 {
+    let o = std.hot.box_take<Shown>(at)
+    let n = o.window.copy_text(mut out)
+    std.hot.box_put(at, move o)
+    n
+}
+@export("read_surface_controls")
+pub fn read_controls(at: u64, mut out: [ui.engine.A11yNode]) -> u32 {
+    let o = std.hot.box_take<Shown>(at)
+    let n = o.window.copy_controls(mut out)
+    std.hot.box_put(at, move o)
+    n
+}
+@export("read_surface_names")
+pub fn read_names(at: u64, mut out: [u8]) -> u32 {
+    let o = std.hot.box_take<Shown>(at)
+    let n = o.window.copy_names(mut out)
+    std.hot.box_put(at, move o)
+    n
+}
+@export("read_surface_surfaces")
+pub fn read_surfaces(at: u64, mut out: [ui.web.SurfaceWire]) -> u32 {
+    let o = std.hot.box_take<Shown>(at)
+    let n = o.window.copy_surfaces(mut out)
+    std.hot.box_put(at, move o)
+    n
+}

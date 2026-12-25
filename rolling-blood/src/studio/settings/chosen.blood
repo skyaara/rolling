@@ -1,0 +1,309 @@
+/// Settings for whatever is chosen on the timeline.
+namespace rolling.studio
+
+fn chosen(s: State, mut v: ui.View<Msg>) {
+    match s.pick {
+        .Clip(i) => if i < s.clips.len() && i < s.spans.len() { clip_settings(s, mut v, i) }
+        .Zoom(i) => if i < s.edit.zooms.len() { zoom_settings(s, mut v, i) }
+        .Title(i) => if i < s.edit.titles.len() { title_settings(s, mut v, i) }
+        .Music(i) => if i < s.edit.music.len() { music_settings(s, mut v, i) }
+        .Caption(i) => if i < s.edit.captions.len() { caption_settings(s, mut v, i) }
+        _ => {}
+    }
+}
+
+/// The settings of what is chosen, with the way back to the pages at the end of their heading.
+@inline
+fn own(mut v: ui.View<Msg>, name: str, body: |mut ui.View<Msg>| -> ()) {
+    let key = name.clone()
+    kit.group(mut v, key, true) { mut v =>
+        kit.group_name(mut v, name) { mut v =>
+            kit.small_icon(mut v, "close", "Close these settings", "xmark", .Bare, false, .Take(.Nothing))
+        }
+        body(mut v)
+    }
+}
+
+/// When it plays, and the way to take it out.
+fn last_row(s: State, mut v: ui.View<Msg>, from: f64, to: f64) {
+    v.row("answers", ui.Box { h: .Fixed(kit.ROW), align: .Center }) { mut v =>
+        kit.column(mut v, "span", "${timer(from)} to ${timer(to)}", 160.0, .Left, kit.SOFT)
+        v.space()
+        kit.icon(mut v, "copy", "Duplicate", "plus.square.on.square", .Bare, false, .Copy)
+        kit.button(mut v, "remove", "Remove", .Soft, .Hug, false, .Remove)
+    }
+}
+
+/// Where the chosen thing shows in the video.
+fn shows_at(s: State) -> (f64, f64) {
+    for b in s.blocks { if b.pick == s.pick { return (b.from, b.to) } }
+    (0.0, 0.0)
+}
+
+fn clip_settings(s: State, mut v: ui.View<Msg>, i: u64) {
+    let c = s.clips[i].clone()
+    own(mut v, "This clip") { mut v =>
+        if c.kind is .Film || c.kind is .Video {
+            dial(s, mut v, "Speed", times(c.speed), c.speed, 1.0, 0.25, 4.0, 0.05, "speed")
+            dial(
+                s,
+                mut v,
+                "Volume",
+                loud_as(c.level),
+                c.level,
+                1.0,
+                0.0,
+                2.0,
+                0.01,
+                "level",
+            )
+        } else { dial(s, mut v, "Lasts", "${tenths(c.to - c.from)} s", c.to - c.from, 3.0, 0.5, 15.0, 0.1, "long") }
+        if c.kind is .Picture || c.kind is .Video {
+            kit.toggle(mut v, "Fill the frame", c.fill, .Tune("fill", if c.fill { 0.0 } else { 1.0 }))
+        }
+        if i > 0 {
+            let names: Vec<str> = [j.0.clone() for j in rolling.edit.JOINS]
+            let at = place_of(rolling.edit.JOINS, c.join)
+            let own = cuts(s, c.crossed())
+            for x in own {
+                if c.join is .Own && x.1 == c.join_shader { at = names.len() }
+                names.push(x.0.clone())
+            }
+            let last = names.len()
+            names.push("Your own shader…")
+            choose(s, mut v, "join", "Comes in", names, at) { k =>
+                if k == last { .BrowseShade } else { .Tune("join", k.to_f64()) }
+            }
+            if !(c.join is .Cut) {
+                dial(s, mut v, "Takes", "${tenths(c.join_time)} s", c.join_time, 0.5, 0.2, 2.0, 0.1, "join time")
+            }
+            if c.join is .Liquid || c.join is .Dive || c.join is .Own && s.cut_colour {
+                kit.setting(mut v, "Colour") { mut v =>
+                    kit.swatch(
+                        mut v,
+                        "Colour it comes in with",
+                        c.join_color,
+                        c.join_color,
+                        s.well == "join-color",
+                        64.0,
+                        .Well("join-color"),
+                    )
+                }
+                mixer(s, mut v, s.well == "join-color")
+            }
+            if c.join is .Own { shader_dials(s, mut v, std.num.min(s.cut_from, s.dials.len()), s.dials.len()) }
+        }
+        v.row("doing", ui.Box { h: .Fixed(kit.ROW), gap: kit.NEAR }) { mut v =>
+            kit.button(mut v, "copy", "Duplicate", .Soft, .Fill, false, .Copy)
+            kit.button(mut v, "remove", "Remove", .Soft, .Fill, s.clips.len() < 2, .Remove)
+        }
+        if can_merge(s) { kit.button(mut v, "merge", "Merge with the next clip", .Soft, .Fill, false, .Merge) }
+        if !c.take.is_empty() {
+            kit.button(
+                mut v, "refresh", "Update from ${plain_name(c.take)}", .Soft, .Fill, s.changer.is_some(), .Refresh
+            )
+        }
+    }
+}
+
+const AIMS: [str; 3] = ["Clicks", "Pointer", "A spot"]
+
+fn zoom_settings(s: State, mut v: ui.View<Msg>, i: u64) {
+    let z = s.edit.zooms[i]
+    let (from, to) = shows_at(s)
+    own(mut v, "This zoom") { mut v =>
+        let by = if z.scale > 0.0 { z.scale } else { s.look.zoom }
+        kit.knob(mut v, "Zoom", "${tenths(by)}×", kit.Slide {
+            value: by, low: 1.0, high: 5.0, step: 0.1, usual: .Some(s.look.zoom), width: track(s)
+        }) { x => .ZoomBy(x) }
+        choose(
+            s,
+            mut v,
+            "aim",
+            "Looks at",
+            [a.clone() for a in AIMS],
+            match z.aim { .Clicks => 0, .Pointer => 1, .Spot => 2, .Thing => 3 },
+        ) { k =>
+            .ZoomAim(k)
+        }
+        if z.aim is .Spot { hint(mut v, "Click the video to choose the spot") }
+        last_row(s, mut v, from, to)
+    }
+}
+
+const FACES: [str; 5] = ["Regular", "Medium", "Semi", "Bold", "Heavy"]
+
+fn title_settings(s: State, mut v: ui.View<Msg>, i: u64) {
+    let t = s.edit.titles[i].clone()
+    let (from, to) = shows_at(s)
+    own(mut v, "This title") { mut v =>
+        if s.typing == Typing.Title(i) {
+            kit.field(mut v, "field", "Title", s.field, .Fixed(inner(s))) { move c => .Typed(move c) }
+        } else { spoken(mut v, "words", from, rolling.letters.plainly(t).replace("\n", " "), false, .Type(.Title(i))) }
+        dial(s, mut v, "Size", kit.share(t.size / 0.085), t.size, 0.085, 0.02, 0.6, 0.005, "size")
+        kit.setting(mut v, "Font") { mut v =>
+            kit.opener(
+                mut v, "font", "Font", font_called(t.font), "", field(s), hangs(s, "title fonts")
+            ) { at => .Unroll(.TitleFonts, at) }
+        }
+        choose(s, mut v, "weight", "Weight", [f.clone() for f in FACES], t.weight) { k => .Tune("weight", k.to_f64()) }
+        let blocked = t.block != rolling.look.NONE
+        kit.setting(mut v, "Colour") { mut v =>
+            kit.swatch(mut v, "Title colour", t.color, t.color, s.well == "title-color", 64.0, .Well("title-color"))
+        }
+        if s.well == "title-color" || !blocked { mixer(s, mut v, s.well == "title-color") }
+        kit.toggle(mut v, "Strip behind the words", blocked, .Tune("blocked", if blocked { 0.0 } else { 1.0 }))
+        if blocked {
+            kit.setting(mut v, "Strip") { mut v =>
+                kit.swatch(mut v, "Strip colour", t.block, t.block, s.well == "title-block", 64.0, .Well("title-block"))
+            }
+        }
+        if blocked && s.well != "title-color" { mixer(s, mut v, s.well == "title-block") }
+        hint(mut v, "Drag the title on the video to move it")
+        last_row(s, mut v, from, to)
+    }
+    title_movement(s, mut v, t)
+    title_letters(s, mut v, t)
+    fold(s, mut v, "In the scene", false, "") { mut v =>
+        kit.toggle(mut v, "Turns with the 3D camera", t.space, .Tune("space", if t.space { 0.0 } else { 1.0 }))
+        if t.space { dial(s, mut v, "Depth", kit.share(t.depth), t.depth, 0.0, -0.5, 0.6, 0.01, "depth") }
+        kit.toggle(mut v, "Behind the window", t.behind, .Tune("behind", if t.behind { 0.0 } else { 1.0 }))
+    }
+}
+
+fn title_movement(s: State, mut v: ui.View<Msg>, t: rolling.edit.Title) {
+    fold(s, mut v, "Movement", true, "") { mut v =>
+        choose(
+            s,
+            mut v,
+            "enter",
+            "Comes in",
+            [e.0.clone() for e in rolling.edit.ENTERS],
+            place_of(rolling.edit.ENTERS, t.enter),
+        ) { k => .Tune("enter", k.to_f64()) }
+        choose(
+            s,
+            mut v,
+            "leave",
+            "Goes out",
+            [e.0.clone() for e in rolling.edit.ENTERS],
+            place_of(rolling.edit.ENTERS, t.leave),
+        ) { k => .Tune("leave", k.to_f64()) }
+        choose(
+            s, mut v, "by", "Moves by", [e.0.clone() for e in rolling.edit.BYS], place_of(rolling.edit.BYS, t.by)
+        ) { k => .Tune("by", k.to_f64()) }
+        if t.by != rolling.edit.By.All {
+            choose(
+                s,
+                mut v,
+                "order",
+                "Order",
+                [e.0.clone() for e in rolling.edit.ORDERS],
+                place_of(rolling.edit.ORDERS, t.order),
+            ) { k => .Tune("order", k.to_f64()) }
+            dial(s, mut v, "Apart", "${rolling.look.short(t.each)}s", t.each, 0.04, 0.0, 0.4, 0.01, "each")
+        }
+        dial(s, mut v, "Takes", "${rolling.look.short(t.time)}s", t.time, 0.5, 0.1, 3.0, 0.05, "time")
+        dial(s, mut v, "Grows on", kit.share(t.creep), t.creep, 0.0, 0.0, 0.5, 0.01, "creep")
+        if s.edit.music.len() > 0 { dial(s, mut v, "Pulse", kit.share(t.beat), t.beat, 0.0, 0.0, 0.5, 0.01, "beat") }
+    }
+}
+
+fn title_letters(s: State, mut v: ui.View<Msg>, t: rolling.edit.Title) {
+    fold(s, mut v, "Letters", false, "") { mut v =>
+        choose(
+            s,
+            mut v,
+            "side",
+            "Lines up",
+            [e.0.clone() for e in rolling.edit.SIDES],
+            place_of(rolling.edit.SIDES, t.side),
+        ) { k => .Tune("side", k.to_f64()) }
+        dial(s, mut v, "Spacing", kit.share(t.spacing), t.spacing, 0.0, -0.1, 0.8, 0.01, "spacing")
+        dial(s, mut v, "Line height", kit.share(t.leading), t.leading, 1.16, 0.7, 2.0, 0.01, "leading")
+        dial(s, mut v, "Lean", degrees(t.turn), t.turn, 0.0, -45.0, 45.0, 1.0, "turn")
+        dial(s, mut v, "Liquid metal", kit.share(t.metal), t.metal, 0.0, 0.0, 1.0, 0.01, "metal")
+        dial(s, mut v, "Torn edges", kit.share(t.rough), t.rough, 0.0, 0.0, 1.0, 0.01, "rough")
+        dial(s, mut v, "Strewn", kit.share(t.scatter), t.scatter, 0.0, 0.0, 1.0, 0.01, "scatter")
+        dial(s, mut v, "Shadow", kit.share(t.shadow), t.shadow, 0.32, 0.0, 1.0, 0.01, "shadow")
+        let all = rolling.shade.names()
+        let fills: Vec<str> = ["Colour"]
+        let at: u64 = 0
+        for k in 0..all.len() {
+            fills.push(all[k].0.clone())
+            if all[k].1 == t.shader { at = k + 1 }
+        }
+        choose(s, mut v, "fill", "Filled with", fills, at) { k => .Tune("shader", k.to_f64()) }
+        kit.button(mut v, "anywhere", "Put it somewhere else", .Soft, .Fill, false, .Tune("anywhere", 1.0))
+    }
+}
+
+/// The font of Rolling's own headings, which comes with it.
+const CHAINSAW: str = "Chainsaw Carnage"
+/// The Mac's own type in its widths and kinds, by the names a title or a caption keeps them under.
+const SYSTEM_FONTS: [(str, str); 8] = [
+    ("", "System"), (CHAINSAW, CHAINSAW), ("compressed", "Compressed"), ("condensed", "Condensed")
+    ("expanded", "Expanded"), ("rounded", "Rounded"), ("serif", "New York"), ("mono", "Mono")
+]
+
+/// Whether this is one of the shapes of the Mac's own font.
+fn is_system_font(name: str) -> bool {
+    for f in SYSTEM_FONTS { if f.0 == name { return true } }
+    false
+}
+fn font_called(name: str) -> str {
+    for f in SYSTEM_FONTS { if f.0 == name { return f.1.clone() } }
+    name.clone()
+}
+
+fn music_settings(s: State, mut v: ui.View<Msg>, i: u64) {
+    let m = s.edit.music[i].clone()
+    let (from, to) = shows_at(s)
+    own(mut v, "This music") { mut v =>
+        v.row("file", ui.Box { h: .Fixed(kit.ROW), align: .Center }) { mut v =>
+            kit.cut(mut v, "name", m.name, kit.TEXT, ui.FACE_REGULAR, kit.INK)
+            if m.beats.len() > 1 {
+                kit.words(
+                    mut v,
+                    "speed",
+                    "${std.f64.round(60.0 * (m.beats.len() - 1).to_f64() / std.f64.max(0.001, m.beats[m.beats.len() - 1] - m.beats[0])).to_u64()} beats a minute",
+                    kit.TEXT,
+                    ui.FACE_REGULAR,
+                    kit.SOFT,
+                )
+            }
+        }
+        dial(
+            s,
+            mut v,
+            "Volume",
+            loud_as(m.level),
+            m.level,
+            0.5,
+            0.0,
+            2.0,
+            0.01,
+            "level",
+        )
+        kit.toggle(mut v, "Fade in and out", m.fade, .Tune("fade", if m.fade { 0.0 } else { 1.0 }))
+        if m.beats.len() > 1 {
+            kit.button(mut v, "snap", "Move everything to the beat", .Soft, .Fill, false, .Tune("snap", 1.0))
+        }
+        last_row(s, mut v, from, to)
+    }
+}
+
+fn caption_settings(s: State, mut v: ui.View<Msg>, i: u64) {
+    let c = s.edit.captions[i].clone()
+    let (from, to) = shows_at(s)
+    own(mut v, "This caption") { mut v =>
+        let places: Vec<str> = ["Usual"]
+        let at: u64 = 0
+        for k in 0..rolling.look.PLACES.len() {
+            places.push(rolling.look.PLACES[k].0.clone())
+            if rolling.look.plain(rolling.look.PLACES[k].0) == c.place { at = k + 1 }
+        }
+        choose(s, mut v, "own place", "Position", places, at) { k => .LinePlace(k) }
+        last_row(s, mut v, from, to)
+    }
+}

@@ -1,0 +1,272 @@
+/// Titles in type that moves, drawn by the graphics card in one pass however many letters there are.
+/// Each is laid out letter by letter, and each part comes and goes on its own.
+///
+/// Everything here is measured in pixels from a title's middle, upwards, as Core Image counts.
+namespace rolling.letters
+
+const CODE: str = """
+#include <metal_stdlib>
+using namespace metal;
+constexpr sampler near_by(coord::normalized, address::clamp_to_zero, filter::linear);
+struct Part { float4 place; float4 cell; float4 turns; float4 looks; float4 smear; };
+struct Page { float4 size; float4 h0; float4 h1; float4 h2; float4 shadow; float4 block; float4 kind; };
+struct Seen { float4 at [[position]]; float2 uv; float4 looks [[flat]]; float4 smear [[flat]]; float4 cell [[flat]]; };
+
+vertex Seen letter_vs(uint v [[vertex_id]], uint n [[instance_id]], constant Part *parts [[buffer(0)]], constant Page &g [[buffer(1)]]) {
+  Part p = parts[n];
+  float2 k = float2(float(v & 1u), float(v >> 1u)) * 2.0f - 1.0f;
+  // Room for the smear to run into.
+  float2 more = 1.0f + abs(p.smear.xy) * 2.0f;
+  float2 b = k * p.place.zw * more * p.turns.w;
+  float3 s = sin(p.turns.xyz), c = cos(p.turns.xyz);
+  float3 q = float3(b.x * c.z - b.y * s.z, b.x * s.z + b.y * c.z, 0.0f);
+  q = float3(q.x, q.y * c.x, q.y * s.x);
+  q = float3(q.x * c.y + q.z * s.y, q.y, q.z * c.y - q.x * s.y);
+  float w = max(0.05f, 1.0f - q.z / g.size.z);
+  float3 at = float3((p.place.xy + g.shadow.xy) * w + q.xy, w);
+  float3 o = float3(dot(g.h0.xyz, at), dot(g.h1.xyz, at), dot(g.h2.xyz, at));
+  Seen out;
+  out.at = float4(o.x * 2.0f / g.size.x - o.z, o.y * 2.0f / g.size.y - o.z, 0.0f, o.z);
+  float2 u = 0.5f + 0.5f * k * more;
+  out.uv = float2(mix(p.cell.x, p.cell.z, u.x), mix(p.cell.w, p.cell.y, u.y));
+  out.looks = p.looks; out.smear = p.smear; out.cell = p.cell;
+  return out;
+}
+
+static float spot(float2 p) { return fract(sin(dot(p, float2(127.1f, 311.7f))) * 43758.5453f); }
+static float grit(float2 p) {
+  float2 i = floor(p), f = p - i;
+  return mix(mix(spot(i), spot(i + float2(1, 0)), f.x), mix(spot(i + float2(0, 1)), spot(i + 1.0f), f.x), f.y);
+}
+// Nothing next door in the atlas is ever read.
+static float4 read(texture2d<float> t, float2 uv, float4 cell) {
+  if (uv.x < cell.x || uv.x > cell.z || uv.y < cell.y || uv.y > cell.w) return float4(0.0f);
+  return t.sample(near_by, uv);
+}
+
+// How far in from the edge of a softened shape a point is, in shares of how far it was softened.
+static float inside(float a) { a = clamp(a, 0.0015f, 0.9985f); return log(a / (1.0f - a)) / 1.702f; }
+
+fragment float4 letter_fs(Seen s [[stage_in]], constant Page &g [[buffer(0)]], texture2d<float> sharp [[texture(0)]], texture2d<float> soft [[texture(1)]], texture2d<float> fill [[texture(2)]]) {
+  float alpha = s.looks.x, blur = s.looks.y, melt = s.looks.z, rough = s.looks.w;
+  float2 one = g.kind.yz;
+  float2 uv = s.uv;
+  float2 px = uv / one;
+  float2 cloth = px / g.size.w + s.smear.zw;
+  if (rough > 0.0f) {
+    float2 tear = float2(grit(cloth * 9.0f) + 0.5f * grit(cloth * 23.0f), grit(cloth * 9.0f + 40.0f) + 0.5f * grit(cloth * 23.0f + 70.0f)) - 0.75f;
+    uv += tear * rough * 0.075f * g.size.w * one;
+  }
+  if (g.kind.x > 1.5f) {
+    // A block of colour, torn along its edges.
+    float2 d = min(uv - s.cell.xy, s.cell.zw - uv) / one / g.size.w - float2(0.24f, 0.46f);
+    float2 in = smoothstep(0.0f, 1.5f / g.size.w, d);
+    return float4(g.block.rgb, 1.0f) * in.x * in.y * alpha * g.block.a;
+  }
+  if (g.kind.x > 0.5f) {
+    float a = read(soft, uv, s.cell).a;
+    return float4(0.0f, 0.0f, 0.0f, a * g.shadow.z * alpha * (1.0f - melt));
+  }
+  float metal = g.h1.w * (1.0f - clamp(blur * 1.4f + length(s.smear.xy) * 5.0f, 0.0f, 1.0f));
+  float4 c = float4(0.0f);
+  // Under metal alone nothing of the letters themselves is seen.
+  if (metal > 0.999f) {
+  } else if (dot(s.smear.xy, s.smear.xy) > 0.000001f) {
+    float2 along = s.smear.xy * (s.cell.zw - s.cell.xy);
+    for (int i = 0; i < 12; i++) c += read(sharp, uv + along * (float(i) / 11.0f - 0.5f), s.cell);
+    c /= 12.0f;
+  } else c = read(sharp, uv, s.cell);
+  if (blur > 0.0f) c = mix(c, read(soft, uv, s.cell), clamp(blur * 1.4f, 0.0f, 1.0f));
+  if (melt > 0.0f && metal <= 0.999f) {
+    // What is thickest sets first, and the rest runs together and drips.
+    float n = grit(cloth * 2.6f) * 0.65f + grit(cloth * 6.0f) * 0.35f;
+    float2 run = float2(0.0f, -melt * (0.15f + 0.9f * grit(float2(cloth.x * 5.0f, 3.0f))) * 0.6f * g.size.w * one.y);
+    float4 thick = read(soft, uv + run, s.cell);
+    float bar = mix(0.36f, 1.05f, melt) + (n - 0.5f) * 0.8f * melt;
+    float a = smoothstep(bar - 0.05f, bar + 0.05f, thick.a);
+    float4 wet = float4(thick.a > 0.002f ? thick.rgb / thick.a : float3(0.0f), 1.0f) * a;
+    c = mix(c, wet, smoothstep(0.0f, 0.25f, melt));
+  }
+  if (metal > 0.0f) {
+    // Poured: the softened letters say how deep the metal is, so corners are round and what is near
+    // runs together. It never quite lies still.
+    float now = g.h0.w;
+    float2 sway = float2(sin(cloth.y * 5.0f + now * 0.9f) + 0.5f * sin(cloth.y * 11.0f - now * 1.3f), sin(cloth.x * 4.3f - now * 0.8f) + 0.5f * sin(cloth.x * 9.0f + now * 1.1f));
+    float2 at = uv + sway * 0.0065f * g.size.w * one;
+    float n = 0.5f + 0.25f * (sin(cloth.x * 5.1f + 1.0f) + sin(cloth.y * 3.7f + cloth.x * 2.3f));
+    at.y -= melt * (0.10f + 0.45f * n) * 0.5f * g.size.w * one.y;
+    // Under a half, so that a letter's thinnest strokes still hold together.
+    float soft_by = 0.022f, bar = inside(mix(0.30f, 0.985f, melt)) + (n - 0.5f) * 2.0f * melt * (1.0f - melt);
+    float2 step = one * 0.008f * g.size.w;
+    float4 mid = read(soft, at, s.cell);
+    // Most of the room round a letter is empty, and there is nothing to work out there.
+    if (metal > 0.999f && mid.a < 0.002f) return float4(0.0f);
+    float l = inside(read(soft, at - float2(step.x, 0), s.cell).a), r = inside(read(soft, at + float2(step.x, 0), s.cell).a);
+    float u = inside(read(soft, at - float2(0, step.y), s.cell).a), d = inside(read(soft, at + float2(0, step.y), s.cell).a);
+    // Both in type sizes, so a slope of one is an edge with nothing else near.
+    float2 up = float2(r - l, d - u) * soft_by / 0.016f;
+    float steep = length(up), climb = sqrt(steep * steep + 0.03f);
+    float in = (inside(mid.a) - bar) * soft_by / max(climb, 0.5f), rim = 0.044f, fine = max(1.0f / g.size.w, 0.0006f);
+    if (metal > 0.999f && in <= -fine) return float4(0.0f);
+    float2 out = float2(-up.x, up.y) / max(steep, 0.0001f);
+    float3 ink = g.shadow.w > 0.5f ? fill.sample(near_by, s.at.xy / g.size.xy).rgb : mid.rgb / max(mid.a, 0.002f);
+    // Measured in type sizes, so a word has as many reflections however small it is.
+    float2 span = float2(s.at.x, s.at.y) / g.size.w;
+    float far = span.x * 1.35f - span.y * 2.0f + 0.35f * sin(cloth.x * 2.0f);
+    float4 poured = float4(polished(ink, 1.0f - pow(1.0f - clamp(in / rim, 0.0f, 1.0f), 1.4f), out, steep / climb, far, 0.66f, fine / rim, g.kind.w), 1.0f) * smoothstep(-fine, fine, in);
+    c = mix(c, poured, metal);
+    if (metal > 0.999f) return c * alpha;
+  }
+  if (g.shadow.w > 0.5f) c = float4(fill.sample(near_by, s.at.xy / g.size.xy).rgb, 1.0f) * c.a;
+  return c * alpha;
+}
+"""
+
+/// The pass, ready to run, and what it draws into: a layer behind the window and one in front, each
+/// by turns, so that the encoder can still be reading the last two. Each is made when it is first needed.
+pub struct Press {
+    pub device: rolling.mac.Obj
+    queue: rolling.mac.Obj
+    pipeline: rolling.mac.Obj
+    layers: Vec<rolling.mac.Obj>
+    w: u64
+    h: u64
+}
+
+pub fn pipeline(
+    device: rolling.mac.Obj
+) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } fails { rolling.shade.Broken } {
+    rolling.shade.compiled(device, "${rolling.shade.ROOM}\n$CODE", "letter_vs", "letter_fs", true)?
+}
+
+/// The card outlives it, and keeps the pass.
+pub fn press(device: rolling.mac.Obj, queue: rolling.mac.Obj, pipeline: rolling.mac.Obj, w: u64, h: u64) -> Press {
+    Press { device, queue, pipeline, layers: [rolling.mac.NIL for _ in 0..6u64], w, h }
+}
+
+pub fn Press.close(p: Press) needs { rolling.mac.C } {
+    for t in p.layers { if t.raw != 0 { rolling.mac.C.release(t) } }
+}
+
+/// A title to draw this frame: how it is laid out, where the cameras put it, what fills it, and how
+/// far the music makes it swell.
+pub struct Job {
+    pub title: rolling.edit.Title, pub sign: u64, pub rows: [f64; 9], pub fill: rolling.mac.Obj, pub swell: f64
+}
+
+/// As many parts as are handed over at once.
+const AT_ONCE: u64 = 48
+
+/// Draws titles into a layer of their own, as they are at `at`; metal sways by `flow` and is lit by a lamp as bright as `lamp`. `turn` counts frames, and `behind` picks the layer.
+pub fn Press.draw(
+    mut p: Press, jobs: Vec<Job>, signs: Vec<(u64, Sign)>, at: f64, flow: f64, lamp: f64, turn: u64, behind: bool
+) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let k = turn % 3 + if behind { 3 } else { 0 }
+    if p.layers[k].raw == 0 { p.layers[k] = rolling.shade.texture(p.device, p.w, p.h) }
+    let to = p.layers[k]
+    let work = rolling.mac.C.get(p.queue, rolling.mac.C.sel(c"commandBuffer"))
+    let pen = rolling.shade.pen_on(work, to, true)
+    p.lay(pen, jobs, signs, at, flow, lamp)
+    let _ = rolling.mac.C.get(pen, rolling.mac.C.sel(c"endEncoding"))
+    rolling.mac.send(work)
+    to
+}
+
+/// Draws titles over what `pen` has drawn so far.
+pub fn Press.lay(
+    p: Press, pen: rolling.mac.Obj, jobs: Vec<Job>, signs: Vec<(u64, Sign)>, at: f64, flow: f64, lamp: f64
+) needs { rolling.mac.C } {
+    let _ = rolling.mac.C.with(pen, rolling.mac.C.sel(c"setRenderPipelineState:"), p.pipeline)
+    for j in jobs { p.one(pen, j, signs[j.sign].1, at, flow, lamp) }
+}
+
+/// How many numbers say all there is to say of one part.
+const EACH: u64 = 20
+
+/// The parts of a title that can be seen at `at`, as the pass takes them, in a picture `w` by `h`.
+fn Job.parts(j: Job, s: Sign, w: f64, h: f64, at: f64) -> Vec<f64> {
+    let t = j.title
+    let life = std.f64.clamp((at - t.start) / std.f64.max(0.001, t.end - t.start), 0.0, 1.0)
+    let k = (1.0 + t.creep * life) * (1.0 + j.swell * t.beat)
+    let lean = 0.0 - t.turn * std.f64.PI / 180.0
+    let (sl, cl) = (std.f64.sin(lean), std.f64.cos(lean))
+    let mid_x = t.middle(s.w / w) * w
+    let mid_y = (1.0 - t.y) * h
+    let all: Vec<f64> = []
+    let n = s.pieces.len()
+    for i in 0..n {
+        let q = s.pieces[i]
+        let m = moved(t, n, i, at)
+        if m.alpha <= 0.001 { continue }
+        let x = (q.x + m.x * s.size) * k
+        let y = (q.y + m.y * s.size) * k
+        for v in [mid_x + x * cl - y * sl, mid_y + x * sl + y * cl, q.hx + s.pad, q.hy + s.pad] { all.push(v) }
+        for v in [
+            q.u / s.atlas_w, 1.0 - (q.v + (q.hy + s.pad) * 2.0 * s.fine) / s.atlas_h
+            (q.u + (q.hx + s.pad) * 2.0 * s.fine) / s.atlas_w, 1.0 - q.v / s.atlas_h
+        ] {
+            all.push(v)
+        }
+        for v in [
+            m.tip * std.f64.PI / 180.0, m.swing * std.f64.PI / 180.0, lean - m.spin * std.f64.PI / 180.0, k * m.grow
+        ] {
+            all.push(v)
+        }
+        for v in [m.alpha, m.soft, m.melt, t.rough] { all.push(v) }
+        let (sx, sy) = (m.smear_x * s.size / (q.hx + s.pad), m.smear_y * s.size / (q.hy + s.pad))
+        for v in [
+            std.f64.clamp(sx, -1.0, 1.0), std.f64.clamp(sy, -1.0, 1.0), chance(t.seed, i, 21) * 50.0
+            chance(t.seed, i, 22) * 50.0
+        ] {
+            all.push(v)
+        }
+    }
+    all
+}
+
+fn Press.one(p: Press, pen: rolling.mac.Obj, j: Job, s: Sign, at: f64, flow: f64, lamp: f64) needs { rolling.mac.C } {
+    if s.sharp.raw == 0 || s.soft.raw == 0 || s.pieces.is_empty() { return }
+    let t = j.title
+    let w = p.w.to_f64()
+    let h = p.h.to_f64()
+    let all = j.parts(s, w, h, at)
+    if all.is_empty() { return }
+    let r = j.rows
+    let c = kit.rgb(if t.block == rolling.look.NONE { 0 } else { t.block })
+    let three = [s.sharp, s.soft, if j.fill.raw == 0 { s.soft } else { j.fill }]
+    for i in 0..3u64 {
+        let _ = rolling.mac.C.at_index(pen, rolling.mac.C.sel(c"setFragmentTexture:atIndex:"), three[i], i)
+    }
+    // Shadows first, so that no letter's falls on another; then the blocks, then the letters.
+    for kind in [1.0f64, 2.0, 0.0] {
+        if kind == 1.0 && (t.shadow <= 0.0 || t.block != rolling.look.NONE)
+                || kind == 2.0 && t.block == rolling.look.NONE {
+            continue
+        }
+        let down = if kind == 1.0 { 0.0 - s.size * 0.03 } else { 0.0 }
+        let page = rolling.shade.floats([
+            w, h, s.size * 4.0, s.size * s.fine, r[0], r[1], r[2], flow, r[3], r[4], r[5], t.metal, r[6], r[7], r[8], 0.0
+            0.0, down, t.shadow * 2.0, if j.fill.raw == 0 { 0.0 } else { 1.0 }, c.r, c.g, c.b, 1.0
+            kind, 1.0 / s.atlas_w, 1.0 / s.atlas_h, lamp
+        ])
+        rolling.mac.C.set_bytes(pen, rolling.mac.C.sel(c"setVertexBytes:length:atIndex:"), page, 1)
+        rolling.mac.C.set_bytes(pen, rolling.mac.C.sel(c"setFragmentBytes:length:atIndex:"), page, 0)
+        let from: u64 = 0
+        while from < all.len() {
+            let to = std.num.min(all.len(), from + AT_ONCE * EACH)
+            rolling.mac.C.set_bytes(
+                pen, rolling.mac.C.sel(c"setVertexBytes:length:atIndex:"), rolling.shade.floats(all.slice(from, to)), 0
+            )
+            // MTLPrimitiveTypeTriangleStrip.
+            rolling.mac.C.draw_many(
+                pen,
+                rolling.mac.C.sel(c"drawPrimitives:vertexStart:vertexCount:instanceCount:"),
+                4,
+                0,
+                4,
+                (to - from) / EACH,
+            )
+            from = to
+        }
+    }
+}

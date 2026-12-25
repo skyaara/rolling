@@ -16,7 +16,11 @@ pub fn stand_alone(args: Vec<str>) needs { rolling.mac.C, std.sys.Env, std.sys.P
     if whose <= 0 || whose == mine || rolling.mac.program_of(whose) == me { return }
     let plan = rolling.mac.C.calloc(1, 64)
     // SETEXEC: in the place of this one.
-    if rolling.mac.C.spawn_plan(plan) != 0 || rolling.mac.C.spawn_flags(plan, 64) != 0 || rolling.mac.C.spawn_alone(plan, 1) != 0 { return }
+    if rolling.mac.C.spawn_plan(plan) != 0
+            || rolling.mac.C.spawn_flags(plan, 64) != 0
+            || rolling.mac.C.spawn_alone(plan, 1) != 0 {
+        return
+    }
     let list = rolling.mac.C.calloc(args.len() + 2, 8)
     put(list, 0, me)
     for i in 0..args.len() { put(list, i + 1, args[i]) }
@@ -27,7 +31,9 @@ pub fn stand_alone(args: Vec<str>) needs { rolling.mac.C, std.sys.Env, std.sys.P
     let _ = rolling.mac.C.spawn(0, std.ffi.Ptr.from_raw<u64>(list).read(), 0, plan, list, env)
 }
 
-fn put(list: u64, i: u64, text: str) needs { rolling.mac.C, std.Unsafe } { std.ffi.MutPtr.from_raw<u64>(list + i * 8).write(kept(text)) }
+fn put(list: u64, i: u64, text: str) needs { rolling.mac.C, std.Unsafe } {
+    std.ffi.MutPtr.from_raw<u64>(list + i * 8).write(kept(text))
+}
 
 /// Text as C has it. It is never given back: this program is about to be replaced.
 fn kept(text: str) -> u64 needs { rolling.mac.C, std.Unsafe } {

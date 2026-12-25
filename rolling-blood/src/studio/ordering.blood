@@ -1,0 +1,282 @@
+/// The menus and right clicks: what is in them, and what each one does.
+namespace rolling.studio
+
+fn number(text: str) -> f32 {
+    (std.num.parse_i64(text) catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }).to_f32()
+}
+
+/// A right click at (`x`, `y`): on a recording, or on part of the timeline.
+fn ask_at(mut s: State, x: f32, y: f32) needs { rolling.mac.C, std.sys.Fs, std.sys.Env, std.sys.Process, std.Unsafe } {
+    if s.left && x < s.left_w {
+        if s.over_take >= s.takes.len() { return }
+        let dir = s.takes[s.over_take].dir.clone()
+        s.screen = .Studio
+        if dir != s.chosen { open_take(mut s, dir) }
+        s.asking = 1
+        return
+    }
+    if !(s.screen is .Studio) || !is_open(s) { return }
+    let from = if s.left { s.left_w + SEAM } else { 0.0 } + EDGE + GUTTER
+    let to = s.w - EDGE - if s.right { s.right_w } else { 0.0 }
+    let down = y - (deep(s) - s.low)
+    if x < from || x > to || down < 0.0 || down > shown_h(s) { return }
+    let (pick, _) = hit(s, x - from, down, to - from)
+    if pick is .Auto(_) { return }
+    s.pick = pick
+    look_to(mut s, pick)
+    if pick is .Nothing {
+        go(mut s, time_at(s, x - from, to - from))
+        s.asking = 3
+    } else {
+        s.asking = 2
+    }
+}
+
+/// Does what a menu, a right click, the Dock or a dropped file asked for.
+fn obey(
+    mut s: State, what: str
+) needs { rolling.mac.C, rolling.bar.Native, std.sys.Fs, std.sys.Env, std.sys.Process, std.Unsafe } {
+    let busy = s.screen is .Filming
+    if bring(mut s, what, busy) { return }
+    if what == "update" {
+        if s.news.is_some() { on(mut s, .Open_sheet(.Update)) } else { on(mut s, .LookForUpdate) }
+        return
+    }
+    if what == "welcome" {
+        if !busy && s.job.is_none() && !(s.screen is .Hello) {
+            look_away(mut s)
+            hello_open(mut s, AT_HELLO)
+        }
+        return
+    }
+    // The rest has to do with the Studio.
+    if s.screen is .Hello { return }
+    if what == "settings" {
+        on(mut s, .Open_sheet(.Settings))
+        return
+    }
+    if what == "left" {
+        on(mut s, .Fold(true))
+        return
+    }
+    if what == "right" {
+        on(mut s, .Fold(false))
+        return
+    }
+    if what == "folder" {
+        on(mut s, .Folder)
+        return
+    }
+    if what == "new" {
+        on(mut s, .New)
+        return
+    }
+    if what == "sample" {
+        if !busy { on(mut s, .Sample) }
+        return
+    }
+    if what == "script" {
+        if !busy { on(mut s, .BrowseScript) }
+        return
+    }
+    if !busy && is_open(s) && s.screen is .Studio { obey_open(mut s, what) }
+}
+
+/// What comes with something after it: a place, a colour or a file. `false` when `what` is something else.
+fn bring(
+    mut s: State, what: str, busy: bool
+) -> bool needs { rolling.mac.C, rolling.bar.Native, std.sys.Fs, std.sys.Env, std.sys.Process, std.Unsafe } {
+    if what.starts_with("dropped ") {
+        s.drop_y = number(what[8..what.len()])
+        return true
+    }
+    if what.starts_with("open ") || what.starts_with("drop ") {
+        s.dropping = false
+        if what.starts_with("open ") { s.drop_y = 0.0 }
+        if !busy { use_file(mut s, what[5..what.len()].clone()) }
+        return true
+    }
+    if what.starts_with("colour ") {
+        let c = rolling.look.hex("colour", what[7..what.len()]) catch { rolling.look.Bad { .. } => return true }
+        on(mut s, .Colour(c))
+        return true
+    }
+    if what.starts_with("right ") {
+        let place = what[6..what.len()].clone()
+        let at = place.split(" ")
+        if at.len() == 2 && !busy && s.sheet is .Nothing { ask_at(mut s, number(at[0]), number(at[1])) }
+        return true
+    }
+    if what == "drag on" {
+        s.dropping = !busy
+        return true
+    }
+    if what == "drag off" {
+        s.dropping = false
+        return true
+    }
+    false
+}
+
+/// What is asked of the recording that is open.
+fn obey_open(
+    mut s: State, what: str
+) needs { rolling.mac.C, rolling.bar.Native, std.sys.Fs, std.sys.Env, std.sys.Process, std.Unsafe } {
+    if what == "render" {
+        on(mut s, .Render)
+    } else if what == "reveal" {
+        on(mut s, .Reveal)
+    } else if what == "rename" {
+        on(mut s, .Rename)
+    } else if what == "trash" {
+        on(mut s, .Trash)
+    } else if what == "undo" {
+        on(mut s, .Undo)
+    } else if what == "redo" {
+        on(mut s, .Redo)
+    } else if what == "play" {
+        on(mut s, .Play)
+    } else if what == "previous" {
+        on(mut s, .Step(-1.0 / 30.0))
+    } else if what == "next" {
+        on(mut s, .Step(1.0 / 30.0))
+    } else if what == "start" {
+        on(mut s, .Leap(0.0))
+    } else if what == "end" {
+        on(mut s, .Leap(s.seconds))
+    } else if what == "remove" {
+        on(mut s, .Remove)
+    } else if what == "split" {
+        on(mut s, .Split)
+    } else if what == "copy" {
+        on(mut s, .Copy)
+    } else if what == "merge" {
+        on(mut s, .Merge)
+    } else if what == "add recording" {
+        s.asking = 4
+    } else if what == "add this" {
+        let path = rolling.bar.choose("recording", s.folder)
+        if !path.is_empty() { add_recording(mut s, path) }
+    } else if what.starts_with("add this ") {
+        add_recording(mut s, what[9..what.len()].clone())
+    } else if what.starts_with("add ") {
+        add_named(mut s, what[4..what.len()].clone())
+    } else if what == "edit" {
+        if s.pick is .Line(i) { type_in(mut s, .Line(i)) }
+        if s.pick is .Caption(i) { type_in(mut s, .Caption(i)) }
+        if s.pick is .Title(i) { type_in(mut s, .Title(i)) }
+    }
+}
+
+/// Puts something in the video, by what `ADDING` calls it.
+fn add_named(
+    mut s: State, kind: str
+) needs { rolling.mac.C, rolling.bar.Native, std.sys.Fs, std.sys.Env, std.sys.Process, std.Unsafe } {
+    if kind == "title" {
+        add_title(mut s)
+    } else if kind == "card" {
+        add_card(mut s)
+    } else if kind == "zoom" {
+        add_zoom(mut s)
+    } else if kind == "camera" {
+        add_cam(mut s)
+    } else if kind == "caption" {
+        add_caption(mut s)
+    } else if kind == "line" {
+        fresh_line(mut s)
+    } else {
+        let path = rolling.bar.choose(kind)
+        if !path.is_empty() { add_file(mut s, path) }
+    }
+}
+
+/// What can be put in the video, and the order for each.
+const ADDING: [(str, str); 13] = [
+    ("Title", "add title"), ("Card", "add card"), ("Picture or video…", "add media"), (
+        "Another recording…", "add recording"
+    ), ("Music…", "add sound"), ("", "")
+    ("Zoom", "add zoom"), ("Camera move", "add camera"), ("", ""), ("Narration", "add line"), ("Caption", "add caption")
+    ("", ""), ("Changes from a script…", "script")
+]
+
+/// The newest recordings there are besides the open one, which can go in it.
+fn others(s: State) -> Vec<rolling.library.Entry> {
+    let all = s.takes.filter { e => e.dir != s.chosen }
+    if all.len() > 15 { all.slice(0, 15) } else { all }
+}
+
+/// The menu for a right click, and for adding.
+fn choices(s: State) -> Vec<rolling.bar.Item> {
+    let out: Vec<rolling.bar.Item> = []
+    if s.asking == 1 {
+        let free = !(s.rendering && s.work == s.chosen)
+        out.push(rolling.bar.Item { title: "Render video", order: "render", on: s.job.is_none() })
+        out.push(rolling.bar.Item { title: "Show video in Finder", order: "reveal", on: rendered(s) })
+        out.push(rolling.bar.Item { title: "", order: "" })
+        out.push(rolling.bar.Item { title: "Rename", order: "rename", on: may_rename(s) })
+        out.push(rolling.bar.Item { title: "Move to Trash", order: "trash", on: free })
+        return out
+    }
+    if s.asking == 3 {
+        for x in ADDING { out.push(rolling.bar.Item { title: x.0.clone(), order: x.1.clone() }) }
+        return out
+    }
+    if s.asking == 4 {
+        for e in others(s) { out.push(rolling.bar.Item { title: e.name.clone(), order: "add this ${e.dir}" }) }
+        if out.is_empty() { out.push(rolling.bar.Item { title: "No other recordings", order: "none", on: false }) }
+        out.push(rolling.bar.Item { title: "", order: "" })
+        out.push(rolling.bar.Item { title: "Choose in Finder…", order: "add this" })
+        return out
+    }
+    if s.pick is .Clip(_) {
+        out.push(rolling.bar.Item { title: "Split at the playhead", order: "split", key: "cmd+b" })
+        if can_merge(s) { out.push(rolling.bar.Item { title: "Merge with the next clip", order: "merge" }) }
+        out.push(rolling.bar.Item { title: "Duplicate clip", order: "copy", key: "cmd+d" })
+        out.push(rolling.bar.Item { title: "Remove clip", order: "remove", on: s.clips.len() > 1 })
+        return out
+    }
+    let (edit, gone) = match s.pick {
+        .Zoom(_) => ("", "Remove zoom")
+        .Cam(_) => ("", "Remove camera move")
+        .Title(_) => ("Edit title", "Remove title")
+        .Music(_) => ("", "Remove music")
+        .Caption(_) => ("Edit caption", "Remove caption")
+        .Line(_) => ("Edit line", "Remove line")
+        _ => ("", "")
+    }
+    if !edit.is_empty() { out.push(rolling.bar.Item { title: edit, order: "edit" }) }
+    if thing(s.pick).is_some() { out.push(rolling.bar.Item { title: "Duplicate", order: "copy", key: "cmd+d" }) }
+    if !gone.is_empty() { out.push(rolling.bar.Item { title: gone, order: "remove" }) }
+    out
+}
+
+/// Keeps the menus true to what can be done now.
+fn menus(s: State) needs { rolling.mac.C, rolling.bar.Native, std.Unsafe } {
+    let here = is_open(s) && s.screen is .Studio && s.sheet is .Nothing
+    let there = !(s.screen is .Hello)
+    rolling.bar.enable("welcome", there && s.job.is_none())
+    for name in ["settings", "folder", "left", "sample"] { rolling.bar.enable(name, there) }
+    rolling.bar.enable("new", there && s.job.is_none())
+    rolling.bar.enable("script", there && s.job.is_none() && s.changer.is_none())
+    rolling.bar.enable("update", there && s.can_update && s.updater.is_none())
+    rolling.bar.enable("render", here && s.job.is_none())
+    rolling.bar.enable("reveal", here && rendered(s))
+    rolling.bar.enable("rename", here && may_rename(s))
+    for name in ["play", "previous", "next", "start", "end", "right"] { rolling.bar.enable(name, here) }
+    let free = here && s.typing is .Nothing
+    for name in [
+        "split", "add title", "add card", "add media", "add sound", "add zoom", "add camera", "add line", "add caption"
+    ] {
+        rolling.bar.enable(name, free)
+    }
+    rolling.bar.enable("copy", free && thing(s.pick).is_some())
+    rolling.bar.enable("merge", free && can_merge(s))
+    rolling.bar.enable("add recording", free && s.changer.is_none())
+    rolling.bar.enable("trash", here && !(s.rendering && s.work == s.chosen))
+    rolling.bar.enable("undo", here && !s.past.is_empty())
+    rolling.bar.enable("redo", here && !s.future.is_empty())
+    rolling.bar.title("left", if s.left { "Hide recordings" } else { "Show recordings" })
+    rolling.bar.title("right", if s.right { "Hide settings" } else { "Show settings" })
+    // The shapes the window can't make by itself.
+    rolling.bar.cursor(if s.grab is .Whole { "grabbing" } else { "" })
+}

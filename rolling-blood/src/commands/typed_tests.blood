@@ -1,0 +1,190 @@
+/// Tests of what is typed and scripted: options, looks, scripts, orders, shortcuts and help.
+namespace rolling.engine_tests
+
+fn words(line: str) -> rolling.cli.Words fails { rolling.cli.Usage } { rolling.cli.read(line.split(" "))? }
+
+test "options are read with and without values" {
+    let w = words("record Notes --no-render --sound --for 30s --name=Demo --keys off --revoice --voice Ava")?
+    assert w.values == ["record", "Notes"]
+    assert (w.take("no-render") ?? "") == "on" && (w.take("sound") ?? "") == "on" && (w.take("for") ?? "") == "30s"
+    assert (w.take("name") ?? "") == "Demo" && (w.take("keys") ?? "") == "off"
+    assert (w.take("revoice") ?? "") == "on" && (w.take("voice") ?? "") == "Ava" && w.options.is_empty()
+    let named = words("say x --revoice Daniel")?
+    assert (named.take("revoice") ?? "") == "Daniel"
+}
+
+test "one dash and a letter is an option, never a name" {
+    let w = words("render Lisbon -o out.mp4")?
+    assert (w.take("output") ?? "") == "out.mp4" && w.values == ["render", "Lisbon"]
+    let h = words("render -h")?
+    assert h.has("help")
+    let why = try {
+        let _ = words("render Lisbon -v")?
+        ""
+    } catch {
+        rolling.cli.Usage { why } => why
+    }
+    assert why == "There's no -v. Options are whole words after two dashes, such as --output."
+    // A number below nothing is a value, and so is a dash by itself.
+    assert words("edit Lisbon - --x -1")?.values == ["edit", "Lisbon", "-"]
+        && words("title a -5")?.values == ["title", "a", "-5"]
+}
+
+test "a missing value and an unknown option are mistakes" {
+    let why = try {
+        let _ = words("record --for")?
+        ""
+    } catch {
+        rolling.cli.Usage { why } => why
+    }
+    assert why == "--for needs a value."
+    let left = words("list --nonsense 3")?
+    let said = try {
+        left.done()?
+        ""
+    } catch {
+        rolling.cli.Usage { why } => why
+    }
+    assert said == "There's no option called --nonsense here."
+}
+
+test "every look option reads back as it was written" {
+    let given: [(str, str); 62] = [
+        ("preset", "Launch"), ("shape", "4:3"), ("side", "720"), ("fps", "30"), ("size", "1280x960"), (
+            "shader", "aura"
+        ), ("background", "#112233,#445566,#778899"), ("angle", "200"), ("glow", "0.1")
+        ("blur", "0.05"), ("dim", "0.3"), ("padding", "0.2"), ("corners", "3"), ("shadow", "0.9"), (
+            "softness", "0.05"
+        ), ("zoom", "3"), ("curve", "spring"), ("smear", "0.9")
+        ("pauses", "fast"), ("pause-over", "3"), ("speed", "2"), ("window-buttons", "off"), ("move-time", "0.5"), (
+            "stay", "4"
+        ), ("pointer", "3"), ("smoothing", "0.7"), ("resting", "off")
+        ("clicks", "off"), ("keys", "off"), ("key-size", "0.05"), ("captions", "off"), ("caption-size", "0.06"), (
+            "caption-place", "0.25,0.75"
+        ), ("caption-font", "mono"), ("caption-weight", "heavy")
+        ("caption-color", "#010203"), ("caption-lit", "#040506"), ("caption-ahead", "0.2"), (
+            "caption-plate", "#070809"
+        ), ("caption-solid", "0.4"), ("sound", "off"), ("sound-level", "0.5"), ("voice", "off")
+        ("voice-level", "1.5"), ("under", "0.1"), ("codec", "h264"), ("quality", "best"), ("caption-place", "top")
+        ("camera", "corner"), ("camera-turn", "-20"), ("camera-tilt", "12"), ("camera-roll", "3"), (
+            "camera-x", "0.1"
+        ), ("camera-y", "-0.1"), ("camera-size", "1.2"), ("camera-lens", "85")
+        ("tone", "warm"), ("bloom", "0.5"), ("sweep", "0.6"), ("edge-blur", "0.7"), ("vignette", "0.4"), (
+            "grain", "0.2"
+        )
+    ]
+    let l = rolling.look.Look {}
+    for g in given {
+        let before = l.clone()
+        l.set(g.0, g.1)?
+        // Each one has to change something, and nothing may be lost by writing it down.
+        assert l != before
+        assert rolling.look.read(l.write(), rolling.look.Look {}) == l
+    }
+}
+
+/// What a script has done by its end.
+fn script_of(text: str) -> rolling.script.Script fails { rolling.script.Bad } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        rolling.program.script(rolling.program.run(rolling.program.Given { text: text.clone(), path: "/s/demo.js" })?)?
+    }
+}
+
+test "scripts take several apps, sizes and looks" {
+    let s = script_of(
+        "apps('Notes', 'Safari')   // both of them\nset({ size: [460, 820] })\nrender({ background: '#112233', cursor: false })\n\nzoom(2)\nzoomOut()\nmarker('Two')\ntype('hello\\n')\ninApp('Safari', () => click('Go'))",
+    )?
+    assert s.setup.apps.len() == 2 && s.setup.w == 460.0 && s.setup.h == 820.0
+    assert s.setup.render == [("background", "#112233"), ("cursor", "false")]
+    assert s.steps.len() == 5 && s.steps[0].scale == 2.0 && s.steps[1].does is .ZoomOut && s.steps[2].text == "Two"
+    assert s.steps[3].text == "hello\n" && s.steps[4].app == "Safari"
+}
+
+test "a few words are read as names and values" {
+    let all = rolling.script.said("left turn=20 path=\"0 left, 2 right\"  x='a b'")
+    assert [w.name.clone() for w in all] == ["", "turn", "path", "x"]
+        && [w.value.clone() for w in all] == ["left", "20", "0 left, 2 right", "a b"]
+    assert rolling.script.said("").is_empty() && rolling.script.said("path=\"0 left").is_empty()
+}
+
+test "orders are read as JSON and as plain words" {
+    let o = rolling.control.read(
+        std.json.encode(rolling.control.Order { what: "zoom", scale: 2.5, spot: true, x: 10.0, y: 20.0, track: true })
+    )
+    assert o.what == "zoom" && o.scale == 2.5 && o.spot && o.track && o.y == 20.0
+    let z = rolling.control.read("zoom 2 3")
+    assert z.what == "zoom" && z.scale == 2.0 && z.seconds == 3.0
+    assert rolling.control.read("zoom out").what == "out"
+        && rolling.control.read("say Hello there").text == "Hello there"
+    assert rolling.control.read("{broken").what == ""
+}
+
+test "times are read in any of the ways people write them" {
+    assert rolling.settings.seconds("1h30m")? == 5400.0
+        && rolling.settings.seconds("2m30s")? == 150.0
+        && rolling.settings.seconds("NEVER")? == 0.0
+    assert rolling.settings.measured("45", "m") == "45m" && rolling.settings.measured("45s", "m") == "45s"
+    let s = rolling.settings.Settings {}
+    s.set("lock-stop", "off")?
+    assert s.lock_stop == 0.0
+    s.set("lock-stop", "on")?
+    assert s.lock_stop == 30.0
+}
+
+test "shortcuts are read by any of their names, and drawn as the Mac draws them" {
+    assert rolling.keys.caps("Shift+Command+S") == ["⇧", "⌘", "S"]
+    for k in ["home", "end", "pageup", "pagedown", "f1", "f12", "forwarddelete", "[", "'", "\\", "="] {
+        assert rolling.keys.chord(k).is_some()
+    }
+    assert rolling.keys.written("Command+Enter") == rolling.keys.written("cmd+return")
+}
+
+test "help knows every command, and says when it doesn't know a word" {
+    for c in [
+        "record", "run", "check", "stop", "status", "mark", "render", "sync", "cut", "zoom", "track", "clip", "split"
+        "merge", "timeline", "change", "move", "copy", "remove", "clean", "add", "title", "caption", "music", "camera"
+        "look", "edit", "undo", "redo", "say", "voices", "voice", "key", "list", "recover", "rename", "delete", "folder"
+        "preset", "shader", "font", "settings", "install-cli", "uninstall-cli", "skill", "update", "windows", "displays"
+        "elements", "all"
+    ] {
+        assert rolling.help.knows(c)
+    }
+    assert !rolling.help.knows("nonsense")
+    // Every way one clip can take over from another is on its page and in the skill.
+    for j in rolling.edit.JOINS {
+        assert rolling.help.topic("shader-cuts").contains("  ${std.text.ascii_lower_str(j.0)} ")
+        assert skill.PAGE.contains("`${std.text.ascii_lower_str(j.0)}`")
+    }
+    for n in rolling.shade.cut_names() {
+        assert rolling.help.topic("cuts").contains("  ${n.1} ") && skill.PAGE.contains("`${n.1}`")
+    }
+    // Every page the skill sends an agent to is there.
+    let sent = skill.PAGE.split("rolling help ")
+    for i in 1..sent.len() { assert rolling.help.knows(sent[i].split("`")[0]) }
+    // Every look option is on its page.
+    let page = rolling.help.topic("look")
+    for p in (rolling.look.Look {}).pairs() { assert page.contains(p.0) }
+}
+
+test "limits are said the way people write numbers" {
+    assert rolling.look.said(30.0) == "30"
+        && rolling.look.said(0.08) == "0.08"
+        && rolling.look.said(14.6613) == "14.66"
+        && rolling.look.said(0.5) == "0.5"
+}
+
+test "the quality can be a number, and switches can be true or false" {
+    let l = rolling.look.Look {}
+    rolling.cli.dress(mut l, "quality", "3")?
+    rolling.cli.dress(mut l, "window-buttons", "false")?
+    assert l.quality == 3 && !l.window_buttons
+}
+
+test "a window's top can't be cut off, and there is one name for each option" {
+    for name in ["title-bar", "trim", "aspect", "no-cursor", "cut-idle"] {
+        let l = rolling.look.Look {}
+        let refused = false
+        rolling.cli.dress(mut l, name, "off") catch { rolling.cli.Usage { .. } => refused = true }
+        assert refused
+    }
+}

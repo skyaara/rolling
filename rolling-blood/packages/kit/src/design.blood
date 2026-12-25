@@ -1,5 +1,7 @@
 /// The design system: every size, colour and movement the app is drawn with, each said once. The
-/// controls in `parts.blood` are made of these, and the screens are made of those controls.
+/// controls in `parts/` are made of these, and the screens are made of those controls. A control is `ROW`
+/// tall, or one of the other heights here, so a label, a slider and a button beside each other line up
+/// without any being nudged. None of them sets a colour, a corner or a size of its own.
 /// The controls follow the examples of Base UI (base-ui.com): one height for them all, an edge that
 /// can be seen, a step lighter under the pointer and another when pressed, and what is chosen drawn
 /// light with dark words. Base UI has no colours of its own, so the greys have the jobs and the
@@ -31,6 +33,8 @@ pub const ROW: f32 = 26.0
 pub const HIGH: f32 = 32.0
 /// A line of a card that sets one thing, from rule to rule.
 pub const TALL: f32 = 42.0
+/// The bars along the top and the foot of the window's panes, level with each other.
+pub const BAR: f32 = 40.0
 /// A word on a ground of its own.
 pub const TAG: f32 = 14.0
 /// A time over the timeline.
@@ -128,7 +132,10 @@ pub const BLACK: u64 = 0x000000
 
 /// The accent until another is chosen in Settings, and the others offered there.
 pub const ACCENT: u64 = 0xDC1F3A
-pub const ACCENTS: [(str, u64); 7] = [("Red", ACCENT), ("Orange", 0xE8710A), ("Yellow", 0xD9AD3C), ("Green", 0x2E9E5B), ("Blue", 0x2F6FEB), ("Pink", 0xD6427E), ("White", 0xE4E4E7)]
+pub const ACCENTS: [(str, u64); 7] = [
+    ("Red", ACCENT), ("Orange", 0xE8710A), ("Yellow", 0xD9AD3C), ("Green", 0x2E9E5B), ("Blue", 0x2F6FEB)
+    ("Pink", 0xD6427E), ("White", 0xE4E4E7)
+]
 /// What went wrong, and what is as it should be.
 pub const WARN: u64 = 0xFF949D
 pub const GOOD: u64 = 0x71D083
@@ -195,4 +202,6 @@ pub fn mix(a: u64, b: u64, t: f32) -> ui.Color {
 /// are written, a byte each, and not as light, which takes six powers for each colour.
 fn between(a: u64, b: u64, k: f32) -> u8 { ((a & 255).to_f32() * (1.0 - k) + (b & 255).to_f32() * k + 0.5).to_u8() }
 /// The same between two that are colours already.
-pub fn blend(a: ui.Color, b: ui.Color, t: f32) -> ui.Color { if t <= 0.0 { a } else if t >= 1.0 { b } else { ui.Color.mix_srgb(a, b, t) } }
+pub fn blend(a: ui.Color, b: ui.Color, t: f32) -> ui.Color {
+    if t <= 0.0 { a } else if t >= 1.0 { b } else { ui.Color.mix_srgb(a, b, t) }
+}

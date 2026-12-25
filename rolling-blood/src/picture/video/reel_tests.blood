@@ -1,0 +1,68 @@
+/// Reading a real recording in every order the Studio asks for its pictures.
+namespace rolling.reel
+
+/// The picture for `t`, checked to be the one that shows then and not one beside it.
+fn checked(mut r: Reel, t: f64) needs { rolling.mac.C, std.Unsafe, std.sys.Stdio } fails { Unreadable } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let got = r.picture(t)?
+    let from = r.now
+    for k in r.kept { if k.0 == r.back { from = k.1 } }
+    assert got.raw != 0 && got.raw == rolling.mac.C.sample_image(from).raw
+    assert r.back == showing(r.starts, t)
+    if showing(r.starts, started(from) + 0.001) != r.back {
+        std.sys.Stdio.eprintln(
+            "$t: ${r.back} at ${r.at} kept ${r.kept.len()} got ${started(from)} want ${r.starts[r.back]}"
+        )
+    }
+    assert showing(r.starts, started(from) + 0.001) == r.back
+    assert r.kept.len() < BACK
+}
+
+test "going back, forth and about gives the picture that shows at each moment" {
+    provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
+        let s = shelf("app/sample.take")?
+        let last = s.film.starts[s.film.starts.len() - 1]
+        // They needn't be stored in the order they are shown.
+        for i in 1..s.film.starts.len() { assert s.film.starts[i] > s.film.starts[i - 1] }
+        // One picture at a time, back from the end and forth again, then by leaps.
+        let n = s.film.starts.len()
+        for i in 0..std.num.min(n, 40u64) { checked(mut s.film, s.film.starts[n - 1 - i])? }
+        for i in 0..std.num.min(n, 40u64) { checked(mut s.film, s.film.starts[i])? }
+        for k in 0..30u64 { checked(mut s.film, last * ((k * 7) % 30).to_f64() / 30.0)? }
+        // Back a little and at once forth, over the same few.
+        for k in 0..24u64 { checked(mut s.film, last * 0.5 + (((k * 5) % 9).to_f64() - 4.0) * 0.04)? }
+        // The same while it hops about, with the odd stretch read on from where it got to.
+        s.hop(true)
+        for i in 0..std.num.min(n, 40u64) { checked(mut s.film, s.film.starts[n - 1 - i])? }
+        for i in 0..60u64 { checked(mut s.film, s.film.starts[i * 37 % n])? }
+        for k in 0..24u64 { checked(mut s.film, last * 0.5 + (((k * 5) % 9).to_f64() - 4.0) * 0.04)? }
+        for k in 0..6u64 {
+            checked(mut s.film, last * ((k * 5) % 6).to_f64() / 6.0)?
+            assert s.film.reader.raw == 0
+            if k % 2 == 0 { s.settle() }
+            s.hop(false)
+            for i in 1..12u64 { checked(mut s.film, s.film.starts[std.num.min(s.film.at + 1, n - 1)])? }
+            s.hop(true)
+        }
+        s.close()
+    }
+}
+
+test "a picture that is lent stays as it is until what was drawn from it is finished" {
+    provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
+        let s = shelf("app/sample.take")?
+        let pool = rolling.mac.C.pool_push()
+        let first = s.frame(1.0)?
+        let holders = rolling.mac.C.cf_count(first)
+        for i in 1..5u64 { let _ = s.frame(1.0 + i.to_f64())? }
+        rolling.mac.C.pool_pop(pool)
+        let lent = s.lending()
+        assert rolling.mac.count(lent) == 5 && rolling.mac.item(lent, 0).raw == first.raw
+        // The reader has let go of it by now, and only what was lent still has it.
+        assert rolling.mac.C.cf_count(first) >= 1 && rolling.mac.C.cf_count(first) < holders
+        assert s.lending().raw == 0
+        rolling.mac.C.release(lent)
+        s.close()
+    }
+}

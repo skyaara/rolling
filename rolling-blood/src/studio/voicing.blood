@@ -1,0 +1,139 @@
+/// Narration being spoken by a copy of the program, and the ElevenLabs key.
+namespace rolling.studio
+
+/// Has a line spoken by a copy of the program. The edit comes back with it in.
+fn speak(
+    mut s: State, what: str, rest: Vec<str>
+) -> bool needs { rolling.mac.C, std.sys.Process, std.sys.Fs, std.Unsafe } {
+    if !is_open(s) { return false }
+    if s.talk.is_some() {
+        warn(mut s, "Wait until the line before it is spoken.")
+        return false
+    }
+    let ask = std.path.join(s.chosen, "say.json")
+    std.sys.write_text(ask, std.json.encode(s.edit)) catch {
+        std.sys.IoError { .. } => {
+            warn(mut s, "Couldn't write beside the recording.")
+            return false
+        }
+    }
+    let args: Vec<str> = ["words", s.chosen.clone(), ask, std.path.join(s.chosen, "said.json")]
+    for r in rest { args.push(r.clone()) }
+    s.talk = rolling.helper.start(args)
+    s.talking = what.clone()
+    s.talk_dir = s.chosen.clone()
+    s.talk_from = s.edit.clone()
+    if s.talk.is_none() {
+        warn(mut s, "Couldn't start. Try opening Rolling again.")
+        return false
+    }
+    true
+}
+
+fn see_key(mut s: State) needs { rolling.mac.C, std.sys.Env, std.Unsafe } { s.eleven = rolling.eleven.has_key() }
+
+/// Asks for the ElevenLabs key and keeps it. Whether there is one now.
+fn ask_key(mut s: State) -> bool needs { rolling.mac.C, std.sys.Env, std.Unsafe } {
+    let k = rolling.bar.secret(
+        "ElevenLabs key",
+        "It is kept in your Keychain. Rolling sends ElevenLabs only the sound or the words you ask it to, and ElevenLabs charges your account for them.",
+    )
+    if k.trim().is_empty() { return false }
+    let why = rolling.eleven.keep(k.trim())
+    if !why.is_empty() {
+        warn(mut s, why)
+        return false
+    }
+    see_key(mut s)
+    s.eleven
+}
+
+/// Asks for the ElevenLabs key, or takes it out again.
+fn use_key(mut s: State, on: bool) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } {
+    if on {
+        if ask_key(mut s) { tell(mut s, "The key is in your Keychain", "") }
+    } else {
+        let _ = rolling.eleven.forget()
+        s.theirs = false
+        s.voices = s.voices.filter { v => !rolling.eleven.is_theirs(v.id) }
+        // Nothing is left set to a voice that can't speak.
+        if rolling.eleven.is_theirs(s.settings.voice) {
+            s.settings.voice = ""
+            keep_settings(mut s)
+        }
+    }
+    see_key(mut s)
+}
+
+/// Whether the line being said again has been taken out since.
+fn is_dropped(s: State, now: rolling.edit.Edit) -> bool {
+    if !s.talking.starts_with("line ") { return false }
+    let i = std.num.parse_u64(s.talking[5..s.talking.len()]) ?? s.talk_from.lines.len()
+    if i >= s.talk_from.lines.len() { return false }
+    let file = s.talk_from.lines[i].file.clone()
+    for l in now.lines { if l.file == file { return false } }
+    true
+}
+
+fn hear_back(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let .Some(job) = s.talk else { return }
+    // What is being dragged is worked out from where it was, so nothing new may come in under it.
+    if job.is_running() || !(s.grab is .Nothing) || s.staging { return }
+    s.talk = .None
+    // Words for a new line come back to be tried again, and only its own success is done with them.
+    let unsaid = if s.talking == "new" { std.mem.take(mut s.unsaid) } else { "" }
+    let dir = s.talk_dir.clone()
+    // It went to the Trash meanwhile.
+    if !(std.sys.Fs.exists(dir) ?? false) { return }
+    let ask = std.path.join(dir, "say.json")
+    let said = std.path.join(dir, "said.json")
+    let raw = std.sys.Fs.read_text(said) ?? ""
+    let _ = std.sys.Fs.remove(ask) ?? ()
+    let _ = std.sys.Fs.remove(said) ?? ()
+    let good = job.worked() && !raw.is_empty()
+    if s.talking == "new" && dir == s.chosen && (!good || raw.starts_with("!")) { s.unsaid = unsaid }
+    if raw.starts_with("!") { warn(mut s, raw[1..raw.len()].clone()) } else if good && s.talking == "voices" {
+        let some = std.json.decode<Vec<rolling.voice.Voice>>(raw) catch { std.json.Bad { .. } => [] }
+        let rest = s.voices.filter { v => !rolling.eleven.is_theirs(v.id) }
+        s.voices = some.clone()
+        for v in rest { s.voices.push(v.clone()) }
+        s.theirs = true
+        if some.is_empty() {
+            warn(mut s, "ElevenLabs has no voices for this key.")
+        } else {
+            tell(mut s, "${some.len()} ElevenLabs voices are at the top of the list", "")
+        }
+    } else if good {
+        let spoken = std.json.decode<rolling.edit.Edit>(raw) catch {
+            std.json.Bad { .. } => {
+                warn(mut s, "Couldn't read what was spoken. Try again.")
+                return
+            }
+        }
+        // What was changed here while it was being spoken stays.
+        if dir == s.chosen {
+            if is_dropped(s, s.edit) { return }
+            remember(mut s, "words ${s.now}")
+            let was = s.edit.clone()
+            s.edit = s.edit.merged(s.talk_from, spoken)
+            rolling.words.resettle(mut s.edit)
+            find_again(mut s, was)
+            settle(mut s)
+        } else {
+            try {
+                let track = rolling.take.load(dir)?
+                let fd = std.sys.Fs.open(dir, .Read)?
+                defer std.sys.Fs.close(move fd) ?? ()
+                let _ = rolling.take.has_turn(fd, 40)
+                let e = rolling.take.edit(dir, track)
+                if is_dropped(s, e) { return }
+                e = e.merged(s.talk_from, spoken)
+                rolling.words.resettle(mut e)
+                rolling.take.save_edit(dir, e)?
+            } catch {
+                rolling.take.Unreadable { why } => warn(mut s, why)
+                std.sys.IoError { .. } => warn(mut s, "Couldn't save what was spoken beside its recording.")
+            }
+        }
+    } else { warn(mut s, "Couldn't speak that. Choose another voice and try again.") }
+}

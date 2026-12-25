@@ -1,0 +1,257 @@
+/// The recordings there are: finding one by what was typed, listing, renaming, deleting, cleaning up and putting right.
+namespace rolling.cli
+
+/// A recording by its name, or by its folder, whether or not it is finished.
+fn found(name: str) -> str needs { std.sys.Env, std.sys.Fs } fails { Oops } {
+    let here = full(name)
+    if std.sys.Fs.exists(rolling.take.notes(here)) ?? false { return here }
+    for kept in ["$name.take", name.clone()] {
+        let path = std.path.join(home(), kept)
+        if std.sys.Fs.exists(rolling.take.notes(path)) ?? false { return path }
+    }
+    if rolling.library.is_shut(home()) { fail Oops { why: shut(home()) } }
+    // `last` is the newest.
+    if name == "last" {
+        let all = rolling.library.list(home(), [])
+        if all.len() > 0 { return all[0].dir.clone() }
+        fail Oops { why: "There are no recordings yet." }
+    }
+    fail Oops { why: "There's no recording called $name. `rolling list` shows them." }
+}
+
+fn is_filmed(dir: str) -> bool needs { std.sys.Env, std.sys.Fs } {
+    if rolling.control.now() is .Some(n) { same_place(n.folder, dir) } else { false }
+}
+
+fn same_place(a: str, b: str) -> bool needs { std.sys.Fs } {
+    a == b || !a.is_empty() && (std.sys.Fs.resolve(a) ?? a.clone()) == (std.sys.Fs.resolve(b) ?? b.clone())
+}
+
+/// What `rolling studio` was asked to open, as a folder: a recording by its name, its folder or `last`.
+pub fn opening(name: str) -> str needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } fails { Oops } {
+    from_here(take(name)?)
+}
+
+/// A finished recording by its name or folder.
+fn take(name: str) -> str needs { std.sys.Env, std.sys.Fs } fails { Oops } {
+    let dir = found(name)?
+    if !rolling.take.is_unfinished(dir) { return dir }
+    fail Oops {
+        why: if is_filmed(dir) {
+            "That one is still being made. `rolling stop` finishes it."
+        } else {
+            "That one was cut off before it was finished. `rolling recover` puts it right."
+        }
+    }
+}
+
+fn loaded(dir: str) -> rolling.track.Track needs { std.sys.Fs } fails { Oops } {
+    rolling.take.load(dir) catch { rolling.take.Unreadable { why } => fail Oops { why } }
+}
+
+/// Refuses to go on without the changes made to a take when they can't be read, once: they are put aside, and
+/// after that it is as it was filmed.
+fn intact(dir: str) needs { std.sys.Fs } fails { Oops } {
+    if !rolling.take.is_damaged(dir) { return }
+    let _ = rolling.take.edit(dir, loaded(dir)?)
+    fail Oops { why: rolling.take.LOST }
+}
+
+/// Why nothing in a folder can be read. A command goes by what the terminal it is typed in may do.
+fn shut(dir: str) -> str {
+    "macOS won't let Rolling into $dir. In System Settings, under Privacy & Security, open Files & Folders and allow your terminal app into it, or keep recordings elsewhere with `rolling folder set DIR`."
+}
+
+/// `1.2 GB`, `34 MB`.
+fn size(bytes: f64) -> str {
+    if bytes >= 1_000_000_000.0 { return "${rolling.look.short(std.f64.round(bytes / 100_000_000.0) / 10.0)} GB" }
+    "${std.f64.round(bytes / 1_000_000.0).to_u64()} MB"
+}
+
+pub fn list(mut w: Words) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Usage, Oops } {
+    let json = w.has("json")
+    let where = full(w.take("folder") ?? home())
+    w.done()?
+    if rolling.library.is_shut(where) { fail Oops { why: shut(where) } }
+    let parts: Vec<str> = []
+    for e in rolling.library.list(where, []) {
+        let video = rolling.library.made(e.dir)
+        let bytes = rolling.library.weight(e.dir)
+        if json {
+            parts.push(
+                "{\"name\":${std.json.encode(e.name)},\"app\":${std.json.encode(e.app)},\"seconds\":${e.seconds},\"folder\":${std.json.encode(e.dir)},\"rendered\":${e.rendered},\"video\":${std.json.encode(video)},\"bytes\":$bytes,\"when\":${e.when}}",
+            )
+        } else {
+            out(
+                "${e.name}\t${e.app}\t${rolling.studio.clock(e.seconds)}\t${size(bytes.to_f64())}${if e.rendered { "\tvideo" } else { "" }}",
+            )
+        }
+    }
+    if json {
+        out("[${std.text.join(parts, ",")}]")
+        return
+    }
+    let cut: u64 = 0
+    for d in rolling.library.unfinished(where) {
+        if is_filmed(d) { out("${std.path.file_name(d) ?? d}\tbeing filmed now") } else { cut += 1 }
+    }
+    if cut > 0 {
+        say("$cut ${if cut == 1 { "was" } else { "were" }} cut off before the end. `rolling recover` puts that right.")
+    }
+}
+
+/// Refuses to pull a recording out from under the Studio, whose changes would have nowhere to go.
+fn not_open(dir: str, what: str) needs { rolling.mac.C, std.sys.Fs } fails { Oops } {
+    if rolling.clean.is_held(dir) {
+        fail Oops {
+            why: "${std.path.file_name(dir) ?? dir} is open in the Studio. $what it there, or open another one first."
+        }
+    }
+}
+
+/// Refuses while its video is being made, which would then be left behind by itself.
+fn not_rendering(dir: str) needs { rolling.mac.C, std.sys.Fs } fails { Oops } {
+    if rolling.export.is_making(dir) {
+        fail Oops { why: "The video of ${std.path.file_name(dir) ?? dir} is being made. Try again once that is done." }
+    }
+}
+
+pub fn rename(
+    w: Words
+) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Usage, Oops, std.sys.IoError } {
+    w.done()?
+    if w.values.len() != 2 { fail Usage { why: "Use it like this: rolling rename TAKE \"New name\"" } }
+    let dir = take(w.values[0])?
+    not_open(dir, "Rename")?
+    // Whatever a command is doing to it is finished first.
+    let turn = alone(dir)?
+    defer let_in(move turn)
+    not_rendering(dir)?
+    out(rolling.library.rename(dir, w.values[1]) catch { rolling.library.Refused { why } => fail Oops { why } })
+}
+
+pub fn delete(
+    w: Words
+) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Usage, Oops, std.sys.IoError } {
+    w.done()?
+    need(w, 1, "delete TAKE...")?
+    // All of them are found first, so a slip in one name removes nothing.
+    let dirs: Vec<str> = []
+    for n in w.values {
+        let dir = found(n)?
+        if is_filmed(dir) { fail Oops { why: "$n is being filmed now." } }
+        not_open(dir, "Delete")?
+        not_rendering(dir)?
+        if !dirs.contains(dir) { dirs.push(dir) }
+    }
+    for dir in dirs {
+        let name = std.path.file_name(dir) ?? dir.clone()
+        // One that was cut off may have nothing in it to wait for.
+        let fd = std.sys.Fs.open(dir, .Read)?
+        defer std.sys.Fs.close(move fd) ?? ()
+        std.sys.Fs.lock(fd, .Exclusive)?
+        not_rendering(dir)?
+        if !rolling.library.trash(dir) { fail Oops { why: "Couldn't move $name to the Trash." } }
+        say("$name is in the Trash.")
+    }
+}
+
+pub fn folder_of(
+    w: Words
+) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Usage, std.sys.IoError } {
+    w.done()?
+    let s = rolling.settings.load()
+    let what = if w.values.is_empty() { "" } else { w.values[0].clone() }
+    if what == "set" {
+        need(w, 2, "folder set DIR")?
+        let to = full(w.values[1])
+        std.sys.Fs.make_dir_all(to)?
+        let turn = rolling.settings.turn()?
+        defer rolling.settings.over(move turn)
+        s = rolling.settings.load()
+        s.folder = std.sys.Fs.resolve(to)?
+        rolling.settings.save(s)?
+    } else if what == "reset" {
+        let turn = rolling.settings.turn()?
+        defer rolling.settings.over(move turn)
+        s = rolling.settings.load()
+        s.folder = ""
+        rolling.settings.save(s)?
+    } else if what == "open" {
+        std.sys.Fs.make_dir_all(s.recordings())?
+        rolling.helper.open_folder(s.recordings())
+    } else if !what.is_empty() { fail Usage { why: "Use it like this: rolling folder [set DIR | reset | open]" } }
+    out(s.recordings())
+}
+
+/// Moves files recordings no longer use to the Trash, or only says which they are.
+pub fn clean(mut w: Words) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Usage, Oops } {
+    let look = w.has("check")
+    w.done()?
+    let dirs: Vec<str> = []
+    if w.values.is_empty() { for t in rolling.library.list(home(), []) { dirs.push(t.dir.clone()) } }
+    for n in w.values { dirs.push(take(n)?) }
+    let n: u64 = 0
+    let bytes: u64 = 0
+    for d in dirs {
+        let name = std.path.file_name(d) ?? d.clone()
+        if rolling.clean.is_held(d) {
+            say("$name is open in the Studio, which may still undo something. Close it there first.")
+            continue
+        }
+        if look {
+            for f in rolling.clean.unused(d, rolling.clean.today()) {
+                out("$name\t${f.0}\t${rolling.clean.weight(f.1)}")
+                n += 1
+                bytes += f.1
+            }
+            continue
+        }
+        let one = rolling.clean.sweep(d)
+        n += one.0
+        bytes += one.1
+    }
+    out(
+        if n == 0 {
+            "There are no unused files."
+        } else {
+            "${if look { "Unused" } else { "Moved to the Trash" }}: $n ${if n == 1 { "file" } else { "files" }}, ${rolling.clean.weight(bytes)}."
+        },
+    )
+}
+
+/// Puts right the recordings a crash or a power cut left unfinished.
+pub fn recover(
+    w: Words
+) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Usage, Oops } {
+    w.done()?
+    let dirs: Vec<str> = []
+    if w.values.is_empty() { for d in rolling.library.unfinished(home()) { if !is_filmed(d) { dirs.push(d.clone()) } } }
+    for n in w.values {
+        let d = found(n)?
+        if is_filmed(d) { fail Oops { why: "$n is being filmed now. `rolling stop` finishes it." } }
+        if !rolling.take.is_unfinished(d) { fail Oops { why: "$n is whole already." } }
+        dirs.push(d)
+    }
+    if dirs.is_empty() {
+        out("Nothing needs putting right.")
+        return
+    }
+    let failed = ""
+    for d in dirs {
+        try {
+            let long = rolling.take.recover(d)?
+            out("$d\t${rolling.studio.clock(long)}")
+        } catch {
+            rolling.take.Unreadable { why } => {
+                say(why)
+                failed = "Some couldn't be put right. `rolling delete` removes them."
+            }
+            std.sys.IoError { .. } => {
+                say("Couldn't write to $d.")
+                failed = "Some couldn't be put right."
+            }
+        }
+    }
+    if !failed.is_empty() { fail Oops { why: failed } }
+}

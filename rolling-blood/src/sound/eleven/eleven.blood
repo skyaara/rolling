@@ -1,0 +1,222 @@
+/// ElevenLabs, for those who have a key: words heard in a recording's sound, with when each is
+/// said, and voices that read lines aloud. Nothing goes there without a key, or unless it was asked
+/// for by name or with one of its voices. Here are the key, which lives in the Keychain and is never
+/// shown, how something is asked, and what went wrong.
+namespace rolling.eleven
+
+const HOME: str = "https://api.elevenlabs.io"
+/// What hears words, and what reads them.
+const EARS: str = "scribe_v2"
+const MOUTH: str = "eleven_multilingual_v2"
+
+fn entry() -> rolling.mac.Obj needs { rolling.mac.C, std.sys.Env, std.Unsafe } {
+    let d = rolling.mac.dict()
+    let put = rolling.mac.C.sel(c"setObject:forKey:")
+    let _ = rolling.mac.C.with2(d, put, word(rolling.mac.C.sec_password()), word(rolling.mac.C.sec_kind()))
+    let _ = rolling.mac.C.with2(d, put, rolling.mac.string("Rolling ElevenLabs"), word(rolling.mac.C.sec_service()))
+    let _ = rolling.mac.C.with2(d, put, rolling.mac.string("key"), word(rolling.mac.C.sec_account()))
+    d
+}
+fn word(at: std.ffi.Ptr<u8>) -> rolling.mac.Obj needs { std.Unsafe } { rolling.mac.peek<rolling.mac.Obj>(at.raw()) }
+
+/// Whether there is nothing in `s` but plain letters, digits and these marks.
+fn has_only(s: str, marks: str) -> bool {
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let fine = std.text.is_ascii_alpha(b) || std.text.is_ascii_digit(b)
+        for k in 0..marks.len() { if marks.byte(k) == b { fine = true } }
+        if !fine { return false }
+    }
+    true
+}
+
+/// Whether this could be a key. It goes in a header, so nothing else may be in it.
+pub fn is_key(k: str) -> bool { k.len() >= 16 && k.len() <= 256 && has_only(k, "_-") }
+
+/// The key in the Keychain, which is the only place it is kept. Empty when there is none.
+fn key() -> str needs { rolling.mac.C, std.sys.Env, std.Unsafe } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let d = entry()
+    let _ = rolling.mac.C.with2(
+        d, rolling.mac.C.sel(c"setObject:forKey:"), rolling.mac.yes(), word(rolling.mac.C.sec_give())
+    )
+    let out = rolling.mac.C.calloc(1, 8)
+    defer rolling.mac.C.free(out)
+    if rolling.mac.C.find_secret(d, out) != 0 { return "" }
+    let data = rolling.mac.C.cf_autorelease(rolling.mac.peek<rolling.mac.Obj>(out))
+    let from = rolling.mac.C.get_u64(data, rolling.mac.C.sel(c"bytes"))
+    let raw: Vec<u8> = []
+    for i in 0..std.num.min(rolling.mac.C.get_u64(data, rolling.mac.C.sel(c"length")), 512) {
+        raw.push(rolling.mac.peek<u8>(from + i))
+    }
+    std.text.from_utf8_lossy(raw)
+}
+
+/// Whether there is a key, without reading it, so that macOS has nothing to ask about.
+pub fn has_key() -> bool needs { rolling.mac.C, std.sys.Env, std.Unsafe } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    rolling.mac.C.find_secret(entry(), 0) == 0
+}
+
+/// Keeps a key in the Keychain, in place of the one before. What went wrong, or nothing.
+pub fn keep(k: str) -> str needs { rolling.mac.C, std.sys.Env, std.Unsafe } {
+    if !is_key(k) { return "That isn't an ElevenLabs key. Copy it again from your ElevenLabs settings." }
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let d = entry()
+    let raw = std.bytes.of_str(k)
+    let data = rolling.mac.C.cf_autorelease(rolling.mac.C.cf_data(0, raw, raw.len().to_i64()))
+    let _ = rolling.mac.C.with2(d, rolling.mac.C.sel(c"setObject:forKey:"), data, word(rolling.mac.C.sec_value()))
+    let code = rolling.mac.C.keep_secret(d, 0)
+    // errSecDuplicateItem: there is one, which is changed where it is, so it is never lost to one that isn't kept.
+    if code == -25299 {
+        let to = rolling.mac.dict()
+        let _ = rolling.mac.C.with2(to, rolling.mac.C.sel(c"setObject:forKey:"), data, word(rolling.mac.C.sec_value()))
+        code = rolling.mac.C.change_secret(entry(), to)
+    }
+    if code == 0 {
+        ""
+    } else {
+        "The Keychain wouldn't keep the key (error $code). Unlock your Mac's login keychain and try again."
+    }
+}
+
+/// Takes the key out of the Keychain. `false` when there was none.
+pub fn forget() -> bool needs { rolling.mac.C, std.sys.Env, std.Unsafe } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    rolling.mac.C.drop_secret(entry()) == 0
+}
+
+/// Sends something and gives back what came, once it is known to be an answer. The key goes to
+/// `curl` through a pipe, since what a program is started with can be read by any other.
+fn ask(
+    what: str, args: Vec<str>
+) -> str needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } fails { rolling.voice.Mute } {
+    let k = key()
+    if k.is_empty() {
+        fail rolling.voice.Mute { why: NO_KEY.clone() }
+    }
+    if !is_key(k) {
+        fail rolling.voice.Mute { why: "The ElevenLabs key has something in it that a key can't have. Add it again." }
+    }
+    ask_at(HOME, k, what, args)?
+}
+
+/// The same of what is at `at`, with a key. Only the tests ask anywhere but at ElevenLabs, of
+/// something on this Mac that stands in for it.
+fn ask_at(
+    at: str, k: str, what: str, args: Vec<str>
+) -> str needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } fails { rolling.voice.Mute } {
+    let dir = workshop()?
+    defer std.sys.Fs.remove_tree(dir) ?? ()
+    let body = std.path.join(dir, "body")
+    let head = std.path.join(dir, "head")
+    // `-q` leaves out whatever the person has set up for their own use of curl. An answer that
+    // points somewhere else isn't followed, so the key goes nowhere else.
+    let all: Vec<str> = [
+        "-q", "--silent", "--proto", if at == HOME { "=https" } else { "=http" }, "--connect-timeout", "20"
+        "--max-time", "1800", "--max-filesize", "200000000", "--dump-header", head.clone(), "--output", body.clone()
+        "--config", "-"
+    ]
+    for a in args { all.push(a.clone()) }
+    all.push("--url")
+    all.push("$at$what")
+    let .Some(job) = rolling.helper.launch("/usr/bin/curl", all, true) else {
+        fail rolling.voice.Mute { why: "Couldn't start asking ElevenLabs." }
+    }
+    let line = std.bytes.of_str("header = \"xi-api-key: $k\"\n")
+    let pool = rolling.mac.C.pool_push()
+    let _ = rolling.mac.C.with_err1(
+        job.input,
+        rolling.mac.C.sel(c"writeData:error:"),
+        rolling.mac.C.cf_autorelease(rolling.mac.C.cf_data(0, line, line.len().to_i64())),
+        0,
+    )
+    rolling.mac.C.pool_pop(pool)
+    job.stop()
+    while job.is_running() { let _ = rolling.mac.C.usleep(30_000) }
+    let code = status(std.sys.Fs.read_text(head) ?? "")
+    let raw = std.sys.Fs.read_text(body) ?? ""
+    if !job.worked() {
+        fail rolling.voice.Mute {
+            why: if code == 0 { "Couldn't reach ElevenLabs. Check you're online and try again." } else { CUT.clone() }
+        }
+    }
+    if code != 200 { fail rolling.voice.Mute { why: trouble(code, raw, k) } }
+    raw
+}
+const NO_KEY: str = "There's no ElevenLabs key yet. Add one in Rolling's settings, or with `rolling key elevenlabs`."
+const UNREADABLE: str = "ElevenLabs answered with something Rolling can't read. Try again."
+const CUT: str = "What ElevenLabs sent was cut off. Try again."
+
+/// A new folder only this person can look in.
+fn workshop() -> str needs { rolling.mac.C, std.sys.Env, std.sys.Fs } fails { rolling.voice.Mute } {
+    let dir = std.path.join(
+        std.sys.Env.var("TMPDIR") ?? "/tmp",
+        "rolling-eleven-${rolling.mac.C.my_pid()}-${(rolling.mac.C.now() * 1000000.0).to_u64()}",
+    )
+    std.sys.Fs.create_dir_mode(dir, 448) catch {
+        std.sys.IoError { .. } => fail rolling.voice.Mute {
+            why: "Couldn't make a folder for the sound. Check there's room on the disk."
+        }
+    }
+    dir
+}
+
+/// The last status in the headers curl wrote down, or 0.
+pub fn status(head: str) -> u64 {
+    let code: u64 = 0
+    for l in head.lines() {
+        if l.starts_with("HTTP/") {
+            let w = l.split(" ")
+            if w.len() > 1 { code = std.num.parse_u64(w[1].trim()) ?? 0 }
+        }
+    }
+    code
+}
+
+/// What ElevenLabs says went wrong: a word for it, and a sentence. It puts them in `detail`, which
+/// is a sentence, a thing with both, or a list of what was wrong with what was sent.
+pub fn said_wrong(raw: str) -> (str, str) {
+    try {
+        let d = std.json.Cursor.new(std.bytes.of_str(raw)).field("detail")?
+        match d.kind()? {
+            .Str => ("", d.as_str()?)
+            .Array => ("", d.index(0)?.str_or("msg", "")?)
+            _ => {
+                let word = d.str_or("status", "")?
+                (if word.is_empty() { d.str_or("code", "")? } else { word }, d.str_or("message", "")?)
+            }
+        }
+    } catch { std.json.Bad { .. } => ("", "") }
+}
+
+/// An error in words that say what to do about it. The key is never among them.
+pub fn trouble(code: u64, raw: str, key: str) -> str {
+    let (word, said) = said_wrong(raw)
+    let why = ""
+    for c in said.replace(key, "the key").chars() { if c >= 32 && c != 127 && why.len() < 200 { why.push_char(c) } }
+    let why = why.trim().clone()
+    let more = if why.is_empty() { "" } else if why.ends_with(".") { " It says: $why" } else { " It says: $why." }
+    if word == "quota_exceeded" || code == 402 {
+        return "Your ElevenLabs plan hasn't enough credits left for this.$more"
+    }
+    if word == "missing_permissions" || code == 403 {
+        return "This ElevenLabs key isn't allowed to do that. Give it the permission in your ElevenLabs settings.$more"
+    }
+    if code == 401 {
+        return if word.is_empty() || word == "invalid_api_key" {
+            "ElevenLabs didn't accept the key. Add it again, or make a new one there."
+        } else {
+            "ElevenLabs turned this down.$more"
+        }
+    }
+    if code == 404 { return "ElevenLabs doesn't have that. If it's a voice, choose another.$more" }
+    if code == 413 { return "That's more than ElevenLabs takes at once. Use a shorter one." }
+    if code == 429 { return "ElevenLabs is busy, or too much was asked of it at once. Wait a minute and try again." }
+    if code >= 500 { return "ElevenLabs is having trouble (error $code). Try again later." }
+    "ElevenLabs couldn't use what was sent (error $code).$more"
+}

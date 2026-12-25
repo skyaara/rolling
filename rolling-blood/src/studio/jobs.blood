@@ -1,0 +1,216 @@
+/// Copies of the program that film, render or change a recording while the window goes on.
+namespace rolling.studio
+
+fn status_file(s: State) -> str { std.path.join(s.work, rolling.library.STATUS) }
+
+fn begin(mut s: State, args: Vec<str>) -> bool needs { rolling.mac.C, std.sys.Process, std.sys.Fs, std.Unsafe } {
+    let _ = std.sys.write_text(status_file(s), "") ?? ()
+    let all: Vec<str> = ["--status", status_file(s)]
+    for a in args { all.push(a.clone()) }
+    s.job = rolling.helper.start(all)
+    s.stopping = false
+    if s.job.is_none() { warn(mut s, "Couldn't start. Try opening Rolling again.") }
+    s.job.is_some()
+}
+
+fn start_render(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    if s.job.is_some() || !is_open(s) { return }
+    keep(mut s)
+    s.work = s.chosen.clone()
+    s.percent = 0
+    s.rendering = begin(mut s, ["render", s.work.clone()])
+}
+
+fn cancel_render(mut s: State) needs { rolling.mac.C, std.sys.Fs } {
+    if s.job is .Some(j) { j.kill() }
+    s.job = .None
+    s.rendering = false
+    let _ = std.sys.Fs.remove(status_file(s)) ?? ()
+}
+
+/// Films what a script does, or makes the changes it lists to the open recording.
+fn run_script(mut s: State, path: str) needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    if s.job.is_some() || s.changer.is_some() { return }
+    let name = rolling.library.file_name(path)
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } | std.Malformed { .. } => {
+            warn(mut s, "Couldn't read $name.")
+            return
+        }
+    }
+    if !rolling.program.films(text) {
+        if !is_open(s) {
+            warn(mut s, "$name changes a recording. Open one first.")
+            return
+        }
+        keep(mut s)
+        s.changes_in = s.chosen.clone()
+        std.sys.write_text(change_file(s), "") ?? ()
+        s.held = s.edit.clips.clone()
+        s.held_in = s.chosen.clone()
+        s.changer = rolling.helper.start(["--status", change_file(s), "edit", s.chosen.clone(), path.clone()])
+        s.changing = "Made the changes in $name"
+        s.changes_from = name
+        return
+    }
+    if s.player.len() > 0 { s.player[0].pause() }
+    s.playing = false
+    look_away(mut s)
+    let dot: u64 = name.find(".") ?? name.len()
+    let title = if dot == 0 { "Script" } else { name[0..dot].clone() }
+    s.work = rolling.library.fresh(s.folder, title) catch {
+        std.sys.IoError { .. } => {
+            warn(mut s, "Couldn't save to ${s.folder}.")
+            return
+        }
+    }
+    s.app = name
+    if begin(mut s, ["run", path.clone(), "--out", s.work.clone(), "--no-video"]) {
+        s.screen = .Filming
+        s.sheet = .Nothing
+        shut(mut s)
+        s.scripted = true
+        s.rolling = false
+    }
+}
+
+/// Puts another recording in where the video is, made to look like this one. That takes a while, so it
+/// is done beside the window.
+fn add_recording(mut s: State, dir: str) needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    if !is_open(s) || s.changer.is_some() { return }
+    let name = plain_name(dir)
+    if !(std.sys.Fs.exists(rolling.take.notes(dir)) ?? false) {
+        warn(mut s, "$name isn't a recording.")
+        return
+    }
+    have_changed(
+        mut s,
+        ["add", s.chosen.clone(), dir.clone(), "--at", rolling.look.short(s.at)],
+        "Making a clip of $name…",
+        "Added $name",
+    )
+}
+
+/// Makes a clip again from its recording, which may have been changed since.
+fn refresh_clip(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    let .Clip(i) = s.pick else { return }
+    if !is_open(s) || s.changer.is_some() || i >= s.clips.len() || s.clips[i].take.is_empty() { return }
+    let name = plain_name(s.clips[i].take)
+    have_changed(
+        mut s,
+        ["change", s.chosen.clone(), "clip", "${i + 1}", "--refresh"],
+        "Making the clip of $name again…",
+        "Updated $name",
+    )
+}
+
+/// Has a command change the open recording while the window goes on.
+fn have_changed(
+    mut s: State, words: Vec<str>, saying: str, said: str
+) needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    keep(mut s)
+    s.changes_in = s.chosen.clone()
+    std.sys.write_text(change_file(s), "") ?? ()
+    let all: Vec<str> = ["--status", change_file(s)]
+    for x in words { all.push(x.clone()) }
+    s.held = s.edit.clips.clone()
+    s.held_in = s.chosen.clone()
+    s.changer = rolling.helper.start(all)
+    tell(mut s, saying, "")
+    s.changing = said.clone()
+    s.changes_from = ""
+}
+
+fn change_file(s: State) -> str { std.path.join(s.changes_in, "changes") }
+
+/// The changes themselves are taken in as any made outside the window are.
+fn hear_changer(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let .Some(job) = s.changer else { return }
+    if job.is_running() { return }
+    s.changer = .None
+    let word = std.sys.Fs.read_text(change_file(s)) ?? ""
+    std.sys.Fs.remove(change_file(s)) ?? ()
+    if job.worked() {
+        tell(mut s, s.changing.clone(), "")
+    } else {
+        blame(
+            mut s,
+            if word.starts_with("!") {
+                word[1..word.len()].clone()
+            } else {
+                "${if s.changes_from.is_empty() { "That" } else { s.changes_from }} stopped unexpectedly. Try again."
+            },
+            s.changes_from,
+        )
+    }
+}
+
+/// Follows what is being filmed or rendered, and takes it in once it is there.
+fn hear_job(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let .Some(job) = s.job else { return }
+    let word = std.sys.Fs.read_text(status_file(s)) ?? ""
+    if s.rendering {
+        s.percent = std.num.max(s.percent, std.num.parse_u64(word) ?? s.percent)
+    } else if !s.rolling && !s.stopping && word.starts_with("started") {
+        s.rolling = true
+        s.began = s.now
+    }
+    if job.is_running() { return }
+    s.job = .None
+    let _ = std.sys.Fs.remove(status_file(s)) ?? ()
+    let good = job.worked()
+    // Being told to stop is not a fault.
+    if !good && word.starts_with("!Stopped before filming began") {
+        tell(mut s, "Stopped before filming began", "")
+    } else if !good {
+        blame(
+            mut s,
+            if word.starts_with("!") { word[1..word.len()].clone() } else { "That stopped unexpectedly. Try again." },
+            if s.scripted { s.app } else { "" },
+        )
+    }
+    // Nothing was filmed, so the folder made for it is empty.
+    if !good && !s.rendering && !(std.sys.Fs.exists(rolling.take.movie(s.work)) ?? true) {
+        std.sys.Fs.remove_tree(s.work) ?? ()
+    }
+    if s.scripted {
+        script_ended(mut s, word, good)
+        return
+    }
+    if s.rendering {
+        s.rendering = false
+        if good {
+            s.percent = 100
+            tell(mut s, "Saved ${rolling.library.file_name(rolling.library.made(s.work))}", "Show in Finder")
+        }
+        if good && word.starts_with("~") { warn(mut s, "Saved. ${word[1..word.len()]}") }
+        relist(mut s)
+    } else {
+        s.rolling = false
+        s.screen = if good { .Studio } else { .Choosing }
+        relist(mut s)
+        if good {
+            open_take(mut s, s.work.clone())
+            // The take is usable, with something worth knowing about it.
+            if word.starts_with("~") { warn(mut s, word[1..word.len()].clone()) }
+        }
+    }
+}
+
+/// Opens what a script has filmed. `word` is the last it said, and `good` whether it got to its end.
+fn script_ended(mut s: State, word: str, good: bool) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    s.scripted = false
+    s.rolling = false
+    s.screen = .Studio
+    relist(mut s)
+    // One that got stuck half way leaves what it filmed up to there.
+    if !(std.sys.Fs.exists(rolling.take.movie(s.work)) ?? false) || rolling.take.is_unfinished(s.work) { return }
+    let why = s.note.clone()
+    s.note = Note {}
+    open_take(mut s, s.work.clone())
+    if word.starts_with("~") { warn(mut s, word[1..word.len()].clone()) }
+    if !good {
+        let cut: u64 = why.text.find(" What was filmed is in") ?? why.text.len()
+        warn(mut s, "${why.text[0..cut]} What was filmed up to there is saved.")
+    } else if !word.starts_with("~") { tell(mut s, "Filmed ${s.app}", "") }
+}

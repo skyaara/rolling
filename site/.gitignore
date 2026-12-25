@@ -2,6 +2,7 @@
 /site/
 /.blood/
 /.build/
-# The clips are part of the site.
+# The clips and the Studio's film are part of the site.
 !web/clips/*.mp4
+!web/studio/film.mp4
 .blood/

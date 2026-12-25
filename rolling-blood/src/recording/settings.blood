@@ -3,7 +3,7 @@ namespace rolling.settings
 
 @derive(Eq, std.Json)
 pub struct Settings {
-    /// Where recordings go. Empty is Movies/Rolling.
+    /// Where recordings go. Empty is Documents/Rolling.
     pub folder: str = ""
     /// Seconds a recording may last, and sit untouched, and go on with the Mac locked. 0 is no limit.
     pub max_length: f64 = 1800.0
@@ -56,15 +56,25 @@ pub struct Settings {
     pub volume: f64 = 1.0
 }
 
-pub fn home() -> str needs { std.sys.Env } { std.path.join(std.sys.Env.var("HOME") ?? "/tmp", "Library/Application Support/Rolling") }
+pub fn home() -> str needs { std.sys.Env } {
+    std.path.join(std.sys.Env.var("HOME") ?? "/tmp", "Library/Application Support/Rolling")
+}
 fn file() -> str needs { std.sys.Env } { std.path.join(home(), "settings.json") }
 
 pub fn load() -> Settings needs { std.sys.Env, std.sys.Fs } {
     let raw = std.sys.Fs.read_text(file()) ?? ""
     if raw.is_empty() { return Settings {} }
-    let s = std.json.decode<Settings>(raw) catch { std.json.Bad { .. } => { let _ = rolling.take.aside(file()); Settings {} } }
+    let s = std.json.decode<Settings>(raw) catch {
+        std.json.Bad { .. } => {
+            let _ = rolling.take.aside(file())
+            Settings {}
+        }
+    }
     // Before they followed the window, these widths were written down without anybody choosing them.
-    if s.left == 232.0 && s.right == 336.0 { s.left = 0.0; s.right = 0.0 }
+    if s.left == 232.0 && s.right == 336.0 {
+        s.left = 0.0
+        s.right = 0.0
+    }
     s
 }
 
@@ -109,10 +119,26 @@ pub fn save(s: Settings) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoErr
     std.sys.Fs.write_atomic(file(), std.bytes.of_str(std.json.encode(s)))?
 }
 
+/// One program's turn at changing the settings. They are read, changed and written whole, so a second one that
+/// did that meanwhile would put back what the first had changed.
+pub linear struct Turn { fd: std.os.Fd }
+
+pub fn turn() -> Turn needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(home())?
+    let fd = std.sys.Fs.open(home(), .Read)?
+    errdefer std.sys.Fs.close(move fd) ?? ()
+    std.sys.Fs.lock(fd, .Exclusive)?
+    Turn { fd: move fd }
+}
+pub fn over(move t: Turn) needs { std.sys.Fs } {
+    let Turn { fd } = move t
+    std.sys.Fs.close(move fd) ?? ()
+}
+
 /// Where recordings go.
 pub fn Settings.recordings(s: Settings) -> str needs { std.sys.Env } {
     if !s.folder.is_empty() { return s.folder.clone() }
-    std.path.join(std.sys.Env.var("HOME") ?? "/tmp", "Movies/Rolling")
+    std.path.join(std.sys.Env.var("HOME") ?? "/tmp", "Documents/Rolling")
 }
 
 pub fn Settings.starting_look(s: Settings) -> rolling.look.Look { rolling.look.read(s.look, rolling.look.Look {}) }
@@ -140,7 +166,9 @@ pub fn seconds(written: str) -> f64 fails { Bad } {
 }
 
 /// A length with its unit: a bare number is taken as `unit`, so `45` can mean 45 minutes.
-pub fn measured(v: str, unit: str) -> str { if (rolling.numbers.parse(v.trim()) ?? -1.0) >= 0.0 { "${v.trim()}$unit" } else { v.clone() } }
+pub fn measured(v: str, unit: str) -> str {
+    if (rolling.numbers.parse(v.trim()) ?? -1.0) >= 0.0 { "${v.trim()}$unit" } else { v.clone() }
+}
 
 /// Seconds as they are written: `30m`, `90s`, `off`.
 pub fn spoken(v: f64) -> str {
@@ -151,9 +179,18 @@ pub fn spoken(v: f64) -> str {
 
 /// Sets one limit by name.
 pub fn Settings.set(mut s: Settings, name: str, v: str) fails { Bad } {
-    if name == "max-length" { s.max_length = seconds(v)?; return }
-    if name == "idle-stop" { s.idle_stop = seconds(v)?; return }
-    if name == "lock-stop" { s.lock_stop = if v == "on" { 30.0 } else { seconds(v)? }; return }
+    if name == "max-length" {
+        s.max_length = seconds(v)?
+        return
+    }
+    if name == "idle-stop" {
+        s.idle_stop = seconds(v)?
+        return
+    }
+    if name == "lock-stop" {
+        s.lock_stop = if v == "on" { 30.0 } else { seconds(v)? }
+        return
+    }
     if name == "zoom" {
         let x = rolling.numbers.parse(v.replace("%", "").replace("x", "")) ?? 0.0
         if v.ends_with("%") { x /= 100.0 }
@@ -171,8 +208,16 @@ pub fn Settings.set(mut s: Settings, name: str, v: str) fails { Bad } {
     if name == "border" || name == "clean-up" || name == "permissions" {
         let low = std.text.ascii_lower_str(v)
         if low != "on" && low != "off" { fail Bad { why: "$name is on or off." } }
-        if name == "border" { s.border = low == "on" } else if name == "clean-up" { s.tidy = low == "on" } else { s.asks = low == "on" }
+        if name == "border" {
+            s.border = low == "on"
+        } else if name == "clean-up" {
+            s.tidy = low == "on"
+        } else {
+            s.asks = low == "on"
+        }
         return
     }
-    fail Bad { why: "The settings are max-length, idle-stop, lock-stop, keep-free, border, clean-up, permissions and zoom." }
+    fail Bad {
+        why: "The settings are max-length, idle-stop, lock-stop, keep-free, border, clean-up, permissions and zoom."
+    }
 }

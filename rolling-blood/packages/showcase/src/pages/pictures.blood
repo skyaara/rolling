@@ -1,0 +1,160 @@
+/// The page of pictures and lists: what is picked by how it looks, layers that overlap, and lines of a list.
+namespace showcase.pages
+
+/// How far apart the lines of a list are.
+const LINE: f32 = 46.0
+
+const DOWN: [(str, str); 5] = [
+    ("General", "gearshape"), ("Recording", "record.circle"), ("Your files", "folder"), ("Voices", "waveform")
+    ("About", "info.circle")
+]
+
+fn pictures<M: Says + std.Clone>(s: Show, mut v: ui.View<M>, w: f32) {
+    shown(mut v, "18  Pictures to pick") { mut v =>
+        let n = kit.across(w, 4, 96.0)
+        let one = kit.each(w, n)
+        for row in 0..(4 + n - 1) / n {
+            v.row_ix(row, ui.Box { gap: kit.NEAR }) { mut v =>
+                for i in row * n..std.num.min(4u64, row * n + n) {
+                    let on = tried(s, "picture", 0.0) == i.to_f64()
+                    if i < 2 {
+                        kit.thumb(
+                            mut v,
+                            "Picture ${i + 1}",
+                            s.poster,
+                            on,
+                            one,
+                            one * 0.62,
+                            Says.said(.Try("picture", i.to_f64())),
+                        )
+                    } else {
+                        kit.own_thumb(
+                            mut v,
+                            "Yours ${i - 1}",
+                            s.poster,
+                            on,
+                            one,
+                            one * 0.62,
+                            Says.said(.Try("picture", i.to_f64())),
+                            Says.said(.Try("", 0.0)),
+                        )
+                    }
+                }
+            }
+        }
+        kit.words(
+            mut v,
+            "say",
+            "The last two are added ones: point at them for the cross",
+            kit.LABEL,
+            ui.FACE_REGULAR,
+            kit.SOFT,
+        )
+    }
+    shown(mut v, "19  Tiles") { mut v =>
+        let names: Vec<str> = ["Left", "Front", "Right", "Above"]
+        let n = kit.across(w, 4, 72.0)
+        for row in 0..(4 + n - 1) / n {
+            v.row_ix(row, ui.Box { gap: kit.NEAR }) { mut v =>
+                for i in row * n..std.num.min(4u64, row * n + n) {
+                    kit.tile(
+                        mut v,
+                        names[i],
+                        tried(s, "tile", 1.0) == i.to_f64(),
+                        kit.each(w, n),
+                        Says.said(.Try("tile", i.to_f64())),
+                    ) { mut v, wide, high =>
+                        v.col("drawing", ui.Box {
+                            w: .Fixed(wide), h: .Fixed(high), align: .Center, justify: .Center
+                        }) { mut v => kit.mark(mut v, "mark", "rotate.3d", kit.BOLD, kit.ink(kit.DIM)) }
+                    }
+                }
+            }
+        }
+    }
+    shown(mut v, "20  Layers that overlap") { mut v => layers(s, mut v, w) }
+}
+
+/// A piece of a timeline, with more on it at once than one row holds.
+fn layers<M: Says + std.Clone>(s: Show, mut v: ui.View<M>, w: f32) {
+    // Kind, row, from and to as shares of the width, words, and whether it is one of your own.
+    let all: [(u64, u64, f32, f32, str, bool); 12] = [
+        (0, 0, 0.0, 0.18, "Zoom", false), (0, 0, 0.3, 0.52, "Zoom", true), (1, 1, 0.42, 0.8, "Camera", true)
+        (2, 2, 0.04, 0.5, "A weekend in Lisbon", true), (2, 3, 0.2, 0.7, "Day two", true), (
+            2, 4, 0.36, 0.92, "Tram 28", true
+        ), (2, 5, 0.5, 0.98, "Home", true)
+        (3, 6, 0.0, 0.24, "Add a place", false), (3, 6, 0.26, 0.6, "It joins the walk", true)
+        (4, 7, 0.0, 0.9, "Hum.wav", true), (4, 8, 0.3, 0.75, "Waves.wav", true), (2, 2, 0.72, 0.98, "Title", true)
+    ]
+    let tall = kit.SLIM + kit.TIGHT
+    v.stack("lanes", ui.Box { h: .Fixed(tall * 9.0) }) { mut v =>
+        for k in 0..9u64 {
+            kit.put_at(mut v, "lane $k", 0.0, tall * k.to_f32(), w, kit.SLIM, ui.Style {
+                radius: kit.INNER, bg: .Some(kit.ink(kit.PIT))
+            }) { mut _v => }
+        }
+        for i in 0..all.len() {
+            let b = all[i]
+            let long = std.f32.floor((b.3 - b.2) * w)
+            kit.put_at(mut v, "block $i", std.f32.floor(b.2 * w), tall * b.1.to_f32(), long, kit.SLIM, ui.Style {
+                blocks_input: false
+            }) { mut v =>
+                kit.layer(
+                    mut v,
+                    "layer",
+                    b.4,
+                    b.4,
+                    LAYERS[b.0].1,
+                    tried(s, "layer", 4.0) == i.to_f64(),
+                    b.5,
+                    false,
+                    true,
+                    long,
+                    kit.SLIM,
+                    Says.said(.Try("layer", i.to_f64())),
+                )
+            }
+        }
+    }
+}
+
+fn lists<M: Says + std.Clone>(s: Show, mut v: ui.View<M>, w: f32) {
+    shown(mut v, "21  A list, and labels") { mut v =>
+        let rows: [(str, str); 3] = [("Calculator demo", "New"), ("Lisbon", "Sample"), ("Add a stop", "")]
+        let at = tried(s, "row", 1.0)
+        v.stack("rows", ui.Box {}) { mut v =>
+            kit.highlight(mut v, at.to_f32() * LINE, LINE - kit.TIGHT, 1.0)
+            v.col("lines", ui.Box { gap: kit.TIGHT }) { mut v =>
+                for i in 0..3u64 {
+                    kit.line(
+                        mut v,
+                        "row $i",
+                        rows[i].0,
+                        at == i.to_f64(),
+                        LINE - kit.TIGHT,
+                        .None,
+                        Says.said(.Try("row", i.to_f64())),
+                    ) { mut v =>
+                        kit.frame(mut v, "poster", 48.0, 30.0, ui.ImageId.none(), "film")
+                        kit.about(mut v, rows[i].0, "0:14")
+                        if !rows[i].1.is_empty() {
+                            kit.tag(mut v, rows[i].1, if i == 0 { .Main(s.accent) } else { .Soft })
+                        }
+                    }
+                }
+            }
+        }
+    }
+    shown(mut v, "22  Rows of a card, and its pages") { mut v =>
+        kit.asked(mut v, "Recordings folder", "Documents/Rolling") { mut v =>
+            kit.button(mut v, "do", "Change", .Soft, .Hug, false, Says.said(.Try("", 0.0)))
+        }
+        kit.asked(mut v, "Border while filming", "") { mut v =>
+            kit.flick(mut v, "Border while filming", is_tried(s, "border", true), turned(s, "border", true))
+        }
+        kit.pages_down(
+            mut v, "pages", [(x.0.clone(), x.1.clone()) for x in DOWN], tried(s, "set", 0.0).to_u64()
+        ) { i => Says.said(.Try("set", i.to_f64())) }
+    }
+    let _ = w
+}

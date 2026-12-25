@@ -1,0 +1,196 @@
+/// Where the window is, and dragging it by its edges.
+///
+/// While an edge is dragged, AppKit waits for the button in a loop of its own and the program stands
+/// still, so the window would show its old picture until it is let go. So AppKit only gets to say that
+/// a drag has begun. It is told at once that it is over, and from then on the window follows the pointer
+/// from here, one step for every picture that is drawn.
+namespace rolling.bar
+
+pub const LEFT: u64 = 1
+pub const RIGHT: u64 = 2
+pub const TOP: u64 = 4
+pub const BOTTOM: u64 = 8
+/// How near a corner has to be to go along with it.
+const CORNER: f64 = 20.0
+
+/// The edges a press takes hold of, when it is known to be on one. Heights are counted from below.
+pub fn held(from: rolling.mac.Rect, p: rolling.mac.Point) -> u64 {
+    let left = std.f64.abs(p.x - from.x)
+    let right = std.f64.abs(from.x + from.w - p.x)
+    let low = std.f64.abs(p.y - from.y)
+    let high = std.f64.abs(from.y + from.h - p.y)
+    let across = std.f64.min(left, right)
+    let along = std.f64.min(low, high)
+    let side = if left <= right { LEFT } else { RIGHT }
+    let end = if high <= low { TOP } else { BOTTOM }
+    if across <= CORNER && along <= CORNER { side | end } else if across <= along { side } else { end }
+}
+
+/// A window whose edges went along with the pointer. The ones that aren't held stay where they are,
+/// also when it can't get any smaller, and its top stays under `roof`.
+pub fn pulled(
+    from: rolling.mac.Rect, edges: u64, dx: f64, dy: f64, least: rolling.mac.Size, roof: f64
+) -> rolling.mac.Rect {
+    let to = from
+    if edges & RIGHT != 0 { to.w = std.f64.max(least.w, std.f64.round(from.w + dx)) }
+    if edges & LEFT != 0 {
+        to.w = std.f64.max(least.w, std.f64.round(from.w - dx))
+        to.x = from.x + from.w - to.w
+    }
+    if edges & TOP != 0 {
+        to.h = std.f64.max(least.h, std.f64.min(std.f64.round(from.h + dy), std.f64.max(from.h, roof - from.y)))
+    }
+    if edges & BOTTOM != 0 {
+        to.h = std.f64.max(least.h, std.f64.round(from.h - dy))
+        to.y = from.y + from.h - to.h
+    }
+    to
+}
+
+/// Notes where the window and the pointer are as the button goes down.
+fn gripped(at: u64, event: rolling.mac.Obj) needs { rolling.mac.C, Native, std.Unsafe } {
+    let frame = rolling.mac.C.get_rect(part(at, WINDOW), rolling.mac.C.sel(c"frame"))
+    let p = Native.get_point(event, rolling.mac.C.sel(c"locationInWindow"))
+    rolling.mac.poke<rolling.mac.Rect>(at + FROM, frame)
+    rolling.mac.poke<rolling.mac.Point>(at + GRIP, rolling.mac.Point { x: frame.x + p.x, y: frame.y + p.y })
+}
+
+/// Whether the left button is down.
+fn is_down() -> bool needs { rolling.mac.C } {
+    rolling.mac.C.get_u64(rolling.mac.C.class(c"NSEvent"), rolling.mac.C.sel(c"pressedMouseButtons")) & 1 != 0
+}
+
+/// AppKit has begun to follow an edge. With shift or option down it keeps the shape or the middle,
+/// and is left to it.
+@c_fn("rolling_bar_sizing")
+pub fn on_sizing(this: rolling.mac.Obj, cmd: rolling.mac.Sel, note: rolling.mac.Obj) {
+    provide { std.Unsafe, rolling.mac.C, Native } {
+        let at = state()
+        let mouse = rolling.mac.C.class(c"NSEvent")
+        if !is_down() || rolling.mac.C.get_u64(mouse, rolling.mac.C.sel(c"modifierFlags")) & (SHIFT | OPTION) != 0 {
+            return
+        }
+        let window = part(at, WINDOW)
+        let from = rolling.mac.peek<rolling.mac.Rect>(at + FROM)
+        let grip = rolling.mac.peek<rolling.mac.Point>(at + GRIP)
+        rolling.mac.poke<u64>(at + EDGES, held(from, grip))
+        // 2 is the left button coming up.
+        let up = Native.mouse_event(
+            mouse,
+            rolling.mac.C.sel(
+                c"mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:",
+            ),
+            2,
+            rolling.mac.Point { x: grip.x - from.x, y: grip.y - from.y },
+            0,
+            rolling.mac.C.now(),
+            rolling.mac.C.get_i64(window, rolling.mac.C.sel(c"windowNumber")),
+            rolling.mac.NIL,
+            0,
+            1,
+            0.0,
+        )
+        let app = rolling.mac.C.get(rolling.mac.C.class(c"NSApplication"), rolling.mac.C.sel(c"sharedApplication"))
+        if up.raw != 0 { Native.post(app, rolling.mac.C.sel(c"postEvent:atStart:"), up, true) }
+    }
+}
+
+/// Where a window goes when it gets so much larger: out from its middle, and onto the screen if that
+/// takes it past an edge.
+pub fn grown(from: rolling.mac.Rect, dw: f64, dh: f64, screen: rolling.mac.Rect) -> rolling.mac.Rect {
+    let w = std.f64.max(from.w, std.f64.min(from.w + dw, screen.w))
+    let h = std.f64.max(from.h, std.f64.min(from.h + dh, screen.h))
+    let x = std.f64.round(std.f64.max(screen.x, std.f64.min(from.x - (w - from.w) / 2.0, screen.x + screen.w - w)))
+    let y = std.f64.round(std.f64.max(screen.y, std.f64.min(from.y - (h - from.h) / 2.0, screen.y + screen.h - h)))
+    rolling.mac.Rect { x, y, w, h }
+}
+
+/// Puts the window in the middle of its screen. AppKit's own middle is higher up.
+pub fn centre() needs { rolling.mac.C, Native, std.Unsafe } {
+    let .Some(at) = whereabouts() else { return }
+    let (now, screen) = at
+    let _ = put(centred(now, screen))
+}
+
+/// The same window in the middle of `screen`. One that is too tall for it keeps its foot on it.
+fn centred(now: rolling.mac.Rect, screen: rolling.mac.Rect) -> rolling.mac.Rect {
+    rolling.mac.Rect {
+        x: std.f64.round(screen.x + (screen.w - now.w) / 2.0)
+        y: std.f64.round(screen.y + std.f64.max(0.0, screen.h - now.h) / 2.0)
+        w: now.w
+        h: now.h
+    }
+}
+
+/// Where the window is, and what of its screen it can use.
+pub fn whereabouts() -> Option<(rolling.mac.Rect, rolling.mac.Rect)> needs { rolling.mac.C, std.Unsafe } {
+    let at = state()
+    if at == 0 || part(at, WINDOW).raw == 0 { return .None }
+    let screen = rolling.mac.C.get_rect(
+        rolling.mac.C.get(part(at, WINDOW), rolling.mac.C.sel(c"screen")), rolling.mac.C.sel(c"visibleFrame")
+    )
+    if screen.w <= 0.0 { return .None }
+    .Some((rolling.mac.C.get_rect(part(at, WINDOW), rolling.mac.C.sel(c"frame")), screen))
+}
+
+/// Puts the window there. The answer is how large what is in it is then, in points.
+pub fn put(to: rolling.mac.Rect) -> (f64, f64) needs { rolling.mac.C, Native, std.Unsafe } {
+    let at = state()
+    Native.put_frame(part(at, WINDOW), rolling.mac.C.sel(c"setFrame:display:"), to, false)
+    let size = rolling.mac.C.get_rect(part(at, VIEW), rolling.mac.C.sel(c"bounds"))
+    (size.w, size.h)
+}
+
+/// AppKit's own number for the edges that are held.
+fn their_edges(edges: u64) -> u64 {
+    (if edges & TOP != 0 { 1 } else { 0 }) | (if edges & LEFT != 0 { 2 } else { 0 }) | (
+        if edges & BOTTOM != 0 { 4 } else { 0 }
+    ) | (if edges & RIGHT != 0 { 8 } else { 0 })
+}
+
+/// Takes the window as far as the pointer has gone, while one of its edges is held. The answer is how
+/// large what is in it is then, in points.
+pub fn follow() -> Option<(f64, f64)> needs { rolling.mac.C, Native, std.Unsafe } {
+    let at = state()
+    if at == 0 || part(at, WINDOW).raw == 0 { return .None }
+    let edges = rolling.mac.peek<u64>(at + EDGES)
+    if edges == 0 { return .None }
+    let window = part(at, WINDOW)
+    if !is_down() {
+        rolling.mac.poke<u64>(at + EDGES, 0)
+        let _ = rolling.mac.C.with(window, rolling.mac.C.sel(c"invalidateCursorRectsForView:"), part(at, VIEW))
+        return .None
+    }
+    let from = rolling.mac.peek<rolling.mac.Rect>(at + FROM)
+    let grip = rolling.mac.peek<rolling.mac.Point>(at + GRIP)
+    let p = Native.get_point(rolling.mac.C.class(c"NSEvent"), rolling.mac.C.sel(c"mouseLocation"))
+    let least = Native.get_size(window, rolling.mac.C.sel(c"minSize"))
+    let inner = Native.get_size(window, rolling.mac.C.sel(c"contentMinSize"))
+    let screen = rolling.mac.C.get_rect(
+        rolling.mac.C.get(window, rolling.mac.C.sel(c"screen")), rolling.mac.C.sel(c"visibleFrame")
+    )
+    let to = pulled(
+        from,
+        edges,
+        p.x - grip.x,
+        p.y - grip.y,
+        rolling.mac.Size { w: std.f64.max(least.w, inner.w), h: std.f64.max(least.h, inner.h) },
+        if screen.h > 0.0 { screen.y + screen.h } else { 1.0e9 },
+    )
+    let now = rolling.mac.C.get_rect(window, rolling.mac.C.sel(c"frame"))
+    if now.x != to.x || now.y != to.y || now.w != to.w || now.h != to.h {
+        Native.put_frame(window, rolling.mac.C.sel(c"setFrame:display:"), to, false)
+    }
+    let _ = rolling.mac.C.get(
+        Native.edge_cursor(
+            rolling.mac.C.class(c"NSCursor"),
+            rolling.mac.C.sel(c"frameResizeCursorFromPosition:inDirections:"),
+            their_edges(edges),
+            // Both ways at once.
+            3,
+        ),
+        rolling.mac.C.sel(c"set"),
+    )
+    let size = rolling.mac.C.get_rect(part(at, VIEW), rolling.mac.C.sel(c"bounds"))
+    .Some((size.w, size.h))
+}

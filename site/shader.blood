@@ -20,8 +20,9 @@ fn shared() -> str {
     const AT_GLASS = ${GLASS / 4}; const AT_SPARKS = ${SPARKS / 4}; const AT_HEATS = ${HEATS / 4};
     const AT_BOUNDS = ${BOUNDS / 4}; const AT_COUNTS = ${COUNTS / 4};
     const AT_CARDS = ${CARDS / 4}; const AT_MORE = ${SPARE / 4};
+    const CARDS = ${CLIPS.len() + 3};
 
     """
 }
 
-fn shader() -> str { std.text.join([shared(), SHAPES, GLOWS, NEON, BARS, FIXTURES, PAINT], "\n") }
+fn shader() -> str { std.text.join([shared(), SHAPES, GLOWS, NEON, BARS, DEPTH, FIXTURES, PANES, PAINT], "\n") }

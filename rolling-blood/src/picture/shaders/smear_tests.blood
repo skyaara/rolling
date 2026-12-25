@@ -1,0 +1,17 @@
+/// How far a moving camera smears a frame.
+namespace rolling.smear
+
+test "how far a smear reaches is measured where it is longest, and more is looked at the longer it is" {
+    assert furthest(0.0, 0.0, 0.0, 1920.0, 1080.0) == 0.0
+    assert furthest(30.0, 40.0, 0.0, 1920.0, 1080.0) == 50.0
+    // Closing in moves the corners and leaves the middle where it is.
+    let near = furthest(0.0, 0.0, 0.1, 1920.0, 1080.0)
+    assert std.f64.abs(near - std.f64.hypot(96.0, 54.0)) < 0.0001
+    assert furthest(10.0, 0.0, 0.1, 1920.0, 1080.0) > near
+    let last: f64 = 0.0
+    for i in 0..400u64 {
+        let n = taps(i.to_f64())
+        assert n >= last && n >= 6.0 && n <= 28.0
+        last = n
+    }
+}

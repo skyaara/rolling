@@ -1,0 +1,211 @@
+/// The window itself: how large it is, how its room is shared out, and its title bar.
+namespace rolling.studio
+
+/// The narrowest and the widest the list and the settings get, and the least that is left for the video.
+const LEFT: (f32, f32) = (200.0, 360.0)
+const RIGHT: (f32, f32) = (296.0, 760.0)
+const MIDDLE: f32 = 380.0
+/// The line between the list and what is beside it. The settings have theirs within them.
+const SEAM: f32 = 1.0
+/// Settings this wide are set in two columns.
+const TWO: f32 = 640.0
+/// The bars across the top and bottom, which run level through all three panes.
+const BAR: f32 = kit.BAR
+const EDGE: f32 = kit.APART
+/// The same for a bar that begins or ends with a bare symbol, whose button reaches 8 past it.
+const BRIM: f32 = kit.NEAR
+
+/// The bar under the timeline that has the button to render, while the settings, which have it at
+/// their foot, are hidden.
+fn foot_h(s: State) -> f32 { if s.screen is .Studio && is_open(s) && !s.right { BAR + 1.0 } else { 0.0 } }
+
+/// How far down the timeline reaches: to the bottom of the window, or to that bar.
+fn deep(s: State) -> f32 { s.h - s.foot }
+
+/// How wide the list and the settings are in a window `w` wide. They grow with it until they are
+/// dragged (`left_own` and `right_own`, or 0), and always leave the video room to be worked on.
+fn panes(w: f32, list: bool, left_own: f32, right_own: f32) -> (f32, f32) {
+    let first = if left_own > 0.0 { left_own } else { std.f32.clamp(std.f32.round(w * 0.165), LEFT.0, 248.0) }
+    let second = if right_own > 0.0 {
+        right_own
+    } else if w >= 2200.0 {
+        680.0
+    } else {
+        std.f32.clamp(std.f32.round(w * 0.225), RIGHT.0, 400.0)
+    }
+    let room = w - MIDDLE - if list { SEAM + LEFT.0 } else { 0.0 }
+    let right = std.f32.clamp(second, RIGHT.0, std.f32.max(RIGHT.0, std.f32.min(RIGHT.1, room)))
+    let left = std.f32.clamp(first, LEFT.0, std.f32.max(LEFT.0, std.f32.min(LEFT.1, w - MIDDLE - SEAM - right)))
+    (left, right)
+}
+
+/// The narrowest a window can be with the video between both panes.
+const BOTH: f32 = 200.0 + 1.0 + 380.0 + 296.0
+/// The smallest the window gets: narrow enough for half of a small screen.
+const LEAST: (f32, f32) = (720.0, 520.0)
+/// How large its window opens, and how large it does for the welcome, which is four fifths of that.
+const USUAL: (f32, f32) = (1320.0, 860.0)
+const WELCOMING: (f32, f32) = (1056.0, 688.0)
+/// How long the window takes to get from one to the other, in seconds.
+const GROWS: f64 = 0.38
+
+/// The window on its way from the welcome's size to the Studio's.
+@derive(Copy) struct Growth { from: rolling.mac.Rect, to: rolling.mac.Rect, since: f64 }
+
+fn arrange(mut s: State) {
+    let roomy = s.w >= BOTH
+    if roomy && s.tucked_left { s.left = true }
+    if roomy && s.tucked_right { s.right = true }
+    if roomy {
+        s.tucked_left = false
+        s.tucked_right = false
+    }
+    if !roomy && s.left && has_panel(s) {
+        s.left = false
+        s.tucked_left = true
+    }
+    let (left, right) = panes(s.w, s.left, s.left_own, s.right_own)
+    s.left_w = left
+    s.right_w = right
+}
+
+/// Hides the list or the settings, or shows them.
+fn fold_pane(mut s: State, left: bool) {
+    if left {
+        s.left = !s.left
+        s.tucked_left = false
+    } else {
+        s.right = !s.right
+        s.tucked_right = false
+    }
+    // Where there is only room for one, the other makes way.
+    if s.w < BOTH && left && s.left && has_panel(s) {
+        s.right = false
+        s.tucked_right = true
+    }
+    arrange(mut s)
+}
+
+/// Has the list be as wide as it is dragged, or go along with the window again at 0.
+fn widen_list(mut s: State, x: f32, done: bool) needs { std.sys.Env, std.sys.Fs } {
+    s.pulling = !done
+    s.left_own = if x > 0.0 { std.f32.clamp(std.f32.round(x), LEFT.0, LEFT.1) } else { 0.0 }
+    arrange(mut s)
+    if done { keep_settings(mut s) }
+}
+
+/// The same for the settings.
+fn widen_panel(mut s: State, wide: f32, done: bool) needs { std.sys.Env, std.sys.Fs } {
+    s.hauling = !done
+    s.right_own = if wide > 0.0 { std.f32.clamp(std.f32.round(wide), RIGHT.0, RIGHT.1) } else { 0.0 }
+    arrange(mut s)
+    if done { keep_settings(mut s) }
+}
+
+/// How large the video is drawn on the stage, in points, when the panes beside it are this wide. It
+/// reaches the edges, and has no room round it but what its look gives it.
+fn fit(s: State, left: f32, right: f32, low: f32) -> (f32, f32) {
+    let room_w = std.f32.max(80.0, s.w - left - right)
+    let room_h = std.f32.max(80.0, deep(s) - BAR * 2.0 - low)
+    let k = std.f32.min(room_w / s.shown_w.to_f32(), room_h / s.shown_h.to_f32())
+    (
+        std.f32.min(room_w, std.f32.ceil(s.shown_w.to_f32() * k)),
+        std.f32.min(room_h, std.f32.ceil(s.shown_h.to_f32() * k)),
+    )
+}
+
+/// Whether an edge that is held has been moved, and not only pressed.
+fn is_drag(mut s: State, x: f32, done: bool) -> bool {
+    if s.held_at < 0.0 { s.held_at = x }
+    let moved = s.pulling || s.hauling || std.f32.abs(x - s.held_at) >= 2.0
+    if done { s.held_at = -1.0 }
+    moved
+}
+
+/// Makes the title bar as tall as the header, so that the window's three buttons sit in the middle
+/// of it. An empty toolbar is how macOS is asked for that. A window that fills the screen has no
+/// buttons, and there the toolbar would only cover the top of it.
+fn settle_buttons(full: bool, zoom: f64) needs { rolling.mac.C } {
+    let tall = title_bar(zoom)
+    let windows = rolling.mac.C.get(
+        rolling.mac.C.get(rolling.mac.C.class(c"NSApplication"), rolling.mac.C.sel(c"sharedApplication")),
+        rolling.mac.C.sel(c"windows"),
+    )
+    let n = rolling.mac.C.get_u64(windows, rolling.mac.C.sel(c"count"))
+    for i in 0..n {
+        let w = rolling.mac.item(windows, i)
+        let _ = rolling.mac.C.with(
+            w,
+            rolling.mac.C.sel(c"setToolbar:"),
+            if full || tall is .Plain { rolling.mac.NIL } else { rolling.mac.make(c"NSToolbar") },
+        )
+        // NSWindowToolbarStyleUnified, or the compact one, which is as tall as `BAR`.
+        let _ = rolling.mac.C.set_i64(w, rolling.mac.C.sel(c"setToolbarStyle:"), if tall is .Tall { 3 } else { 4 })
+    }
+}
+
+/// The three heights macOS has for a title bar: 32 with nothing in it, 40 and 52 with a toolbar.
+@derive(Copy, Eq, Show)
+enum TitleBar { Plain, Compact, Tall }
+
+/// The one nearest to the header, which grows with the interface.
+fn title_bar(zoom: f64) -> TitleBar {
+    let h = BAR.to_f64() * zoom
+    if h < 36.0 { .Plain } else if h < 46.0 { .Compact } else { .Tall }
+}
+
+/// Goes along with an edge of the window that is being dragged, so that what is drawn next already
+/// fits. The answer is whether it moved.
+fn follow(mut s: State) -> bool needs { rolling.mac.C, rolling.bar.Native, std.sys.Fs, std.Unsafe } {
+    let size = rolling.bar.follow()
+    if size.is_some() { s.growth = .None } else { size = grow(mut s) }
+    s.sizing = size.is_some()
+    if size is .Some(to) {
+        let w = (to.0 / s.settings.zoom).to_f32()
+        let h = (to.1 / s.settings.zoom).to_f32()
+        if w == s.w && h == s.h { return false }
+        s.w = w
+        s.h = h
+        s.changed = s.now
+        arrange(mut s)
+        if s.screen is .Hello { hello_dress(mut s) }
+        return true
+    }
+    false
+}
+
+/// Takes the window a step further from the welcome's size to the Studio's. One that somebody has made
+/// another size stays as it is.
+fn grow(mut s: State) -> Option<(f64, f64)> needs { rolling.mac.C, rolling.bar.Native, std.Unsafe } {
+    let now = rolling.mac.C.now()
+    if s.roomier {
+        s.roomier = false
+        let same = std.f32.abs(s.w - WELCOMING.0) < 2.0 && std.f32.abs(s.h - WELCOMING.1) < 2.0
+        if same && !s.full && rolling.bar.whereabouts() is .Some(at) {
+            let big = s.settings.zoom
+            s.growth = .Some(Growth {
+                from: at.0
+                to: rolling.bar.grown(
+                    at.0, (USUAL.0 - WELCOMING.0).to_f64() * big, (USUAL.1 - WELCOMING.1).to_f64() * big, at.1
+                )
+                since: now
+            })
+        }
+    }
+    let .Some(g) = s.growth else { return .None }
+    let t = if calm() { 1.0 } else { std.f64.clamp((now - g.since) / GROWS, 0.0, 1.0) }
+    if t >= 1.0 { s.growth = .None }
+    // Quick at first, and slower as it arrives.
+    let k = 1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t)
+    let (w, h) = (std.f64.round(g.from.w + (g.to.w - g.from.w) * k), std.f64.round(g.from.h + (g.to.h - g.from.h) * k))
+    let (x, y) = (std.f64.round(g.from.x + (g.to.x - g.from.x) * k), std.f64.round(g.from.y + (g.to.y - g.from.y) * k))
+    .Some(rolling.bar.put(rolling.mac.Rect { x, y, w, h }))
+}
+
+/// Whether the Mac is set to keep movement down.
+fn calm() -> bool needs { rolling.mac.C } {
+    rolling.mac.C.get_bool(
+        rolling.mac.C.get(rolling.mac.C.class(c"NSWorkspace"), rolling.mac.C.sel(c"sharedWorkspace")),
+        rolling.mac.C.sel(c"accessibilityDisplayShouldReduceMotion"),
+    )
+}

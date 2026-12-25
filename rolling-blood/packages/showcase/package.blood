@@ -1,0 +1,16 @@
+/// The program that shows every part of the kit, and what the Studio makes of it, for whoever works on
+/// Rolling. `tools/showcase.sh` opens it. Nothing in the app depends on it, so none of it is ever shipped.
+Package {
+    name: "showcase"
+    src: "src"
+    entry: "showcase.main"
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "kit", source: .Path { path: "../kit" } }
+        Dep { name: "rolling", source: .Path { path: "../.." }, allow_ffi: true }
+    ]
+    // The windows it opens and what it lends from the app are macOS's.
+    ffi: Ffi { symbols: ["*"] }
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}

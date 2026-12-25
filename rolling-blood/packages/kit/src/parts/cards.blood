@@ -1,0 +1,183 @@
+/// What lies over the window: cards in the middle of it, and what hangs from a button.
+namespace kit
+
+/// What everything that floats is drawn on, `k` of the way to having arrived.
+pub fn card_style(pad: f32, deep: Depth, k: f32) -> ui.Style {
+    ui.Style {
+        overlay: true, bg: .Some(
+            ink(FLOAT)
+        ), radius: OUTER, border_w: 1.0, border: .Some(ink(EDGE)), pad: ui.Insets.all(pad)
+        shadow_blur: deep.blur, shadow_dy: deep.drop, shadow_alpha: deep.dark * k, opacity: k, clip_children: true
+    }
+}
+
+/// Where something that hangs from a button goes. `up` when it opens over it.
+@derive(Copy, Eq, Show)
+pub struct Spot { pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub up: bool = false }
+
+/// Under the button at `at`, or over it when there is more room there, and always inside a window
+/// `w` by `h`. With no button to hang from it goes in the middle.
+pub fn spot(at: ui.Rect, wide: f32, tall: f32, w: f32, h: f32) -> Spot {
+    let own = std.f32.min(wide, std.f32.max(0.0, w - NEAR * 2.0))
+    if at.w <= 0.0 {
+        let high = std.f32.min(tall, std.f32.max(0.0, h - NEAR * 2.0))
+        return Spot { x: std.f32.round((w - own) / 2.0), y: std.f32.round((h - high) / 2.0), w: own, h: high }
+    }
+    let x = std.f32.clamp(at.x, NEAR, std.f32.max(NEAR, w - own - NEAR))
+    let under = std.f32.max(0.0, h - at.y - at.h - TIGHT - NEAR)
+    let above = std.f32.max(0.0, at.y - TIGHT - NEAR)
+    if tall <= under || under >= above {
+        return Spot { x, y: at.y + at.h + TIGHT, w: own, h: std.f32.min(tall, under) }
+    }
+    let high = std.f32.min(tall, above)
+    Spot { x, y: at.y - TIGHT - high, w: own, h: high, up: true }
+}
+
+/// Something floating over the window that grows out of what it hangs from. Ask for it on every
+/// draw: it leaves as gently as it comes. Clicking anywhere else sends `away`.
+@inline
+pub fn floating<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, open: bool, at: Spot, pad: f32, move away: Msg, body: |mut ui.View<Msg>| -> ()
+) {
+    let k = v.spring(key, if open { 1.0 } else { 0.0 }, pop())
+    if k > 0.01 {
+        let seen = ui.clamp01(k)
+        let tall = at.h * (0.96 + 0.04 * seen)
+        let top = if at.up { at.y + at.h - tall + TIGHT * (1.0 - seen) } else { at.y - TIGHT * (1.0 - seen) }
+        v.stack("$key floats", ui.Box {
+            h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: open })
+        }) { mut v =>
+            around(mut v, open, move away)
+            v.col("place", ui.Box {
+                h: .Fill
+                style: v.style(ui.Style {
+                    blocks_input: false
+                    pad: ui.Insets { left: at.x, top: std.f32.max(0.0, top), right: 0.0, bottom: 0.0 }
+                })
+            }) { mut v =>
+                v.col("card", ui.Box {
+                    w: .Fixed(at.w), h: .Fixed(tall), style: v.style(card_style(pad, HANGS, seen))
+                }) { mut v => body(mut v) }
+            }
+        }
+    }
+}
+
+/// How wide what is in a card `w` wide can be.
+pub fn inside(w: f32) -> f32 { w - WIDE * 2.0 }
+
+/// The name of a card, over whatever else it has.
+pub fn card_name<Msg>(mut v: ui.View<Msg>, name: str) { words(mut v, "card name", name, TITLE, ui.FACE_SEMIBOLD, INK) }
+
+/// How tall what is in a card that hangs from `at` can be, in a window `tall` high.
+pub fn hangs_by(at: ui.Rect, tall: f32) -> f32 { std.f32.max(0.0, spot(at, 0.0, tall, 0.0, tall).h - WIDE * 2.0) }
+
+/// A card that hangs from the button at `at`, on the side with more room, in a window `w` by `tall`.
+/// It is as tall as what is in it, and has the same room round and between things as a `sheet`.
+@inline
+pub fn popover<Msg: std.Clone>(
+    mut v: ui.View<Msg>,
+    key: str,
+    open: bool,
+    at: ui.Rect,
+    wide: f32,
+    w: f32,
+    tall: f32,
+    move away: Msg,
+    body: |mut ui.View<Msg>| -> (),
+) {
+    let k = v.spring(key, if open { 1.0 } else { 0.0 }, pop())
+    if k > 0.01 {
+        let seen = ui.clamp01(k)
+        let to = spot(at, wide, tall, w, tall)
+        let off = TIGHT * (1.0 - seen)
+        let pad = if to.up {
+            ui.Insets { left: to.x, top: 0.0, right: 0.0, bottom: std.f32.max(0.0, tall - to.y - to.h + off) }
+        } else {
+            ui.Insets { left: to.x, top: std.f32.max(0.0, to.y - off), right: 0.0, bottom: 0.0 }
+        }
+        v.stack("$key floats", ui.Box {
+            h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: open })
+        }) { mut v =>
+            around(mut v, open, move away)
+            v.col("place", ui.Box {
+                h: .Fill
+                justify: if to.up { .End } else { .Start }
+                style: v.style(ui.Style { blocks_input: false, pad })
+            }) { mut v =>
+                v.col("card", ui.Box {
+                    w: .Fixed(to.w), gap: APART, style: v.style(card_style(WIDE, HANGS, seen))
+                }) { mut v =>
+                    v.describe_dialog()
+                    body(mut v)
+                }
+            }
+        }
+    }
+}
+
+/// Everything around something that floats. A click there, or Escape, sends `away`.
+fn around<Msg: std.Clone>(mut v: ui.View<Msg>, open: bool, move away: Msg) {
+    if !open { return }
+    v.rect("around", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(nothing()) }) })
+    v.on_click(away.clone())
+    v.decorative()
+    v.key(.Escape, ui.Mods {}, move away)
+}
+
+/// A card in the middle of the window, with everything behind it dimmed.
+@inline
+pub fn sheet<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, open: bool, w: f32, move away: Msg, body: |mut ui.View<Msg>| -> ()
+) { sheet_of(mut v, key, open, w, WIDE, APART, FLOAT, move away) { mut v => body(mut v) } }
+
+/// The same for one with bars, panes and rules of its own, which reach its edges as they do the window's.
+@inline
+pub fn pane_sheet<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, open: bool, w: f32, move away: Msg, body: |mut ui.View<Msg>| -> ()
+) { sheet_of(mut v, key, open, w, 1.0, 0.0, SHELL, move away) { mut v => body(mut v) } }
+
+@inline
+fn sheet_of<Msg: std.Clone>(
+    mut v: ui.View<Msg>,
+    key: str,
+    open: bool,
+    w: f32,
+    pad: f32,
+    gap: f32,
+    bg: u64,
+    move away: Msg,
+    body: |mut ui.View<Msg>| -> (),
+) {
+    let k = v.spring(key, if open { 1.0 } else { 0.0 }, arrive())
+    if k > 0.01 {
+        let seen = ui.clamp01(k)
+        v.stack("$key floats", ui.Box {
+            h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: open })
+        }) { mut v =>
+            v.rect("around", ui.Box {
+                h: .Fill, style: v.style(ui.Style { overlay: true, bg: .Some(veil(BLACK, 0.5 * seen)) })
+            })
+            if open { v.on_click(away.clone()) }
+            v.decorative()
+            // Only what is in front of the window hears the keys while it covers the rest.
+            if open { v.key(.Escape, ui.Mods {}, move away) } else { let _ = move away }
+            v.col("place", ui.Box {
+                h: .Fill
+                align: .Center
+                justify: .Center
+                style: v.style(ui.Style {
+                    blocks_input: false
+                    pad: ui.Insets { left: 0.0, top: 28.0 * (1.0 - k) + 1.0, right: 0.0, bottom: 1.0 }
+                })
+            }) { mut v =>
+                v.col("card", ui.Box {
+                    w: .Fixed(w), gap, style: v.style(ui.Style { bg: .Some(ink(bg)), ..card_style(pad, CARD, seen) })
+                }) { mut v =>
+                    v.describe_dialog()
+                    body(mut v)
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,56 @@
+/// Tests of which frame is due, and of keeping in step with the sound.
+namespace rolling.player
+
+test "a screen as quick as the video is given every frame once, however unevenly it asks" {
+    // Up to 3 thousandths of a second early or late, from every part of a frame.
+    let uneven: [f64; 7] = [0.0, 0.0028, -0.003, 0.0011, -0.0024, 0.003, -0.0007]
+    for phase in 0..20u64 {
+        let last: Option<u64> = .None
+        for i in 1..200u64 {
+            let at = (i.to_f64() / 60.0 + uneven[i % 7]) * 60.0 + phase.to_f64() / 20.0
+            let n = due(at, last)
+            if last is .Some(l) { assert n == l + 1 }
+            assert std.f64.abs(at - n.to_f64()) < 2.5
+            last = .Some(n)
+        }
+    }
+}
+
+test "a quicker screen shows frames twice, a slower one leaves some out, and neither falls behind" {
+    for rate in [120.0f64, 90.0, 50.0, 30.0, 24.0] {
+        let last: Option<u64> = .None
+        for i in 0..300u64 {
+            let at = i.to_f64() / rate * 60.0
+            let n = due(at, last)
+            assert std.f64.abs(at - n.to_f64()) < 2.5
+            if last is .Some(l) { assert n >= l }
+            last = .Some(n)
+        }
+    }
+}
+
+test "after a jump, or standing still, it is the frame at that moment" {
+    assert due(100.0, .Some(12)) == 100
+    assert due(3.2, .Some(200)) == 3
+    assert due(41.0, .None) == 41
+}
+
+test "a video starts at once, and is in step with a sound that starts late within a second and a half" {
+    for late in [0.0f64, 0.1, 0.17, 0.3] {
+        let at = 0.0
+        let least = 1.0
+        for k in 1..91u64 {
+            let now = k.to_f64() / 60.0
+            // The speaker says where it is in steps.
+            let heard = std.f64.floor(std.f64.max(0.0, now - late) * 40.0) / 40.0
+            let next = kept(at, heard, 1.0 / 60.0, now > 0.3)
+            least = std.f64.min(least, next - at)
+            at = next
+        }
+        assert least > 0.008
+        assert std.f64.abs(at - (1.5 - late)) < 0.05
+    }
+    // What it still says from before a jump is let be, and afterwards it is believed.
+    assert kept(2.0, 9.0, 0.01, false) == 2.01
+    assert kept(2.0, 9.0, 0.01, true) == 9.0
+}

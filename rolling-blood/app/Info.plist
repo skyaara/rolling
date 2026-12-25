@@ -19,6 +19,8 @@
   <key>LSApplicationCategoryType</key><string>public.app-category.video</string>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSDocumentsFolderUsageDescription</key>
+  <string>Rolling keeps your recordings in the Rolling folder in Documents. You can choose another folder in its settings.</string>
   <key>NSScreenCaptureUsageDescription</key>
   <string>Rolling films the window you pick. Nothing is filmed until you press Film.</string>
   <key>NSAccessibilityUsageDescription</key>

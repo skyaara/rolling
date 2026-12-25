@@ -1,0 +1,15 @@
+// Films a ride being looked at in Longway, which most of the clips are cut from.
+app('Longway')
+set({ mouse: 'quiet', size: [1120, 720], zoomed: 1.4 })
+
+pause(2.2)
+say('Pick a ride, and there it is on the map.', { overlap: true })
+click('Sunday hills')
+pause(0.3)
+click('Night')
+pause(0.3)
+drag('Position', { text: 'Position', dx: 330 }, { duration: 2.1 })
+pause(2)
+press('cmd+e')
+wait('Shared')
+pause(3)

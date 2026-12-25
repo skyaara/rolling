@@ -20,7 +20,13 @@ fn Witness.reasons(w: Witness) -> Vec<str> {
     if (f.wall - before.wall).to_f64() - (f.now - before.now) > 5.0 { out.push("sleep") }
     if !f.cut.is_empty() { out.push("macOS") }
     if w.limits.max_length > 0.0 && went >= w.limits.max_length { out.push("longest") }
-    if !w.driven && w.limits.idle_stop > 0.0 && went > w.limits.idle_stop && f.untouched >= w.limits.idle_stop && f.now - f.sounded >= w.limits.idle_stop { out.push("nobody") }
+    if !w.driven
+            && w.limits.idle_stop > 0.0
+            && went > w.limits.idle_stop
+            && f.untouched >= w.limits.idle_stop
+            && f.now - f.sounded >= w.limits.idle_stop {
+        out.push("nobody")
+    }
     // Locked at every look since a moment long enough ago.
     let since = 100.0f64
     for l in w.looks { if !l.locked { since = l.now } }
@@ -46,14 +52,32 @@ fn agrees(said: str, reasons: Vec<str>) -> bool {
 const LOOKS: u64 = 14
 fn look(n: u64, before: Facts) -> Facts {
     let pass: f64 = if n % 2 == 0 { 1.0 } else { 31.0 }
-    let f = Facts { now: before.now + pass, wall: before.wall + pass.to_i64(), open: [true, true], sounded: before.now + pass, free: 50.0 * GB }
+    let f = Facts {
+        now: before.now + pass
+        wall: before.wall + pass.to_i64()
+        open: [true, true]
+        sounded: before.now + pass
+        free: 50.0 * GB
+    }
     let what = n / 2
     if what == 1 { f.locked = true }
     if what == 2 { f.open = [true, false] }
-    if what == 3 { f.untouched = 1000.0; f.sounded = 0.0 }
+    if what == 3 {
+        f.untouched = 1000.0
+        f.sounded = 0.0
+    }
     if what == 4 { f.wall += 6 }
-    if what == 5 { f.locked = true; f.open = [false, true]; f.untouched = 1000.0; f.sounded = 0.0 }
-    if what == 6 { f.now = before.now + 2.5; f.wall = before.wall + 2; f.open = [false, false] }
+    if what == 5 {
+        f.locked = true
+        f.open = [false, true]
+        f.untouched = 1000.0
+        f.sounded = 0.0
+    }
+    if what == 6 {
+        f.now = before.now + 2.5
+        f.wall = before.wall + 2
+        f.open = [false, false]
+    }
     f
 }
 
@@ -63,17 +87,36 @@ fn all_from(g: Guard, w: Witness, left: u64, mut count: u64, mut wrong: Vec<str>
     for n in 0..LOOKS {
         let f = look(n, w.looks[w.looks.len() - 1])
         let real = copied(g)
-        let seen = Witness { limits: w.limits.clone(), windows: w.windows, driven: w.driven, looks: [l.clone() for l in w.looks] }
+        let seen = Witness {
+            limits: w.limits.clone(), windows: w.windows, driven: w.driven, looks: [l.clone() for l in w.looks]
+        }
         seen.looks.push(f.clone())
         let warning = ""
         let said = real.judge(f, mut warning)
         count += 1
-        if !agrees(said, seen.reasons()) { wrong.push("said \"$said\" for ${std.text.join(seen.reasons(), ", ")} after ${seen.looks.len() - 1} looks") }
+        if !agrees(said, seen.reasons()) {
+            wrong.push("said \"$said\" for ${std.text.join(seen.reasons(), ", ")} after ${seen.looks.len() - 1} looks")
+        }
         // Nothing comes after it has stopped.
         if said.is_empty() { all_from(real, seen, left - 1, mut count, mut wrong) }
     }
 }
-fn copied(g: Guard) -> Guard { Guard { limits: g.limits.clone(), pids: g.pids.clone(), windows: g.windows.clone(), folder: g.folder.clone(), began: g.began, unlocked: g.unlocked, seen: g.seen.clone(), looked: g.looked, wall: g.wall, odd: g.odd, warned: g.warned, driven: g.driven } }
+fn copied(g: Guard) -> Guard {
+    Guard {
+        limits: g.limits.clone()
+        pids: g.pids.clone()
+        windows: g.windows.clone()
+        folder: g.folder.clone()
+        began: g.began
+        unlocked: g.unlocked
+        seen: g.seen.clone()
+        looked: g.looked
+        wall: g.wall
+        odd: g.odd
+        warned: g.warned
+        driven: g.driven
+    }
+}
 
 fn limits(longest: f64, idle: f64, lock: f64) -> rolling.settings.Settings {
     let s = rolling.settings.Settings {}
@@ -87,7 +130,13 @@ fn limits(longest: f64, idle: f64, lock: f64) -> rolling.settings.Settings {
 fn every(l: rolling.settings.Settings, driven: bool, deep: u64) needs { std.test.Asserts } {
     let count: u64 = 0
     let wrong: Vec<str> = []
-    all_from(fresh(l, 100.0, 5000, 2, driven), Witness { limits: l.clone(), windows: 2, driven, looks: [begun()] }, deep, mut count, mut wrong)
+    all_from(
+        fresh(l, 100.0, 5000, 2, driven),
+        Witness { limits: l.clone(), windows: 2, driven, looks: [begun()] },
+        deep,
+        mut count,
+        mut wrong,
+    )
     let _ = dbg("$count looks, all right: ${wrong.is_empty()} ${std.text.join(wrong, "; ")}")
     assert wrong.is_empty()
 }
@@ -108,7 +157,13 @@ test "long recordings stop exactly when they should" {
         for _n in 0..t.pick(60) {
             let b = w.looks[w.looks.len() - 1].clone()
             let pass = t.uint_span(1, 40).to_f64() / 2.0
-            let f = Facts { now: b.now + pass, wall: b.wall + pass.to_i64(), free: if t.pick(40) == 0 { t.pick(3).to_f64() * GB } else { -1.0 }, quit: t.pick(60) == 0, locked: t.pick(3) == 0 }
+            let f = Facts {
+                now: b.now + pass
+                wall: b.wall + pass.to_i64()
+                free: if t.pick(40) == 0 { t.pick(3).to_f64() * GB } else { -1.0 }
+                quit: t.pick(60) == 0
+                locked: t.pick(3) == 0
+            }
             if t.pick(50) == 0 { f.wall += t.pick(20).to_i64() }
             if t.pick(60) == 0 { f.cut = "it broke." }
             f.untouched = t.pick(100).to_f64()
@@ -117,7 +172,10 @@ test "long recordings stop exactly when they should" {
             w.looks.push(f.clone())
             let warning = ""
             let said = g.judge(f, mut warning)
-            if !warning.is_empty() { warned += 1; if l.max_length - (f.now - 100.0) > 60.0 { fine = false } }
+            if !warning.is_empty() {
+                warned += 1
+                if l.max_length - (f.now - 100.0) > 60.0 { fine = false }
+            }
             if !agrees(said, w.reasons()) || said.ends_with(".") { fine = false }
             if !said.is_empty() || !fine { break }
         }

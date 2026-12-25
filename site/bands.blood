@@ -4,8 +4,8 @@ namespace site
 
 /// How many strips there are and how large the first pass is, and then for each strip where it begins, where
 /// it ends, in pixels, and its lights.
-const BANDS: u64 = 824
-const STRIPS: u64 = 828
+const BANDS: u64 = 984
+const STRIPS: u64 = 988
 const MOST_STRIPS: u64 = 16
 const EVERY: u32 = 15
 
@@ -18,13 +18,13 @@ fn spans(s: Page, out: [f32]) -> Vec<Span> {
     let street = LAMPS + STREET * 8
     let y = out[street + 1]
     let m = out[street + 3]
-    all.push(Span { low: y - 28.0 * m, high: std.f32.max(y + 40.0, out[street + 5]), light: 1 })
+    all.push(Span { low: y - 28.0 * m, high: std.f32.max(y + 90.0, out[street + 5] + 40.0), light: 1 })
     if out[street + 2] > 0.0 { all.push(Span { low: y - 1200.0 * m, high: y + 1200.0 * m, light: 1 }) }
 
     let film = LAMPS + FILM * 8
     let fy = out[film + 1]
     let fm = out[film + 3]
-    all.push(Span { low: std.f32.min(fy - 52.0 * fm, out[film + 6]), high: std.f32.max(fy + 52.0 * fm, out[film + 6]), light: 2 })
+    all.push(Span { low: std.f32.min(fy - 52.0 * fm, out[film + 6]), high: std.f32.max(fy + 52.0 * fm, out[film + 6]) + 40.0, light: 2 })
     if out[film + 2] > 0.0 {
         // Where the beam leaves the window is where it is widest.
         let far = out[film]
@@ -36,7 +36,7 @@ fn spans(s: Page, out: [f32]) -> Vec<Span> {
     for i in 0..3 {
         let at = BULBS + i * 8
         if out[at + 3] < 0.0 { continue }
-        all.push(Span { low: out[at + 5], high: out[at + 1] + 42.0, light: 4 })
+        all.push(Span { low: out[at + 5], high: out[at + 1] + 84.0, light: 4 })
         if out[at + 2] > 0.0 { all.push(Span { low: out[at + 1] - 750.0 * out[at + 6], high: out[at + 1] + 750.0 * out[at + 6], light: 4 }) }
     }
 

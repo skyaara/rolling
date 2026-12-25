@@ -1,0 +1,294 @@
+/// Speaks with Kokoro, a neural voice that runs on this Mac through Core ML. Here are its voices, and
+/// how a whole line is said; what the models are given and give back is in the files beside this one.
+///
+/// The way through the models (how long each sound lasts, its pitch and loudness, the hum under
+/// it, and the sound itself) and the numbers used on the way follow kokoro-coreml
+/// (github.com/mattmireles/kokoro-coreml, Apache License 2.0), and the timing of words follows
+/// Rolling's own addition to it. The model that guesses at unknown words came to it from FluidAudio
+/// (github.com/FluidInference/FluidAudio, Apache License 2.0). The voice is Kokoro-82M by hexgrad
+/// (Apache License 2.0). Written again here in Blood, with only the plain Core ML route kept.
+namespace rolling.kokoro
+
+/// Where the models are.
+pub fn folder() -> str needs { rolling.mac.C, std.Unsafe } {
+    rolling.mac.text(
+        send(rolling.mac.string("~/Library/Application Support/Rolling/kokoro"), c"stringByExpandingTildeInPath")
+    )
+}
+
+const PARTS: [str; 11] = [
+    "compiled-v2/kokoro_duration_ane_front_t128.mlmodelc", "compiled-v2/kokoro_duration_back_t128.mlmodelc", "compiled-v2/kokoro_f0ntrain_front_t600.mlmodelc", "compiled-v2/kokoro_f0ntrain_ane_back_t600.mlmodelc"
+    "compiled-v2/kokoro_decoder_pre_15s.mlmodelc", "compiled-v2/kokoro_generator_fold_poly_15s.mlmodelc", "g2p/G2PEncoder.mlmodelc", "g2p/G2PDecoder.mlmodelc", "g2p/us_lexicon_cache.json", "runtime/hnsf_weights.json", "voices"
+]
+
+/// The names of the voices that can speak, `af_heart` first. None when any part is missing.
+pub fn voices() -> Vec<str> needs { rolling.mac.C, std.Unsafe } {
+    let root = folder()
+    let files = send(rolling.mac.C.class(c"NSFileManager"), c"defaultManager")
+    let out: Vec<str> = []
+    if rolling.mac.C.class(c"MLModel").raw == 0 { return out }
+    for p in PARTS {
+        if !rolling.mac.C.with_bool(files, rolling.mac.C.sel(c"fileExistsAtPath:"), rolling.mac.string("$root/$p")) {
+            return out
+        }
+    }
+    let list = rolling.mac.C.with_err1(
+        files, rolling.mac.C.sel(c"contentsOfDirectoryAtPath:error:"), rolling.mac.string("$root/voices"), 0
+    )
+    for i in 0..rolling.mac.count(list) {
+        let name = rolling.mac.text(rolling.mac.item(list, i))
+        if is_voice(name) { out.push(name[..name.len() - 4].clone()) }
+    }
+    out.sort_by { a, b => if a == USUAL { .Less } else if b == USUAL { .Greater } else { a.cmp(b) } }
+    out
+}
+
+const USUAL: str = "af_heart"
+
+fn is_voice(file: str) -> bool {
+    file.len() > 7
+        && file.ends_with(".bin")
+        && (file.byte(0) == 'a' || file.byte(0) == 'b')
+        && (file.byte(1) == 'f' || file.byte(1) == 'm')
+        && file.byte(2) == '_'
+        && std.text.is_ascii_lower(file.byte(3))
+}
+
+/// Whether `id` is what one of these voices is called: `bm_george`.
+pub fn is_ours(id: str) -> bool { is_voice("$id.bin") }
+
+/// `bm_george` as George, and as British man.
+pub fn called(id: str) -> (str, str) {
+    let name = rolling.look.capital(id[3..id.len()].clone())
+    (
+        name,
+        "${if id.byte(0) == 'b' { "British" } else { "American" }} ${if id.byte(1) == 'f' { "woman" } else { "man" }}",
+    )
+}
+
+fn send(o: rolling.mac.Obj, s: std.ffi.CStr) -> rolling.mac.Obj needs { rolling.mac.C } {
+    rolling.mac.C.get(o, rolling.mac.C.sel(s))
+}
+fn with(o: rolling.mac.Obj, s: std.ffi.CStr, a: rolling.mac.Obj) -> rolling.mac.Obj needs { rolling.mac.C } {
+    rolling.mac.C.with(o, rolling.mac.C.sel(s), a)
+}
+
+/// Things worth keeping from one line to the next: loading them is most of the wait.
+fn kept(name: str) -> rolling.mac.Obj needs { rolling.mac.C } {
+    with(
+        send(rolling.mac.C.class(c"NSThread"), c"currentThread"),
+        c"valueForKeyPath:",
+        rolling.mac.string("threadDictionary.rolling-$name"),
+    )
+}
+fn keep(name: str, o: rolling.mac.Obj) needs { rolling.mac.C } {
+    rolling.mac.put(
+        send(send(rolling.mac.C.class(c"NSThread"), c"currentThread"), c"threadDictionary"), "rolling-$name", o
+    )
+}
+
+/// How far one piece runs into the next, so there is no click where they meet.
+const FADE: u64 = 120
+
+/// Adds `next` to the end of `all`, and tells where it starts there.
+pub fn join(mut all: Vec<f32>, next: Vec<f32>) -> u64 {
+    let n = if all.is_empty() || next.len() < FADE || all.len() < FADE { 0u64 } else { FADE }
+    let from = all.len() - n
+    for i in 0..n {
+        let (rise, fall) = std.f32.sin_cos((i + 1).to_f32() / (n + 1).to_f32() * std.f32.PI / 2.0)
+        let was = all[from + i]
+        all[from + i] = was * fall + next[i] * rise
+    }
+    for i in n..next.len() { all.push(next[i]) }
+    from
+}
+
+/// Moves each word's start and end, in samples, onto the sound itself: a word is given some of
+/// the silence beside it, and sometimes starts a moment late.
+pub fn fitted(samples: Vec<f32>, words: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
+    let step = RATE / 100
+    let frames = samples.len() / step
+    let power: Vec<f32> = []
+    let peak: f32 = 0.0
+    for k in 0..frames {
+        let sum: f32 = 0.0
+        for i in k * step..(k + 1) * step { sum += samples[i] * samples[i] }
+        power.push(sum / step.to_f32())
+        peak = std.f32.max(peak, sum / step.to_f32())
+    }
+    // Within 40 dB of the loudest moment is sound.
+    let least = std.f32.max(peak * 1.0e-4, 1.0e-7)
+    let loud = [p > least for p in power]
+    let out: Vec<(u64, u64)> = []
+    let last: u64 = 0
+    for w in words {
+        let a = std.num.max(w.0 / step, last)
+        let b = std.num.min((w.1 + step - 1) / step, frames)
+        if a >= b {
+            out.push((std.num.max(w.0, last * step), std.num.max(w.1, last * step)))
+            continue
+        }
+        while a + 1 < b && !loud[a] { a += 1 }
+        while b - 1 > a && !loud[b - 1] { b -= 1 }
+        // Swallowed: the voice gave it time but no sound.
+        if !loud[a] {
+            out.push((std.num.max(w.0, last * step), w.1))
+            continue
+        }
+        // Its sound began a little earlier, after a silence.
+        let k = a
+        while k > last && a - k < 15 && loud[k - 1] { k -= 1 }
+        if k > last && !loud[k - 1] { a = k }
+        out.push((a * step, b * step))
+        last = b
+    }
+    out
+}
+
+/// The weights of the hum's tones and of the breath.
+fn weights_in(root: str) -> Weights needs { rolling.mac.C, std.Unsafe } fails { rolling.voice.Mute } {
+    let (at, size) = mapped("$root/runtime/hnsf_weights.json")?
+    let weights = std.json.decode<Weights>(copied(at, size)) catch {
+        std.json.Bad { .. } => fail rolling.voice.Mute { why: "The voice's files are damaged." }
+    }
+    if weights.linear_weights.len() != 9 {
+        fail rolling.voice.Mute { why: "The voice models aren't the ones Rolling knows." }
+    }
+    weights
+}
+
+/// The sounds of these words, a sentence at a time.
+fn sentences_of(
+    root: str, words: Vec<str>, british: bool
+) -> Vec<rolling.phonemes.Line> needs { rolling.mac.C, std.Unsafe } fails { rolling.voice.Mute } {
+    let said = rolling.phonemes.spoken(words)
+    let book = looked_up(root, rolling.phonemes.needed(said))?
+    let unknown: Vec<str> = []
+    let _ = rolling.phonemes.sounds(book, said, 0, british, mut unknown)
+    for w in unknown { let _ = book.guessed.insert(w.clone(), guessed(root, w)?) }
+    let out: Vec<rolling.phonemes.Line> = []
+    for s in rolling.phonemes.sentences(words) {
+        let l = rolling.phonemes.sounds(book, said.slice(s.0, s.1), s.0, british, mut unknown)
+        // Marks alone are no words.
+        if (l.ids.any { id => id > rolling.phonemes.GAP }) { out.push(l) }
+    }
+    out
+}
+
+/// When each word starts, in seconds, from the stretch of samples it was given. One nothing was said for,
+/// whose stretch ends at 0, is below 0.
+fn starts(all: Vec<f32>, spans: Vec<(u64, u64)>) -> Vec<f64> {
+    let heard: Vec<(u64, u64)> = []
+    for s in spans { if s.1 > 0 { heard.push(s) } }
+    let fits = fitted(all, heard)
+    let beats: Vec<f64> = []
+    let k: u64 = 0
+    for s in spans {
+        if s.1 == 0 {
+            beats.push(-1.0)
+            continue
+        }
+        beats.push(fits[k].0.to_f64() / RATE.to_f64())
+        k += 1
+    }
+    beats
+}
+
+/// Speaks `text` in one of Kokoro's voices into a file at `path`, and tells how long that is and
+/// when each word starts.
+pub fn speak(
+    text: str, voice: str, pace: f64, path: str
+) -> rolling.voice.Spoken needs { rolling.mac.C, std.Unsafe } fails { rolling.voice.Mute } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let root = folder()
+    let weights = weights_in(root)?
+    let words = rolling.phonemes.written(text)
+    // What is left to say, the next piece last.
+    let left = sentences_of(root, words, voice.starts_with("b"))?
+    left.reverse()
+    let noise = breath(weights.linear_weights)
+    let all: Vec<f32> = []
+    let spans: Vec<(u64, u64)> = Vec.filled(words.len(), (0u64, 0u64))
+    while !left.is_empty() {
+        let l = left.pop() ?? break
+        let one = if l.ids.len() + 2 > ROOM {
+            Said { samples: [], frames: [] }
+        } else {
+            uttered(root, voice, l.ids, pace, weights, noise)?
+        }
+        if one.samples.is_empty() {
+            if l.ids.len() < 4 { fail rolling.voice.Mute { why: "The voice couldn't say that line." } }
+            let (a, b) = rolling.phonemes.halves(words, l)
+            left.push(b)
+            left.push(a)
+            continue
+        }
+        let from = join(mut all, one.samples) + one.frames[0] * FRAME
+        for i in 0..l.ids.len() {
+            let to = from + one.frames[i + 1] * FRAME
+            let w = l.of[i]
+            if w < spans.len() {
+                let was = spans[w].0
+                spans[w] = (if spans[w].1 == 0 { from } else { was }, to)
+            }
+            from = to
+        }
+    }
+    if all.is_empty() { fail rolling.voice.Mute { why: "There's nothing in that line to say." } }
+    for x in all {
+        if !std.f32.is_finite(x) {
+            fail rolling.voice.Mute { why: "The voice made a noise instead of speech. Try again." }
+        }
+    }
+    save(all, path)?
+    let seconds = all.len().to_f64() / RATE.to_f64()
+    rolling.voice.Spoken { seconds, beats: rolling.voice.spread(starts(all, spans), seconds) }
+}
+
+/// Writes a voice, 24000 numbers a second, as a sound file.
+pub fn save(samples: Vec<f32>, path: str) needs { rolling.mac.C, std.Unsafe } fails { rolling.voice.Mute } {
+    let how = rolling.mac.dict()
+    // Plain 16-bit sound, as "lpcm".
+    rolling.mac.put(how, "AVFormatIDKey", rolling.mac.int(0x6C70636D))
+    rolling.mac.put(how, "AVSampleRateKey", rolling.mac.real(RATE.to_f64()))
+    rolling.mac.put(how, "AVNumberOfChannelsKey", rolling.mac.int(1))
+    rolling.mac.put(how, "AVLinearPCMBitDepthKey", rolling.mac.int(16))
+    rolling.mac.put(how, "AVLinearPCMIsFloatKey", rolling.mac.int(0))
+    rolling.mac.put(how, "AVLinearPCMIsBigEndianKey", rolling.mac.int(0))
+    let err = rolling.mac.C.calloc(1, 8)
+    defer rolling.mac.C.free(err)
+    let file = rolling.mac.C.with_err(
+        rolling.mac.alloc(c"AVAudioFile"),
+        rolling.mac.C.sel(c"initForWriting:settings:error:"),
+        rolling.mac.file_url(path),
+        how,
+        err,
+    )
+    if file.raw == 0 {
+        fail rolling.voice.Mute {
+            why: "Couldn't save the sound: ${rolling.mac.why(rolling.mac.peek<rolling.mac.Obj>(err), path)}"
+        }
+    }
+    // Letting go of the file is what finishes writing it.
+    defer rolling.mac.C.release(file)
+    let n = samples.len().to_u32()
+    let piece = send(
+        rolling.mac.C.room_for(
+            rolling.mac.alloc(c"AVAudioPCMBuffer"),
+            rolling.mac.C.sel(c"initWithPCMFormat:frameCapacity:"),
+            send(file, c"processingFormat"),
+            n,
+        ),
+        c"autorelease",
+    )
+    rolling.mac.C.set_u32(piece, rolling.mac.C.sel(c"setFrameLength:"), n)
+    let to = rolling.mac.peek<u64>(rolling.mac.C.get_u64(piece, rolling.mac.C.sel(c"floatChannelData")))
+    for i in 0..samples.len() { rolling.mac.poke<f32>(to + i * 4, samples[i]) }
+    let done = rolling.mac.C.with_err1(file, rolling.mac.C.sel(c"writeFromBuffer:error:"), piece, err)
+    if done.raw & 0xFF == 0 {
+        fail rolling.voice.Mute {
+            why: "Couldn't save the sound: ${rolling.mac.why(rolling.mac.peek<rolling.mac.Obj>(err), path)}"
+        }
+    }
+}

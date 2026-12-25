@@ -1,0 +1,154 @@
+/// The Mac's fonts by name, and a line or even rows of words set in one.
+namespace rolling.caption
+
+const DESIGNS: [(str, str); 3] = [
+    ("rounded", "NSCTFontUIFontDesignRounded"), ("serif", "NSCTFontUIFontDesignSerif")
+    ("mono", "NSCTFontUIFontDesignMonospaced")
+]
+
+/// The Mac's own type drawn narrower and wider.
+const WIDTHS: [(str, f64); 3] = [("compressed", -0.5), ("condensed", -0.3), ("expanded", 0.3)]
+
+/// What NSFontManager calls the same five weights as `rolling.look.WEIGHTS`.
+const HEFT: [i64; 5] = [5, 6, 8, 9, 11]
+
+/// A font by the name of its family, or nothing where there's no such family.
+fn of_family(family: str, weight: u64, size: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    rolling.mac.C.font_of(
+        rolling.mac.C.get(rolling.mac.C.class(c"NSFontManager"), rolling.mac.C.sel(c"sharedFontManager")),
+        rolling.mac.C.sel(c"fontWithFamily:traits:weight:size:"),
+        rolling.mac.string(family),
+        0,
+        HEFT[weight],
+        size,
+    )
+}
+
+/// The chosen font, or the Mac's own where there's no such family.
+pub fn font(family: str, weight: u64, size: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let system = rolling.mac.C.set2_f64(
+        rolling.mac.C.class(c"NSFont"),
+        rolling.mac.C.sel(c"systemFontOfSize:weight:"),
+        size,
+        rolling.look.WEIGHTS[weight].1,
+    )
+    if family.is_empty() { return system }
+    for d in WIDTHS {
+        if d.0 != family { continue }
+        let f = rolling.mac.C.set4_f64(
+            rolling.mac.C.class(c"NSFont"),
+            rolling.mac.C.sel(c"systemFontOfSize:weight:width:"),
+            size,
+            rolling.look.WEIGHTS[weight].1,
+            d.1,
+            0.0,
+        )
+        return if f.raw == 0 { system } else { f }
+    }
+    if family == "mono" {
+        let f = of_family(rolling.fonts.MONO, weight, size)
+        if f.raw != 0 { return f }
+    }
+    for d in DESIGNS {
+        if d.0 != family { continue }
+        let shape = rolling.mac.C.with(
+            rolling.mac.C.get(system, rolling.mac.C.sel(c"fontDescriptor")),
+            rolling.mac.C.sel(c"fontDescriptorWithDesign:"),
+            rolling.mac.string(d.1),
+        )
+        if shape.raw == 0 { return system }
+        let f = rolling.mac.C.sized(
+            rolling.mac.C.class(c"NSFont"), rolling.mac.C.sel(c"fontWithDescriptor:size:"), shape, size
+        )
+        return if f.raw == 0 { system } else { f }
+    }
+    let f = of_family(family, weight, size)
+    if f.raw == 0 { system } else { f }
+}
+
+/// What to say when words are in a font that isn't here, and so are drawn in the Mac's own.
+pub fn missing(e: rolling.edit.Edit, look: rolling.look.Look) -> str needs { rolling.mac.C } {
+    if look.captions && !e.captions.is_empty() && !has(look.caption_font) {
+        return "The font ${look.caption_font} isn't on this Mac, so captions are in the Mac's own."
+    }
+    for t in e.titles {
+        if !has(t.font) { return "The font ${t.font} isn't on this Mac, so a title is in the Mac's own." }
+    }
+    ""
+}
+
+fn has(family: str) -> bool needs { rolling.mac.C } {
+    if family.is_empty() { return true }
+    for d in DESIGNS { if d.0 == family { return true } }
+    for d in WIDTHS { if d.0 == family { return true } }
+    of_family(family, 0, 12.0).raw != 0
+}
+
+/// The font families on this Mac, by name, after the shapes the Mac's own font comes in.
+pub fn families() -> Vec<str> needs { rolling.mac.C, std.Unsafe } {
+    let all = rolling.mac.C.get(
+        rolling.mac.C.get(rolling.mac.C.class(c"NSFontManager"), rolling.mac.C.sel(c"sharedFontManager")),
+        rolling.mac.C.sel(c"availableFontFamilies"),
+    )
+    let out: Vec<str> = [d.0.clone() for d in DESIGNS]
+    for d in WIDTHS { out.push(d.0.clone()) }
+    for i in 0..rolling.mac.count(all) {
+        let name = rolling.mac.text(rolling.mac.item(all, i))
+        // Names that start with a full stop are the system's own.
+        if !name.starts_with(".") && !out.contains(name) { out.push(name) }
+    }
+    out
+}
+
+fn ink(rgb: u64, alpha: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let c = kit.rgb(rgb)
+    rolling.mac.C.color(c.r, c.g, c.b, alpha)
+}
+
+/// A line of type in one colour, and how wide it runs. The caller releases it.
+pub fn line(
+    words: str, font: rolling.mac.Obj, color: rolling.mac.Obj
+) -> (rolling.mac.Obj, f64) needs { rolling.mac.C } {
+    let look = rolling.mac.dict()
+    rolling.mac.put(look, "NSFont", font)
+    rolling.mac.put(look, "CTForegroundColor", color)
+    let styled = rolling.mac.C.with2(
+        rolling.mac.alloc(c"NSAttributedString"),
+        rolling.mac.C.sel(c"initWithString:attributes:"),
+        rolling.mac.string(words),
+        look,
+    )
+    let l = rolling.mac.C.text_line(styled)
+    rolling.mac.C.release(styled)
+    (l, rolling.mac.C.line_width_of(l, 0, 0, 0))
+}
+
+/// How many rows words of these widths take when none runs past `limit`.
+/// `gaps` is the space before each when it isn't the first of its row.
+fn rows_in(widths: Vec<f64>, gaps: Vec<f64>, limit: f64) -> u64 {
+    let rows: u64 = 1
+    let x: f64 = 0.0
+    for i in 0..widths.len() {
+        let w = widths[i]
+        let space = gaps[i]
+        if x > 0.0 && x + space + w > limit {
+            rows += 1
+            x = 0.0
+        }
+        x += if x > 0.0 { space + w } else { w }
+    }
+    rows
+}
+
+/// The narrowest limit that still takes no more rows than it has to, so the rows come out even.
+pub fn even(widths: Vec<f64>, gaps: Vec<f64>, most: f64) -> f64 {
+    let rows = rows_in(widths, gaps, most)
+    let low: f64 = 0.0
+    for w in widths { low = std.f64.max(low, w) }
+    let high = std.f64.max(low, most)
+    for _i in 0..24 {
+        let mid = (low + high) / 2.0
+        if rows_in(widths, gaps, mid) > rows { low = mid } else { high = mid }
+    }
+    high
+}

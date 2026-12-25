@@ -1,0 +1,297 @@
+/// What comes over the window for a moment: the menus whose names have to be looked up, and the cards.
+namespace rolling.studio
+
+/// Whether the menu called `key` is open.
+fn hangs(s: State, key: str) -> bool { s.hung.state.open && s.hung.key == key }
+
+/// What a menu holds when it opens, for those whose names have to be looked up first.
+fn unrolled(s: State, m: Menu, at: ui.Rect) -> kit.Hung<Msg> {
+    match m {
+        .Presets => {
+            let h: kit.Hung<Msg> = kit.menu_at("presets", at)
+            let from = s.look.origin(s.presets)
+            h.add("None", from.is_none(), .NoPreset)
+            for i in 0..s.presets.len() {
+                h.add_noted(s.presets[i].name, s.presets[i].note, from is .Some((k, _)) && k == i, .Preset(i))
+            }
+            h.part(.Dismiss)
+            if from is .Some((i, edited)) {
+                let p = s.presets[i].clone()
+                if edited { h.add("Save changes to ${p.name}", false, .KeepPreset) }
+                h.add("Save as new preset…", false, .NamePreset)
+                h.add(
+                    if p.note.is_empty() { "Add a note to ${p.name}…" } else { "Change the note…" }, false, .NotePreset
+                )
+                h.add_drop("Delete ${p.name}", .DropSaved(p.name.clone()))
+            } else { h.add("Save as new preset…", false, .NamePreset) }
+            h
+        }
+        .Voices => {
+            let h: kit.Hung<Msg> = kit.menu_at("voices", at)
+            if s.eleven && !s.theirs {
+                h.add("Get ElevenLabs voices", false, .TheirVoices)
+                h.part(.Dismiss)
+            }
+            h.add("Best voice on this Mac", s.settings.voice.is_empty(), .Voice(""))
+            for x in s.voices {
+                h.add(
+                    if rolling.eleven.is_theirs(x.id) { "${x.name}, ElevenLabs" } else { "${x.name}, ${x.language}" },
+                    x.id == s.settings.voice,
+                    .Voice(x.id.clone()),
+                )
+            }
+            h
+        }
+        .Fonts => {
+            let h: kit.Hung<Msg> = kit.menu_at("caption fonts", at)
+            h.add("Add a font…", false, .BrowseFont)
+            h.part(.Dismiss)
+            for f in SYSTEM_FONTS {
+                let name = if f.0.is_empty() { "system" } else { f.0.clone() }
+                if f.0 != CHAINSAW { h.add(f.1, s.look.caption_font == f.0, .Put("caption-font", name)) }
+            }
+            for f in s.fonts { h.add(f, s.look.caption_font == f, .Put("caption-font", f.clone())) }
+            h
+        }
+        .TitleFonts => {
+            let h: kit.Hung<Msg> = kit.menu_at("title fonts", at)
+            h.add("Add a font…", false, .BrowseFont)
+            h.part(.Dismiss)
+            let font = if s.pick is .Title(i) && i < s.edit.titles.len() { s.edit.titles[i].font.clone() } else { "" }
+            for f in SYSTEM_FONTS { h.add(f.1, font == f.0, .TitleFont(f.0.clone())) }
+            for f in s.fonts { if f != CHAINSAW { h.add(f, font == f, .TitleFont(f.clone())) } }
+            h
+        }
+    }
+}
+
+/// The preset in use.
+fn own_preset(s: State) -> Option<rolling.look.Preset> {
+    if s.look.origin(s.presets) is .Some((i, _)) { .Some(s.presets[i].clone()) } else { .None }
+}
+
+/// Asks for a name.
+fn asking(s: State, mut v: ui.View<Msg>, ask: str, yes: str) {
+    v.key(.Enter, ui.Mods {}, .Accept)
+    kit.card_name(mut v, ask)
+    kit.field(mut v, "name", "Name", s.field, .Fill) { move c => .Typed(move c) }
+    kit.beside(mut v, "answers") { mut v =>
+        v.space()
+        kit.button(mut v, "dismiss", "Cancel", .Bare, .Hug, false, .Dismiss)
+        kit.button(mut v, "accept", yes, .Main(s.settings.accent), .Hug, s.field.value.trim().is_empty(), .Accept)
+    }
+}
+
+fn saving(s: State, mut v: ui.View<Msg>) {
+    kit.popover(mut v, "saving", s.saving, s.hung.at, std.f32.max(280.0, s.hung.at.w), s.w, s.h, .Dismiss) { mut v =>
+        // It stays the same card while it goes.
+        let new = s.noting.is_empty()
+        v.key(.Enter, ui.Mods {}, .Accept)
+        kit.card_name(mut v, if new { "Save as new preset" } else { "Note about ${s.noting}" })
+        if new { kit.field(mut v, "name", "Name", s.field, .Fill) { move c => .Typed(move c) } }
+        kit.field(mut v, "note", "What it is for", s.about, .Fill) { move c => .Noted(move c) }
+        kit.beside(mut v, "answers") { mut v =>
+            v.space()
+            kit.button(mut v, "dismiss", "Cancel", .Bare, .Hug, false, .Dismiss)
+            kit.button(
+                mut v, "accept", "Save", .Main(s.settings.accent), .Hug, new && s.field.value.trim().is_empty(), .Accept
+            )
+        }
+    }
+}
+
+/// How loud everything is: what is played here, then each sound that goes into the video.
+const MIX_W: f32 = 304.0
+fn mixing(s: State, mut v: ui.View<Msg>) {
+    let voice = s.edit.lines.len() > 0
+    let n = 4 + s.edit.music.len() + if voice { 1 } else { 0 }
+    let tall = n.to_f32() * (kit.ROW + kit.TIGHT) - kit.TIGHT
+    // Over its button, which is the second in the bar under the video.
+    let from = (if s.left { s.left_w + SEAM } else { 0.0 }) + EDGE + kit.ROW + kit.TIGHT
+    let at = ui.Rect.new(from, deep(s) - s.low - (BAR + kit.ROW) / 2.0, kit.ROW, kit.ROW)
+    kit.popover(mut v, "mixing", s.mixing, at, MIX_W, s.w, s.h, .Dismiss) { mut v =>
+        v.key(.Space, ui.Mods {}, .Play)
+        v.scroll("all", ui.Box {
+            h: .Fixed(std.f32.min(tall, kit.hangs_by(at, s.h)))
+        }) { mut v => v.col("rows", ui.Box { gap: kit.TIGHT }) { mut v =>
+            part_of(mut v, "Playing here")
+            heard(mut v, "Volume", s.settings.volume, 1.0, 1.0, 0)
+            part_of(mut v, "In the video")
+            heard(mut v, "App sound", if s.look.sound { s.look.sound_level } else { 0.0 }, 1.0, 2.0, 1)
+            if voice { heard(mut v, "Narration", if s.look.voice { s.look.voice_level } else { 0.0 }, 1.0, 2.0, 2) }
+            for i in 0..s.edit.music.len() {
+                v.col_ix(i, ui.Box {}) { mut v =>
+                    heard(mut v, s.edit.music[i].name, s.edit.music[i].level, 0.5, 2.0, 3 + i)
+                }
+            }
+        } }
+    }
+}
+fn part_of(mut v: ui.View<Msg>, name: str) {
+    v.row(name, ui.Box { h: .Fixed(kit.ROW), align: .Center }) { mut v =>
+        kit.words(mut v, "name", name, kit.TEXT, ui.FACE_SEMIBOLD, kit.INK)
+    }
+}
+fn heard(mut v: ui.View<Msg>, name: str, x: f64, usual: f64, high: f64, which: u64) {
+    let wide = kit.inside(MIX_W) - kit.VALUE - kit.NAME
+    kit.knob(mut v, name, loud_as(x), kit.Slide {
+        value: x, high, step: 0.01, usual: .Some(usual), width: wide
+    }) { to => .Loud(which, to) }
+}
+
+fn naming(s: State, mut v: ui.View<Msg>) {
+    kit.sheet(mut v, "naming", s.sheet is .Naming, 340.0, .Dismiss) { mut v =>
+        asking(s, mut v, "Rename recording", "Rename")
+    }
+}
+
+/// What it is without when macOS doesn't allow something, a line for each, and the way to go on without.
+fn access(s: State, mut v: ui.View<Msg>) {
+    let h = s.hello
+    // What macOS allowed while this was open only counts once it opens again.
+    let again = h.films && !s.may_film
+    kit.sheet(mut v, "access", s.sheet is .Access, 440.0, .Dismiss) { mut v =>
+        kit.card_name(mut v, access_says(h, again))
+        v.col("rows", ui.Box { gap: kit.NEAR }) { mut v =>
+            if h.lacks_film {
+                lacked(
+                    s,
+                    mut v,
+                    0,
+                    "Screen Recording",
+                    "record.circle",
+                    if again {
+                        "Allowed once Rolling opens again"
+                    } else if h.films {
+                        "Allowed"
+                    } else if h.asked_film {
+                        "Turn on Rolling in the list"
+                    } else {
+                        "Rolling can't film any windows"
+                    },
+                    h.films,
+                    h.asked_film,
+                )
+            }
+            if h.lacks_press {
+                lacked(
+                    s,
+                    mut v,
+                    1,
+                    "Accessibility",
+                    "cursorarrow.click",
+                    if h.presses {
+                        "Allowed"
+                    } else if h.asked_press {
+                        "Turn on Rolling in the list"
+                    } else {
+                        "Scripts can't click or type"
+                    },
+                    h.presses,
+                    h.asked_press,
+                )
+            }
+        }
+        kit.beside(mut v, "answers") { mut v =>
+            let all = h.films && h.presses
+            if !all { kit.button(mut v, "never", "Don't ask again", .Bare, .Hug, false, .Hi(.Never)) }
+            v.space()
+            if all && !again {
+                kit.button(mut v, "done", "Done", .Main(s.settings.accent), .Hug, false, .Hi(.Skip))
+            } else {
+                kit.button(mut v, "skip", if again { "Later" } else { "Skip" }, .Soft, .Hug, false, .Hi(.Skip))
+                if again {
+                    kit.button(
+                        mut v, "reopen", "Reopen Rolling", .Main(s.settings.accent), .Hug, s.job.is_some(), .Hi(.Reopen)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/// What is off, in a line.
+fn access_says(h: Hello, again: bool) -> str {
+    if !h.films && !h.presses {
+        "Screen Recording and Accessibility are off"
+    } else if !h.films {
+        "Screen Recording is off"
+    } else if !h.presses {
+        "Accessibility is off"
+    } else if again {
+        "Rolling has to open again"
+    } else {
+        "Everything is allowed"
+    }
+}
+
+/// One of them: what doesn't work while it is off, and the way to turn it on.
+fn lacked(s: State, mut v: ui.View<Msg>, which: u64, name: str, symbol: str, what: str, on: bool, asked: bool) {
+    v.row(name, ui.Box { h: .Fixed(kit.TALL), align: .Center, gap: kit.CLEAR }) { mut v =>
+        kit.mark(
+            mut v,
+            "mark",
+            if on { "checkmark.circle.fill" } else { symbol },
+            kit.BOLD,
+            kit.ink(if on { kit.GOOD } else { kit.SOFT }),
+        )
+        kit.about(mut v, name, what)
+        if !on {
+            kit.button(
+                mut v,
+                "allow",
+                if asked { "Open again" } else { "Turn on" },
+                if asked { .Soft } else { .Main(s.settings.accent) },
+                .Hug,
+                false,
+                .Hi(.Ask(which)),
+            )
+        }
+    }
+}
+
+/// What a newer version brings, and the way to have it.
+fn updating(s: State, mut v: ui.View<Msg>) {
+    let .Some(r) = s.news else { return }
+    let busy = s.updating is .Installing
+    kit.sheet(mut v, "updating", s.sheet is .Update, 400.0, .Dismiss) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Dismiss)
+        kit.card_name(mut v, "Rolling ${r.version}")
+        kit.words(mut v, "have", "You have ${rolling.VERSION}.", kit.TEXT, ui.FACE_REGULAR, kit.SOFT)
+        v.col("notes", ui.Box { gap: kit.NEAR }) { mut v =>
+            for i in 0..std.num.min(r.notes.len(), 8) { kit.prose(mut v, "note $i", r.notes[i], kit.INK) }
+        }
+        if busy { kit.progress(mut v, "rail", kit.inside(400.0), s.update_percent.to_f32() / 100.0, s.settings.accent) }
+        kit.beside(mut v, "answers") { mut v =>
+            if busy {
+                kit.words(
+                    mut v,
+                    "say",
+                    if s.update_percent < 99 {
+                        "Downloading ${s.update_percent}%"
+                    } else {
+                        "Checking and putting it in"
+                    },
+                    kit.TEXT,
+                    ui.FACE_REGULAR,
+                    kit.SOFT,
+                )
+                v.space()
+                kit.button(mut v, "stop", "Cancel", .Soft, .Hug, s.update_percent >= 99, .StopUpdate)
+            } else {
+                v.space()
+                kit.button(mut v, "skip", "Skip this version", .Bare, .Hug, false, .SkipUpdate)
+                kit.button(mut v, "later", "Later", .Soft, .Hug, false, .Dismiss)
+                kit.button(
+                    mut v,
+                    "go",
+                    "Update and reopen",
+                    .Main(s.settings.accent),
+                    .Hug,
+                    s.job.is_some() || s.talk.is_some() || s.updater.is_some(),
+                    .Update,
+                )
+            }
+        }
+    }
+}

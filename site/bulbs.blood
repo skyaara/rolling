@@ -8,9 +8,9 @@ namespace site
 pub struct Bulb { turn: f32 = 0.0, spin: f32 = 0.0, whole: bool = true }
 
 /// A piece of glass or a spark. Its place is on the page, so that it scrolls with it. `size` is a spark's
-/// heat, and `left` how many seconds it has.
+/// heat, and `left` how many seconds it has. `z` is how far it has come out from where it began, for the 3D model.
 @derive(Copy)
-pub struct Bit { x: f32, y: f32, vx: f32, vy: f32, turn: f32, spin: f32, size: f32, left: f32, long: f32 }
+pub struct Bit { x: f32, y: f32, vx: f32, vy: f32, turn: f32, spin: f32, size: f32, left: f32, long: f32, z: f32 = 0.0, vz: f32 = 0.0 }
 
 /// How it stands with the bulbs: how long they have been lit, how long ago two of them broke (less than
 /// nothing if they have not), and where; and the arc at a broken one, where to, and when the next is due.
@@ -22,11 +22,11 @@ const BULBS: u64 = 528
 const BOLTS: u64 = 552
 const GLASS: u64 = 576
 const SPARKS: u64 = 656
-const HEATS: u64 = 784
-const BOUNDS: u64 = 816
-const COUNTS: u64 = 820
+const HEATS: u64 = 912
+const BOUNDS: u64 = 976
+const COUNTS: u64 = 980
 const PIECES: u64 = 20
-const HOT: u64 = 32
+const HOT: u64 = 64
 
 /// How hard everything is pulled down, in points, and the third bulb's place behind the cards.
 const PULL: f32 = 1300.0
@@ -39,6 +39,9 @@ const CALM: f32 = 0.12
 const WHOLE: f32 = 9.5
 const BROKEN: f32 = 4.5
 const ROUND: f32 = 6.2832
+/// How far a piece can go in towards the wall, and out towards the cards.
+const DEEPEST: f32 = -42.0
+const NEAREST: f32 = 13.0
 
 /// Has them all whole again, the third held back.
 fn mend(mut s: Page) {
@@ -48,12 +51,23 @@ fn mend(mut s: Page) {
     s.sparks = []
 }
 
+/// How long a spark has, in seconds, and how long one would that began white hot. Most are gone at once, and only
+/// a few last until they land.
+fn burns(mut s: Page) -> (f32, f32) {
+    let some = chance(mut s)
+    let left = 0.18 + 0.62 * some * some
+    (left, left / (0.60 + 0.40 * chance(mut s)))
+}
+
+/// How much of its way a spark's tail is, in seconds. It is short, however fast that goes.
+fn tail_of(b: Bit) -> f32 { std.f32.min(0.013, 9.0 / std.f32.max(std.f32.hypot(b.vx, b.vy), 1.0)) }
+
 fn spark(mut s: Page, x: f32, y: f32, most: f32) {
     if s.sparks.len() >= HOT { return }
     let way = chance(mut s) * ROUND
-    let speed = most * (0.25 + 0.75 * chance(mut s))
-    let long = 0.45 + 0.75 * chance(mut s)
-    s.sparks.push(Bit { x, y, vx: cos(way) * speed, vy: sin(way) * speed - most * 0.35, turn: 0.0, spin: 0.0, size: 1.0, left: long, long })
+    let speed = most * (0.20 + 0.80 * chance(mut s))
+    let (left, long) = burns(mut s)
+    s.sparks.push(Bit { x, y, vx: cos(way) * speed, vy: sin(way) * speed - most * 0.12, turn: 0.0, spin: 0.0, size: 1.0, left, long, vz: (chance(mut s) - 0.7) * speed })
 }
 
 /// Two bulbs meet at `x`, `y`, the one that came going `vx`.
@@ -67,9 +81,9 @@ fn burst(mut s: Page, x: f32, y: f32, vx: f32, k: f32) {
         let speed = 40.0 + 230.0 * chance(mut s)
         let side = if i % 2 == 0 { 9.0 * k } else { -9.0 * k }
         let long = 4.5 + 2.0 * chance(mut s)
-        s.glass.push(Bit { x: x + side + cos(way) * 7.0 * k, y: y + sin(way) * 7.0 * k, vx: cos(way) * speed + vx * 0.32 * chance(mut s), vy: sin(way) * speed - 70.0, turn: way, spin: (chance(mut s) - 0.5) * 26.0, size: (2.6 + 4.6 * chance(mut s)) * k, left: long, long })
+        s.glass.push(Bit { x: x + side + cos(way) * 7.0 * k, y: y + sin(way) * 7.0 * k, vx: cos(way) * speed + vx * 0.32 * chance(mut s), vy: sin(way) * speed - 70.0, turn: way, spin: (chance(mut s) - 0.5) * 26.0, size: (2.6 + 4.6 * chance(mut s)) * k, left: long, long, vz: (chance(mut s) - 0.6) * speed })
     }
-    for _ in 0..24 { spark(mut s, x, y, 430.0) }
+    for _ in 0..56 { spark(mut s, x, y, 1150.0) }
 }
 
 /// The top of the next card under a place, or of the footer.
@@ -80,24 +94,31 @@ fn ground(p: Plan, x: f32, y: f32) -> f32 {
     next
 }
 
-/// Takes the pieces on. They bounce where they land, each time less.
-fn fly(all: Vec<Bit>, p: Plan, dt: f32, thick: f32, bounce: f32) -> Vec<Bit> {
+/// Takes the pieces on. They bounce where they land, each time less. `air` is how much that slows them: glass hardly,
+/// and a spark, which weighs next to nothing, almost at once.
+fn fly(all: Vec<Bit>, p: Plan, dt: f32, thick: f32, bounce: f32, air: f32) -> Vec<Bit> {
     let kept: Vec<Bit> = []
+    let slows = std.f32.exp(0.0 - dt * air)
     for one in all {
         let b = one
         b.left -= dt
         if b.left <= 0.0 { continue }
         let floor = ground(p, b.x, b.y) - thick
         let above = b.y <= floor + 2.0
-        b.vy += PULL * dt
-        b.vx *= std.f32.exp(0.0 - dt * thick)
+        b.vy = b.vy * slows + PULL * dt
+        b.vx *= slows
         b.x += b.vx * dt
         b.y += b.vy * dt
         b.turn += b.spin * dt
+        // The wall is behind it, and the cards are before it.
+        b.vz *= slows
+        b.z += b.vz * dt
+        if b.z < DEEPEST || b.z > NEAREST { b.z = std.f32.clamp(b.z, DEEPEST, NEAREST); b.vz *= 0.0 - bounce }
         if above && b.y > floor {
             b.y = floor
             b.vy = if b.vy > 60.0 { 0.0 - b.vy * bounce } else { 0.0 }
             b.vx *= 0.6
+            b.vz *= 0.6
             b.spin *= 0.45
         }
         if b.y < p.tall + 60.0 { kept.push(b) }
@@ -151,7 +172,7 @@ fn hanging(mut s: Page, p: Plan, now: f64, dt: f32, small: bool, mut out: [f32])
     // The third comes in on a curve. Its cord is as much longer as brings it level with the second as they meet.
     let last = std.f32.hypot(apart - WHOLE * 2.0 * k, long)
     let longs: [f32; 3] = [long, long, last]
-    let hook = p.brim + s.mould.casts[2].wide * three + (if small { three * 0.45 } else { three * 0.80 })
+    let hook = p.brim + s.mould.casts[2].wide * three + (if small { three * 0.45 } else { three * 0.80 + 58.0 })
     let low = from + long - s.down
     let warm = shines(mut s, 1, low, dt)
     if !s.still && warm <= 0.0 && (s.crash.lit > 0.0 || s.bulbs[2].turn == 0.0) { mend(mut s) }
@@ -222,18 +243,18 @@ fn hanging(mut s: Page, p: Plan, now: f64, dt: f32, small: bool, mut out: [f32])
     s.crash.arc *= std.f32.exp(0.0 - dt * 8.0)
     s.crash.next -= dt
     if s.crash.next <= 0.0 {
-        // Often at first, and later only now and then.
-        s.crash.next = if ago < 3.0 { 0.22 + 0.30 * chance(mut s) } else { 0.8 + 1.4 * chance(mut s) }
+        // Most often at first, and never long without one.
+        s.crash.next = if ago < 3.0 { 0.14 + 0.22 * chance(mut s) } else { 0.24 + 0.46 * chance(mut s) }
         s.crash.which = if chance(mut s) < 0.5 { 1 } else { 2 }
         let way = 0.4 + 2.3 * chance(mut s)
         let far = (20.0 + 20.0 * chance(mut s)) * k
         s.crash.to_x = cos(way) * far
         s.crash.to_y = sin(way) * far
         s.crash.arc = 1.0
-        for _ in 0..8 { spark(mut s, ends[s.crash.which].0, ends[s.crash.which].1, 210.0) }
+        for _ in 0..24 { spark(mut s, ends[s.crash.which].0, ends[s.crash.which].1, 620.0) }
     }
-    s.glass = fly(s.glass, p, dt, 1.2, 0.34)
-    s.sparks = fly(s.sparks, p, dt, 1.6, 0.42)
+    s.glass = fly(s.glass, p, dt, 1.2, 0.34, 0.6)
+    s.sparks = fly(s.sparks, p, dt, 0.8, 0.45, 6.0)
 
     let seed = std.f32.floor(std.f32.fract(now.to_f32() / 4.0) * 84.0)
     let jump = 1.0 - soft(0.25, 0.62, ago)
@@ -266,8 +287,8 @@ fn hanging(mut s: Page, p: Plan, now: f64, dt: f32, small: bool, mut out: [f32])
         let to = SPARKS + m * 4
         out[to] = h.x
         out[to + 1] = h.y - s.down
-        out[to + 2] = h.vx * 0.020
-        out[to + 3] = h.vy * 0.020
+        out[to + 2] = h.vx * tail_of(h)
+        out[to + 3] = h.vy * tail_of(h)
         out[HEATS + m] = h.left / h.long
         low = (std.f32.min(low.0, h.x), std.f32.min(low.1, h.y))
         high = (std.f32.max(high.0, h.x), std.f32.max(high.1, h.y))

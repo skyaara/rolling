@@ -1,0 +1,266 @@
+/// The Words page: narration, captions and how they look.
+namespace rolling.studio
+
+fn words_page(s: State, mut v: ui.View<Msg>) {
+    halves(s, mut v, { mut v => narration_settings(s, mut v) }, { mut v =>
+        chosen(s, mut v)
+        caption_list(s, mut v)
+        if s.look.captions { caption_style(s, mut v) }
+    }
+    )
+}
+
+/// The lines that are said, the next one, and the voice that says them.
+fn narration_settings(s: State, mut v: ui.View<Msg>) {
+    let speaking = s.talk.is_some()
+    fold(
+        s, mut v, "Narration", false, if s.edit.lines.is_empty() { "" } else { "${s.edit.lines.len()}" }
+    ) { mut v =>
+        for i in 0..s.edit.lines.len() {
+            let l = s.edit.lines[i].clone()
+            if s.typing == Typing.Line(i) { writing(s, mut v, "Save") } else {
+                let busy = speaking && (s.talking == "all" || s.talking == "line $i")
+                spoken(
+                    mut v,
+                    "line $i",
+                    heard_at(s, i),
+                    if busy { "Speaking" } else { l.text },
+                    s.pick == Pick.Line(i),
+                    .Take(.Line(i)),
+                )
+            }
+        }
+        if s.typing is .Fresh { writing(s, mut v, "Speak") } else if speaking && s.talking == "new" {
+            spoken(mut v, "new line", s.at, "Speaking", false, .Take(.Nothing))
+        } else {
+            kit.button(mut v, "add", "Say something at ${timer(s.at)}", .Soft, .Fixed(inner(s)), speaking, .AddLine)
+        }
+        let voice = "Best voice on this Mac"
+        if rolling.eleven.is_theirs(s.settings.voice) { voice = "An ElevenLabs voice" }
+        for x in s.voices { if x.id == s.settings.voice { voice = x.name.clone() } }
+        kit.setting(mut v, "Voice") { mut v =>
+            kit.opener(
+                mut v, "voice", "Voice", voice, "", field(s), hangs(s, "voices")
+            ) { at => .Unroll(.Voices, at) }
+        }
+        if rolling.eleven.is_theirs(s.settings.voice) { hint(mut v, "Your words are sent to ElevenLabs") }
+        kit.knob(mut v, "Pace", "${tenths(s.settings.pace)}×", kit.Slide {
+            value: s.settings.pace, low: 0.6, high: 1.6, step: 0.05, usual: .Some(1.0), width: track(s)
+        }) { x => .Pace(x) }
+        kit.knob(mut v, "Volume", loud_as(if s.look.voice { s.look.voice_level } else { 0.0 }), kit.Slide {
+            value: if s.look.voice { s.look.voice_level } else { 0.0 }
+            high: 2.0
+            step: 0.01
+            usual: .Some(1.0)
+            width: track(s)
+        }) { x =>
+            .Loud(2, x)
+        }
+        if s.edit.lines.len() > 0 {
+            v.row("all", ui.Box { h: .Fixed(kit.ROW), gap: kit.NEAR }) { mut v =>
+                kit.button(
+                    mut v,
+                    "again",
+                    if speaking && s.talking == "all" { "Speaking" } else { "Say all again" },
+                    .Soft,
+                    .Fill,
+                    speaking,
+                    .Revoice,
+                )
+                kit.button(mut v, "none", "Remove all", .Soft, .Fill, speaking, .Silence)
+            }
+        }
+    }
+}
+
+/// The captions nobody says, and the way to get them from the sound.
+fn caption_list(s: State, mut v: ui.View<Msg>) {
+    let speaking = s.talk.is_some()
+    fold(s, mut v, "Captions", false, if s.look.captions { "Shown" } else { "Hidden" }) { mut v =>
+        switch(mut v, "Show captions", s.look.captions, "captions")
+        for i in 0..s.edit.captions.len() {
+            let c = s.edit.captions[i].clone()
+            if rolling.words.is_said(s.edit.lines, c) { continue }
+            if s.typing == Typing.Caption(i) {
+                writing(s, mut v, "Save")
+            } else {
+                spoken(
+                    mut v, "caption $i", plays_at(s, c.start), c.text, s.pick == Pick.Caption(i), .Take(.Caption(i))
+                )
+            }
+        }
+        kit.button(
+            mut v,
+            "from sound",
+            if speaking && s.talking == "sound" { "Listening" } else { "Captions from the sound" },
+            .Soft,
+            .Fixed(inner(s)),
+            speaking,
+            .Hear,
+        )
+        hint(mut v, if s.eleven { "The sound is sent to ElevenLabs" } else { "This needs an ElevenLabs key" })
+    }
+}
+
+fn caption_style(s: State, mut v: ui.View<Msg>) {
+    let usual = plain_look()
+    fold(
+        s,
+        mut v,
+        "Caption style",
+        false,
+        font_called(s.look.caption_font),
+    ) { mut v =>
+        let places: Vec<str> = [p.0.clone() for p in rolling.look.PLACES]
+        choose(
+            s,
+            mut v,
+            "place",
+            "Position",
+            places,
+            match s.look.caption_place { .Bottom => 0, .Top => 1, .Below => 2, .Above => 3, .Spot => 4 },
+        ) { i =>
+            .Put("caption-place", rolling.look.plain(rolling.look.PLACES[i].0))
+        }
+        if s.look.caption_place is .Spot {
+            v.row("hint", ui.Box { h: .Fixed(kit.ROW), align: .Center }) { mut v =>
+                kit.words(
+                    mut v, "say", "Drag on the video to move captions", kit.TEXT, ui.FACE_REGULAR, kit.SOFT
+                )
+            }
+        }
+        knob(
+            s,
+            mut v,
+            "Size",
+            kit.share(s.look.caption_size / usual.caption_size),
+            s.look.caption_size,
+            usual.caption_size,
+            0.02,
+            0.08,
+            0.001,
+            "caption-size",
+        )
+        kit.setting(mut v, "Font") { mut v =>
+            kit.opener(
+                mut v,
+                "font",
+                "Font",
+                font_called(s.look.caption_font),
+                "",
+                field(s),
+                hangs(s, "caption fonts"),
+            ) { at =>
+                .Unroll(.Fonts, at)
+            }
+        }
+        let weights: Vec<str> = [f.clone() for f in FACES]
+        choose(s, mut v, "weight", "Weight", weights, s.look.caption_weight) { i =>
+            .Put("caption-weight", rolling.look.plain(rolling.look.WEIGHTS[i].0))
+        }
+        caption_colours(s, mut v)
+        let mixing = s.well.starts_with("caption")
+        mixer(s, mut v, mixing)
+        knob(
+            s,
+            mut v,
+            "Plate",
+            if s.look.caption_solid < 0.01 { "Off" } else { kit.share(s.look.caption_solid) },
+            s.look.caption_solid,
+            usual.caption_solid,
+            0.0,
+            1.0,
+            0.01,
+            "caption-solid",
+        )
+        knob(
+            s,
+            mut v,
+            "Next words",
+            kit.share(s.look.caption_ahead),
+            s.look.caption_ahead,
+            usual.caption_ahead,
+            0.0,
+            1.0,
+            0.01,
+            "caption-ahead",
+        )
+    }
+}
+
+fn caption_colours(s: State, mut v: ui.View<Msg>) {
+    kit.setting(mut v, "Colours") { mut v =>
+        v.row("wells", ui.Box { gap: kit.NEAR }) { mut v =>
+            kit.swatch(
+                mut v,
+                "Words",
+                s.look.caption_color,
+                s.look.caption_color,
+                s.well == "caption-color",
+                well_w(s),
+                .Well("caption-color"),
+            )
+            kit.swatch(
+                mut v,
+                "Word being said",
+                s.look.caption_lit,
+                s.look.caption_lit,
+                s.well == "caption-lit",
+                well_w(s),
+                .Well("caption-lit"),
+            )
+            kit.swatch(
+                mut v,
+                "Plate",
+                s.look.caption_plate,
+                s.look.caption_plate,
+                s.well == "caption-plate",
+                well_w(s),
+                .Well("caption-plate"),
+            )
+        }
+    }
+}
+
+/// When a moment plays in the video, or less than nothing when it was cut.
+fn plays_at(s: State, t: f64) -> f64 {
+    if s.player.is_empty() || !s.player[0].time.shows(t) { -1.0 } else { s.player[0].time.video(t) }
+}
+
+/// When a line is heard, in the same way.
+fn heard_at(s: State, i: u64) -> f64 {
+    if s.player.is_empty() { -1.0 } else { rolling.words.heard_at(s.edit, s.player[0].time, i) ?? -1.0 }
+}
+
+/// A line that is said or shown, and when.
+fn spoken(mut v: ui.View<Msg>, key: str, t: f64, text: str, on: bool, move msg: Msg) {
+    v.stack("$key row", ui.Box { h: .Fixed(kit.ROW) }) { mut v =>
+        let k = ui.clamp01(v.spring("on", if on { 1.0 } else { 0.0 }, kit.touch()))
+        v.rect("chosen", ui.Box {
+            h: .Fill, style: v.style(ui.Style { radius: kit.ROUND, bg: .Some(kit.mix(kit.PIT, kit.HELD, k)) })
+        })
+        kit.line(mut v, key, text, on, kit.ROW, .None, move msg) { mut v =>
+            kit.column(mut v, "when", if t < 0.0 { "Cut" } else { timer(t) }, 42.0, .Left, kit.SOFT)
+            kit.cut(mut v, "text", text, kit.TEXT, ui.FACE_REGULAR, kit.INK)
+        }
+    }
+}
+
+/// A field for a line's words, with its answers under it.
+fn writing(s: State, mut v: ui.View<Msg>, yes: str) {
+    kit.field(mut v, "field", "Words", s.field, .Fixed(inner(s))) { move c => .Typed(move c) }
+    v.row("field answers", ui.Box { h: .Fixed(kit.ROW), gap: kit.NEAR }) { mut v =>
+        if !(s.typing is .Fresh) { kit.button(mut v, "remove", "Remove", .Soft, .Hug, false, .Remove) }
+        v.space()
+        kit.button(mut v, "leave", "Cancel", .Bare, .Hug, false, .Dismiss)
+        kit.button(
+            mut v,
+            "accept",
+            yes,
+            .Main(s.settings.accent),
+            .Hug,
+            s.typing is .Fresh && s.field.value.trim().is_empty(),
+            .Accept,
+        )
+    }
+}

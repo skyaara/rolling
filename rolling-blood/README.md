@@ -2,7 +2,7 @@
 
 Films one Mac app window and turns it into a polished video: a background, a camera that moves in on
 clicks, a smooth pointer, captions and the app's own sound. Every line is
-[Blood](https://github.com/anomalyco/blood) 0.0.20. There is no Swift, C or Objective-C.
+[Blood](https://github.com/anomalyco/blood) 0.0.22. There is no Swift, C or Objective-C.
 
 Needs macOS 15 or later, with Screen Recording turned on. Scripts also need Accessibility.
 
@@ -19,8 +19,12 @@ app/bundle.sh          # the app, built small: --opt z --lto full
 the middle, and how it looks is on the right. What you see there is drawn by the same code that
 makes the finished video.
 
+Recordings are kept in `Documents/Rolling`. macOS asks once whether Rolling may use Documents, when the
+welcome is over. With iCloud's Desktop & Documents turned on, recordings there are uploaded too; Settings,
+or `./rolling folder set DIR`, puts them somewhere else.
+
 The first time, it shows what it can do and then sets itself up: the two permissions and the skill
-for coding agents. From there you can open a demo in the Studio, or hand a first request to
+for coding agents. From there you can open a sample in the Studio, or hand a first request to
 Claude, Codex or Cursor, which open with it typed in but not sent. For OpenCode it is copied. The video
 your agent makes then opens in the Studio.
 
@@ -28,8 +32,8 @@ The `rolling` command needs no step of its own. The first time the app opens fro
 it puts the command in `~/.local/bin`, and adds a line to your shell's settings if new terminal windows
 wouldn't look there. `rolling uninstall-cli` takes it out again, and it then stays out.
 
-A recording says **New** until you open it, and **Rendered** once it has a video. The demo always comes
-with Rolling: **File > Open the demo** puts a fresh copy in your recordings if you threw it away.
+A recording says **New** until you open it, and **Rendered** once it has a video. The sample always comes
+with Rolling: **File > Open the sample** puts a fresh copy in your recordings if you threw it away.
 
 Pictures and shaders you add for a background stay there to pick again, each with a × that removes it.
 Settings > Your files lists them with your fonts and presets. Removing a shader, font or preset from
@@ -38,7 +42,8 @@ Rolling's own folder moves it to the Trash. A file kept anywhere else is only ta
 - **New recording** lists the windows on this desktop. Pick one or several, or the whole screen,
   press Film, then Stop. Several windows are filmed together in a row, a column, a grid or as they are.
 - **Scene, Camera, Motion and Words** hold the background, frame and effects, the 3D camera, zooms and
-  the pointer, and captions and narration. The menu above them holds presets, including your own.
+  the pointer, and captions and narration. The menu above them holds your presets: looks you saved, each
+  with a note about what it is for. Rolling comes with none.
 - **Render video**, at the bottom right, saves the video next to the recordings. **Export** above it
   opens the format, quality, frame rate and sound. With the settings hidden, both are in a bar under
   the timeline.
@@ -73,7 +78,8 @@ moment go one above the other. Drag the edge of the timeline, of any lane, or of
   filled with a moving shader, stand in the 3D scene, or go behind the window.
 - **Music** shows its beats on the timeline, and *Move everything to the beat* puts cuts, titles, cameras
   and zooms on them. The shaders `blood` and `murk` pulse with it.
-- **Clips** can take over with liquid that pours over the picture, a dive through it, or a whip.
+- **Clips** can take over with liquid that pours over the picture, a dive through it, a whip or a burn, or with a
+  cut of your own: a shader that is handed both pictures. *Your own shader…* is at the end of *Comes in*.
 - **Camera** stands a 3D camera around the window. Drag the video, or the small room, to go round it;
   scroll to come closer. Eight ready-made places are there, and sliders for the angle, position, size
   and lens. A camera move does the same for a stretch of the video, with its own time and curve.
@@ -115,7 +121,8 @@ t.change({ size: 0.12, metal: 1 })
 for (const c of video().clicks) zoom({ from: c.at - 0.3, to: c.at + 1, x: c.x, y: c.y })
 ```
 
-`--sheet` puts frames from the whole video on one picture, so an agent can look at its work.
+`--sheet` puts frames from the whole video on one picture, so an agent can look at its work. `edit` takes it
+too, so one command makes the changes and shows them, and with `--try` nothing is saved.
 `./rolling help edit` has the rest.
 
 ### Filming part of it again
@@ -139,7 +146,9 @@ them. *Move unused files to the Trash* in Settings, or `./rolling settings clean
 
 An app that can draw its contents larger can be filmed with more pixels, so close-ups stay sharp:
 `--zoomed 2`, or `zoomed 2` in a script, films a window at 2 times its size and treats it as its usual
-one. On a Retina Mac that is 4 pixels to a point. A hidden display is used when no screen has room.
+one. On a Retina Mac that is 4 pixels to a point. With several
+screens, a window that is given a size goes to the sharpest one with room for it. A hidden display is used
+when none has.
 
 ### ElevenLabs
 
@@ -226,9 +235,9 @@ Stay on the window's desktop while filming. If you swipe away, the video is blan
 
 ## Voices
 
-Narration uses Kokoro when its files are in `~/Library/Application Support/Rolling/kokoro`, or where
-`ROLLING_KOKORO` says. Otherwise it uses the Mac's own voices. `./rolling voices` lists both. The first
-line after a new build can take about 20 seconds, while macOS prepares the voices.
+Narration uses Kokoro when its files are in `~/Library/Application Support/Rolling/kokoro`. Otherwise it
+uses the Mac's own voices. `./rolling voices` lists both. The first line after a new build can take about
+20 seconds, while macOS prepares the voices.
 
 ## The app, and updates
 
@@ -243,19 +252,26 @@ unsigned build can't update itself.
 | Folder | What is in it |
 |---|---|
 | `src/main.blood` | Picks the command, or opens the app |
-| `src/commands/` | Every command, the ones that edit, their help, stopping and status, and the coding agents on this Mac |
-| `src/scripts/` | Psychoscript: what a script can say, and performing its steps in other apps |
-| `src/filming/` | Films windows, with the pointer beside them: limits, the pill, the border, the hidden 2x display |
-| `src/recording/` | A recording on disk: what happened, what was changed, how it looks, and Rolling's settings |
-| `src/picture/` | Draws a frame, for the Studio and the finished video alike: shaders, titles, captions, the 3D camera |
-| `src/sound/` | Narration, Kokoro's voices, ElevenLabs, music and its beats |
-| `src/studio/` | The Studio and the welcome |
-| `src/system/` | Every macOS function the app calls, menus, work in the background, and updates |
+| `src/commands/` | Every command and its help. `film/` is filming, `edits/` is changing a recording |
+| `src/scripts/` | Psychoscript: `program/` runs one, `script/` is what it can say, `actor/` does it in other apps |
+| `src/filming/` | Films windows, with the pointer beside them: `capture/`, limits, the pill, the border, the hidden 2x display |
+| `src/recording/` | A recording on disk: what happened, what was changed, and how it looks, which is `look/` |
+| `src/picture/` | Draws a frame, for the Studio and the finished video alike: `scene/` puts it together, `shaders/`, `words/` for titles and captions, `video/` for playing and exporting |
+| `src/sound/` | Narration, Kokoro's voices in `kokoro/`, ElevenLabs in `eleven/`, music and its beats |
+| `src/studio/` | The Studio: `panes/` is what is on screen, `settings/` the panel, `timeline/`, and `welcome/` |
+| `src/system/` | The menu bar, windows and panels in `bar/`, work in the background, and updates |
 | `src/proofs/` | What is proved or checked at length. `VERIFICATION.md` says what, and how far it goes |
-| `packages/kit/` | The design system: colours, sizes, controls, and the pages of `rolling kit` that show them |
+| `packages/kit/` | The design system: colours, sizes, and the controls in `parts/` |
+| `packages/mac/` | Every macOS function the app calls, and no decisions |
+| `packages/phonemes/` | Turns written English into the sounds a voice says. It can't reach files or the network |
 | `packages/skill/` | The page that teaches agents to use Rolling, which the site has too |
 | `packages/psychoscript/` | Runs Psychoscript |
+| `packages/showcase/` | A program that shows every part of the kit: `tools/showcase.sh`. It is never part of the app |
 | `app/` | Makes the Mac app: `app/bundle.sh rolling` |
-| `app/film/` | The scripts that film and cut the clips in the welcome and on the site, and the demo: `app/film/film.sh rolling shoot`, then `cut` |
+| `app/film/` | The scripts that film and cut the clips in the welcome and on the site, and the sample: `app/film/film.sh rolling shoot`, then `cut`; `sample` films and cuts the sample |
+| `tools/` | For working on Rolling: `format.py` lays the source out, `showcase.sh` opens the kit's pages |
 
-Tests are beside what they test, in `*_tests.blood`.
+Tests are beside what they test, in `*_tests.blood`. A folder within one of these has the same namespace as
+the folder it is in, so its files see each other's names.
+
+Source is laid out by `python3 tools/format.py FILES`: a statement a line, and no line past 120.

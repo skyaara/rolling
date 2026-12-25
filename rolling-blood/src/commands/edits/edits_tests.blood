@@ -1,0 +1,183 @@
+namespace rolling.cli
+
+fn step(name: str) -> Step { Step { edit: name.clone(), look: "" } }
+
+test "undo and redo go through what commands did" {
+    let all = Steps {}
+    all.before(step("a"))
+    all.left = [step("b")]
+    assert all.go(step("b"), false) == .Some(step("a"))
+    all.left = [step("a")]
+    assert all.go(step("a"), false) == .None
+    assert all.go(step("a"), true) == .Some(step("b"))
+}
+
+test "undo never goes past what was done in the Studio" {
+    let all = Steps {}
+    all.before(step("a"))
+    all.left = [step("b")]
+    // Changed by hand to "c". That is undone first, and can be put back.
+    assert all.go(step("c"), false) == .Some(step("b"))
+    all.left = [step("b")]
+    assert all.go(step("b"), true) == .Some(step("c"))
+    all.left = [step("c")]
+    assert all.go(step("c"), false) == .Some(step("b"))
+    all.left = [step("b")]
+    assert all.go(step("b"), false) == .Some(step("a"))
+}
+
+test "a command after work in the Studio keeps both as steps" {
+    let all = Steps {}
+    all.before(step("a"))
+    all.left = [step("b")]
+    all.before(step("c"))
+    all.left = [step("d")]
+    assert all.go(step("d"), false) == .Some(step("c"))
+    all.left = [step("c")]
+    assert all.go(step("c"), false) == .Some(step("b"))
+}
+
+fn asked(args: Vec<str>) -> Shots needs { std.sys.Env } fails { Usage } {
+    let w = read(args)?
+    let s = w.shots("")?
+    w.done()?
+    s
+}
+
+test "pictures are asked for the same way of a video and of changes to it" {
+    provide { std.sys.Host } {
+        assert !asked(["last"])?.any()
+        let s = asked(["last", "--sheet", "all.png", "--from", "4", "--to", "7", "--frames", "6"])?
+        assert s.any() && s.sheet == "all.png" && s.count == 6 && s.from == 4.0 && s.until == 7.0
+        assert asked(["last", "--frame", "0"])?.any()
+        let both = asked(["last", "--frame", "3", "--sheet", "all.png"])?
+        assert both.at == "3" && both.sheet == "all.png"
+        let wrong: Vec<Vec<str>> = [
+            ["last", "--from", "2"], ["last", "--sheet", "a.png", "--from", "5", "--to", "5"]
+            ["last", "--sheet", "a.png", "--frames", "0"], ["last", "--sheet", "a.png", "--sheets", "b"]
+            ["last", "--sheet", "--try"]
+        ]
+        for args in wrong { assert (try asked(args)).is_err() }
+        // Where one moment goes is read by whoever asks, and may not be an option either.
+        let w = read(["last"])?
+        assert (try w.shots("--try")).is_err()
+    }
+}
+
+test "--try takes no value, so what follows it is still read" {
+    let w = read(["last", "--try", "changes.js"])?
+    assert w.has("try") && w.values == ["last", "changes.js"]
+}
+
+test "a line is missed only when it isn't heard after all the changes" {
+    let line = rolling.track.Line { t: 3.0, text: "one two", voice: "v", file: "say-1.caf", seconds: 1.0 }
+    let track = rolling.track.Track { app: "", width: 100.0, height: 100.0, seconds: 10.0, samples: [], captions: [] }
+    let look = rolling.look.Look {}
+    let edit = rolling.edit.Edit { lines: [line] }
+    let o = Open {
+        dir: "/v/One.take"
+        track: track.clone()
+        edit: edit.clone()
+        look: look.clone()
+        time: rolling.clock.of(track, edit, look)
+    }
+    o.name_all()
+    let was = o.voiced()
+    assert was.len() == 1
+    assert rolling.clock.cut_out(mut o.edit, 2.0, 4.0, track, look)
+    o.moved()
+    assert o.voiced().is_empty()
+    o.edit.lines[0].t = 5.0
+    o.moved()
+    assert o.voiced() == was
+}
+
+test "a title needs something to read" {
+    let track = rolling.track.Track { app: "", width: 100.0, height: 100.0, seconds: 10.0, samples: [], captions: [] }
+    provide { std.sys.Host } {
+        for text in [" ", "\n\n", "\t"] {
+            let o = Open {
+                dir: "/v/One.take"
+                track: track.clone()
+                edit: rolling.edit.Edit {}
+                look: rolling.look.Look {}
+                time: rolling.clock.of(track, rolling.edit.Edit {}, rolling.look.Look {})
+            }
+            let w = Words { values: ["One", text.clone()], options: [("at", "1")] }
+            let made: Option<()> = try title(mut o, mut w)
+            assert made.is_none()
+            assert o.edit.titles.is_empty()
+        }
+    }
+}
+
+test "a clip comes in the way that was asked for, or it is said why not" {
+    provide { std.sys.Host } {
+        provide { std.sys.MemFs } {
+            std.sys.Fs.make_dir_all("/w")?
+            std.sys.write_text(
+                "/w/tear.wgsl",
+                "struct Params {\n  // @range(0, 1) default(0.3)\n  soft: f32,\n}\nfn shade(uv: vec2f, px: vec2f) -> vec4f { return mix(before(uv), after(uv), progress() * params.soft); }\n",
+            )?
+            std.sys.write_text(
+                "/w/ground.wgsl", "fn shade(uv: vec2f, px: vec2f) -> vec4f { return vec4f(uv, 0.0, 1.0); }\n"
+            )?
+            std.sys.write_text(
+                "/w/wrong.wgsl", "fn shade(uv: vec2f, px: vec2f) -> vec4f { return before(uv) + nope; }\n"
+            )?
+            let c = rolling.edit.Clip { from: 0.0, to: 4.0 }
+            assert comes(mut c, ["--join", "Whip"])? && c.join is .Whip && c.crossed().is_empty()
+            assert comes(mut c, ["--join", "/w/tear.wgsl", "--join.soft", "0.8", "--join-time", "0.9"])?
+            assert c.crossed() == "/w/tear.wgsl"
+                && c.join_tuned.len() == 1
+                && c.join_tuned[0].value == "0.8"
+                && c.join_time == 0.9
+            // A setting by itself changes only that, and another shader starts afresh.
+            assert !comes(mut c, ["--join.soft", "0.2"])? && c.join_tuned.len() == 1 && c.join_tuned[0].value == "0.2"
+            assert comes(mut c, ["--join", "burn", "--join.color", "#0000FF"])?
+                && c.join_color == 0x0000FF
+                && c.join_tuned.is_empty()
+            assert !comes(mut c, ["--join-color", "#FF0000"])? && c.join_color == 0xFF0000
+            assert comes(mut c, ["--join", "burn"])? && c.crossed() == "burn" && c.join_tuned.is_empty()
+            // It is kept with the recording.
+            assert std.json.decode<rolling.edit.Clip>(std.json.encode(c))? == c
+            for x in [
+                ("ripped", "or a shader of your own"), ("/w/gone.wgsl", "no shader at"), ("aura", "a background")
+                ("lens", "an effect"), ("/w/ground.wgsl", "a background"), ("/w/wrong.wgsl", "a mistake")
+            ] {
+                let why = try {
+                    let e = c.clone()
+                    let _ = comes(mut e, ["--join", x.0.clone()])?
+                    ""
+                } catch {
+                    Usage { why } => why
+                }
+                assert why.contains(x.1)
+            }
+            assert (
+                try {
+                    let d = rolling.edit.Clip { from: 0.0, to: 4.0 }
+                    let _ = comes(mut d, ["--join.soft", "1"])?
+                    ""
+                } catch {
+                    Usage { why } => why
+                }
+            ).contains("shader of its own")
+            assert (
+                try {
+                    let d = rolling.edit.Clip { from: 0.0, to: 4.0 }
+                    let _ = comes(mut d, ["--join", "burn", "--join.nope", "1"])?
+                    ""
+                } catch {
+                    Usage { why } => why
+                }
+            ).contains("nope")
+        }
+    }
+}
+fn comes(mut c: rolling.edit.Clip, args: Vec<str>) -> bool needs { std.sys.Env, std.sys.Fs } fails { Usage } {
+    let w = read(args)?
+    let some = joined_by(mut c, mut w)?
+    w.done()?
+    some
+}

@@ -43,7 +43,12 @@ fn lock() -> str needs { std.sys.Env } { std.path.join(rolling.settings.home(), 
 fn is_held() -> bool needs { std.sys.Env, std.sys.Fs } {
     try {
         let fd = std.sys.Fs.open(lock(), .ReadWrite)?
-        let held = try { std.sys.Fs.lock(fd, .RangeTestExclusive { start: 0, len: 1 })?; false } catch { std.sys.IoError { .. } => true }
+        let held = try {
+            std.sys.Fs.lock(fd, .RangeTestExclusive { start: 0, len: 1 })?
+            false
+        } catch {
+            std.sys.IoError { .. } => true
+        }
         std.sys.Fs.close(move fd)?
         held
     } catch { std.sys.IoError { .. } => false }
@@ -86,7 +91,10 @@ pub fn read(text: str) -> Order {
     let cut = text.find(" ") ?? text.len()
     let o = Order { what: text[0..cut].clone(), text: text[cut..text.len()].trim().clone() }
     if o.what == "zoom" {
-        if o.text == "out" { o.what = "out"; return o }
+        if o.text == "out" {
+            o.what = "out"
+            return o
+        }
         let parts = o.text.split(" ")
         o.scale = rolling.numbers.parse(parts[0]) ?? 0.0
         if parts.len() > 1 { o.seconds = rolling.numbers.parse(parts[1]) ?? 0.0 }
@@ -120,7 +128,9 @@ pub fn doing(step: str) needs { std.sys.Env, std.sys.Fs } { std.sys.write_text(s
 pub fn step() -> str needs { std.sys.Env, std.sys.Fs } { std.sys.Fs.read_text(step_file()) ?? "" }
 
 /// Leaves word for the app window. Losing one update is harmless; the next replaces it.
-pub fn report(path: str, word: str) needs { std.sys.Fs } { if !path.is_empty() { std.sys.Fs.write_atomic(path, std.bytes.of_str(word)) ?? () } }
+pub fn report(path: str, word: str) needs { std.sys.Fs } {
+    if !path.is_empty() { std.sys.Fs.write_atomic(path, std.bytes.of_str(word)) ?? () }
+}
 
 pub extern service Signals {
     fn next(set: u64, out: u64) -> i32 = "sigwait"
@@ -174,14 +184,23 @@ pub struct Busy { pub why: str }
 pub linear struct Turn { fd: std.os.Fd }
 
 /// Says that this program is filming. Only one may at a time.
-pub fn begin(app: str, folder: str, limit: f64) -> Turn needs { rolling.mac.C, std.sys.Env, std.sys.Fs } fails { Busy, std.sys.IoError } {
+pub fn begin(
+    app: str, folder: str, limit: f64
+) -> Turn needs { rolling.mac.C, std.sys.Env, std.sys.Fs } fails { Busy, std.sys.IoError } {
     begin_as(rolling.mac.C.my_pid().to_i64(), app, folder, limit, rolling.mac.C.wall(0))?
 }
 
-fn begin_as(pid: i64, app: str, folder: str, limit: f64, at: i64) -> Turn needs { std.sys.Env, std.sys.Fs } fails { Busy, std.sys.IoError } {
+fn begin_as(
+    pid: i64, app: str, folder: str, limit: f64, at: i64
+) -> Turn needs { std.sys.Env, std.sys.Fs } fails { Busy, std.sys.IoError } {
     std.sys.Fs.make_dir_all(orders())?
     let fd = std.sys.Fs.open(lock(), .ReadWriteCreate)?
-    let mine = try { std.sys.Fs.lock(fd, .RangeExclusive { start: 0, len: 1 })?; true } catch { std.sys.IoError { .. } => false }
+    let mine = try {
+        std.sys.Fs.lock(fd, .RangeExclusive { start: 0, len: 1 })?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
     if !mine {
         std.sys.Fs.close(move fd) ?? ()
         let who = if now() is .Some(n) { " ${n.app}" } else { "" }
@@ -199,10 +218,14 @@ fn begin_as(pid: i64, app: str, folder: str, limit: f64, at: i64) -> Turn needs 
 }
 
 /// Leaves word of how it's going. Losing one is harmless; the next replaces it.
-pub fn tell(n: Now) needs { std.sys.Env, std.sys.Fs } { std.sys.Fs.write_atomic(file(), std.bytes.of_str(std.json.encode(n))) ?? () }
+pub fn tell(n: Now) needs { std.sys.Env, std.sys.Fs } {
+    std.sys.Fs.write_atomic(file(), std.bytes.of_str(std.json.encode(n))) ?? ()
+}
 
 /// Leaves word that it has got to `phase`, and which folder it is in once that is known.
-pub fn reached(phase: str, percent: u64 = 0, folder: str = "", rounds: Vec<f64> = []) needs { rolling.mac.C, std.sys.Env, std.sys.Fs } {
+pub fn reached(
+    phase: str, percent: u64 = 0, folder: str = "", rounds: Vec<f64> = []
+) needs { rolling.mac.C, std.sys.Env, std.sys.Fs } {
     let .Some(n) = now() else { return }
     if phase == "filming" { n.began = rolling.mac.C.wall(0) }
     if !folder.is_empty() { n.folder = folder.clone() }
@@ -235,7 +258,11 @@ fn put(at: u64, from: i64, to: i64, text: str) needs { std.sys.Env, std.sys.Fs }
 /// What an order's file is called. The moment is always as wide, so names in order are also orders
 /// in order.
 fn order_name(at: u64, n: u64, from: i64, to: i64) -> str { "${wide(at, 20)}-${wide(n, 6)}-$from-for-$to.txt" }
-fn wide(n: u64, digits: u64) -> str { let s = "$n"; while s.len() < digits { s = "0$s" }; s }
+fn wide(n: u64, digits: u64) -> str {
+    let s = "$n"
+    while s.len() < digits { s = "0$s" }
+    s
+}
 
 /// Takes the orders waiting for `me`, oldest first.
 pub fn taken(me: i64) -> Vec<str> needs { std.sys.Env, std.sys.Fs } {

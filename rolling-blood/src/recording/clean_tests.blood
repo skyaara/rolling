@@ -1,3 +1,4 @@
+/// Which files of a recording count as unused, and sizes in words.
 namespace rolling.clean
 
 fn put(name: str, text: str) needs { std.sys.Fs } { std.sys.write_text("/r/One.take/$name", text) ?? () }
@@ -5,7 +6,12 @@ fn put(name: str, text: str) needs { std.sys.Fs } { std.sys.write_text("/r/One.t
 test "only files nothing uses or could bring back are unused" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/r/One.take")?
-        for f in ["say-1.caf", "say-2.caf", "say-3.caf", "in-1.mp4", "in-2.png", "recording.mov", "before.png", "notes-1.caf", ".edit.json.blood-tmp-1-2", "in-x.mp4", "say-4.wav"] { put(f, "sound") }
+        for f in [
+            "say-1.caf", "say-2.caf", "say-3.caf", "in-1.mp4", "in-2.png", "recording.mov", "before.png", "notes-1.caf"
+            ".edit.json.blood-tmp-1-2", "in-x.mp4", "say-4.wav"
+        ] {
+            put(f, "sound")
+        }
         put("track.json", "{\"lines\":[{\"file\":\"say-1.caf\"}]}")
         put("edit.json", "{\"clips\":[{\"file\":\"in-1.mp4\"}]}")
         // As it is kept, inside text of its own.
@@ -30,4 +36,9 @@ test "nothing is unused when what uses it can't be read" {
     }
 }
 
-test "how much, in words" { assert weight(0) == "0 KB" && weight(1) == "1 KB" && weight(4_425_608) == "4.4 MB" && weight(2_100_000_000) == "2.1 GB" }
+test "how much, in words" {
+    assert weight(0) == "0 KB"
+        && weight(1) == "1 KB"
+        && weight(4_425_608) == "4.4 MB"
+        && weight(2_100_000_000) == "2.1 GB"
+}

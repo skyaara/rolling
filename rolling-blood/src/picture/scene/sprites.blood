@@ -1,0 +1,82 @@
+/// Small pictures drawn once and laid over many frames: the pointer, and the light under a click.
+namespace rolling.image
+
+/// A drawn picture and where its anchor is, both in pixels from the bottom left.
+@derive(Copy)
+pub struct Sprite {
+    pub image: rolling.mac.Obj
+    pub w: f64
+    pub h: f64
+    pub ax: f64
+    pub ay: f64
+}
+
+pub fn canvas(w: u64, h: u64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    // Premultiplied alpha, last.
+    rolling.mac.C.bitmap(0, w, h, 8, 0, space(), 1)
+}
+
+pub fn finish(ctx: rolling.mac.Obj, w: u64, h: u64, ax: f64, ay: f64) -> Sprite needs { rolling.mac.C } {
+    let cg = rolling.mac.C.bitmap_image(ctx)
+    let image = rolling.mac.C.with(rolling.mac.C.class(c"CIImage"), rolling.mac.C.sel(c"imageWithCGImage:"), cg)
+    let kept = rolling.mac.C.retain(image)
+    rolling.mac.C.cf_release(cg)
+    rolling.mac.C.cf_release(ctx)
+    Sprite { image: kept, w: w.to_f64(), h: h.to_f64(), ax, ay }
+}
+
+/// Colours for more pointers than one, so they can be told apart. The first is the usual black.
+const HANDS: [u64; 5] = [0x0D0D0F, 0x2E7AF5, 0xE8573C, 0x17A378, 0xD9991F]
+
+/// The arrow pointer, `size` pixels tall. Its anchor is the tip.
+pub fn arrow(size: f64, hand: u64) -> Sprite needs { rolling.mac.C } {
+    let k = size / 20.0
+    let pad = 3.0 * k
+    let w = std.f64.ceil(14.0 * k + pad * 2.0).to_u64()
+    let h = std.f64.ceil(20.0 * k + pad * 2.0).to_u64()
+    let c = canvas(w, h)
+    let top = h.to_f64() - pad
+    // Tip, down the left edge, the notch and tail, then the right shoulder.
+    let shape: [(f64, f64); 7] = [
+        (0.0, 0.0), (0.0, 16.2), (3.7, 12.8), (6.1, 18.6), (8.9, 17.4), (6.5, 11.8), (11.6, 11.6)
+    ]
+    for i in 0..7u64 {
+        let x = pad + shape[i].0 * k
+        let y = top - shape[i].1 * k
+        if i == 0 { rolling.mac.C.move_to(c, x, y) } else { rolling.mac.C.line_to(c, x, y) }
+    }
+    rolling.mac.C.close_path(c)
+    let ink = kit.rgb(HANDS[hand % HANDS.len()])
+    rolling.mac.C.fill_color(c, ink.r, ink.g, ink.b, 1.0)
+    rolling.mac.C.stroke_color(c, 1.0, 1.0, 1.0, 1.0)
+    rolling.mac.C.line_width(c, 1.7 * k)
+    rolling.mac.C.line_join(c, 1)
+    // Fill, then stroke.
+    rolling.mac.C.draw_path(c, 3)
+    finish(c, w, h, pad, top)
+}
+
+/// The light under a click, drawn once at full size: bright in the middle, with a trace of shade
+/// around it, so that it shows on a white window as well as on a dark one.
+pub fn glow(size: f64) -> Sprite needs { rolling.mac.C } {
+    let n = std.f64.ceil(size).to_u64()
+    let c = canvas(n, n)
+    let half = n.to_f64() / 2.0
+    // Discs from the outside in, each replacing what is under it.
+    rolling.mac.C.blend_mode(c, 17)
+    for i in 0..n / 2 {
+        let r = half - i.to_f64()
+        let far = r / half
+        let edge = (1.0 - far * far) * (1.0 - far * far)
+        let light = 0.5 * std.f64.exp(0.0 - far * far * 9.0) * edge
+        let dark = 0.27 * std.f64.exp(0.0 - (far - 0.38) * (far - 0.38) * 16.0) * edge
+        let all = light + dark * (1.0 - light)
+        let white = if all > 0.0 { light / all } else { 0.0 }
+        rolling.mac.C.add_ellipse(c, rolling.mac.Rect { x: half - r, y: half - r, w: r * 2.0, h: r * 2.0 })
+        rolling.mac.C.fill_color(c, white, white, white, all)
+        rolling.mac.C.draw_path(c, 0)
+    }
+    finish(c, n, n, half, half)
+}
+
+pub fn Sprite.close(s: Sprite) needs { rolling.mac.C } { rolling.mac.C.release(s.image) }

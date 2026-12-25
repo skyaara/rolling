@@ -1,0 +1,249 @@
+/// What the app has to do with macOS, as far as it goes without a screen, a permission, another app or the web: boxes
+/// and words that cross over, menus and shortcuts, where the window goes, and what is believed about updates.
+namespace rolling.mac
+
+test "a box around others holds them all, and is no larger than it must be" {
+    verify.property(verify.TrialOptions { seed: 81, trials: 4000, name: "boxes" }) { mut t =>
+        let all: Vec<Rect> = []
+        for _i in 0..1 + t.pick(5) {
+            all.push(Rect {
+                x: t.int_span(-3000, 3000).to_f64()
+                y: t.int_span(-3000, 3000).to_f64()
+                w: t.pick(2000).to_f64()
+                h: t.pick(2000).to_f64()
+            })
+        }
+        let box = around(all)
+        let (left, top, right, low) = (false, false, false, false)
+        for r in all {
+            if r.x < box.x || r.y < box.y || r.x + r.w > box.x + box.w || r.y + r.h > box.y + box.h { return false }
+            if r.x == box.x { left = true }
+            if r.y == box.y { top = true }
+            if r.x + r.w == box.x + box.w { right = true }
+            if r.y + r.h == box.y + box.h { low = true }
+        }
+        left && top && right && low
+    }
+    let none = around([])
+    assert none.w == 0.0 && none.h == 0.0
+}
+
+test "words come back from macOS as they went" {
+    provide { C, std.Unsafe } {
+        let pool = C.pool_push()
+        defer C.pool_pop(pool)
+        for s in ["", "Rolling", "é 🎬 مرحبا", "a\nb\t\"c\"", "a much longer line than fits in a small piece of text"] {
+            assert text(string(s)) == s
+        }
+        assert text(NIL).is_empty() && count(NIL) == 0
+        assert why(NIL, "It didn't work.") == "It didn't work."
+    }
+}
+
+test "a program is known by its number, and one that isn't there by nothing" {
+    provide { C } {
+        assert program_of(C.my_pid()).contains("/")
+        assert program_of(-1).is_empty()
+    }
+}
+
+/// Menus, the window's edges, and colours.
+namespace rolling.bar
+
+test "a shortcut is given to a menu as macOS wants it" {
+    for s in [
+        ("cmd+n", "n", CMD), ("cmd+shift+o", "O", CMD | SHIFT), ("cmd+,", ",", CMD)
+        ("cmd+option+0", "0", CMD | OPTION), ("cmd+ctrl+s", "s", CMD | CTRL), ("alt+x", "x", OPTION)
+        ("cmd+delete", "\u{8}", CMD), ("return", "\r", 0u64), ("space", " ", 0u64), ("", "", 0u64)
+        ("shift+left", "\u{F702}", SHIFT), ("right", "\u{F703}", 0u64), ("up", "\u{F700}", 0u64)
+        ("shift+1", "1", SHIFT)
+    ] {
+        let (character, flags) = shortcut(s.0)
+        assert character == s.1
+        assert flags == s.2
+    }
+}
+
+test "only undo and redo are taken over from the Edit menu" {
+    provide { rolling.mac.C } {
+        assert edit_order(rolling.mac.C.sel(c"undo:")) == "undo"
+        assert edit_order(rolling.mac.C.sel(c"redo:")) == "redo"
+        assert edit_order(rolling.mac.C.sel(c"copy:")).is_empty()
+        assert edit_order(rolling.mac.Sel { raw: 0 }).is_empty()
+    }
+}
+
+test "a colour off the screen is written as the number it is" {
+    let digits = "0123456789ABCDEF"
+    for n in 0..256u64 {
+        let out = ""
+        hex(mut out, n.to_f64() / 255.0)
+        assert out == "${digits[n / 16..n / 16 + 1]}${digits[n % 16..n % 16 + 1]}"
+    }
+    // Screens with more colours than this has give numbers past either end.
+    let past = ""
+    hex(mut past, -0.2)
+    hex(mut past, 1.3)
+    assert past == "00FF"
+}
+
+test "a window is put in the middle of its screen, and one too tall for it isn't pushed below" {
+    let screen = rolling.mac.Rect { x: 1470.0, y: 40.0, w: 1470.0, h: 880.0 }
+    let a = centred(rolling.mac.Rect { x: 0.0, y: 0.0, w: 1000.0, h: 600.0 }, screen)
+    assert a.x == 1705.0 && a.y == 180.0 && a.w == 1000.0 && a.h == 600.0
+    let b = centred(rolling.mac.Rect { x: 0.0, y: 0.0, w: 1470.0, h: 1000.0 }, screen)
+    assert b.x == 1470.0 && b.y == 40.0 && b.h == 1000.0
+}
+
+test "each edge that is dragged shows AppKit's pointer for it" {
+    assert their_edges(TOP) == 1 && their_edges(LEFT) == 2 && their_edges(BOTTOM) == 4 && their_edges(RIGHT) == 8
+    assert their_edges(TOP | LEFT) == 3 && their_edges(BOTTOM | RIGHT) == 12 && their_edges(0) == 0
+}
+
+test "a corner that is dragged keeps the one across from it where it is" {
+    let from = rolling.mac.Rect { x: 100.0, y: 100.0, w: 1000.0, h: 700.0 }
+    let least = rolling.mac.Size { w: 720.0, h: 520.0 }
+    for left in [true, false] {
+        for top in [true, false] {
+            let p = rolling.mac.Point { x: if left { 101.0 } else { 1099.0 }, y: if top { 799.0 } else { 101.0 } }
+            let edges = held(from, p)
+            assert edges == (if left { LEFT } else { RIGHT }) | (if top { TOP } else { BOTTOM })
+            // Pulled out, and pushed in further than it goes.
+            for by in [50.0f64, -900.0] {
+                let to = pulled(
+                    from, edges, if left { 0.0 - by } else { by }, if top { by } else { 0.0 - by }, least, 5000.0
+                )
+                assert to.w == std.f64.max(720.0, 1000.0 + by) && to.h == std.f64.max(520.0, 700.0 + by)
+                assert if left { to.x + to.w == 1100.0 } else { to.x == 100.0 }
+                assert if top { to.y == 100.0 } else { to.y + to.h == 800.0 }
+            }
+        }
+    }
+}
+
+test "only files of the kind that is asked for can be chosen" {
+    assert sorts("media").0 == ["public.image", "public.movie"] && sorts("media").1.is_empty()
+    assert sorts("script").0.is_empty() && sorts("script").1 == ["js", "mjs", "ts"]
+    // Anything else is how the name ends.
+    assert sorts("wgsl").0.is_empty() && sorts("wgsl").1 == ["wgsl"]
+}
+
+/// What is believed about updates, and what is done with one.
+namespace rolling.update
+
+fn sum() -> str { std.text.join(["a" for _i in 0..64u64], "") }
+fn refusal(code: str, raw: str) -> str {
+    let _ = understood(code, raw) catch { Failed { why } => return why }
+    ""
+}
+
+test "what the web says about updates is read, or refused in words" {
+    let r = Release { version: "99.1", url: "https://example.com/a.zip", sha256: sum(), size: 5, notes: ["New"] }
+    let raw = std.json.encode(r)
+    let got = understood("200", raw) catch { Failed { .. } => Release {} }
+    assert got == r
+    assert refusal("500", raw).contains("(500)") && refusal("", raw).contains("answered with an error")
+    for bad in ["", "<html>Not here</html>", raw[0..raw.len() - 1].clone()] {
+        assert refusal("200", bad).contains("can't be read")
+    }
+    // It can be read, but lacks what it takes to be sure of the file.
+    let odd = [r.clone(), r.clone(), r.clone(), r.clone(), Release {}]
+    odd[0].url = "http://example.com/a.zip"
+    odd[1].sha256 = "abc"
+    odd[2].size = MOST + 1
+    odd[3].version = "newest"
+    for o in odd { assert refusal("200", std.json.encode(o)).contains("doesn't make sense") }
+}
+
+test "an address that can't be changed on the way never leads to one that can" {
+    let a = fetching("https://example.com/a", "/tmp/x", 77)
+    let ways: Vec<str> = []
+    for i in 0..a.len() { if a[i] == "--proto" || a[i] == "--proto-redir" { ways.push(a[i + 1].clone()) } }
+    assert ways == ["=https", "=https"]
+    // The person's own settings are left out only by the first word.
+    assert a[0] == "-q"
+    for i in 0..a.len() { if a[i] == "--max-filesize" { assert a[i + 1] == "77" } }
+    assert a.contains("--max-filesize")
+    // The address is what comes after `--url`, so it can't be taken for an option.
+    assert a[a.len() - 2] == "--url" && a[a.len() - 1] == "https://example.com/a"
+}
+
+test "a maker is only believed when Apple knows them" {
+    let line = "identifier \"x.rolling\" and anchor apple generic and certificate leaf[subject.OU] = ABC"
+    assert designated("Executable=/a/Rolling\ndesignated => $line\n") == line
+    // Signed on this Mac by nobody in particular.
+    assert designated("designated => cdhash H\"0123456789\"\n").is_empty()
+    assert designated("# designated => $line").is_empty()
+    assert designated("").is_empty()
+}
+
+test "the app a program is in is found by where the program is" {
+    assert around("/Applications/Rolling.app/Contents/MacOS/Rolling") == "/Applications/Rolling.app"
+    assert around("/Users/a/My apps/Rolling 2.app/Contents/MacOS/Rolling") == "/Users/a/My apps/Rolling 2.app"
+    assert around("/Users/a/rolling-blood/.build/rolling").is_empty()
+    assert around("/Applications/Rolling.app/Contents/Resources/rolling").is_empty()
+    assert around("").is_empty()
+}
+
+test "a file is told by its sum" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/a", "abc")?
+        assert hash("/a") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        std.sys.write_text("/a", "abd")?
+        assert hash("/a") != "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    }
+}
+
+test "what was found is kept, and a file that is broken counts as nothing found" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Fs.make_dir_all(rolling.settings.home())?
+        assert found() == Found {}
+        let f = Found { checked: 5, release: Release { version: "99.1" } }
+        std.sys.write_text(file(), std.json.encode(f))?
+        assert found() == f
+        std.sys.write_text(file(), "{\"checked\":")?
+        assert found() == Found {}
+    }
+}
+
+test "an update that can't be put in its place leaves the app as it was" {
+    provide { std.sys.Host, rolling.mac.C } {
+        let dir = std.r#test.TempDir.with_prefix("put-in")?
+        let app = std.path.join(dir.path(), "Rolling.app")
+        let room = std.path.join(dir.path(), "room")
+        std.sys.Fs.make_dir_all(app) ?? ()
+        std.sys.Fs.make_dir_all(room) ?? ()
+        std.sys.write_text(std.path.join(app, "it"), "old") ?? ()
+        // Nothing is there to put in.
+        let said = try {
+            put_in(std.path.join(room, "none.app"), app, room)?
+            ""
+        } catch { Failed { why } => why }
+        let still = std.sys.Fs.read_text(std.path.join(app, "it")) ?? ""
+        dir.close()?
+        assert said.contains("so this one stays")
+        assert still == "old"
+    }
+}
+
+/// Programs run in the background.
+namespace rolling.helper
+
+test "a program in the background goes on until its input is closed" {
+    provide { rolling.mac.C, std.Unsafe } {
+        let pool = rolling.mac.C.pool_push()
+        defer rolling.mac.C.pool_pop(pool)
+        assert launch("/no/such/program", [], true).is_none()
+        let .Some(j) = launch("/bin/cat", [], true) else {
+            assert false
+            return
+        }
+        let _ = rolling.mac.C.usleep(100_000)
+        let before = j.is_running()
+        j.stop()
+        for _i in 0..600u64 { if j.is_running() { let _ = rolling.mac.C.usleep(50_000) } }
+        let after = j.is_running()
+        if after { j.kill() }
+        assert before && !after && j.worked()
+    }
+}

@@ -1,0 +1,131 @@
+/// Choosing what to film, and filming it.
+namespace rolling.studio
+
+/// How large the pictures of windows are asked for.
+const PEEK_W: u64 = (CARD_W - 24.0).to_u64() * 2
+const PEEK_H: u64 = (CARD_H - 24.0).to_u64() * 2
+
+/// Has pictures taken of the windows that have none yet.
+fn look_in(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    if s.looker is .Some(j) { if j.is_running() { return } }
+    let args: Vec<str> = ["glimpses", s.peeks.clone(), "$PEEK_W", "$PEEK_H"]
+    let all: Vec<u32> = [w.id for w in s.windows]
+    all.push(WHOLE)
+    for id in all {
+        if !s.asked.contains(id) {
+            s.asked.push(id)
+            args.push("$id")
+        }
+    }
+    if args.len() == 4 { return }
+    std.sys.Fs.make_dir_all(s.peeks) ?? ()
+    s.looker = rolling.helper.start(args)
+}
+
+/// Stops the taking of pictures, and clears away those not used.
+fn look_away(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if s.looker is .Some(j) {
+        if j.is_running() { j.kill() }
+        for _ in 0..40u64 {
+            if !j.is_running() { break }
+            let _ = rolling.mac.C.usleep(5000)
+        }
+    }
+    s.looker = .None
+    for id in s.asked { std.sys.Fs.remove(std.path.join(s.peeks, "$id")) ?? () }
+    s.asked = []
+}
+
+/// The windows that can be filmed now.
+fn refresh(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    s.listed = s.now
+    s.may_film = rolling.mac.C.may_record()
+    if !s.may_film {
+        s.windows = []
+        return
+    }
+    try {
+        let found = rolling.capture.windows()?
+        let open: Vec<u32> = [w.id for w in found]
+        s.picked = s.picked.filter { id => id == WHOLE || open.contains(id) }
+        s.windows = found
+        look_in(mut s)
+    } catch { rolling.capture.Failed { why } => warn(mut s, why) }
+}
+
+/// Stands for the whole screen among the windows.
+const WHOLE: u32 = 4000000000
+
+fn film(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    if s.picked.is_empty() || s.job.is_some() { return }
+    look_away(mut s)
+    let pid: i32 = 0
+    s.app = "the screen"
+    let whole = s.picked[0] == WHOLE
+    let names: Vec<str> = []
+    for id in s.picked {
+        for w in s.windows {
+            if w.id == id {
+                if !names.contains(w.app) { names.push(w.app.clone()) }
+                pid = w.pid
+            }
+        }
+    }
+    if !whole { s.app = std.text.join(names, " and ") }
+    s.work = rolling.library.fresh(s.folder, if whole { "Screen" } else { s.app }) catch {
+        std.sys.IoError { .. } => {
+            warn(mut s, "Couldn't save to ${s.folder}.")
+            return
+        }
+    }
+    let args: Vec<str> = ["record"]
+    if whole {
+        args.push("--display")
+        args.push("1")
+    } else {
+        for id in s.picked { args.push("$id") }
+    }
+    if s.picked.len() > 1 {
+        args.push("--layout")
+        args.push(LAYOUTS[s.layout].1.clone())
+    }
+    args.push("--out")
+    args.push(s.work.clone())
+    if !s.hearing {
+        args.push("--sound")
+        args.push("off")
+    }
+    if begin(mut s, args) {
+        s.screen = .Filming
+        s.rolling = false
+        // Several are brought forward together by the one filming them.
+        if !whole && s.picked.len() == 1 { rolling.helper.bring_forward(pid) }
+    }
+}
+
+/// Shows what can be filmed.
+fn start_choosing(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    if s.job.is_some() { return }
+    s.awaiting = false
+    if s.player.len() > 0 { s.player[0].pause() }
+    s.playing = false
+    s.sheet = .Nothing
+    shut(mut s)
+    s.screen = .Choosing
+    s.picked = []
+    s.glimpses = []
+    s.asked = []
+    refresh(mut s)
+}
+
+/// Has a window filmed too, or not any more. The whole screen is filmed by itself.
+fn choose_window(mut s: State, id: u32) {
+    if s.picked.contains(id) {
+        s.picked = s.picked.filter { p => p != id }
+    } else if id == WHOLE {
+        s.picked = [WHOLE]
+    } else {
+        s.picked = s.picked.filter { p => p != WHOLE }
+        s.picked.push(id)
+    }
+}

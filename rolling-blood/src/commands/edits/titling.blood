@@ -1,0 +1,127 @@
+/// Titles: their words, where they stand, and how their letters look and move.
+namespace rolling.cli
+
+fn title(
+    mut o: Open, mut w: Words
+) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { Usage, Oops, std.sys.IoError } {
+    if w.has("clear") {
+        o.edit.titles = []
+    } else if numbered(mut w, "remove", o.edit.titles.len(), "title")? is .Some(i) {
+        o.edit.titles = left_of(o.edit.titles, i)
+    } else {
+        let at = numbered(mut w, "change", o.edit.titles.len(), "title")?
+        let t = if at is .Some(i) {
+            o.edit.titles[i].clone()
+        } else {
+            rolling.edit.Title { start: 0.0, end: 0.0, text: "" }
+        }
+        if !rest(w).is_empty() { t.text = rest(w) }
+        if t.text.trim().is_empty() { fail Usage { why: "Say what the title is: rolling title TAKE \"Text\" --at 0." } }
+        let (a, b) = o.moments(mut w, if at.is_some() { .Some((t.start, t.end)) } else { .None }, 3.0, "it")?
+        t.start = a
+        t.end = b
+        put_title(mut t, mut w, o.edit.titles.len())?
+        letter_title(mut t, mut w)?
+        move_title(mut t, mut w)?
+        back_title(mut t, mut w)?
+        if at is .Some(i) { o.edit.titles[i] = t } else { o.edit.titles.push(t) }
+        o.edit.titles.sort_by { a, b => earlier(a.start, b.start) }
+    }
+    w.done()?
+    o.moved()
+}
+
+/// Where it stands and how large it is. `others` is how many titles there are.
+fn put_title(mut t: rolling.edit.Title, mut w: Words, others: u64) fails { Usage } {
+    t.scatter = w.number("scatter", t.scatter, 0.0, 1.0)?
+    if w.take("seed") is .Some(v) { t.seed = std.num.parse_u64(v) ?? 1 }
+    let by_chance = false
+    if w.take("place") is .Some(p) {
+        if p == "random" {
+            by_chance = true
+        } else {
+            let (x, y) = pair(p)?
+            t.x = std.f64.clamp(x, 0.0, 1.0)
+            t.y = std.f64.clamp(y, 0.0, 1.0)
+        }
+    }
+    t.size = w.number("size", t.size, 0.01, 1.2)?
+    if by_chance {
+        t.x = 0.16 + 0.68 * rolling.letters.chance(t.seed, others, 31)
+        t.y = 0.16 + 0.68 * rolling.letters.chance(t.seed, others, 32)
+    }
+}
+
+/// Its font, colour and weight.
+fn letter_title(mut t: rolling.edit.Title, mut w: Words) fails { Usage } {
+    t.font = w.take("font") ?? t.font.clone()
+    if w.take("color") is .Some(c) {
+        t.color = rolling.look.hex("--color", c) catch { rolling.look.Bad { why } => fail Usage { why } }
+    }
+    if w.take("weight") is .Some(name) {
+        let found = false
+        for k in 0..rolling.look.WEIGHTS.len() {
+            if named(rolling.look.WEIGHTS[k].0) == named(name) {
+                t.weight = k
+                found = true
+            }
+        }
+        if !found {
+            fail Usage {
+                why: "--weight is one of ${std.text.join([named(x.0) for x in rolling.look.WEIGHTS], ", ")}."
+            }
+        }
+    }
+}
+
+/// How its letters come, go and are spread.
+fn move_title(mut t: rolling.edit.Title, mut w: Words) fails { Usage } {
+    t.enter = picked(mut w, "enter", rolling.edit.ENTERS, t.enter)?
+    t.leave = picked(mut w, "leave", rolling.edit.ENTERS, t.leave)?
+    t.by = picked(mut w, "by", rolling.edit.BYS, t.by)?
+    t.order = picked(mut w, "order", rolling.edit.ORDERS, t.order)?
+    t.side = picked(mut w, "side", rolling.edit.SIDES, t.side)?
+    t.hold = picked(mut w, "hold", rolling.edit.SIDES, t.hold)?
+    t.time = w.number("time", t.time, 0.02, 5.0)?
+    t.each = w.number("each", t.each, 0.0, 2.0)?
+    t.spacing = w.number("spacing", t.spacing, -0.2, 2.0)?
+    t.leading = w.number("leading", t.leading, 0.5, 3.0)?
+    t.turn = w.number("turn", t.turn, -180.0, 180.0)?
+    t.creep = w.number("creep", t.creep, -0.8, 2.0)?
+    t.shadow = w.number("shadow", t.shadow, 0.0, 1.0)?
+    t.rough = w.number("rough", t.rough, 0.0, 1.0)?
+    t.metal = w.number("metal", t.metal, 0.0, 1.0)?
+    t.beat = w.number("beat", t.beat, 0.0, 1.0)?
+    t.depth = w.number("depth", t.depth, -2.0, 1.0)?
+}
+
+/// What it stands in and on: the space, a block of colour, a shader and its settings.
+fn back_title(mut t: rolling.edit.Title, mut w: Words) needs { std.sys.Env, std.sys.Fs } fails { Usage } {
+    if w.take("space") is .Some(v) { t.space = is_on(v) }
+    if w.take("behind") is .Some(v) { t.behind = is_on(v) }
+    if w.take("block") is .Some(c) {
+        t.block = if !is_on(c) {
+            rolling.look.NONE
+        } else {
+            rolling.look.hex("--block", c) catch { rolling.look.Bad { why } => fail Usage { why } }
+        }
+    }
+    if w.take("shader") is .Some(name) {
+        t.tuned = []
+        t.shader = if !is_on(name) || name == "none" { "" } else { rolling.shade.known(full(name)) ?? "" }
+        if t.shader.is_empty() && is_on(name) && name != "none" {
+            fail Usage {
+                why: "There's no background called $name: rolling shaders lists them, and a .wgsl file's path works too."
+            }
+        }
+    }
+    let left: Vec<(str, str)> = []
+    for x in w.options {
+        if x.0.starts_with("shader.") {
+            t.tuned.push(rolling.look.Setting { name: x.0[7..x.0.len()].clone(), value: x.1.clone() })
+        } else {
+            left.push(x.clone())
+        }
+    }
+    w.options = left
+}

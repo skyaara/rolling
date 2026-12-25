@@ -1,0 +1,230 @@
+/// What the tests of the Studio share: a Mac without a screen, a Studio with a bit of everything in it, and what
+/// comes out when it is drawn.
+namespace rolling.studio
+
+/// Text about as wide as the Mac's own font sets it.
+@derive(Copy)
+struct Mac { plain: ui.OutlineText = ui.OutlineText {} }
+
+fn across_line(font: ui.Font, bytes: Vec<u8>, at: u32, len: u32) -> f32 {
+    let w: f32 = 0.0
+    for i in at.to_u64()..at.to_u64() + len.to_u64() {
+        let b = bytes[i]
+        w += if b >= 0x80 && b < 0xC0 {
+            0.0
+        } else if b == 'i' || b == 'l' || b == 'j' || b == '.' || b == ',' || b == ':' || b == '\'' || b == 'I' {
+            0.27
+        } else if b == ' ' || b == 't' || b == 'f' || b == 'r' {
+            0.36
+        } else if b == 'm' || b == 'w' || b == 'M' || b == 'W' {
+            0.86
+        } else if b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' {
+            0.65
+        } else {
+            0.56
+        }
+    }
+    w * font.effective_pt()
+}
+
+impl ui.engine.TextSystem for Mac {
+    fn line(t: Mac, font: ui.Font, bytes: Vec<u8>, at: u32, len: u32) -> ui.engine.GlyphMetrics {
+        let m = ui.engine.TextSystem.line(t.plain, font, bytes, at, len)
+        m.w = across_line(font, bytes, at, len)
+        m
+    }
+    fn wrap(t: Mac, font: ui.Font, bytes: Vec<u8>, at: u32, len: u32, width: f32) -> ui.engine.GlyphMetrics {
+        let m = ui.engine.TextSystem.line(t.plain, font, bytes, at, len)
+        let w = across_line(font, bytes, at, len)
+        if w > width { m.h = m.h * std.f32.ceil(w * 1.1 / std.f32.max(1.0, width)) }
+        m.w = std.f32.min(w, width)
+        m
+    }
+    fn empty(t: Mac, font: ui.Font) -> ui.engine.GlyphMetrics { ui.engine.TextSystem.empty(t.plain, font) }
+}
+
+/// A Studio in a window this large with a bit of everything on its timeline.
+fn busy(w: f32, h: f32) -> State {
+    let s = State {}
+    s.left = true
+    s.w = w
+    s.h = h
+    s.chosen = "/a/A weekend in Lisbon.take"
+    s.takes = [rolling.library.Entry {
+        dir: s.chosen.clone(), name: "A weekend in Lisbon", app: "Itinerary", seconds: 14.0, rendered: true
+    }
+        rolling.library.Entry {
+            dir: "/a/b.take"
+            name: "Another one whose name goes on for a good while longer"
+            app: "Itinerary"
+            seconds: 214.0
+            rendered: false
+        }
+    ]
+    s.seconds = 14.0
+    s.length = 14.0
+    s.view_long = 14.0
+    s.clips = [rolling.edit.Clip { from: 0.0, to: 5.0 }, rolling.edit.Clip { from: 5.0, to: 14.0 }]
+    s.spans = [rolling.track.Span { from: 0.0, to: 5.0 }, rolling.track.Span { from: 5.0, to: 14.0 }]
+    s.edit.clips = s.clips.clone()
+    s.edit.zooms = [rolling.track.Zoom { start: 3.0, end: 5.0, scale: 2.0 }]
+    s.edit.titles = [
+        rolling.edit.Title { start: 0.5, end: 3.0, text: "A weekend in Lisbon, with everyone who could come along" }
+    ]
+    s.edit.music = [
+        rolling.edit.Music {
+            file: "/a/hum.wav", name: "A piece of music with a long name.wav", seconds: 14.0, long: 14.0
+        }
+    ]
+    s.edit.cams = [rolling.edit.Cam { start: 6.0, end: 9.0, pose: rolling.space.Pose { turn: -28.0, tilt: 8.0 } }]
+    s.takes.push(rolling.library.Entry {
+        dir: "/a/c.take", name: "Another one", app: "Itinerary", seconds: 5400.0, rendered: true, when: 9, opened: false
+    })
+    s.takes.push(rolling.library.Entry {
+        dir: "/a/d.take", name: "Lisbon", app: "Itinerary", seconds: 14.0, rendered: true, sample: true
+    })
+    s.pictures = ["/Pictures/A long name for a picture of the river at dusk.jpg", "/Pictures/b.png"]
+    s.own = [
+        ("/a/Shaders/Smoke.wgsl", .Ground), ("/Downloads/A long name for a shader that somebody made.wgsl", .Ground)
+        ("/a/Shaders/Rain.wgsl", .Over), ("/a/Shaders/Tear.wgsl", .Cut)
+    ]
+    s.own_fonts = ["A long name for a font family that nobody has"]
+    s.presets.push(
+        rolling.look.preset_of(
+            "My preset with a long name for a preset",
+            "note A long note about what this preset is for, and when it is the one to use\n",
+        ),
+    )
+    s.edit.captions = [rolling.track.Caption { start: 1.4, end: 4.0, text: "Add a place, and it joins the walk." }]
+    s.edit.lines = [rolling.track.Line { t: 1.4, text: "Add a place, and it joins the walk.", seconds: 2.0 }]
+    s.look.captions = true
+    arrange(mut s)
+    s
+}
+
+/// Any of the agents Rolling knows, with an app or a link of their own or without.
+fn some_agents(mut s: State, mut t: std.Tape) {
+    for k in rolling.agents.kinds() {
+        if t.bool() {
+            s.hello.agents.push(rolling.agents.Agent {
+                name: k.name.clone()
+                app: if t.bool() { "/A.app" } else { "" }
+                link: if k.links.is_empty() { "" } else { k.links[0].clone() }
+            })
+        }
+    }
+}
+
+fn drawn(s: State) -> ui.Scene<Msg> {
+    let shell = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(512, s.w, s.h)
+    w.prefer(.Instant)
+    // The second time, whatever slides has arrived.
+    for _ in 0..2 { let _ = w.step_with(s, mut shell, Mac {}, draw) }
+    w
+}
+
+fn says(d: ui.engine.Decl, i: u64) -> str {
+    std.text.from_utf8_lossy(d.bytes[d.text_at[i].to_u64()..d.text_at[i].to_u64() + d.text_len[i].to_u64()])
+}
+
+fn named(words: str) -> bool {
+    for x in ["Lisbon", "Another one", "joins the walk", "long name", "Best voice", "A long note", "Warm, for videos"] {
+        if words.contains(x) { return true }
+    }
+    false
+}
+
+/// Where these words are, in a Studio that has been drawn, or an empty place when they aren't.
+fn rect_said(w: ui.Scene<Msg>, words: str) -> ui.Rect {
+    let d = w.slab.v.decl
+    for i in 0..d.len() { if w.slab.shown.alpha[i] > 0.02 && says(d, i) == words { return w.slab.shown.presented[i] } }
+    ui.Rect.zero()
+}
+fn said(w: ui.Scene<Msg>, words: str) -> bool { rect_said(w, words).w > 0.0 }
+
+/// The same in the bar along the top.
+fn title_at(w: ui.Scene<Msg>, words: str) -> ui.Rect {
+    let d = w.slab.v.decl
+    for i in 0..d.len() {
+        let r = w.slab.shown.presented[i]
+        if says(d, i) == words && r.w > 0.0 && r.bottom() <= BAR { return r }
+    }
+    ui.Rect.zero()
+}
+
+/// What is wrong with how this Studio is laid out, or nothing.
+fn wrong(s: State) -> Vec<str> {
+    let w = drawn(s)
+    let out: Vec<str> = []
+    let d = w.slab.v.decl
+    let all = w.slab.shown
+    for i in 0..d.len() {
+        if all.alpha[i] <= 0.02 || d.text_len[i] == 0 && !(d.kind[i] is ui.engine.Kind.Button) { continue }
+        let r = all.presented[i]
+        let c = all.clip[i]
+        // Scrolled all the way out of sight.
+        if !ui.engine.is_no_clip(c) && (c.w <= 0.0 || c.h <= 0.0) { continue }
+        let end = if ui.engine.is_no_clip(c) { s.w } else { std.f32.min(s.w, c.right()) }
+        let start = if ui.engine.is_no_clip(c) { 0.0 } else { std.f32.max(0.0, c.x) }
+        // What isn't in anything that scrolls has to be on the window.
+        if r.w > 0.5 && ui.engine.is_no_clip(c) && (r.y < -1.0 || r.y + r.h > s.h + 1.0) {
+            out.push("off the window at ${r.y}: ${says(d, i)}")
+        }
+        if r.w > 0.5 && r.y < s.h && (r.x < start - 1.0 || r.right() > end + 1.0) {
+            out.push("cut off at ${r.x} to ${r.right()} in $start to $end: ${says(d, i)}")
+        }
+    }
+    for f in ui.lint_layout(w, ui.LayoutLintConfig { row_align_tol_pt: 0.0 }) {
+        if f.rule is .ContentOverflow | .SiblingOverlap | .ZeroSizeInteractive {
+            let words = says(d, f.node.to_u64())
+            // What people named themselves ends in an ellipsis when it is too long.
+            if named(words) { continue }
+            out.push(
+                "${f.rule.slug()}: ${f.detail}, ${says(d, f.node.to_u64())} ${f.measured} ${f.limit} at ${f.rect.x},${f.rect.y}",
+            )
+        }
+    }
+    out
+}
+
+/// Everything the settings can be showing.
+const SHOWN: u64 = 22
+fn showing(mut s: State, n: u64) {
+    if n < 5 {
+        s.tab = TABS[n % 4].1
+        if n == 4 { s.settings.folds.push(EXPORT.clone()) }
+    } else if n < 10 {
+        // The same pages with every group of settings turned the other way.
+        s.tab = TABS[(n - 5) % 4].1
+        if n == 9 { s.settings.folds.push(EXPORT.clone()) }
+        for g in [
+            "Background", "Frame", "Window", "Effects", OVER_VIDEO, "Zoom", "Pointer", "Shortcuts", "Time", "Narration"
+            "Captions", "Caption style", "Exact position", "Path", "How it moves"
+        ] {
+            s.settings.folds.push(g.clone())
+        }
+    } else {
+        match n {
+            10 => s.pick = .Clip(1)
+            11 => s.pick = .Zoom(0)
+            12 => s.pick = .Title(0)
+            13 => s.pick = .Music(0)
+            14 => {
+                s.tab = .Camera
+                s.pick = .Cam(0)
+            }
+            15 => {
+                s.tab = .Words
+                s.pick = .Caption(0)
+            }
+            21 => s.mixing = true
+            _ => {
+                s.sheet = .Settings
+                s.page = n - 16
+            }
+        }
+    }
+}
+
+fn first(all: Vec<str>) -> str { if all.is_empty() { "" } else { all[0].clone() } }

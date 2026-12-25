@@ -1,0 +1,341 @@
+/// Lays a title out, and draws its parts once onto one sheet, the atlas, for the graphics card to move.
+namespace rolling.letters
+
+/// Something drawn in one go, by where its baseline starts.
+struct Mark { text: str, run: u64, x: f64, y: f64, w: f64 }
+
+/// A part that moves on its own: its middle and half its size, its marks, and where in the atlas it is.
+pub struct Piece { pub x: f64, pub y: f64, pub hx: f64, pub hy: f64, first: u64, last: u64, u: f64, v: f64 }
+
+/// A title laid out and drawn once.
+pub struct Sign {
+    pub pieces: Vec<Piece>
+    /// Half the size of all of it, for finding it under the pointer.
+    pub w: f64
+    pub h: f64
+    size: f64
+    pad: f64
+    sharp: rolling.mac.Obj
+    soft: rolling.mac.Obj
+    /// How many of the atlas's pixels go to one of the video's.
+    fine: f64
+    atlas_w: f64
+    atlas_h: f64
+}
+
+pub fn Sign.close(s: Sign) needs { rolling.mac.C } {
+    for t in [s.sharp, s.soft] { if t.raw != 0 { rolling.mac.C.release(t) } }
+}
+
+struct Word { bits: Vec<(str, u64)>, w: f64, gap: f64 }
+
+fn face(r: Run, size: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    rolling.caption.font(r.font, r.weight, size * r.size)
+}
+
+fn wide(text: str, f: rolling.mac.Obj) -> f64 needs { rolling.mac.C } {
+    let ink = rolling.mac.C.color(1.0, 1.0, 1.0, 1.0)
+    let (l, w) = rolling.caption.line(text, f, ink)
+    rolling.mac.C.cf_release(l)
+    rolling.mac.C.cf_release(ink)
+    w
+}
+
+/// The words of a title, by the lines it was written in. A word can be of several runs, so they are gathered
+/// across them.
+fn gathered(all: Vec<Run>, faces: Vec<rolling.mac.Obj>, track: f64) -> Vec<Vec<Word>> needs { rolling.mac.C } {
+    let lines: Vec<Vec<Word>> = [[]]
+    let word = Word { bits: [], w: 0.0, gap: 0.0 }
+    for k in 0..all.len() {
+        let space = wide(" ", faces[k]) + track
+        let bit = ""
+        let text = all[k].text.clone()
+        text.push("\u{0}")
+        for c in text.chars() {
+            if c != 32 && c != 10 && c != 0 {
+                bit.push_char(c)
+                continue
+            }
+            let l = lines.len() - 1
+            if !bit.is_empty() {
+                let some = parts(bit)
+                for q in 0..some.len() {
+                    if q > 0 {
+                        lines[l].push(word.clone())
+                        word = Word { bits: [], w: 0.0, gap: 0.0 }
+                    }
+                    word.w += wide(some[q], faces[k]) + track * marks(some[q]).len().to_f64()
+                    word.bits.push((some[q].clone(), k))
+                }
+                bit = ""
+            }
+            if c == 0 { continue }
+            if !word.bits.is_empty() {
+                word.gap = space
+                lines[l].push(word.clone())
+                word = Word { bits: [], w: 0.0, gap: 0.0 }
+            }
+            if c == 10 { lines.push([]) }
+        }
+    }
+    let l = lines.len() - 1
+    if !word.bits.is_empty() { lines[l].push(word) }
+    lines
+}
+
+/// Those lines as rows, none longer than `most` and each line's as even as they can be.
+fn evened(lines: Vec<Vec<Word>>, most: f64) -> Vec<Vec<Word>> {
+    let rows: Vec<Vec<Word>> = []
+    for some in lines {
+        let gaps = [if i == 0 { 0.0 } else { some[i - 1].gap } for i in 0..some.len()]
+        let limit = rolling.caption.even([x.w for x in some], gaps, most) + 0.01
+        let row: Vec<Word> = []
+        let long: f64 = 0.0
+        for i in 0..some.len() {
+            let x = some[i].clone()
+            let gap = gaps[i]
+            if !row.is_empty() && long + gap + x.w > limit {
+                rows.push(row.clone())
+                row = []
+                long = 0.0
+            }
+            long += if row.is_empty() { x.w } else { gap + x.w }
+            row.push(x.clone())
+        }
+        rows.push(row)
+    }
+    rows
+}
+
+/// How long and how tall each row is, then the longest of them and how tall they are together.
+fn measured(
+    rows: Vec<Vec<Word>>, all: Vec<Run>, size: f64, track: f64, leading: f64
+) -> (Vec<f64>, Vec<f64>, f64, f64) {
+    let longs: Vec<f64> = []
+    let talls: Vec<f64> = []
+    let longest: f64 = 1.0
+    let tall: f64 = 0.0
+    for r in rows {
+        let long: f64 = 0.0 - track
+        let most: f64 = 0.0
+        for i in 0..r.len() {
+            long += r[i].w + if i + 1 < r.len() { r[i].gap } else { 0.0 }
+            for b in r[i].bits { most = std.f64.max(most, all[b.1].size) }
+        }
+        longs.push(std.f64.max(0.0, long))
+        talls.push(size * leading * if most == 0.0 { 1.0 } else { most })
+        longest = std.f64.max(longest, long)
+        tall += talls[talls.len() - 1]
+    }
+    (longs, talls, longest, tall)
+}
+
+/// Where each word of a row that begins at `x` starts.
+fn starts(row: Vec<Word>, x: f64, back: bool) -> Vec<f64> {
+    let across = order([std.text.join([b.0.clone() for b in word.bits], "") for word in row], back)
+    let at = x
+    let xs = [x for _ in 0..row.len()]
+    for q in 0..across.len() {
+        xs[across[q]] = at
+        // The gap is the one after whichever of the two is read first.
+        if q + 1 < across.len() { at += row[across[q]].w + row[std.num.min(across[q], across[q + 1])].gap }
+    }
+    xs
+}
+
+/// Puts down the marks of a word that starts at (`x`, `y`), and its letters as pieces when each moves on its
+/// own. Answers where the word ends.
+fn spell(
+    t: rolling.edit.Title,
+    word: Word,
+    all: Vec<Run>,
+    faces: Vec<rolling.mac.Obj>,
+    size: f64,
+    x: f64,
+    y: f64,
+    mut out: Vec<Mark>,
+    mut pieces: Vec<Piece>,
+) -> f64 needs { rolling.mac.C } {
+    let track = t.spacing * size
+    let x = x
+    for b in word.bits {
+        if track == 0.0 && !(t.by is .Letter) {
+            let wd = wide(b.0, faces[b.1])
+            out.push(Mark { text: b.0.clone(), run: b.1, x, y, w: wd })
+            x += wd
+            continue
+        }
+        // Each letter where it would be in the word, pairs drawn together and all.
+        let before = ""
+        let from = x
+        let n: f64 = 0.0
+        for m in marks(b.0) {
+            before.push(m)
+            let to = from + wide(before, faces[b.1]) + track * n
+            out.push(Mark { text: m.clone(), run: b.1, x, y, w: to - x })
+            if t.by is .Letter {
+                pieces.push(boxed(x, y, to - x, size * all[b.1].size, out.len() - 1, out.len()))
+            }
+            x = to + track
+            n += 1.0
+        }
+    }
+    x
+}
+
+/// Lays a title out for a frame `w` by `h`: rows evened out, then parted into what moves on its own.
+fn laid(
+    t: rolling.edit.Title, all: Vec<Run>, w: f64, h: f64
+) -> (Vec<Mark>, Vec<Piece>, f64, f64) needs { rolling.mac.C } {
+    let size = std.f64.min(w, h) * t.size
+    let faces: Vec<rolling.mac.Obj> = [face(r, size) for r in all]
+    let track = t.spacing * size
+    let rows = evened(gathered(all, faces, track), w * 0.9)
+    let (longs, talls, longest, tall) = measured(rows, all, size, track, t.leading)
+    let out: Vec<Mark> = []
+    let pieces: Vec<Piece> = []
+    let back = is_back([r.text.clone() for r in all])
+    let top = tall / 2.0
+    for i in 0..rows.len() {
+        let x = match t.side {
+            .Middle => 0.0 - longs[i] / 2.0
+            .Left => 0.0 - longest / 2.0
+            .Right => longest / 2.0 - longs[i]
+        }
+        // Capitals sit in the middle of their row.
+        let cap = talls[i] / t.leading * 0.71
+        let y = top - talls[i] / 2.0 - cap / 2.0
+        let row_from = out.len()
+        let row_x = x
+        let xs = starts(rows[i], x, back)
+        for n in 0..rows[i].len() {
+            let word = rows[i][n].clone()
+            x = xs[n]
+            let word_from = out.len()
+            let word_x = x
+            x = spell(t, word, all, faces, size, x, y, mut out, mut pieces)
+            if t.by is .Word {
+                pieces.push(boxed(word_x, y, x - word_x, size * largest(all, out, word_from), word_from, out.len()))
+            }
+        }
+        if t.by is .Line && out.len() > row_from {
+            pieces.push(boxed(row_x, y, longs[i], size * largest(all, out, row_from), row_from, out.len()))
+        }
+        top -= talls[i]
+    }
+    if t.by is .All && !out.is_empty() {
+        pieces.push(Piece {
+            x: 0.0, y: 0.0, hx: longest / 2.0, hy: tall / 2.0, first: 0, last: out.len(), u: 0.0, v: 0.0
+        })
+    }
+    (out, pieces, longest / 2.0, tall / 2.0)
+}
+
+fn largest(all: Vec<Run>, marks: Vec<Mark>, from: u64) -> f64 {
+    let out: f64 = 0.1
+    for i in from..marks.len() { out = std.f64.max(out, all[marks[i].run].size) }
+    out
+}
+
+/// Something with its baseline at (`x`, `y`), with room for what rises above capitals and hangs below.
+fn boxed(x: f64, y: f64, w: f64, size: f64, first: u64, last: u64) -> Piece {
+    Piece { x: x + w / 2.0, y: y + size * 0.355, hx: w / 2.0, hy: size * 0.6, first, last, u: 0.0, v: 0.0 }
+}
+
+/// The atlas is never wider or taller than this, which every Mac's graphics card can hold.
+const MOST: f64 = 8192.0
+
+/// Puts pieces of these half sizes next to each other in rows, and says how large it all is.
+fn packed(mut pieces: Vec<Piece>, pad: f64, fine: f64) -> (f64, f64) {
+    let widest: f64 = 0.0
+    let area: f64 = 0.0
+    for p in pieces {
+        let w = (p.hx + pad) * 2.0 * fine + 2.0
+        widest = std.f64.max(widest, w)
+        area += w * ((p.hy + pad) * 2.0 * fine + 2.0)
+    }
+    let limit = std.f64.max(widest, std.f64.min(MOST, std.f64.sqrt(area) * 1.2))
+    let x: f64 = 0.0
+    let y: f64 = 0.0
+    let row: f64 = 0.0
+    for p in mut pieces {
+        let w = std.f64.ceil((p.hx + pad) * 2.0 * fine) + 2.0
+        let h = std.f64.ceil((p.hy + pad) * 2.0 * fine) + 2.0
+        if x > 0.0 && x + w > limit {
+            y += row
+            x = 0.0
+            row = 0.0
+        }
+        p.u = x + 1.0
+        p.v = y + 1.0
+        x += w
+        row = std.f64.max(row, h)
+    }
+    // A title that has no letters yet still needs a sheet to be drawn on.
+    (std.f64.max(1.0, std.f64.ceil(limit)), std.f64.max(1.0, std.f64.ceil(y + row)))
+}
+
+/// The same, drawn as finely as `fine` or as there is room for. Answers how finely, and how large it all is.
+fn fitted(mut pieces: Vec<Piece>, pad: f64, fine: f64) -> (f64, f64, f64) {
+    let at = fine
+    let size = packed(mut pieces, pad, at)
+    while (size.0 > MOST || size.1 > MOST) && at > 0.0001 {
+        at *= 0.7
+        size = packed(mut pieces, pad, at)
+    }
+    (at, size.0, size.1)
+}
+
+/// Lays a title out and draws its parts into the card's memory, sharp and softened.
+pub fn sign(
+    p: Press, context: rolling.mac.Obj, space: rolling.mac.Obj, t: rolling.edit.Title, w: f64, h: f64, near: f64
+) -> Sign needs { rolling.mac.C, std.Unsafe } {
+    let all = runs(t)
+    let size = std.f64.min(w, h) * t.size
+    let (marks, pieces, half_w, half_h) = laid(t, all, w, h)
+    let pad = size * 0.42
+    // Type that will be seen larger is drawn larger.
+    let fine = std.f64.clamp(
+        if t.space { 1.6 * near } else { 1.0 } * (1.0 + std.f64.max(0.0, t.creep)) * (1.0 + t.beat), 1.0, 4.0
+    )
+    let (fits, aw, ah) = fitted(mut pieces, pad, fine)
+    fine = fits
+    let ctx = rolling.image.canvas(aw.to_u64(), ah.to_u64())
+    let faces: Vec<rolling.mac.Obj> = [face(r, size * fine) for r in all]
+    for q in pieces {
+        for i in q.first..q.last {
+            let c = kit.rgb(all[marks[i].run].color)
+            let ink = rolling.mac.C.color(c.r, c.g, c.b, 1.0)
+            let (l, _) = rolling.caption.line(marks[i].text, faces[marks[i].run], ink)
+            rolling.mac.C.text_position(
+                ctx, q.u + (marks[i].x - (q.x - q.hx - pad)) * fine, q.v + (marks[i].y - (q.y - q.hy - pad)) * fine
+            )
+            rolling.mac.C.draw_line(l, ctx)
+            rolling.mac.C.cf_release(l)
+            rolling.mac.C.cf_release(ink)
+        }
+    }
+    let drawn = rolling.image.finish(ctx, aw.to_u64(), ah.to_u64(), 0.0, 0.0)
+    let sharp = rolling.shade.texture(p.device, aw.to_u64(), ah.to_u64())
+    let (sw, sh) = (std.f64.ceil(aw / 2.0).to_u64(), std.f64.ceil(ah / 2.0).to_u64())
+    // In whole steps of a 255th what is softened would end in rings on a dark ground.
+    let soft = rolling.shade.deep_texture(p.device, sw, sh)
+    if sharp.raw != 0 && soft.raw != 0 {
+        rolling.shade.into_texture(context, space, drawn.image, sharp, aw.to_u64(), ah.to_u64())
+        rolling.shade.into_texture(
+            context,
+            space,
+            rolling.image.place(
+                rolling.image.softened(drawn.image, size * if t.metal > 0.0 { 0.022 } else { 0.1 } * fine),
+                0.5,
+                0.0,
+                0.0,
+            ),
+            soft,
+            sw,
+            sh,
+        )
+    }
+    drawn.close()
+    Sign { pieces, w: half_w, h: half_h, size, pad, sharp, soft, fine, atlas_w: aw, atlas_h: ah }
+}

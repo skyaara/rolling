@@ -1,0 +1,185 @@
+/// Looks and how they are written down, and the shaders that come with Rolling.
+namespace rolling.logic_tests
+
+test "a look written down reads back the same, whatever fills the background" {
+    for ground in [rolling.look.Ground.Preset, .Colors, .Shader, .Picture, .Wallpaper] {
+        let look = rolling.look.Look {
+            ground
+            preset: 3
+            start: 0x00FF7A
+            end: 0x0A0B0C
+            picture: "/tmp/a b,c.png"
+            zoom: 1.2
+            side: 1440
+            shape: .Cinema
+            sound: false
+            caption_place: .Above
+            caption_x: 0.25
+            caption_font: "Avenir Next"
+            caption_weight: 4
+            middle: 0x445566
+            pauses: .Hurry
+            curve: .EaseOut
+            codec: .H264
+            quality: 3
+            blur: 0.0123
+            shader: "silk"
+            tuned: [rolling.look.Setting { name: "speed", value: "1.5" }]
+        }
+        assert rolling.look.read(look.write(), rolling.look.Look {}) == look
+    }
+    let exact = rolling.look.Look { width: 1234, height: 800 }
+    assert rolling.look.read(exact.write(), rolling.look.Look {}) == exact
+}
+
+test "a saved look with lines from another version still opens" {
+    let look = rolling.look.read("zoom 2\nsparkle 9\n\npadding lots\nshape 1:1\n", rolling.look.Look {})
+    assert look.zoom == 2.0 && look.shape == rolling.look.Shape.Square && look.padding == 0.08
+}
+
+test "choosing a picture is kept even before one is picked" {
+    let look = rolling.look.Look { ground: .Picture }
+    assert rolling.look.read(look.write(), rolling.look.Look {}) == look
+}
+
+test "a look keeps where the camera stands" {
+    let l = rolling.look.Look {}
+    l.set("camera", "left")?
+    l.set("camera-lens", "50")?
+    let back = rolling.look.read(l.write(), rolling.look.Look {})
+    assert back.pose.turn == -28.0 && back.pose.lens == 50.0 && back == l
+}
+
+test "each shape is even, and a wide window still fits a tall video" {
+    for shape in rolling.look.SHAPES {
+        let look = rolling.look.Look { shape: shape.1 }
+        let (w, h) = look.size(1470.0, 901.0)
+        assert w % 2 == 0 && h % 2 == 0 && std.num.min(w, h) == 1080
+        let at = rolling.camera.stage(1470.0, 901.0, w.to_f64(), h.to_f64(), 0.08)
+        assert at.x >= 86.0 && at.x + at.w <= w.to_f64() - 86.0
+    }
+}
+
+test "a colour survives the sliders" (seed: u64, mut random: std.Tape) {
+    let c = random.pick(0x1000000)
+    let (h, s, b) = kit.to_hsb(kit.rgb(c))
+    assert kit.packed(kit.from_hsb(h, s, b)) == c
+}
+
+test "every shader that comes with Rolling becomes Metal, with settings inside their limits" {
+    provide { std.sys.MemFs } {
+        for n in rolling.shade.names() {
+            let (sh, _, part) = rolling.shade.load(n.1)?
+            assert part is .Ground && sh.msl()?.contains("shader_fs_pm")
+            for d in rolling.shade.dials(n.1)? {
+                if d.kind is .Slide {
+                    let x = d.at(d.normal)
+                    assert x >= d.low && x <= d.high
+                }
+            }
+        }
+    }
+}
+
+test "every shader over the picture is handed the picture, and nothing else is" {
+    provide { std.sys.MemFs } {
+        for n in rolling.shade.over_names() {
+            let (sh, _, part) = rolling.shade.load(n.1)?
+            assert part is .Over
+            let code = rolling.shade.threaded(sh.msl()?)?
+            assert code.contains("_t.sample(")
+                && code.contains("texture2d<float> _t [[texture(0)]]")
+                && !code.contains(rolling.shade.MARK)
+            for d in rolling.shade.dials(n.1)? {
+                if d.kind is .Slide {
+                    let x = d.at(d.normal)
+                    assert x >= d.low && x <= d.high
+                }
+            }
+        }
+    }
+    assert rolling.shade.part_of("let c = picture(uv);") is .Over
+        && rolling.shade.part_of("// picture(uv)\nlet c = my_picture(uv);") is .Ground
+}
+
+test "a cut between clips is handed both pictures" {
+    provide { std.sys.MemFs } {
+        for n in rolling.shade.cut_names() {
+            let (sh, _, part) = rolling.shade.load(n.1)?
+            assert part is .Cut
+            let code = rolling.shade.threaded(sh.msl()?, true)?
+            assert code.contains("_t.sample(")
+                && code.contains("_n.sample(")
+                && code.contains("texture2d<float> _n [[texture(1)]]")
+            assert !code.contains(rolling.shade.MARK) && !code.contains(rolling.shade.SECOND)
+            for d in rolling.shade.dials(n.1)? {
+                if d.kind is .Slide {
+                    let x = d.at(d.normal)
+                    assert x >= d.low && x <= d.high
+                }
+            }
+        }
+    }
+    // One picture is enough to be used, too.
+    provide { std.sys.MemFs } {
+        for one in ["after", "before"] {
+            std.sys.write_text(
+                "/one.wgsl", "fn shade(uv: vec2f, px: vec2f) -> vec4f { return $one(uv) * progress(); }"
+            )?
+            let (sh, _, part) = rolling.shade.load("/one.wgsl")?
+            assert part is .Cut
+            let code = rolling.shade.threaded(sh.msl()?, true)?
+            assert code.contains("_n.sample(") == (one == "after") && code.contains("_t.sample(") == (one == "before")
+            assert !code.contains(rolling.shade.MARK) && !code.contains(rolling.shade.SECOND)
+        }
+    }
+    // What a comment says isn't called.
+    assert rolling.shade.part_of("/* unlike a cut /* or not */ this never calls before(uv) */ return a / b;") is .Ground
+    assert rolling.shade.part_of("/* a // b */ return picture(uv); // after(uv)") is .Over
+    assert rolling.shade.part_of("// a /* b\nreturn before(uv); /* never closed") is .Cut
+    // One picture is enough to be a cut, and a function of its own called that isn't one.
+    assert rolling.shade.part_of("return after(uv);") is .Cut
+    assert rolling.shade.part_of("fn after(x: f32) -> f32 { return x; }\nlet y = after(1.0);") is .Ground
+}
+
+test "a shader can be named as the background" {
+    let l = rolling.look.Look {}
+    l.set("background", "aura") catch { rolling.look.Bad { .. } => assert false }
+    assert l.ground is .Shader
+    assert l.shader == "aura"
+}
+
+test "a shader over the picture is kept in the look, and none takes it off" {
+    let look = rolling.look.Look {}
+    look.set("effect", "Lens")?
+    look.set("effect.bulge", "0.6")?
+    assert look.effect == "lens" && !(look.ground is .Shader)
+    assert rolling.look.read(look.write(), rolling.look.Look {}) == look
+    look.set("effect", "none")?
+    assert look.effect.is_empty() && look.effect_tuned.is_empty()
+}
+
+test "changing shader forgets the last one's settings" {
+    let look = rolling.look.Look {}
+    look.set("shader", "Fluted glass")?
+    look.set("shader.speed", "1")?
+    assert look.shader == "fluted_glass" && look.tuning("speed") == Option.Some("1") && look.ground is .Shader
+    look.set("shader", "contours")?
+    assert look.tuned.is_empty()
+}
+
+test "moving one part of a shader's setting leaves the others" {
+    let d = rolling.shade.Dial {
+        name: "focus"
+        label: "Focus"
+        kind: .Slide
+        low: 0.0
+        high: 1.0
+        step: 0.01
+        options: []
+        normal: "0.6, 0.4"
+        part: 1
+    }
+    assert d.at(d.normal) == 0.4
+    assert d.moved(d.normal, 0.9) == "0.6, 0.9"
+}

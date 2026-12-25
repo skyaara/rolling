@@ -1,6 +1,6 @@
 // Scrolls into either end in many ways, and says which break the tube.
 import { readFileSync } from 'node:fs'
-const mod = await WebAssembly.compile(readFileSync(process.argv[2])), TOLD = 884
+const mod = await WebAssembly.compile(readFileSync(process.argv[2])), TOLD = 1048
 const imports = {}; for (const i of WebAssembly.Module.imports(mod)) (imports[i.module] ??= {})[i.name] = () => 0
 const ease = k => k < .5 ? 4 * k ** 3 : 1 - (2 - 2 * k) ** 3 / 2
 async function run(name, w, h, path, { hz = 60, still = 0, view = 40, up = false } = {}) {

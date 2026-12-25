@@ -1,0 +1,15 @@
+/// The program that opens the kit's pages: `tools/showcase.sh 2` for the second. It is for whoever works on
+/// Rolling, and nothing in the app starts it.
+namespace showcase
+
+/// The page that was asked for.
+fn first() -> u64 needs { std.sys.Env } {
+    let args = std.os.args()
+    if args.is_empty() { 1 } else { std.num.parse_u64(args[0]) ?? 1 }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, ui.MacUnsafeHost, rolling.mac.C, rolling.bar.Native, std.Unsafe } {
+        window(first())
+    }
+}

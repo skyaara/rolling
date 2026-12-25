@@ -8,74 +8,75 @@ pub struct Section { name: str, about: str, rows: Vec<(str, str)> }
 
 fn cli() -> Vec<Section> {
     [
-        Section { name: "Start here", about: "Where a command says TAKE, give it a recording. That can be its name from the list, its folder, or the word last for the newest one. Names with spaces need quotes around them. The app adds the rolling command the first time you open it from your Applications folder.", rows: [
+        Section { name: "Start here", about: "TAKE stands for a recording, given as its name from the list, its folder, or the word last for the newest one. Names that contain spaces need quotes. The app adds the rolling command the first time you open it from your Applications folder.", rows: [
             (r#"rolling check
 rolling record Notes --for 30s
 rolling render last --background sunset"#, "")
             ("rolling skill install", "Teaches your agent how to use Rolling. Add --claude or --agents to choose which folder the skill goes in.")
-            ("rolling check", "Tells you whether macOS is letting Rolling film and click.")
-            ("rolling help TOPIC", "Shows the full help on one topic, or all of it if the topic is all.")
+            ("rolling check", "Reports whether macOS allows Rolling to record and click.")
+            ("rolling help TOPIC", "Shows the full help for one topic, or for every topic with rolling help all.")
             ("rolling", "Opens the Studio. To go straight to one recording, use rolling studio TAKE.")
-            ("rolling update", "Updates to the newest version. With --check it only tells you if there is one.")
+            ("rolling update", "Updates to the newest version. With --check, it only reports whether one is available.")
         ] }
         Section { name: "Examples", about: "", rows: [
-            ("", "Film a script, add an opening card with a liquid metal title, and make the video on a sunset background.")
-            (r#"rolling run demo.js --no-video
+            ("", "Record a script, add an opening card with a liquid metal title, and make the video on a sunset background.")
+            (r#"rolling run ride.js --no-video
 rolling add last card --at 0 --for 2.5
 rolling title last "Orders in a minute" --at 0.3 --for 2 --enter melt --metal 1
 rolling change last clip 2 --join dissolve
 rolling render last wide.mp4 --background sunset"#, "")
-            ("", "Make a tall version of the same recording for a phone, with the captions at the top. Nothing is filmed again.")
+            ("", "Make a tall version of the same recording for a phone, with the captions at the top. Nothing needs to be recorded again.")
             ("rolling render last tall.mp4 --shape 9:16 --caption-place top", "")
-            ("", "Put music under it, move everything onto the beat, and check the result as one picture.")
+            ("", "Add music, align the edits to the beat, and review the result as a single picture.")
             (r#"rolling music last song.mp3 --volume 0.4
 rolling beat last --snap all
 rolling render last --sheet all.png"#, "")
         ] }
-        Section { name: "Record", about: "This films an app's real window while you or your agent use it, and makes the video when you stop.", rows: [
-            ("rolling record APP", "Films an app by its name, or a window by its number, until you run rolling stop.")
-            ("rolling windows\nrolling displays", "List the windows and screens you can film, each with its number.")
+        Section { name: "Record", about: "This records an app's real window while you or your agent use it, and makes the video when you stop.", rows: [
+            ("rolling record APP", "Records an app by its name, or a window by its number, until you run rolling stop.")
+            ("rolling windows\nrolling displays", "List the windows and screens you can record, each with its number.")
             ("--window TITLE", "Picks a window by part of its title when the app has several open.")
             ("--capture app|window|display", "Chooses between the window with its menus, the window on its own, and the whole screen.")
-            ("--display 2", "Picks the screen to film, by its number from rolling displays.")
-            ("rolling record Notes Safari --layout row", "Films several apps at once and places their windows. You can also use column, grid or free, and --gap sets the space between them.")
-            ("--size 1200x760", "Resizes the window before filming starts.")
-            ("--zoomed 2", "Films at twice the detail so that close-ups stay sharp, while the video still treats the window as its usual size.")
-            ("--2x", "Films at twice the pixels on a screen that isn't Retina. The window goes to a hidden display while it films, so this works best with a script.")
-            ("--for 30s", "Stops by itself after this much time.")
-            ("--no-render", "Films without making the video, which you can do later with render.")
+            ("--display 2", "Picks the screen to record, by its number from rolling displays.")
+            ("rolling record Notes Safari --layout row", "Records several apps at once and places their windows. You can also use column, grid or free, and --gap sets the space between them.")
+            ("--size 1200x760", "Resizes the window before recording starts.")
+            ("--zoomed 2", "Records at twice the detail so that close-ups stay sharp, while the video still treats the window as its usual size.")
+            ("--2x", "Records at twice the pixels on a screen that isn't Retina. The window goes to a hidden display while it records, so this works best with a script.")
+            ("--for 30s", "Stops automatically after this length of time.")
+            ("--no-render", "Records without making the video, which you can do later with render.")
             ("--sound off", "Leaves the sound out. To hear other apps instead, name them with --sound-from.")
-            (r#"--name "First take""#, "Names the recording. If you'd rather choose the folder it goes in, use --out.")
-            ("--fps 60 --codec prores", "Sets the frame rate and how the film is stored, which can be hevc or prores.")
-            ("--into TAKE --over 4-7.5", "Films part of a recording again and swaps it in for the old one.")
+            (r#"--name "First take""#, "Names the recording. To choose the folder it is saved in, use --out.")
+            ("--fps 60 --codec prores", "Sets the frame rate and how the recording is stored, which can be hevc or prores.")
+            ("--into TAKE --over 4-7.5", "Records part of a recording again and swaps it in for the old one.")
         ] }
-        Section { name: "While it films", about: "While something is being filmed, you can run these from any terminal.", rows: [
+        Section { name: "While it records", about: "While something is being recorded, you can run these from any terminal.", rows: [
             ("rolling stop", "Ends the recording and makes the video.")
-            ("rolling status --json", "Tells you whether anything is being filmed, since only one recording can run at a time.")
+            ("rolling status --json", "Reports whether a recording is in progress, because only one can run at a time.")
             ("rolling mark zoom 2 3", "Zooms in to twice the size for three seconds. To go back sooner, use rolling mark zoom out.")
-            ("rolling mark zoom 2 --x 300 --y 200 --track", "Zooms in on a point in the window, and follows what's there if it moves.")
+            ("rolling mark zoom 2 --x 300 --y 200 --track", "Zooms in on a point in the window, and follows whatever is there if it moves.")
             ("rolling mark camera left", "Turns the 3D camera to the left, and rolling mark camera out brings it back to the front.")
             (r#"rolling mark say "Text""#, "Adds a line of narration at this moment.")
             ("rolling mark NAME", "Gives this moment a name so you can find it later.")
         ] }
-        Section { name: "Render", about: "Rendering makes the video from a recording you already have, so you can do it as often as you like without filming again.", rows: [
+        Section { name: "Render", about: "Rendering produces the video from an existing recording, so you can repeat it with different options without recording again.", rows: [
             ("rolling render TAKE", "Makes the video. You can add any of the options under Look.")
             ("rolling render TAKE --sheet all.png", "Puts frames from the whole video into one picture, which is how agents check their work.")
+            ("--from 4 --to 7", "Goes with --sheet, and takes the frames from one part of the video for a closer look.")
             ("rolling render TAKE --frame 3 --output f.png", "Saves a single moment as a full-size picture.")
-            ("rolling render TAKE demo.mp4 --force", "Saves the video where you say, and replaces one that's already there.")
+            ("rolling render TAKE ride.mp4 --force", "Saves the video to the path you give, and replaces any file already there.")
             ("--shape 9:16", "Sets the shape of the video. You can also use 16:9, 4:3, 1:1, 21:9, or fit to match the window.")
             ("--side 1080 --fps 60", "Sets how large the video is and how many frames it has a second.")
             ("--codec h264 --quality 3", "Chooses the format, which can be hevc, h264 or prores, and the quality from 1 to 3.")
             (".srt and .vtt", "Subtitle files that are saved beside the video whenever it has narration.")
         ] }
-        Section { name: "Look", about: "These options work with render, run and record. If you'd like a recording to keep them, set them with rolling look TAKE.", rows: [
+        Section { name: "Look", about: "These options work with render, run and record. To save them with a recording, set them with rolling look TAKE.", rows: [
             ("--background sunset", "Takes a named background, up to three colours, a picture or your desktop. Use none to leave it see-through.")
             ("dark light slate sand ink midnight ember brass sea rose sunset plum ocean cobalt mint forest", "The named backgrounds. For your own colours, write them like \"#0E4D64,#7FC8B8\", in quotes.")
             ("--shader aura", "Uses a moving background. You can see them all with rolling shader list.")
             ("--shader.speed 0.5", "Sets one of a shader's dials. Each shader has its own, and rolling shader list shows them.")
             ("--effect lens", "Puts an effect over the whole picture. You can choose lens, crt, halftone, duotone, pixels, water, rush or glitch.")
-            ("--zoom 1.7", "Sets how close the camera goes when something is clicked, where 1 means it stays put.")
-            ("--curve spring", "Changes how camera moves feel. The choices are smooth, snap, spring, natural, linear, ease-in, ease-out and cut.")
+            ("--zoom 1.7", "Sets how close the camera moves on each click, where 1 means it does not move.")
+            ("--curve spring", "Sets the easing of camera moves. The choices are smooth, snap, spring, natural, linear, ease-in, ease-out and cut.")
             ("--smear 0.5", "Adds motion blur, from 0 for none to 1 for the most.")
             ("--camera left", "Sets the 3D angle, which can be front, left, right, above, below, corner, lean or close.")
             ("--padding --corners --shadow", "Change the space around the window, how round its corners are and the shadow under it.")
@@ -83,35 +84,41 @@ rolling render last --sheet all.png"#, "")
             ("--pointer 1.4 --clicks off --keys on", "Sets how large the pointer is, whether clicks are shown, and whether shortcuts appear on screen as you press them.")
             ("--tone warm", "Grades the colour of the whole picture. You can pick plain, warm, cool, rich, soft or mono.")
             ("--bloom --vignette --grain", "Add a glow, darker corners or film grain, each from 0 to 1.")
-            ("--pauses cut", "Decides what happens to the quiet stretches, which you can keep, cut or make fast.")
+            ("--pauses cut", "Sets how quiet stretches are handled, which can be keep, cut or fast.")
             ("--speed 1.5", "Plays the whole video faster or slower.")
             ("--captions off", "Hides the captions. If you only want to move them, use --caption-place.")
+            ("--caption-solid 0.8", "Puts a solid plate behind the captions. Without one they sit on a pane of glass, which stays dark behind light words and light behind dark ones.")
+            ("--caption-font --caption-color", "Change the captions' type and colour. The word being said has its own colour, set with --caption-lit.")
         ] }
-        Section { name: "Edit", about: "Each edit is a command of its own, and any time you give is in seconds from the start of the video as it plays now.", rows: [
+        Section { name: "Edit", about: "Make a whole batch of edits from one script, or a single edit with its own command. Times are in seconds from the start of the video as it currently plays.", rows: [
             ("rolling timeline TAKE", "Draws the timeline in the terminal.")
-            ("rolling edit TAKE --json", "Lists everything in the video along with the number you use to change it.")
-            ("rolling cut TAKE 4.5 7", "Cuts out everything between two times. If you change your mind, rolling undo TAKE puts it back.")
-            ("rolling split TAKE 5", "Splits the clip that's playing at that moment in two.")
+            ("rolling edit TAKE --json", "Lists everything in the video along with the number you use to change it. Add --json to a batch of edits to get the same list afterwards.")
+            ("rolling edit TAKE changes.js", "Applies every change in a script at once. If any of them is invalid, none are applied, and one undo takes them all back.")
+            (r#"rolling edit TAKE --do "cut(0, 1.2)""#, "Does the same with changes typed directly in the terminal.")
+            ("rolling edit TAKE changes.js --sheet all.png", "Makes the edits and saves a sheet of frames from the result. Choose how many with --frames 12, or look closer at one part with --from 4 --to 7.")
+            ("--frame 3 --output f.png", "Goes with rolling edit, and saves a single moment of the result at full size. You can use it together with --sheet.")
+            ("--try", "Goes with rolling edit, and shows the result without saving any of the edits. New narration is still generated, which counts towards your usage if you use ElevenLabs.")
+            ("rolling cut TAKE 4.5 7", "Cuts out everything between two times. Narration that starts in the cut part goes with it, while titles, zooms and camera moves stay for whatever is left of them. To restore it, use rolling undo TAKE.")
+            ("rolling split TAKE 5", "Splits the clip at that moment in two.")
             ("rolling merge TAKE 1", "Joins clip 1 and the one after it back into a single clip.")
             ("rolling add TAKE FILE --at 3", "Adds a picture, a video or another recording. Use card instead of a file for a plain background.")
-            ("rolling change TAKE clip 2 --join liquid", "Changes how one clip turns into the next, with a cut, dissolve, fade, slide, liquid, dive or whip.")
-            ("--join-time 1 --join-color \"#DC1F3A\"", "Go with --join, and set how long the change takes and what colour the liquid is.")
+            ("rolling change TAKE clip 2 --join liquid", "Changes how one clip turns into the next, with a cut, dissolve, fade, slide, liquid, dive, whip or burn.")
+            ("--join-time 1 --join-color \"#DC1F3A\"", "Go with --join, and set how long the change takes and the colour of a liquid, dive or burn. You can read about every join with rolling help cuts.")
+            ("--join tear.wgsl --join.soft 0.2", "Uses a cut you wrote yourself, by its file or its name, and sets one of its dials.")
             ("rolling change TAKE clip 2 --speed 2 --volume 0", "Speeds up one clip and mutes it.")
-            ("rolling change TAKE title 2 --size 0.1", "Changes anything in the video, as long as you say what kind of thing it is and its number.")
+            ("rolling change TAKE title 2 --size 0.1", "Changes any item in the video, identified by its kind and number.")
             ("rolling move TAKE title 2 --at 5", "Moves something to a new time. You can also nudge it with --by -0.5.")
             ("rolling copy TAKE title 2 --at 8", "Makes a copy of something at another time.")
             ("rolling remove TAKE title 2", "Removes something. You can name several at once with 1,3-4 or all.")
             ("rolling undo TAKE\nrolling redo TAKE", "Undo your last change, or bring it back.")
-            ("rolling edit TAKE changes.js", "Makes many changes in one go, and if any of them is wrong, none of them happen.")
-            (r#"rolling edit TAKE --do "cut(0, 1.2)""#, "Does the same with changes you type straight into the terminal.")
         ] }
-        Section { name: "Zoom and camera", about: "When you give a point, it's measured from the top left corner of the window.", rows: [
+        Section { name: "Zoom and camera", about: "Points are measured from the top left corner of the window.", rows: [
             ("rolling zoom TAKE --from 2 --to 5 --scale 2", "Zooms in between two times, on the spot you give with --x and --y.")
-            ("rolling zoom TAKE --clicks off", "Stops the camera from zooming in on clicks by itself.")
+            ("rolling zoom TAKE --clicks off", "Stops the camera from zooming in on clicks automatically.")
             ("rolling track TAKE --at 2 --x 300 --y 200", "Keeps the camera on whatever is at that point as it moves around.")
             ("--scale 2.2 --for 6", "Go with track, and set how close it is and how long it follows.")
             ("rolling camera TAKE --from 2 --to 6 --angle left", "Turns the 3D camera to an angle for a while and then brings it back.")
-            ("--turn 20 --tilt 10 --drift 6", "Give the exact angle in degrees instead of a name. With drift the camera keeps moving a little while it's there.")
+            ("--turn 20 --tilt 10 --drift 6", "Give the exact angle in degrees instead of a name. With --drift, the camera keeps moving slightly while it holds.")
             (r#"rolling camera TAKE --at 2 --path "0 left, 2 right""#, "Sends the camera through several angles in turn. There are ready-made paths too, called orbit, rise, push-in, pull-back, swoop and sway.")
         ] }
         Section { name: "Titles", about: "", rows: [
@@ -119,50 +126,51 @@ rolling render last --sheet all.png"#, "")
             ("--place 0.5,0.2", "Places it across and down the picture, where 0.5,0.5 is the middle. It can also be random.")
             ("--font --weight --size --color", "Change how the letters look. The font can be any family on your Mac or a font file.")
             ("--enter melt --leave fade", "Set how it arrives and leaves. You can use rise, fade, grow, still, drop, slide, slam, blur, flip, spin, type, melt or scatter.")
-            ("--by letter", "Animates it all together, or one line, word or letter at a time.")
+            ("--by letter", "Animates the title as a whole, or by line, word or letter.")
             ("--metal 1", "Makes the letters out of liquid metal.")
             ("--rough 0.4 --block \"#DC1F3A\"", "Tears the edges of the letters, and puts a torn strip of colour behind them.")
             ("--shader aura", "Fills the letters with a moving background.")
             ("--space on", "Stands the title in the scene, so the 3D camera moves around it.")
             (r#""Made with {font=mono color=#DC1F3A: blood}""#, "Styles part of a title differently. The words after the colon get the font, size or colour you name.")
         ] }
-        Section { name: "Narration and captions", about: "The voices run on your own Mac. You can use ElevenLabs as well if you like, and it only ever gets the lines you ask it to read.", rows: [
+        Section { name: "Narration and captions", about: "The voices run on your Mac. ElevenLabs is also supported, and receives only the lines you ask it to read.", rows: [
             ("rolling voices", "Lists all the voices you can use.")
             (r#"rolling voice say "Text" --voice Samantha"#, "Tells you how long a line takes and when each word is said, so you can time a script around it.")
             (r#"rolling say TAKE "Text" --at 3.5"#, "Speaks a line and shows it as a caption. You can change the voice with --voice and the speed with --pace.")
             ("rolling say TAKE --revoice Daniel", "Records every line again in a different voice.")
-            (r#"rolling caption TAKE "Text" --at 3"#, "Shows words on screen without anyone saying them.")
+            (r#"rolling caption TAKE "Text" --at 3"#, "Shows text on screen without narration.")
             ("rolling sync TAKE", "Listens to the finished video and checks that each line matches its caption.")
             ("rolling key elevenlabs", "Saves your ElevenLabs key in the Keychain.")
-            ("rolling caption TAKE --from-sound --with elevenlabs", "Writes captions for the words in the recording's own sound. ElevenLabs is a paid service, and it's sent the sound.")
+            ("rolling caption TAKE --from-sound --with elevenlabs", "Writes captions for the words in the recording's own sound. ElevenLabs is a paid service, and the sound is sent to it.")
         ] }
         Section { name: "Music and beats", about: "", rows: [
             ("rolling music TAKE song.mp3 --volume 0.5", "Puts music under the video.")
             ("--from 10 --fade off", "Go with music, and set where in the song it starts and whether it fades at the end.")
             ("rolling beat TAKE", "Finds the beats and bars in the music.")
-            ("rolling beat TAKE --bpm 120 --first 0.2", "Sets the beat by hand, for a song it can't work out.")
+            ("rolling beat TAKE --bpm 120 --first 0.2", "Sets the beat manually, for music it cannot be detected in.")
             ("rolling beat TAKE --snap all", "Moves your cuts, titles, camera moves and zooms onto the nearest beat.")
             ("--every 2", "Goes with --snap, and only uses every other beat.")
             (r#"rolling title TAKE "Now" --at b12 --for 2b"#, "Uses beats instead of seconds, which works for any time. Here b12 is beat 12, counting from 0, and 2b is two beats long. bar3 is the start of bar 3.")
+            ("rolling split TAKE b16-0.2", "Goes a little before or after a beat, in seconds. You can write b12+0.1 in the same way.")
         ] }
         Section { name: "Recordings", about: "", rows: [
             ("rolling list --json", "Lists your recordings, starting with the newest.")
             (r#"rolling rename TAKE "New name""#, "Renames a recording together with its video and subtitles.")
             ("rolling delete TAKE", "Moves a recording to the Trash.")
             ("rolling recover", "Repairs a recording that was cut short by a crash or a power cut.")
-            ("rolling folder set DIR", "Changes the folder your recordings are kept in.")
-            ("rolling clean --check", "Lists the files that none of your videos use any more. Leave out --check to move them to the Trash.")
+            ("rolling folder set DIR", "Changes the folder your recordings are kept in, which is Documents/Rolling unless you choose another.")
+            ("rolling clean --check", "Lists the files that none of your videos use. Leave out --check to move them to the Trash.")
         ] }
         Section { name: "Presets, shaders and fonts", about: "", rows: [
-            ("rolling preset save NAME --from TAKE", "Saves the look of a recording so you can use it again.")
+            ("rolling preset save NAME --from TAKE", "Saves the look of a recording so you can use it again. Add --note to say what it is for.")
             ("rolling preset apply NAME TAKE", "Gives a recording that look.")
-            ("rolling preset default NAME", "Makes it the look that new recordings start with.")
-            ("rolling preset list", "Lists the presets, both yours and the ones that come with Rolling.")
+            ("rolling preset default NAME", "Makes it the look that new recordings start with. Use none to undo that.")
+            ("rolling preset list", "Lists the presets you have saved, each with its note.")
             ("rolling shader new NAME --from aura", "Makes a copy of a shader for you to change, written in WGSL.")
             ("rolling shader check NAME --png f.png", "Checks a shader for mistakes and saves a picture of what it draws.")
             ("rolling font add FILE", "Adds a font for your videos without installing it on your Mac.")
         ] }
-        Section { name: "Write a shader", about: "A shader is a WGSL file with a function called shade. If it calls picture(uv) it's an effect that goes over the finished video, and otherwise it draws a moving background. uv goes from 0,0 at the top left to 1,1.", rows: [
+        Section { name: "Write a shader", about: "A shader is a WGSL file with a function called shade. If it calls picture(uv) it's an effect that goes over the finished video, if it calls before(uv) and after(uv) it's a cut between two clips, and otherwise it draws a moving background. uv goes from 0,0 at the top left to 1,1.", rows: [
             (r#"struct Params {
   // @range(0, 1) step(0.01) default(0.5)
   amount: f32,
@@ -173,21 +181,23 @@ fn shade(uv: vec2f, px: vec2f) -> vec4f {
 }"#, "")
             ("rolling shader folder", "Tells you where your shaders are kept, one file to each.")
             ("--effect NAME --effect.amount 0.8", "Uses it, and sets the dial that the comment above amount describes.")
+            ("before(uv)  after(uv)  progress()", "For a cut, the clip that is ending, the one that follows, and how far along the cut is, from 0 to 1. A dial called color is set by --join-color.")
+            ("rolling shader new NAME --from burn", "Starts a cut of your own from one that comes with Rolling.")
             ("frame.time", "The time in seconds, for anything that moves.")
         ] }
-        Section { name: "Settings", about: "These limits stop a recording you've forgotten about. You can turn any of them off by setting it to off.", rows: [
-            ("rolling settings", "Shows how everything is set at the moment.")
+        Section { name: "Settings", about: "These limits stop a recording that has been left running. Set any of them to off to disable it.", rows: [
+            ("rolling settings", "Shows the current settings.")
             ("rolling settings max-length 45m", "Stops a recording once it gets this long.")
-            ("rolling settings idle-stop 10m", "Stops if nobody has touched the Mac for this long.")
+            ("rolling settings idle-stop 10m", "Stops once the Mac has been idle for this long.")
             ("rolling settings lock-stop 30s", "Stops once the screen has been locked for this long.")
             ("rolling settings keep-free 2GB", "Stops before the disk gets down to this much free space.")
-            ("rolling settings border off", "Hides the line around the window that's being filmed.")
-            ("rolling settings reset", "Puts everything back to how it was at first.")
+            ("rolling settings border off", "Hides the line around the window that's being recorded.")
+            ("rolling settings reset", "Restores the default settings.")
         ] }
-        Section { name: "For agents", about: "If a program is running Rolling for you, these make the answers easy to read. Errors go to the error output, so they never get mixed in with the results.", rows: [
-            ("--json", "Gives the answer as JSON. You can use it with windows, displays, elements, status, list, edit, settings, voices, preset list, preset show and shader list.")
-            ("Exit 0, 1 or 2", "The exit code is 0 when it worked, 1 when it couldn't be done and 2 when there was a mistake in the command.")
-            ("rolling status --json", "Worth running first, because only one recording can be made at a time.")
+        Section { name: "For agents", about: "These make Rolling's output easy for a program to read. Errors go to standard error, so they are never mixed with the results.", rows: [
+            ("--json", "Returns the output as JSON. It is available for windows, displays, elements, status, list, edit, settings, voices, preset list, preset show and shader list.")
+            ("Exit 0, 1 or 2", "The exit code is 0 for success, 1 if the command could not be completed and 2 if the command was invalid.")
+            ("rolling status --json", "Run this first, because only one recording can be made at a time.")
             ("rolling skill show", "Prints the page that teaches an agent how to use Rolling.")
         ] }
     ]
@@ -195,7 +205,7 @@ fn shade(uv: vec2f, px: vec2f) -> vec4f {
 
 fn scripting() -> Vec<Section> {
     [
-        Section { name: "First script", about: "Psychoscript looks like JavaScript, or TypeScript if you'd like types, and Rolling runs it by itself, so there's nothing else to install. Save your script as a .js or .ts file, say which app to film at the top, and then list what should happen in it.", rows: [
+        Section { name: "First script", about: "Psychoscript looks like JavaScript, or TypeScript if you use types. Rolling runs it directly, so there is nothing else to install. Save your script as a .js or .ts file, name the app to record at the top, and then list the steps.", rows: [
             (r#"app('Calculator', { size: [460, 820] })
 render({ background: 'sunset' })
 say('Watch this.', { overlap: true })
@@ -204,13 +214,13 @@ type('12*34')
 press('return')
 wait('408')
 pause(1.5)"#, "")
-            ("rolling elements Calculator", "Shows you everything a script can click in an app, with its label, role and position.")
-            ("rolling check demo.js", "Tries the script without filming it and tells you if anything is wrong.")
-            ("rolling run demo.js", "Films the script and makes the video. You can add any of the look options from the CLI docs.")
+            ("rolling elements Calculator", "Lists everything a script can click in an app, with its label, role and position.")
+            ("rolling check ride.js", "Tests the script without recording it, and reports any problems.")
+            ("rolling run ride.js", "Records the script and makes the video. You can add any of the look options from the CLI docs.")
             ("rolling run -", "Takes the script from another program instead of a file.")
         ] }
         Section { name: "Examples", about: "", rows: [
-            ("", "Put whatever changes in a list and loop over it. This one does two sums and says each answer out loud.")
+            ("", "Keep the values that change in a list and loop over it. This script works out two sums and reads each answer aloud.")
             (r#"app('Calculator', { size: [460, 820] })
 set({ mouse: 'quiet' })
 
@@ -226,7 +236,7 @@ for (const { keys, aloud, answer } of sums) {
   wait(answer)
   say(`${aloud} is ${answer}.`)
 }"#, "")
-            ("", "Ask the app what's on screen and carry on from the answer. Here the script finds the number keys by itself, counts them and clicks three of them.")
+            ("", "Read what is on screen and act on the result. This script finds the number keys, counts them and clicks three of them.")
             (r#"app('Calculator', { size: [460, 820] })
 set({ mouse: 'quiet' })
 
@@ -238,7 +248,7 @@ for (const d of digits.sort((a, b) => a.text - b.text).slice(1, 4)) click(d)
 if (has('Point')) click('Point')
 type('5')
 pause(1)"#, "")
-            ("", "Take a value from the command line, and one script can make several videos. Running this one with --set lang=fr films it in French.")
+            ("", "Take a value from the command line, so that one script can produce several videos. With --set lang=fr, this one is recorded in French.")
             (r#"const words = {
   en: { voice: 'Samantha', hello: 'Here is a quick sum.', done: 'And that is all.' },
   fr: { voice: 'Thomas', hello: 'Voici un petit calcul.', done: 'Et voilà.' },
@@ -253,7 +263,7 @@ click('Clear')
 type('12*34\n')
 wait('408')
 say(done)"#, "")
-            ("", "Keep the parts you use often in a file of their own. This one is shared.ts, and it's written with types.")
+            ("", "Keep the parts you reuse in a separate file. This one is shared.ts, and is written with types.")
             (r#"export type Sum = { keys: string; answer: string }
 
 export function work(sum: Sum, pace = 12) {
@@ -272,7 +282,7 @@ for (const sum of sums as Sum[]) {
   work(sum)
   pause(0.8)
 }"#, "")
-            ("", "Give the camera a function and it works out its own path. The time it's given starts at 0, when the move does.")
+            ("", "Pass the camera a function to calculate its path. The time passed to it starts at 0, when the move begins.")
             (r#"app('Calculator', { size: [460, 820] })
 set({ mouse: 'quiet' })
 
@@ -286,7 +296,7 @@ type('12*34\n')
 wait('408')
 pause(3)
 cameraOut()"#, "")
-            ("", "Change a recording you've already made. This one zooms in on every click and adds three titles, and you run it with rolling edit TAKE polish.js.")
+            ("", "Edit an existing recording. This script zooms in on every click and adds three titles, and is run with rolling edit TAKE polish.js.")
             (r#"for (const c of video().clicks) {
   zoom({ from: c.at - 0.3, to: c.at + 1, x: c.x, y: c.y, scale: 1.8 })
 }
@@ -300,49 +310,49 @@ steps.forEach((words, i) => {
 look({ background: 'aura', vignette: 0.3 })"#, "")
         ] }
         Section { name: "Set up", about: "These lines go at the top of a script, before the first step.", rows: [
-            ("app('Notes', { size: [1100, 760] })", "Says which app to film and how large to make its window.")
-            ("apps('Terminal', 'Safari')", "Films several apps at once.")
-            ("set({ fps: 60, mouse: 'quiet' })", "Changes how it's filmed. You can also set the layout, capture, voice, pace, speed and more.")
+            ("app('Notes', { size: [1100, 760] })", "Says which app to record and how large to make its window.")
+            ("apps('Terminal', 'Safari')", "Records several apps at once.")
+            ("set({ fps: 60, mouse: 'quiet' })", "Sets how the app is recorded. You can also set the layout, capture, voice, pace, speed and more.")
             ("render({ background: 'sunset', zoom: 1.8 })", "Changes how the video looks, using the same names as the look options in the CLI docs.")
             ("set({ voice: 'Samantha', pace: 1.1 })", "Chooses who reads the lines and how fast. A single line can have its own with say('Hi.', { voice: 'Daniel' }).")
-            ("set({ preroll: 0.5, postroll: 1 })", "Films a little before the first step and after the last, in seconds.")
-            ("set({ capture: 'window', sound: false })", "Films the window on its own, without its menus, and leaves out the sound.")
+            ("set({ preroll: 0.5, postroll: 1 })", "Records a little before the first step and after the last, in seconds.")
+            ("set({ capture: 'window', sound: false })", "Records the window on its own, without its menus, and leaves out the sound.")
         ] }
         Section { name: "Steps", about: "The steps run one after another, and any options go at the end inside the brackets.", rows: [
-            ("click('Save')", "Clicks something. There's also doubleClick, rightClick and move.")
-            (r"type('Groceries\n', { cps: 14 })", r"Types the way a person would, with \n for the Return key.")
+            ("click('Save')", "Clicks an element. The related steps are doubleClick, rightClick and move.")
+            (r"type('Groceries\n', { cps: 14 })", r"Types at a natural pace, with \n for the Return key.")
             ("press('cmd+s')", "Presses a key or a shortcut.")
             ("hold('right', 1.5)", "Holds a key down for that many seconds.")
             ("scroll(400, { at: 'Notes list' })", "Scrolls down, or sideways if you use dx.")
-            ("drag('First', 'Second')", "Drags one thing onto another.")
-            ("wait('Saved')", "Waits until something appears, which is safer than guessing how long to pause.")
-            ("waitGone('Loading')", "Waits until something has gone.")
-            ("wait('Status', { value: 'Done' })", "Waits until something says what you expect.")
+            ("drag('First', 'Second')", "Drags one element onto another.")
+            ("wait('Saved')", "Waits until an element appears, which is more reliable than a fixed pause.")
+            ("waitGone('Loading')", "Waits until an element is no longer there.")
+            ("wait('Status', { value: 'Done' })", "Waits until an element has the value you expect.")
             ("pause(1.5)", "Waits for that many seconds.")
         ] }
-        Section { name: "Point at things", about: "Whenever a step needs to know what to act on, you can describe it in any of these ways.", rows: [
-            ("'Save'", "Finds something by its label. An exact match wins, and otherwise part of the label is enough.")
+        Section { name: "Targets", about: "Any step that acts on an element accepts a target in one of these forms.", rows: [
+            ("'Save'", "Finds an element by its label. An exact match wins, and otherwise part of the label is enough.")
             ("{ text: 'Save', role: 'button', index: 1 }", "Narrows it down by role, and picks between several matches by counting from 0.")
-            ("{ id: 'saveButton' }", "Finds something by its accessibility id.")
+            ("{ id: 'saveButton' }", "Finds an element by its accessibility id.")
             ("[240, 300]", "Uses a point in the window, measured from its top left corner.")
-            ("'cursor'", "Uses wherever the pointer already is.")
-            ("{ text: 'Save', dx: 10, dy: -4 }", "Aims a little to the side of whatever it finds.")
+            ("'cursor'", "Uses the current position of the pointer.")
+            ("{ text: 'Save', dx: 10, dy: -4 }", "Aims at a point offset from the element it finds.")
         ] }
         Section { name: "Zoom, camera and words", about: "", rows: [
-            ("zoom(2, { at: 'Total', duration: 3 })", "Zooms in on something, and zoomOut() goes back again.")
-            ("camera('left')", "Turns the 3D camera. You can give exact angles with { turn: 20, tilt: 10 }, and cameraOut() goes back again.")
+            ("zoom(2, { at: 'Total', duration: 3 })", "Zooms in on an element, and zoomOut() returns to the full view.")
+            ("camera('left')", "Turns the 3D camera. You can give exact angles with { turn: 20, tilt: 10 }, and cameraOut() returns to the front.")
             ("camera({ path: [[0, 'left'], [3, 'front']] })", "Moves the camera from one angle to the next, with each time counted in seconds from now.")
-            ("camera({ turn: 20, tilt: 10, time: 1.2, curve: 'spring', drift: 6, for: 3 })", "Sets everything about a move: how long it takes to get there, how it feels, how much it keeps drifting and how long it stays.")
-            ("say('Now it is saved.')", "Speaks a line and waits for it to finish. If you'd rather carry on while it talks, add overlap: true.")
+            ("camera({ turn: 20, tilt: 10, time: 1.2, curve: 'spring', drift: 6, for: 3 })", "Sets every part of a move: how long it takes, its easing, how far it drifts and how long it holds.")
+            ("say('Now it is saved.')", "Speaks a line and waits for it to finish. To continue while it is being spoken, add overlap: true.")
             ("say('Hello.', { pace: 1.2, caption: 'top' })", "Changes how fast one line is read and where its caption goes.")
-            ("caption('Saved everywhere')", "Shows words on screen without anyone saying them.")
+            ("caption('Saved everywhere')", "Shows text on screen without narration.")
             ("marker('chapter two')", "Gives this moment a name.")
         ] }
-        Section { name: "Read the app", about: "A script can look at the app while it's being filmed and decide what to do from what it finds.", rows: [
-            ("read('Total')", "Gives you the text or value of something, and stops with an error if it isn't there.")
-            ("has('Error')", "Tells you straight away whether something is there.")
-            ("find('Save')", "Gives you everything about one thing, including its text, role, position and size, or null if it isn't there.")
-            ("findAll({ role: 'cell' })", "Gives you a list of everything that matches.")
+        Section { name: "Read the app", about: "A script can read the app while it is being recorded, and decide what to do from the result.", rows: [
+            ("read('Total')", "Returns the text or value of an element, and stops with an error if it is not there.")
+            ("has('Error')", "Returns immediately whether an element is there.")
+            ("find('Save')", "Returns the details of one element, including its text, role, position and size, or null if it is not there.")
+            ("findAll({ role: 'cell' })", "Returns a list of every element that matches.")
             (r#"if (has('Error')) click('Try Again')
 say('There are ' + findAll({ role: 'cell' }).length + ' notes now.')"#, "")
         ] }
@@ -354,10 +364,10 @@ for (const name of names) {
   click('New Note')
   type(name, { cps: 20 })
 }"#, "")
-            ("rolling run demo.js --set names=Ana,Ben", "Runs the script with your own value for args.names.")
+            ("rolling run ride.js --set names=Ana,Ben", "Runs the script with your own value for args.names.")
             ("import list from './names.json'", "Brings in another script or a .json file.")
         ] }
-        Section { name: "Several apps", about: "You can film more than one app in the same video. When things happen in two of them together, each gets a pointer in its own colour.", rows: [
+        Section { name: "Several apps", about: "One video can include several apps. When actions happen in two of them at once, each has a pointer in its own colour.", rows: [
             (r#"apps('Terminal', 'Safari')
 set({ layout: 'row' })
 
@@ -366,11 +376,11 @@ together(
   () => inApp('Safari', () => click('Reload')),
 )"#, "")
         ] }
-        Section { name: "Mouse and keys", about: "Keys normally go straight to the app being filmed, so you can carry on typing somewhere else in the meantime.", rows: [
-            ("set({ mouse: 'quiet' })", "Leaves your own pointer alone and doesn't bring the app to the front. Other windows can cover it, as long as it's on the desktop you're looking at.")
-            ("set({ keys: 'real' })", "Presses keys the way a real keyboard does, which you need for Mac-wide shortcuts like cmd+space. Try not to type while it runs.")
+        Section { name: "Mouse and keys", about: "Keys normally go straight to the app being recorded, so you can continue typing elsewhere in the meantime.", rows: [
+            ("set({ mouse: 'quiet' })", "Leaves your own pointer free and does not bring the app to the front. Other windows can cover it, as long as it is on the current desktop.")
+            ("set({ keys: 'real' })", "Presses keys the way a real keyboard does, which you need for Mac-wide shortcuts like cmd+space. Avoid typing while it runs.")
         ] }
-        Section { name: "Edit with a script", about: "Psychoscript can edit a video too. Every edit command has a function with the same name and options, and you run the file with rolling edit TAKE changes.js.", rows: [
+        Section { name: "Edit with a script", about: "Psychoscript can also edit a video. Every edit command has a function with the same name and options, and the file is run with rolling edit TAKE changes.js.", rows: [
             (r#"cut(0, 1.2)
 const t = title('Orders in a minute', { at: 0.2, for: 2, size: 0.12 })
 t.change({ enter: 'melt', metal: 1 })
@@ -379,18 +389,19 @@ for (const c of video().clicks) {
   zoom({ from: c.at - 0.3, to: c.at + 1, x: c.x, y: c.y, scale: 2 })
 }
 look({ background: 'aura', vignette: 0.3 })"#, "")
-            ("video()", "Gives you the video as it stands after your changes so far, with its clips, zooms, cameras, titles, captions, lines, music and clicks.")
-            ("t.move(3)  t.copy(8)  t.remove()", "When you add something you get it back, so you can go on to move it, copy it or remove it.")
-            ("const c = split(5)", "Splits the clip at 5 seconds and gives you the part after it, so c.change({ speed: 2 }) only speeds up that part.")
+            ("video()", "Returns the video with your changes so far applied, with its clips, zooms, cameras, titles, captions, lines, music and clicks.")
+            ("t.move(3)  t.copy(8)  t.remove()", "Adding an item returns it, so you can then move, copy or remove it.")
+            ("const c = split(5)", "Splits the clip at 5 seconds and returns the part after it, so c.change({ speed: 2 }) only speeds up that part.")
             ("cut split merge add zoom track camera title caption say music beat look change move copy remove", "All the functions you can edit with. Their options are the ones in the CLI docs, without the dashes.")
-            ("rolling run part.js --into TAKE --over 4-7.5", "Films one part again with a script and swaps it into the video.")
+            ("rolling run part.js --into TAKE --over 4-7.5", "Records one part again with a script and swaps it into the video.")
             (r#"rolling edit TAKE --do "title('Hi', { at: 1 })""#, "Does the same from the terminal, without a file.")
+            ("rolling edit TAKE changes.js --try --sheet all.png", "Shows what a script would do as a sheet of frames, without saving any of its edits.")
         ] }
-        Section { name: "Limits", about: "Scripts are meant to film the same way every time you run them, so a few things work differently here.", rows: [
+        Section { name: "Limits", about: "Scripts are designed to run the same way every time, so a few things work differently from a browser or Node.", rows: [
             ("print('Hello')", "Prints something in the terminal.")
-            ("Math.random()", "Gives the same numbers on every run, and there's no clock to read.")
-            ("5,000 steps", "The most a script can have. More than that is almost always a loop that never ends.")
-            ("Files and network", "A script can only open the files it imports, and it can't use the network.")
+            ("Math.random()", "Returns the same numbers on every run, and there is no clock to read.")
+            ("5,000 steps", "The most a script can have. A script that reaches this usually has a loop that never ends.")
+            ("Files and network", "A script can only open the files it imports, and it cannot use the network.")
         ] }
     ]
 }

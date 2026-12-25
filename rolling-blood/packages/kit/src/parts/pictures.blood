@@ -1,0 +1,213 @@
+/// Colours and pictures to pick from, each ringed when it is the one in use.
+namespace kit
+
+/// The picture at the start of a row, or `symbol` when it has none.
+pub fn frame<Msg>(mut v: ui.View<Msg>, key: str, w: f32, h: f32, picture: ui.ImageId, symbol: str) {
+    v.col(key, ui.Box {
+        w: .Fixed(w)
+        h: .Fixed(h)
+        align: .Center
+        justify: .Center
+        style: v.style(ui.Style {
+            radius: INNER, bg: .Some(ink(PIT)), border_w: 1.0, border: .Some(ink(EDGE)), clip_children: true
+        })
+    }) { mut v =>
+        v.decorative()
+        if picture.raw != 0 {
+            v.image_styled(
+                "picture", ui.Size { w, h }, picture, v.style(ui.Style { fade_enter: true, transition: appear() })
+            )
+        } else if !symbol.is_empty() { mark(mut v, "mark", symbol, SMALL, ink(SOFT)) }
+    }
+}
+
+/// The ring round the one in use grows in as the sample draws back from it.
+@inline
+pub fn ringed<Msg>(
+    mut v: ui.View<Msg>, name: str, on: bool, w: f32, h: f32, move msg: Msg, inside: |mut ui.View<Msg>, f32, f32| -> ()
+) {
+    v.stack(name, ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+        let id = v.scope_id().child("pick")
+        let glow = lit(mut v, id, "lit")
+        let k = v.spring("on", if on { 1.0 } else { 0.0 }, flip())
+        let seen = ui.clamp01(k)
+        let inset = std.f32.max(0.0, 3.0 * k)
+        v.col("ring", ui.Box {
+            h: .Fill
+            style: v.style(ui.Style {
+                radius: ROUND
+                pad: ui.Insets.all(inset)
+                border_w: 1.5
+                border: .Some(veil(INK, std.f32.max(seen, glow * 0.35)))
+            })
+        }) { mut v =>
+            v.decorative()
+            inside(mut v, inset, ROUND - 2.0 * seen)
+        }
+        press(mut v, "pick", name, ROUND, move msg)
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+    }
+}
+
+/// A sample of two colours to pick, ringed when it is the one in use.
+pub fn swatch<Msg>(mut v: ui.View<Msg>, name: str, from: u64, to: u64, on: bool, w: f32, move msg: Msg) {
+    big_swatch(mut v, name, from, to, on, w, ROW, move msg)
+}
+
+pub fn big_swatch<Msg>(mut v: ui.View<Msg>, name: str, from: u64, to: u64, on: bool, w: f32, h: f32, move msg: Msg) {
+    ringed(mut v, name, on, w, h, move msg) { mut v, _inset, radius =>
+        // A hairline keeps the darkest ones from sinking into the panel.
+        v.rect("sample", ui.Box {
+            h: .Fill
+            style: v.style(ui.Style {
+                radius
+                gradient: .Some(ui.Gradient { from: ink(from), to: ink(to), vertical: true, rim_alpha: 0.12 })
+                border_w: 1.0
+            })
+        })
+    }
+}
+
+/// A small picture to pick, ringed when it is the one in use.
+pub fn thumb<Msg>(mut v: ui.View<Msg>, name: str, picture: ui.ImageId, on: bool, w: f32, h: f32, move msg: Msg) {
+    ringed(mut v, name, on, w, h, move msg) { mut v, inset, radius =>
+        v.col("frame", ui.Box {
+            h: .Fill
+            style: v.style(ui.Style {
+                radius, bg: .Some(ink(FILL)), border_w: 1.0, border: .Some(ink(EDGE)), clip_children: true
+            })
+        }) { mut v =>
+            if picture.raw != 0 {
+                v.image_styled(
+                    "picture",
+                    ui.Size { w: w - inset * 2.0, h: h - inset * 2.0 },
+                    picture,
+                    v.style(ui.Style { fade_enter: true, transition: appear() }),
+                )
+            }
+        }
+    }
+}
+
+/// A small picture to pick that was added, and can be taken away again while the pointer is on it.
+pub fn own_thumb<Msg>(
+    mut v: ui.View<Msg>, name: str, picture: ui.ImageId, on: bool, w: f32, h: f32, move msg: Msg, move away: Msg
+) {
+    v.stack("own $name", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+        let tile = v.scope_id().child(name).child("pick")
+        let cross = v.scope_id().child("corner").child("corner button").child("away")
+        let k = ui.clamp01(v.spring("over", if v.is_hovered(tile) || v.is_hovered(cross) { 1.0 } else { 0.0 }, touch()))
+        thumb(mut v, name, picture, on, w, h, move msg)
+        if k > 0.01 {
+            v.row("corner", ui.Box {
+                h: .Fixed(TAG + NEAR)
+                justify: .End
+                style: v.style(ui.Style { blocks_input: false, pad: ui.Insets.all(TIGHT) })
+            }) { mut v =>
+                let face = mix(PIT, HELD, if v.is_hovered(cross) { 1.0 } else { 0.0 })
+                v.stack("corner button", ui.Box {
+                    w: .Fixed(TAG), h: .Fixed(TAG), style: v.style(ui.Style { opacity: k })
+                }) { mut v =>
+                    v.button_box("away", "Remove $name", .Fill, .Fill, v.style(ui.Style {
+                        font: ui.Font.sized(0.0, 0), pad: ui.Insets.zero(), corners: .Circle, bg: .Some(face), hover_bg: .Some(face), pressed_bg: .Some(ink(EDGE)), focus_for: cross
+                    }), move away)
+                    v.col("cross", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                        v.decorative()
+                        mark(mut v, "mark", "xmark", ARROW - 1.0, ink(WHITE))
+                    }
+                }
+            }
+        } else { let _ = move away }
+    }
+}
+
+/// A drawing over its name, ringed when it is the one in use. `inside` is told how much room it has.
+@inline
+pub fn tile<Msg>(
+    mut v: ui.View<Msg>, name: str, on: bool, w: f32, move msg: Msg, inside: |mut ui.View<Msg>, f32, f32| -> ()
+) {
+    v.stack("$name tile", ui.Box { w: .Fixed(w), h: .Fixed(TILE) }) { mut v =>
+        ringed(mut v, name, on, w, TILE, move msg) { mut v, inset, radius =>
+            v.col("face", ui.Box {
+                h: .Fill
+                style: v.style(ui.Style {
+                    radius, bg: .Some(ink(PIT)), border_w: 1.0, border: .Some(ink(EDGE)), clip_children: true
+                })
+            }) { mut v =>
+                inside(mut v, w - inset * 2.0, HIGH - inset)
+                v.row("words", ui.Box { justify: .Center }) { mut v =>
+                    words(mut v, "name", name, CAPTION, ui.FACE_MEDIUM, if on { INK } else { SOFT })
+                }
+            }
+        }
+    }
+}
+
+/// Every shade of a hue in a square, and the hues under it, for picking any colour. `square` is sent
+/// how strong and how light, and `turn` which hue.
+pub fn shades<Msg: std.Clone>(
+    mut v: ui.View<Msg>,
+    w: f32,
+    hue: f64,
+    strong: f64,
+    light: f64,
+    now: u64,
+    square: |f64,
+    f64| -> Msg,
+    turn: |f64| -> Msg,
+) {
+    v.stack("square", ui.Box { w: .Fixed(w), h: .Fixed(SQUARE) }) { mut v =>
+        let pure = kit.packed(kit.from_hsb(hue, 1.0, 1.0))
+        v.rect("across", ui.Box {
+            h: .Fill
+            style: v.style(ui.Style { radius: ROUND, gradient: .Some(ui.Gradient { from: ink(WHITE), to: ink(pure) }) })
+        })
+        v.rect("down", ui.Box {
+            h: .Fill
+            style: v.style(ui.Style {
+                radius: ROUND, gradient: .Some(ui.Gradient { from: veil(BLACK, 0.0), to: ink(BLACK), vertical: true })
+            })
+        })
+        let x = v.spring("x", strong.to_f32() * w, follow())
+        let y = v.spring("y", (1.0 - light).to_f32() * SQUARE, follow())
+        v.col("at", ui.Box {
+            h: .Fill
+            style: v.style(ui.Style {
+                pad: ui.Insets {
+                    left: std.f32.clamp(x - BOX / 2.0, 0.0, w - BOX)
+                    top: std.f32.clamp(y - BOX / 2.0, 0.0, SQUARE - BOX)
+                    right: 0.0
+                    bottom: 0.0
+                }
+            })
+        }) { mut v =>
+            v.rect("ring", ui.Box {
+                w: .Fixed(BOX)
+                h: .Fixed(BOX)
+                style: v.style(ui.Style {
+                    corners: .Circle
+                    bg: .Some(ink(now))
+                    border_w: 2.0
+                    border: .Some(ink(WHITE))
+                    shadow_blur: RAISED.blur
+                    shadow_dy: RAISED.drop
+                    shadow_alpha: RAISED.dark
+                })
+            })
+        }
+        press(mut v, "pick", "Shade", ROUND, square(strong, light))
+        v.on_drag { e =>
+            if e.kind is .Cancel { return .None }
+            .Some(
+                square(
+                    ui.clamp01((e.x - e.rect.x) / e.rect.w).to_f64(),
+                    1.0 - ui.clamp01((e.y - e.rect.y) / e.rect.h).to_f64(),
+                ),
+            )
+        }
+    }
+    v.spacer("after square", .Fill, .Fixed(NEAR))
+    slider(
+        mut v, "hue", "Hue", Slide { value: hue, high: 359.0, step: 1.0, width: w, shades: [c for c in WHEEL] }, turn
+    )
+}

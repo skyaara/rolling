@@ -1,0 +1,205 @@
+/// Keys and text, sent straight to an app or pressed as on a real keyboard.
+namespace rolling.actor
+
+/// Every key goes to `pid`, or to the whole Mac when that is 0, as from a real keyboard.
+const WHOLE_MAC: i32 = 0
+
+/// Where a list's keys go.
+fn Stage.reach(s: Stage, who: u64) -> i32 { if s.real_keys() { WHOLE_MAC } else { s.cast[who].pid } }
+
+/// Takes the Mac's one keyboard and pointer for a list. `false` while another has them.
+fn take(mut s: Stage, lane: u64) -> bool {
+    if s.holds != 0 { return s.holds == lane + 1 }
+    s.holds = lane + 1
+    s.moved = false
+    true
+}
+
+/// The modifiers in the order a hand presses them. Some apps only see a shortcut when each
+/// arrives as a key of its own.
+const MODIFIERS: [(u64, u16); 5] = [(0x80_0000, 63), (0x4_0000, 59), (0x8_0000, 58), (0x2_0000, 56), (0x10_0000, 55)]
+
+fn post_key(pid: i32, code: u16, flags: u64, down: bool, again: bool = false) needs { rolling.mac.C } {
+    let e = rolling.mac.C.key_event(0, code, down)
+    let real = pid == WHOLE_MAC
+    rolling.mac.C.key_flags(e, if real { flags | rolling.keys.marks(code) } else { flags })
+    // A repeat says that it is one. Straight to an app, macOS drops those that do.
+    if again && real { rolling.mac.C.event_note(e, 8, 1) }
+    if real { rolling.mac.C.post(0, e) } else { rolling.mac.C.post_to(pid, e) }
+    rolling.mac.C.cf_release(e)
+    // Hands take a moment, and some programs only look at the keyboard now and then.
+    if real && !again { let _ = rolling.mac.C.usleep(9000) }
+}
+
+fn key_down(pid: i32, c: rolling.keys.Chord) needs { rolling.mac.C } {
+    let held: u64 = 0
+    for m in MODIFIERS {
+        if c.flags & m.0 != 0 {
+            held |= m.0
+            post_key(pid, m.1, held, true)
+        }
+    }
+    if c.code != rolling.keys.ONLY_MODIFIERS { post_key(pid, c.code, c.flags, true) }
+}
+
+fn key_up(pid: i32, c: rolling.keys.Chord) needs { rolling.mac.C } {
+    if c.code != rolling.keys.ONLY_MODIFIERS { post_key(pid, c.code, c.flags, false) }
+    let held = c.flags
+    for i in 0..5u64 {
+        let m = MODIFIERS[4 - i]
+        if c.flags & m.0 != 0 {
+            held -= m.0
+            post_key(pid, m.1, held, false)
+        }
+    }
+}
+
+fn press(pid: i32, code: u16, flags: u64) needs { rolling.mac.C } {
+    let c = rolling.keys.Chord { code, flags }
+    key_down(pid, c)
+    key_up(pid, c)
+}
+
+/// A shortcut as it is on this Mac's keyboard.
+fn chord_here(
+    mut s: Stage, text: str
+) -> Option<rolling.keys.Chord> needs { rolling.mac.C, rolling.board.Native, std.Unsafe } {
+    if s.board.is_empty() { s.board = rolling.board.read() }
+    match rolling.keys.holdable(text) { .Some(c) => .Some(rolling.board.settle(s.board, c)), .None => .None }
+}
+
+/// Types one character: with its own key when real keys are asked for and there is one, or else as
+/// text, whatever the keyboard.
+fn letter(mut s: Stage, pid: i32, c: u32) needs { rolling.mac.C, rolling.board.Native, std.Unsafe } {
+    if c == 10 {
+        press(pid, 36, 0)
+        return
+    }
+    if c == 9 {
+        press(pid, 48, 0)
+        return
+    }
+    if pid == WHOLE_MAC {
+        if s.board.is_empty() { s.board = rolling.board.read() }
+        if rolling.board.find(s.board, c) is .Some(k) {
+            press(pid, k.code, k.flags)
+            return
+        }
+    }
+    let units = rolling.mac.C.calloc(1, 8)
+    let n: u64 = 1
+    if c < 0x1_0000 {
+        rolling.mac.poke<u16>(units, c.to_u16())
+    } else {
+        rolling.mac.poke<u16>(units, (0xD800 + (c - 0x1_0000) / 1024).to_u16())
+        rolling.mac.poke<u16>(units + 2, (0xDC00 + (c - 0x1_0000) % 1024).to_u16())
+        n = 2
+    }
+    for down in [true, false] {
+        let e = rolling.mac.C.key_event(0, 0, down)
+        rolling.mac.C.key_flags(e, 0)
+        rolling.mac.C.key_text(e, n, units)
+        if pid == WHOLE_MAC { rolling.mac.C.post(0, e) } else { rolling.mac.C.post_to(pid, e) }
+        rolling.mac.C.cf_release(e)
+    }
+    rolling.mac.C.free(units)
+}
+
+fn letters(text: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for c in text.chars() {
+        let unit: u32 = c
+        out.push(unit)
+    }
+    out
+}
+
+/// Gets the app ready to be typed in.
+fn before_typing(
+    mut s: Stage, mut a: Act, t: f64, fresh: bool, age: f64
+) -> bool needs { rolling.mac.C, std.Unsafe } fails { Stuck } {
+    if s.real_keys() {
+        if !take(mut s, a.lane) {
+            a.began = -1.0
+            return false
+        }
+        if in_front(s.cast[a.who]) { return true }
+        if fresh { s.front(a.who) }
+        // Never typed on the off chance: it would land in whatever is there instead.
+        if t - a.began > 3.0 {
+            fail Stuck {
+                why: "${s.cast[a.who].name} wouldn't come to the front, which `keys: 'real'` needs. Nothing was typed."
+            }
+        }
+        return false
+    }
+    // Typing goes straight to the app, but some only listen while they are in front.
+    if fresh && !in_front(s.cast[a.who]) && a.lane == 0 { s.front(a.who) }
+    s.setup.mouse == "quiet" || a.lane > 0 || in_front(s.cast[a.who]) || age > 0.6
+}
+
+/// Types the next letter once it is due.
+fn type_on(
+    mut s: Stage, mut a: Act, t: f64, fresh: bool, age: f64
+) -> bool needs { rolling.mac.C, rolling.board.Native, std.Unsafe } fails { Stuck } {
+    if fresh {
+        a.letters = letters(a.step.text)
+        a.typed = 0
+        a.long = 0.0
+    }
+    if a.typed >= a.letters.len() {
+        give_back(mut s, a.lane)
+        return true
+    }
+    if age < a.long { return false }
+    still_front(s, a.who)?
+    let c = a.letters[a.typed]
+    letter(mut s, s.reach(a.who), c)
+    s.r.track.typing.push(t)
+    a.typed += 1
+    let slow = c == ' ' || c == ',' || c == '.'
+    a.long += 1.0 / a.step.cps * (0.65 + s.chance() * 0.7) * if slow { 1.4 } else { 1.0 }
+    false
+}
+
+/// Presses a shortcut, and lets it go again unless it is to be `kept` down.
+fn strike(
+    mut s: Stage, mut a: Act, kept: bool, t: f64
+) -> bool needs { rolling.mac.C, rolling.board.Native, std.Unsafe } fails { Stuck } {
+    let .Some(c) = chord_here(mut s, a.step.text) else {
+        fail Stuck { why: "There's no key called ${a.step.text}." }
+    }
+    let pid = s.reach(a.who)
+    still_front(s, a.who)?
+    s.r.track.keys.push(rolling.track.Key { t, text: rolling.keys.written(a.step.text) })
+    key_down(pid, c)
+    if kept {
+        a.holding = .Some(c)
+    } else {
+        key_up(pid, c)
+        give_back(mut s, a.lane)
+    }
+    true
+}
+
+/// A key kept down goes again and again, as fast as this Mac is set to.
+fn keep_down(
+    s: Stage, mut a: Act, seconds: f64, t: f64, fresh: bool
+) -> bool needs { rolling.mac.C, std.Unsafe } fails { Stuck } {
+    let events = rolling.mac.C.class(c"NSEvent")
+    if fresh {
+        a.long = std.f64.clamp(rolling.mac.C.get_f64(events, rolling.mac.C.sel(c"keyRepeatDelay")), 0.1, 2.0)
+    }
+    still_front(s, a.who)?
+    let since = t - a.began
+    if since * s.setup.speed >= seconds { return true }
+    if since >= a.long {
+        a.long = since + std.f64.clamp(
+            rolling.mac.C.get_f64(events, rolling.mac.C.sel(c"keyRepeatInterval")), 0.015, 1.0
+        )
+        if a.holding is .Some(c) {
+            if c.code != rolling.keys.ONLY_MODIFIERS { post_key(s.reach(a.who), c.code, c.flags, true, true) }
+        }
+    }
+    false
+}

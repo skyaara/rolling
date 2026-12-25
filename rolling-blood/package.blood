@@ -9,6 +9,8 @@ Package {
         Dep { name: "motion", source: .Blood }
         Dep { name: "skill", source: .Path { path: "packages/skill" } }
         Dep { name: "kit", source: .Path { path: "packages/kit" } }
+        Dep { name: "phonemes", source: .Path { path: "packages/phonemes" }, caps: [] }
+        Dep { name: "rolling.mac", source: .Path { path: "packages/mac" }, allow_ffi: true }
         Dep { name: "psychoscript", source: .Path { path: "packages/psychoscript" }, caps: [] }
     ]
     ffi: Ffi {
@@ -16,7 +18,8 @@ Package {
         macos: Link {
             frameworks: [
                 "Foundation", "AppKit", "ApplicationServices", "CoreGraphics", "CoreText", "QuartzCore"
-                "CoreImage", "CoreMedia", "CoreVideo", "AVFoundation", "ScreenCaptureKit", "UniformTypeIdentifiers", "Metal", "CoreML", "Carbon", "Security"
+                "CoreImage", "CoreMedia", "CoreVideo", "AVFoundation", "ScreenCaptureKit", "UniformTypeIdentifiers"
+                "Metal", "CoreML", "Carbon", "Security"
             ]
         }
     }

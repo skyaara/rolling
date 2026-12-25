@@ -1,0 +1,127 @@
+/// The voices, saying something with one, and the key to a service that has more.
+namespace rolling.cli
+
+pub fn voices(
+    mut w: Words
+) needs { std.sys.Fs, std.sys.Env, rolling.mac.C, std.sys.Stdio, std.Unsafe } fails { rolling.voice.Mute, Usage } {
+    let json = w.has("json")
+    let theirs = with_eleven(mut w)?
+    w.done()?
+    let parts: Vec<str> = []
+    for v in if theirs { rolling.eleven.voices()? } else { rolling.voice.all() } {
+        let kind = if theirs {
+            "ElevenLabs"
+        } else if v.quality > 3 {
+            "Kokoro"
+        } else if v.quality == 3 {
+            "premium"
+        } else if v.quality == 2 {
+            "enhanced"
+        } else {
+            ""
+        }
+        if json {
+            parts.push(
+                "{\"id\":${std.json.encode(v.id)},\"name\":${std.json.encode(v.name)},\"language\":${std.json.encode(v.language)},\"quality\":${std.json.encode(if kind.is_empty() { "plain" } else { kind })}}",
+            )
+        } else {
+            out("${v.name}\t${v.language}${if kind.is_empty() { "" } else { "\t$kind" }}")
+        }
+    }
+    if json { out("[${std.text.join(parts, ",")}]") }
+}
+
+/// Whether `--with elevenlabs` was asked for. Nothing goes there otherwise.
+pub fn with_eleven(mut w: Words) -> bool fails { Usage } {
+    let .Some(who) = w.take("with") else { return false }
+    if rolling.look.plain(who) != "elevenlabs" { fail Usage { why: "--with takes elevenlabs, not \"$who\"." } }
+    true
+}
+
+/// Keeps the key to a service in the Keychain, or takes it out. It is read from what is piped in, or
+/// asked for without showing it, and never taken from the command line, where others could see it.
+pub fn key(
+    mut w: Words
+) needs { rolling.mac.C, std.sys.Env, std.sys.Stdio, std.sys.Tty, std.Unsafe } fails { Usage, Oops } {
+    let gone = w.has("remove")
+    w.done()?
+    let how = "Use it like this: rolling key elevenlabs [--remove]. It asks for the key, or reads it from what is piped in."
+    if w.values.is_empty() || rolling.look.plain(w.values[0]) != "elevenlabs" { fail Usage { why: how } }
+    if w.values.len() > 1 {
+        fail Usage { why: "Leave the key off the command line, where other programs can see it. $how" }
+    }
+    if gone {
+        out(
+            if rolling.eleven.forget() {
+                "The ElevenLabs key is out of your Keychain."
+            } else {
+                "There was no ElevenLabs key in your Keychain."
+            },
+        )
+        return
+    }
+    let raw = if std.sys.Stdio.is_tty(0) {
+        std.sys.Tty.prompt_no_echo("ElevenLabs key: ", 1024) catch {
+            std.sys.IoError { .. } => fail Oops { why: "No key was given, so nothing changed." }
+        }
+    } else {
+        std.sys.Stdio.read_all_bytes(4096) catch {
+            std.sys.IoError { .. } => fail Oops { why: "Couldn't read the key." }
+        }
+    }
+    let why = rolling.eleven.keep(std.text.from_utf8_lossy(raw).trim())
+    if !why.is_empty() { fail Oops { why } }
+    out("The ElevenLabs key is in your Keychain. Rolling sends ElevenLabs only the sound or the words you ask it to.")
+}
+
+/// Lists the voices, or says something to hear how it goes.
+pub fn voice(
+    mut w: Words
+) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails {
+    Usage, Oops, rolling.voice.Mute
+} {
+    let what = if w.values.is_empty() { "list" } else { w.values[0].clone() }
+    if what == "list" {
+        voices(mut w)?
+        return
+    }
+    if what != "say" || w.values.len() < 2 {
+        fail Usage {
+            why: "Use it like this: rolling voice [list | say TEXT [--voice NAME] [--pace 1] [--out FILE.caf]]"
+        }
+    }
+    let s = rolling.settings.load()
+    let text = std.text.join(w.values.slice(1, w.values.len()), " ")
+    let named = w.take("voice")
+    let v = if with_eleven(mut w)? {
+        rolling.eleven.find(named ?? "")?
+    } else {
+        rolling.voice.find(named ?? s.voice.clone())?
+    }
+    let pace = w.number("pace", s.pace, 0.5, 2.0)?
+    let to = full(w.take("out") ?? "")
+    w.done()?
+    if !to.is_empty() && !to.ends_with(".caf") {
+        fail Usage { why: "The sound is saved as a .caf file, so --out has to end in .caf." }
+    }
+    if !to.is_empty() && (std.sys.Fs.exists(to) ?? true) {
+        fail Oops { why: "There's already a file at $to. Choose another name." }
+    }
+    let file = if to.is_empty() {
+        std.path.join(std.sys.Env.var("TMPDIR") ?? "/tmp", "rolling-${rolling.mac.C.my_pid()}.caf")
+    } else {
+        to.clone()
+    }
+    let said = rolling.voice.speak(text, v, pace, file)?
+    if to.is_empty() { std.sys.Fs.remove(file) ?? () }
+    out("${v.name} says it in ${rolling.look.short(std.f64.round(said.seconds * 100.0) / 100.0)} seconds.")
+    let i: u64 = 0
+    for word in text.replace("\n", " ").split(" ") {
+        if word.trim().is_empty() { continue }
+        if i < said.beats.len() {
+            out("${rolling.look.short(std.f64.round(said.beats[i] * 100.0) / 100.0)}\t${word.trim()}")
+        }
+        i += 1
+    }
+    if !to.is_empty() { out(to) }
+}

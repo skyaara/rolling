@@ -1,0 +1,216 @@
+/// All that is in a video, as JSON.
+namespace rolling.cli
+
+fn all_json(o: Open) -> str {
+    let rows = o.all_rows()
+    let t = o.time
+    let parts: Vec<str> = []
+    parts.push(
+        "\"take\":${text_of(o.dir)},\"seconds\":${round2(t.seconds)},\"recorded\":${round2(o.track.seconds)},\"window\":[${round2(o.track.width)},${round2(o.track.height)}]",
+    )
+    parts.push("\"clips\":${joined([clip_json(o, rows, i) for i in 0..t.clips.len()])}")
+    parts.push("\"zooms\":${zooms_json(o, rows)},\"zooms_on_clicks\":${o.edit.auto}")
+    parts.push("\"cameras\":${cameras_json(o, rows)}")
+    parts.push("\"titles\":${titles_json(o, rows)}")
+    parts.push("\"lines\":${lines_json(o, rows)}")
+    parts.push("\"captions\":${captions_json(o, rows)}")
+    parts.push("\"music\":${music_json(o, rows)}")
+    parts.push(done_json(o))
+    parts.push(
+        "\"look\":{${std.text.join(["\"${p.0}\":${text_of(p.1)}" for p in o.look.pairs() if p.0 != "preset"], ",")}}"
+    )
+    // By itself, since the look says all there is, also once the preset is gone.
+    parts.push("\"preset\":${text_of(o.look.base)}")
+    "{${std.text.join(parts, ",")}}"
+}
+
+fn zooms_json(o: Open, rows: Vec<Vec<u64>>) -> str {
+    let e = o.edit
+    let t = o.time
+    let some: Vec<str> = []
+    for i in 0..e.zooms.len() {
+        let z = e.zooms[i]
+        let all = t.shown(z.start, z.end)
+        some.push(
+            "{\"zoom\":${i + 1}${o.tag(rows, .Zoom, i)},\"from\":${when(all, false)},\"to\":${when(all, true)}${again(all)},\"scale\":${round2(if z.scale > 0.0 { z.scale } else { o.look.zoom })},\"on\":\"${aim_name(z)}\",\"x\":${round2(z.x)},\"y\":${round2(z.y)},\"time\":${round2(if z.time > 0.0 { z.time } else { o.look.move_time })},\"curve\":\"${curve_name(z.curve)}\"}",
+        )
+    }
+    joined(some)
+}
+
+fn cameras_json(o: Open, rows: Vec<Vec<u64>>) -> str {
+    let e = o.edit
+    let t = o.time
+    let some: Vec<str> = []
+    for i in 0..e.cams.len() {
+        let c = e.cams[i].clone()
+        let all = t.shown(c.start, c.end)
+        let p = c.pose
+        some.push(
+            "{\"camera\":${i + 1}${o.tag(rows, .Camera, i)},\"from\":${when(all, false)},\"to\":${when(all, true)}${again(all)},\"turn\":${round2(p.turn)},\"tilt\":${round2(p.tilt)},\"roll\":${round2(p.roll)},\"x\":${round2(p.x)},\"y\":${round2(p.y)},\"size\":${round2(p.size)},\"lens\":${round2(p.lens)},\"drift\":${round2(c.drift)},\"time\":${round2(if c.time > 0.0 { c.time } else { o.look.move_time })},\"curve\":\"${curve_name(c.curve)}\"${path_json(t, c)}}",
+        )
+    }
+    joined(some)
+}
+
+fn titles_json(o: Open, rows: Vec<Vec<u64>>) -> str {
+    let e = o.edit
+    let t = o.time
+    let some: Vec<str> = []
+    for i in 0..e.titles.len() {
+        let x = e.titles[i].clone()
+        let all = t.shown(x.start, x.end)
+        some.push(
+            "{\"title\":${i + 1}${o.tag(rows, .Title, i)},\"from\":${when(all, false)},\"to\":${when(all, true)}${again(all)},\"text\":${text_of(x.text)},\"place\":[${round2(x.x)},${round2(x.y)}],\"size\":${rolling.look.short(x.size)},\"color\":\"${kit.hex_text(x.color)}\",\"font\":${text_of(x.font)},\"weight\":\"${named(rolling.look.WEIGHTS[std.num.min(x.weight, rolling.look.WEIGHTS.len() - 1)].0)}\",\"enter\":\"${enter_name(x.enter)}\",\"leave\":\"${enter_name(x.leave)}\"${title_json(x)}}",
+        )
+    }
+    joined(some)
+}
+
+fn lines_json(o: Open, rows: Vec<Vec<u64>>) -> str {
+    let e = o.edit
+    let t = o.time
+    let some: Vec<str> = []
+    for i in 0..e.lines.len() {
+        let l = e.lines[i].clone()
+        let at = if rolling.words.heard_at(e, t, i) is .Some(x) { round2(x) } else { "null" }
+        some.push(
+            "{\"say\":${i + 1}${o.tag(rows, .Line, i)},\"at\":$at,\"seconds\":${round2(l.seconds)},\"text\":${text_of(l.text)},\"voice\":${text_of(l.voice)}}",
+        )
+    }
+    joined(some)
+}
+
+fn captions_json(o: Open, rows: Vec<Vec<u64>>) -> str {
+    let e = o.edit
+    let t = o.time
+    let some: Vec<str> = []
+    let mute = silent(e)
+    for i in 0..mute.len() {
+        let c = e.captions[mute[i]].clone()
+        let all = t.shown(c.start, c.end)
+        some.push(
+            "{\"caption\":${i + 1}${o.tag(rows, .Caption, i)},\"from\":${when(all, false)},\"to\":${when(all, true)}${again(all)},\"text\":${text_of(c.text)},\"place\":${text_of(c.place)}}",
+        )
+    }
+    joined(some)
+}
+
+fn music_json(o: Open, rows: Vec<Vec<u64>>) -> str {
+    let e = o.edit
+    let t = o.time
+    let some: Vec<str> = []
+    for i in 0..e.music.len() {
+        let m = e.music[i].clone()
+        some.push(
+            "{\"music\":${i + 1}${o.tag(rows, .Music, i)},\"from\":${round2(m.at)},\"to\":${round2(std.f64.min(t.seconds, m.at + m.seconds))},\"name\":${text_of(m.name)},\"source_from\":${round2(m.from)},\"volume\":${round2(m.level)},\"fade\":${m.fade},\"beats\":${m.beats.len()},\"bpm\":${if m.beats.len() > 1 { round2(60.0 * (m.beats.len() - 1).to_f64() / std.f64.max(0.001, m.beats[m.beats.len() - 1] - m.beats[0])) } else { "0" }}}",
+        )
+    }
+    joined(some)
+}
+
+/// What was done while filming, as far as it is in the video, to know where to cut and point.
+fn done_json(o: Open) -> str {
+    let t = o.time
+    let parts: Vec<str> = []
+    let some: Vec<str> = []
+    for c in rolling.track.clicks(o.track) {
+        if t.shows(c.t) { some.push("{\"at\":${round2(t.video(c.t))},\"x\":${round2(c.x)},\"y\":${round2(c.y)}}") }
+    }
+    parts.push("\"clicks\":${joined(some)}")
+    some = []
+    let last: f64 = -9.0
+    for k in o.track.typing {
+        if !t.shows(k) { continue }
+        // Keys pressed one after the other are one stretch of typing.
+        if k - last > 1.0 { some.push(round2(t.video(k))) }
+        last = k
+    }
+    parts.push("\"typing_starts\":${joined(some)}")
+    parts.push(
+        "\"shortcuts\":${joined([ "{\"at\":${round2(t.video(k.t))},\"keys\":${text_of(k.text)}}" for k in o.track.keys if t.shows(k.t)])}",
+    )
+    parts.push(
+        "\"marks\":${joined([ "{\"at\":${round2(t.video(k.t))},\"name\":${text_of(k.name)}}" for k in o.track.marks if t.shows(k.t)])}",
+    )
+    std.text.join(parts, ",")
+}
+
+/// What JSON says of each thing besides what it is: its row on the timeline, counted from 1, when it is
+/// under another, and what a script knows it by.
+fn Open.tag(o: Open, rows: Vec<Vec<u64>>, what: rolling.arrange.What, i: u64) -> str {
+    let k = seat(what)
+    let row = rows[k][i]
+    "${if row > 0 { ",\"row\":${row + 1}" } else { "" }}${if k < o.ids.len() && i < o.ids[k].len() { ",\"id\":\"@${o.ids[k][i]}\"" } else { "" }}"
+}
+
+fn clip_json(o: Open, rows: Vec<Vec<u64>>, i: u64) -> str {
+    let c = o.time.clips[i].clone()
+    let s = o.time.spans[i]
+    "{\"clip\":${i + 1}${o.tag(rows, .Clip, i)},\"what\":\"${kind_name(c)}\",\"file\":${text_of(c.file)}${if c.take.is_empty() { "" } else { ",\"recording\":${text_of(c.take)}" }},\"at\":${round2(s.from)},\"to\":${round2(s.to)},\"source_from\":${round2(rolling.edit.into(c.from))},\"source_to\":${round2(rolling.edit.into(c.to))},\"speed\":${round2(c.speed)},\"volume\":${round2(c.level)},\"fill\":${c.fill},\"join\":${text_of(join_name(c))},\"join_time\":${round2(c.join_time)},\"join_color\":\"${kit.hex_text(c.join_color)}\"${if c.crossed().is_empty() { "" } else { ",\"join_settings\":{${std.text.join(["${text_of(x.name)}:${text_of(x.value)}" for x in c.join_tuned], ",")}}" }}}"
+}
+
+fn path_json(t: rolling.clock.Clock, c: rolling.edit.Cam) -> str {
+    if c.path.is_empty() {
+        ""
+    } else {
+        ",\"path\":${text_of(path_text(t, c))},\"through\":\"${through_name(c.through)}\""
+    }
+}
+
+fn through_name(h: rolling.path.Through) -> str {
+    for x in rolling.path.WAYS { if x.1 == h { return named(x.0) } }
+    "flow"
+}
+
+/// The rest of what a title can be, each only when it isn't as usual.
+fn title_json(x: rolling.edit.Title) -> str {
+    let u = rolling.edit.Title { start: 0.0, end: 0.0, text: "" }
+    let out: Vec<str> = []
+    if x.by != u.by { out.push("\"by\":\"${picked_name(rolling.edit.BYS, x.by)}\"") }
+    if x.order != u.order { out.push("\"order\":\"${picked_name(rolling.edit.ORDERS, x.order)}\"") }
+    if x.side != u.side { out.push("\"side\":\"${picked_name(rolling.edit.SIDES, x.side)}\"") }
+    if x.hold != u.hold { out.push("\"hold\":\"${picked_name(rolling.edit.SIDES, x.hold)}\"") }
+    for n in [
+        ("time", x.time, u.time), ("each", x.each, u.each), ("spacing", x.spacing, u.spacing)
+        ("leading", x.leading, u.leading), ("turn", x.turn, u.turn), ("scatter", x.scatter, u.scatter)
+        ("creep", x.creep, u.creep), ("shadow", x.shadow, u.shadow), ("rough", x.rough, u.rough)
+        ("metal", x.metal, u.metal), ("depth", x.depth, u.depth), ("beat", x.beat, u.beat)
+    ] {
+        if n.1 != n.2 { out.push("\"${n.0}\":${rolling.look.short(n.1)}") }
+    }
+    if x.block != u.block { out.push("\"block\":\"${kit.hex_text(x.block)}\"") }
+    if !x.shader.is_empty() { out.push("\"shader\":${text_of(x.shader)}") }
+    if x.space { out.push("\"space\":true") }
+    if x.behind { out.push("\"behind\":true") }
+    if out.is_empty() { "" } else { ",${std.text.join(out, ",")}" }
+}
+
+fn picked_name<T: std.Eq>(all: [(str, T)], v: T) -> str {
+    for a in all { if a.1 == v { return std.text.ascii_lower_str(a.0) } }
+    ""
+}
+
+fn enter_name(e: rolling.edit.Enter) -> str {
+    for x in rolling.edit.ENTERS { if x.1 == e { return named(x.0) } }
+    "rise"
+}
+
+fn curve_name(n: u64) -> str {
+    if n == 0 || n > rolling.look.CURVES.len() { "" } else { named(rolling.look.CURVES[n - 1].0) }
+}
+
+/// A number in JSON, for when something shows, or null when it doesn't.
+fn when(all: Vec<rolling.track.Span>, end: bool) -> str {
+    if all.is_empty() { "null" } else if end { round2(all[0].to) } else { round2(all[0].from) }
+}
+
+/// The other places it shows, when what it is on was parted.
+fn again(all: Vec<rolling.track.Span>) -> str {
+    if all.len() < 2 { return "" }
+    ",\"again\":${joined(["[${round2(all[i].from)},${round2(all[i].to)}]" for i in 1..all.len()])}"
+}
+
+fn text_of(s: str) -> str { std.json.encode(s) }
+
+fn joined(all: Vec<str>) -> str { "[${std.text.join(all, ",")}]" }

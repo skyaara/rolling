@@ -9,7 +9,10 @@ fn is_ours(name: str) -> bool {
     let from: u64 = if name.starts_with("say-") { 4 } else if name.starts_with("in-") { 3 } else { return false }
     let dot: u64 = name.find(".") ?? 0
     if dot <= from || dot + 1 >= name.len() { return false }
-    for i in from..dot { let b = name.byte(i); if b < '0' || b > '9' { return false } }
+    for i in from..dot {
+        let b = name.byte(i)
+        if b < '0' || b > '9' { return false }
+    }
     from == 3 || name.ends_with(".caf")
 }
 
@@ -29,7 +32,9 @@ pub fn unused(dir: str, now: i64) -> Vec<(str, u64)> needs { std.sys.Fs } {
     all.sort()
     if !notes.contains("track.json") { return [] }
     for n in notes {
-        let text = std.sys.Fs.read_text(std.path.join(dir, n)) catch { std.sys.IoError { .. } | std.Malformed { .. } => return [] }
+        let text = std.sys.Fs.read_text(std.path.join(dir, n)) catch {
+            std.sys.IoError { .. } | std.Malformed { .. } => return []
+        }
         all = all.filter { f => !text.contains(f) }
         if all.is_empty() { return [] }
     }
@@ -43,7 +48,9 @@ pub fn unused(dir: str, now: i64) -> Vec<(str, u64)> needs { std.sys.Fs } {
 
 /// Here while the Studio has a take open. What it can undo is only known to it.
 fn mark(dir: str) -> str { std.path.join(dir, "studio") }
-pub fn hold(dir: str) needs { rolling.mac.C, std.sys.Fs } { std.sys.write_text(mark(dir), "${rolling.mac.C.my_pid()}") ?? () }
+pub fn hold(dir: str) needs { rolling.mac.C, std.sys.Fs } {
+    std.sys.write_text(mark(dir), "${rolling.mac.C.my_pid()}") ?? ()
+}
 pub fn let_go(dir: str) needs { std.sys.Fs } { std.sys.Fs.remove(mark(dir)) ?? () }
 pub fn is_held(dir: str) -> bool needs { rolling.mac.C, std.sys.Fs } {
     let pid = std.num.parse_i64((std.sys.Fs.read_text(mark(dir)) ?? "").trim()) ?? 0
@@ -59,12 +66,23 @@ pub fn sweep(dir: str) -> (u64, u64) needs { rolling.mac.C, std.sys.Fs } {
     let n: u64 = 0
     let bytes: u64 = 0
     if is_held(dir) { return (0, 0) }
-    for f in unused(dir, today()) { if rolling.library.discard(std.path.join(dir, f.0)) { n += 1; bytes += f.1 } }
+    for f in unused(dir, today()) {
+        if rolling.library.discard(std.path.join(dir, f.0)) {
+            n += 1
+            bytes += f.1
+        }
+    }
     (n, bytes)
 }
 
 /// How much that is, in words.
 pub fn weight(bytes: u64) -> str {
     let x = bytes.to_f64()
-    if x >= 1_000_000_000.0 { "${rolling.look.short(std.f64.round(x / 100_000_000.0) / 10.0)} GB" } else if x >= 1_000_000.0 { "${rolling.look.short(std.f64.round(x / 100_000.0) / 10.0)} MB" } else { "${std.f64.ceil(x / 1000.0).to_u64()} KB" }
+    if x >= 1_000_000_000.0 {
+        "${rolling.look.short(std.f64.round(x / 100_000_000.0) / 10.0)} GB"
+    } else if x >= 1_000_000.0 {
+        "${rolling.look.short(std.f64.round(x / 100_000.0) / 10.0)} MB"
+    } else {
+        "${std.f64.ceil(x / 1000.0).to_u64()} KB"
+    }
 }

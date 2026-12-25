@@ -1,0 +1,197 @@
+/// Plays lists of steps while filming, side by side where a script asks for it, and stops when it has to.
+namespace rolling.actor
+
+/// Settles the pointer before the first step.
+pub fn begin(
+    mut s: Stage
+) needs {
+    rolling.mac.C, rolling.board.Native, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
+} fails { Stuck } {
+    let c = corner(s, 0)
+    s.x = c.x + s.r.windows[0].width * 0.62
+    s.y = c.y + s.r.windows[0].height * 0.7
+    rest(mut s, s.setup.preroll)?
+}
+
+/// Lets the end be seen. A last line that overlaps the steps is heard out first.
+pub fn finish(
+    mut s: Stage
+) needs {
+    rolling.mac.C, rolling.board.Native, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
+} fails { Stuck } {
+    rest(mut s, std.f64.max(0.0, s.quiet_at - s.r.clock()) + s.setup.postroll)?
+}
+
+/// Leaves the pointer where it is for a while.
+fn rest(
+    mut s: Stage, seconds: f64
+) needs {
+    rolling.mac.C, rolling.board.Native, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
+} fails { Stuck } {
+    if seconds <= 0.0 { return }
+    let one: Vec<Act> = [
+        act([rolling.script.Step { does: .Pause, seconds: seconds * s.setup.speed }], 0, 0, s.x, s.y)
+    ]
+    play(mut s, mut one)?
+}
+
+/// Plays steps into the recording, from where the last ones left off.
+pub fn perform(
+    mut s: Stage, steps: Vec<rolling.script.Step>
+) needs {
+    rolling.mac.C, rolling.board.Native, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
+} fails { Stuck } {
+    // A script that only asks, such as one that waits in a loop of its own, can be stopped as well.
+    if steps.is_empty() {
+        s.r.watch()
+        heed(mut s)
+        return
+    }
+    let at = Spot { at: Hand { x: s.x, y: s.y }, who: s.who }
+    // Runs of ordinary steps go as one list; `together` is several.
+    let run: Vec<rolling.script.Step> = []
+    for step in steps {
+        if !(step.does is .Together) {
+            run.push(step.clone())
+            continue
+        }
+        if run.len() > 0 {
+            at = in_turn(mut s, run, at)?
+            run = []
+        }
+        at = together(mut s, step.lists, at)?
+    }
+    if run.len() > 0 { at = in_turn(mut s, run, at)? }
+    s.x = at.at.x
+    s.y = at.at.y
+    s.who = at.who
+}
+
+/// Where the first pointer was left, and in which app.
+@derive(Copy)
+struct Spot { at: Hand, who: u64 }
+
+/// Plays one list of steps.
+fn in_turn(
+    mut s: Stage, steps: Vec<rolling.script.Step>, from: Spot
+) -> Spot needs {
+    rolling.mac.C, rolling.board.Native, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
+} fails { Stuck } {
+    let one: Vec<Act> = [act(steps, 0, from.who, from.at.x, from.at.y)]
+    play(mut s, mut one)?
+    Spot { at: one[0].hand, who: one[0].who }
+}
+
+/// Plays several lists at once. The first goes on with the pointer there is, and the others bring
+/// their own.
+fn together(
+    mut s: Stage, lists: Vec<Vec<rolling.script.Step>>, from: Spot
+) -> Spot needs {
+    rolling.mac.C, rolling.board.Native, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
+} fails { Stuck } {
+    let many: Vec<Act> = []
+    for i in 0..lists.len() {
+        let own = from.who
+        if lists[i].len() > 0 && !lists[i][0].app.is_empty() { own = who(s, lists[i][0].app)? }
+        if i == 0 {
+            many.push(act(lists[i], 0, own, from.at.x, from.at.y))
+            continue
+        }
+        while s.r.track.others.len() < i { s.r.track.others.push(rolling.track.Hand { samples: [] }) }
+        let at = corner(s, own)
+        many.push(
+            act(lists[i], i, own, at.x + s.r.windows[own].width * 0.5, at.y + s.r.windows[own].height * 0.6),
+        )
+    }
+    play(mut s, mut many)?
+    Spot { at: many[0].hand, who: many[0].who }
+}
+
+/// Runs lists of steps side by side until they are all done, or filming has to end.
+pub fn play(
+    mut s: Stage, mut acts: Vec<Act>
+) needs {
+    rolling.mac.C, rolling.board.Native, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
+} fails { Stuck } {
+    let trouble = try {
+        played(mut s, mut acts)?
+        ""
+    } catch {
+        Stuck { why } => why
+    }
+    // Stopped half way through a click or a drag, the button would stay down.
+    for a in mut acts {
+        if a.down && !a.quiet { click(s, a, if a.step.right { RIGHT_UP } else { LEFT_UP }, 1) }
+        a.down = false
+        if a.holding is .Some(c) { key_up(s.reach(a.who), c) }
+        a.holding = .None
+    }
+    if !trouble.is_empty() { fail Stuck { why: trouble } }
+}
+
+fn played(
+    mut s: Stage, mut acts: Vec<Act>
+) needs {
+    rolling.mac.C, rolling.board.Native, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
+} fails { Stuck } {
+    while s.ended.is_empty() {
+        let pool = rolling.mac.C.pool_push()
+        defer rolling.mac.C.pool_pop(pool)
+        s.r.watch()
+        let left = false
+        for a in mut acts {
+            let was = a.down
+            a.turn(mut s, s.r.clock())?
+            let sample = rolling.track.Sample { t: s.r.clock(), x: a.hand.x, y: a.hand.y, down: a.down || was }
+            if a.lane == 0 { s.r.track.samples.push(sample) } else { s.r.track.others[a.lane - 1].samples.push(sample) }
+            if !a.done { left = true }
+            // One pointer's steps are enough to follow.
+            if a.lane == 0 && a.next != a.told {
+                a.told = a.next
+                rolling.control.doing(a.step.doing())
+            }
+        }
+        s.follow(s.r.clock())
+        heed(mut s)
+        if !left { break }
+        let _ = rolling.mac.C.usleep(7000)
+    }
+}
+
+/// Stops filming when it has to end or is asked to, and saves the notes so far.
+pub fn heed(
+    mut s: Stage
+) needs { rolling.mac.C, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } {
+    let warning = ""
+    s.ended = s.guard.check(s.r, mut warning)
+    if !warning.is_empty() {
+        std.sys.Stdio.eprintln(warning)
+        rolling.control.report(s.status, "~$warning")
+        rolling.control.announce(warning, false)
+    }
+    if s.r.clock() - s.checked > 0.1 {
+        s.checked = s.r.clock()
+        for raw in rolling.control.taken(rolling.mac.C.my_pid().to_i64()) {
+            let o = rolling.control.read(raw)
+            if o.what == "stop" { s.ended = "you stopped it" } else { s.r.obey(o, s.r.clock()) }
+        }
+        match s.ears.asked() {
+            .Nothing => {}
+            .Stop => s.ended = "you stopped it"
+            .Quit => {
+                s.ended = "you stopped it"
+                s.quit = true
+            }
+        }
+    }
+    if s.r.clock() - s.saved > rolling.capture.rest(s.saved) {
+        s.saved = s.r.clock()
+        s.r.so_far()
+        rolling.take.so_far(s.folder, s.r.track) catch { std.sys.IoError { .. } =>
+            {
+                // Filming goes on; what this loses is only being able to recover from a crash.
+                rolling.control.report(s.status, "~Couldn't save the notes of the recording so far. Is the disk full?")
+            }
+        }
+    }
+}

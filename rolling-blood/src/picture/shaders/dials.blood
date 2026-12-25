@@ -1,0 +1,113 @@
+/// The settings a shader lists for itself, so that the studio can show them without knowing the shader.
+namespace rolling.shade
+
+@derive(Copy, Eq)
+pub enum Kind { Slide, Turn, Color, Choice, Toggle }
+
+/// One thing a shader lets you change. A point or a list of numbers makes one dial for each part.
+pub struct Dial {
+    pub name: str
+    pub label: str
+    pub kind: Kind
+    pub low: f64
+    pub high: f64
+    pub step: f64
+    pub options: Vec<str>
+    pub normal: str
+    /// Which part of the setting this is, counting from 0.
+    pub part: u64
+}
+
+/// A setting as the shader package writes it down, which since Blood 0.0.22 is the only way to list them.
+@derive(std.Json)
+struct Written {
+    key: str, control: str, label: str, min: f64, max: f64, step: f64, default: str, options: Vec<str> = []
+}
+
+@derive(std.Json)
+struct Board { params: Vec<Written> }
+
+pub fn dials(id: str) -> Vec<Dial> needs { std.sys.Fs } fails { Broken } {
+    let (made, schema, _) = load(id)?
+    let normal = shader.default_values(schema)
+    let board = std.json.decode<Board>(shader.controls_json(made, normal, ["" for _ in normal])) catch {
+        std.json.Bad { .. } => fail Broken { why: "The settings of $id can't be listed." }
+    }
+    let out: Vec<Dial> = []
+    for p in board.params {
+        let label = titled(if p.label.is_empty() { p.key.clone() } else { p.label.clone() })
+        let (kind, parts): (Kind, Vec<str>) = match p.control {
+            "angle" => (.Turn, [""])
+            "color" => (.Color, [""])
+            "choice" => (.Choice, [""])
+            "toggle" => (.Toggle, [""])
+            "point" => (.Slide, [" across", " down"])
+            "vec" => (.Slide, [" 1", " 2", " 3"])
+            "monitor" | "hidden" => (.Slide, [])
+            _ => (.Slide, [""])
+        }
+        for i in 0..parts.len() {
+            out.push(Dial {
+                name: p.key.clone()
+                label: "$label${parts[i]}"
+                kind
+                low: p.min
+                high: p.max
+                step: p.step
+                options: [titled(o) for o in p.options]
+                normal: p.default.clone()
+                part: i
+            })
+        }
+    }
+    out
+}
+
+/// What the setting takes, for listing: its limits or choices, then where it starts.
+pub fn Dial.range(d: Dial) -> str {
+    let takes = match d.kind {
+        .Slide => "${rolling.look.short(d.low)} to ${rolling.look.short(d.high)}"
+        .Turn => "radians"
+        .Color => "a colour"
+        .Choice => std.text.join([std.text.ascii_lower_str(o) for o in d.options], ", ")
+        .Toggle => "true or false"
+    }
+    "($takes; normally ${d.normal})"
+}
+
+/// The parts of a setting's text, as numbers.
+fn numbers(text: str) -> Vec<f64> { [rolling.numbers.parse(x.trim()) ?? 0.0 for x in text.split(",")] }
+
+/// Where a dial stands, given its setting's text.
+pub fn Dial.at(d: Dial, text: str) -> f64 {
+    if d.kind is .Toggle { return if text == "true" || text == "1" { 1.0 } else { 0.0 } }
+    if d.kind is .Choice {
+        for i in 0..d.options.len() {
+            if std.text.eq_ignore_ascii_case(d.options[i], text.replace("_", " ")) { return i.to_f64() }
+        }
+    }
+    let all = numbers(text)
+    if d.part < all.len() { all[d.part] } else { all[0] }
+}
+
+/// The setting's text once this dial is moved to `x`.
+pub fn Dial.moved(d: Dial, text: str, x: f64) -> str {
+    if d.kind is .Toggle { return if x > 0.5 { "true" } else { "false" } }
+    if d.kind is .Choice { return "${x.to_u64()}" }
+    let all = numbers(text)
+    if d.part < all.len() { all[d.part] = x }
+    std.text.join([rolling.look.short(n) for n in all], ", ")
+}
+
+/// Whether a shader has a colour called `color`.
+pub fn has_color(id: str) -> bool needs { std.sys.Fs } fails { Broken } {
+    dials(id)?.any { d => d.name == "color" && d.kind is .Color }
+}
+
+/// A colour as it can be written for a shader, or nothing when it isn't one.
+pub fn color_in(text: str) -> Option<u64> {
+    if shader.color_bits(text) is .Some(c) { .Some((c / 256).to_u64()) } else { .None }
+}
+
+/// A colour setting's text as a colour.
+pub fn color_of(text: str) -> u64 { if shader.color_bits(text) is .Some(c) { (c / 256).to_u64() } else { 0x808080 } }

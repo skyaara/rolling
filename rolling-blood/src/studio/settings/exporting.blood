@@ -1,0 +1,125 @@
+/// How the video is made, at the foot of the settings.
+namespace rolling.studio
+
+const EXPORT: str = "Export"
+
+/// How the video is made and the button that makes it, at the foot of the settings whatever they
+/// show. The rest of it opens upwards, over at most half of the window.
+fn export_foot(s: State, mut v: ui.View<Msg>) {
+    let open = s.settings.folds.contains(EXPORT)
+    kit.rule(mut v, "foot-edge")
+    v.col("export", ui.Box {
+        gap: kit.NEAR
+        style: v.style(ui.Style { pad: ui.Insets { left: EDGE - 1.0, top: kit.NEAR, right: EDGE, bottom: EDGE } })
+    }) { mut v =>
+        kit.heading_with(
+            mut v, EXPORT, made_as(s), open, if open { "chevron.down" } else { "chevron.up" }, .Crease(EXPORT)
+        )
+        if open {
+            v.scroll("how", ui.Box { h: .Fixed(export_tall(s)) }) { mut v =>
+                v.col("rows", ui.Box { gap: kit.NEAR }) { mut v => export_settings(s, mut v) }
+            }
+        }
+        render_button(s, mut v, whole(s))
+    }
+}
+
+fn codec_at(s: State) -> u64 { match s.look.codec { .Hevc => 0, .H264 => 1, .Prores => 2 } }
+
+/// What the video comes out as, in a few words.
+fn made_as(s: State) -> str {
+    let (w, h) = s.look.size(s.window_w, s.window_h)
+    "$w × $h, ${s.look.fps} fps"
+}
+
+/// All of its rows, or as many as there is room for and half of the next, which says there are more.
+fn export_tall(s: State) -> f32 {
+    let each = kit.ROW + kit.NEAR
+    let all = export_rows(s).to_f32() * each - kit.NEAR
+    let room = std.f32.floor(s.h / 2.0) - BAR * 2.0
+    if all <= room { all } else { std.f32.floor((room - kit.ROW / 2.0) / each) * each + kit.ROW / 2.0 }
+}
+
+fn export_rows(s: State) -> u64 {
+    let n: u64 = 5
+    if !(s.look.codec is .Prores) { n += 1 }
+    if s.look.sound { n += 1 }
+    if s.look.voice { n += if s.look.sound { 2 } else { 1 } }
+    if s.edit.captions.len() > 0 { n += 1 }
+    n
+}
+
+fn export_settings(s: State, mut v: ui.View<Msg>) {
+    if s.look.is_clear() {
+        v.row("clear", ui.Box { h: .Fixed(kit.ROW), align: .Center }) { mut v =>
+            kit.words(mut v, "say", "A see-through video is saved as HEVC", kit.TEXT, ui.FACE_REGULAR, kit.SOFT)
+        }
+    } else {
+        let codecs: Vec<str> = [c.0.clone() for c in rolling.look.CODECS]
+        choose(s, mut v, "codec", "Format", codecs, codec_at(s)) { i =>
+            .Put("codec", rolling.look.plain(rolling.look.CODECS[i].0))
+        }
+    }
+    if !(s.look.codec is .Prores) {
+        let qualities: Vec<str> = [q.0.clone() for q in rolling.look.QUALITIES]
+        choose(s, mut v, "quality", "Quality", qualities, s.look.quality - 1) { i =>
+            .Put("quality", rolling.look.plain(rolling.look.QUALITIES[i].0))
+        }
+    }
+    let rates: Vec<str> = [x.0.clone() for x in RATES]
+    choose(s, mut v, "rate", "Frame rate", rates, index_of(RATES, s.look.fps)) { i => .Put("fps", "${RATES[i].1}") }
+    sound_settings(s, mut v)
+    v.row("path", ui.Box { h: .Fixed(kit.ROW), align: .Center, gap: kit.NEAR }) { mut v =>
+        kit.cut(
+            mut v,
+            "file",
+            rolling.library.file_name(rolling.library.video_as(s.chosen, s.look)),
+            kit.TEXT,
+            ui.FACE_REGULAR,
+            kit.INK,
+        )
+        kit.button(mut v, "folder", "Open folder", .Soft, .Hug, false, .Folder)
+    }
+    if s.edit.captions.len() > 0 {
+        v.row("subs", ui.Box { h: .Fixed(kit.ROW), align: .Center }) { mut v =>
+            kit.words(mut v, "say", "Subtitles are saved beside it", kit.TEXT, ui.FACE_REGULAR, kit.SOFT)
+        }
+    }
+}
+
+fn sound_settings(s: State, mut v: ui.View<Msg>) {
+    let usual = plain_look()
+    switch(mut v, "App sound", s.look.sound, "sound")
+    if s.look.sound {
+        knob(
+            s,
+            mut v,
+            "App volume",
+            kit.share(s.look.sound_level),
+            s.look.sound_level,
+            usual.sound_level,
+            0.0,
+            2.0,
+            0.01,
+            "sound-level",
+        )
+    }
+    switch(mut v, "Narration", s.look.voice, "voice")
+    if s.look.voice {
+        knob(
+            s,
+            mut v,
+            "Voice volume",
+            kit.share(s.look.voice_level),
+            s.look.voice_level,
+            usual.voice_level,
+            0.0,
+            2.0,
+            0.01,
+            "voice-level",
+        )
+        if s.look.sound {
+            knob(s, mut v, "App under it", kit.share(s.look.under), s.look.under, usual.under, 0.0, 1.0, 0.01, "under")
+        }
+    }
+}

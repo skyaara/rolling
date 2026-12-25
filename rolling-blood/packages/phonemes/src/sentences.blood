@@ -1,0 +1,92 @@
+/// Long text in pieces short enough for the voice to say in one go.
+namespace rolling.phonemes
+
+/// What follows a full stop that ends no sentence.
+fn is_short(w: str) -> bool {
+    let low = std.text.ascii_lower_str(w[..w.len() - 1].clone())
+    for a in SHORT { if a.0 == low && a.2 { return true } }
+    // An initial, as in J. Smith.
+    low == "st" || low == "no" || low.len() == 1 && std.text.is_ascii_upper(w.byte(0)) && low != "i"
+}
+
+fn ends_sentence(w: str, next: str) -> bool {
+    let end = w.len()
+    let start: u64 = 0
+    while end > 0
+            && (w.byte(end - 1) == ')' || w.byte(end - 1) == '"' || w.byte(end - 1) == '\'' || w.byte(end - 1) == ']') {
+        end -= 1
+    }
+    while start < end && (w.byte(start) == '(' || w.byte(start) == '"' || w.byte(start) == '\'') { start += 1 }
+    // A curly quote is three bytes.
+    let core = w[start..end].clone()
+    if core.ends_with("”") || core.ends_with("’") { core = core[..core.len() - 3].clone() }
+    if core.starts_with("“") || core.starts_with("‘") { core = core[3..].clone() }
+    if !(core.ends_with(".") || core.ends_with("!") || core.ends_with("?")) { return false }
+    if core.ends_with(".") && core.len() > 1 && is_short(core) { return false }
+    if next.is_empty() { return true }
+    let c = next.byte(0)
+    if core.ends_with(".")
+            && std.text.is_ascii_digit(c)
+            && core.len() < 6
+            && !month(core[..core.len() - 1]).is_empty() {
+        return false
+    }
+    // A name such as iPhone can start one too.
+    if std.text.is_ascii_lower(c) && next.len() > 1 && std.text.is_ascii_upper(next.byte(1)) { return true }
+    std.text.is_ascii_upper(c)
+        || std.text.is_ascii_digit(c)
+        || c == '"'
+        || c == '('
+        || c == '['
+        || c == '\''
+        || c == '$'
+        || c == '-'
+        || next.starts_with("“")
+        || next.starts_with("‘")
+}
+
+/// Splits what is written into sentences, which are said one at a time: where each starts and ends.
+pub fn sentences(words: Vec<str>) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let from: u64 = 0
+    for i in 0..words.len() {
+        if i + 1 < words.len() && !ends_sentence(words[i], words[i + 1]) { continue }
+        out.push((from, i + 1))
+        from = i + 1
+    }
+    out
+}
+
+const JOINERS: [str; 16] = [
+    "and", "but", "or", "so", "because", "which", "that", "when", "while", "where", "if", "then", "with", "as", "until"
+    "before"
+]
+
+/// Parts a line too long to say in one go in two: near its middle, at a pause if there is one.
+pub fn halves(words: Vec<str>, l: Line) -> (Line, Line) {
+    let n = l.ids.len()
+    let mid = n / 2
+    let cost: f64 = 9.0
+    for i in 1..n - 1 {
+        if l.ids[i] != GAP { continue }
+        let off = std.f64.abs(i.to_f64() / n.to_f64() - 0.5)
+        // Up to 6 are the stops, 9 is a long dash.
+        let before = l.ids[i - 1]
+        let next = l.of[i + 1]
+        let c = off + if before < 10 {
+            0.0
+        } else if next < words.len() && one_of(std.text.ascii_lower_str(words[next]), JOINERS) {
+            0.2
+        } else {
+            0.35
+        }
+        if c < cost {
+            mid = i
+            cost = c
+        }
+    }
+    let rest = if l.ids[mid] == GAP { mid + 1 } else { mid }
+    (Line { ids: l.ids.slice(0, mid), of: l.of.slice(0, mid) }, Line {
+        ids: l.ids.slice(rest, n), of: l.of.slice(rest, n)
+    })
+}

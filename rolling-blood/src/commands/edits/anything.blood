@@ -1,0 +1,340 @@
+/// What can be done to a thing of any kind, or to several: change, move, copy and remove. And how each keeps a
+/// name of its own while the others come and go.
+namespace rolling.cli
+
+/// The kinds of thing there are, by where their names are kept.
+fn seat(what: rolling.arrange.What) -> u64 {
+    for i in 0..rolling.arrange.NAMES.len() { if rolling.arrange.NAMES[i].1 == what { return i } }
+    0
+}
+
+fn kind_of(name: str) -> rolling.arrange.What fails { Usage } {
+    let v = std.text.ascii_lower_str(name)
+    for n in rolling.arrange.NAMES { if v == n.0 || v == "${n.0}s" { return n.1 } }
+    // What `edit --json` calls narration.
+    if v == "line" || v == "lines" { return .Line }
+    fail Usage {
+        why: "There's nothing called $name on the timeline. There's ${std.text.join([n.0.clone() for n in rolling.arrange.NAMES], ", ")}."
+    }
+}
+
+fn Open.count(o: Open, what: rolling.arrange.What) -> u64 {
+    match what {
+        .Clip => o.time.clips.len()
+        .Zoom => o.edit.zooms.len()
+        .Camera => o.edit.cams.len()
+        .Title => o.edit.titles.len()
+        .Caption => silent(o.edit).len()
+        .Line => o.edit.lines.len()
+        .Music => o.edit.music.len()
+    }
+}
+
+/// Where one is among all of its kind. Captions are the only ones that differ: those of narration
+/// have no number.
+fn Open.real(o: Open, what: rolling.arrange.What, i: u64) -> u64 {
+    if what is .Caption { silent(o.edit)[i] } else { i }
+}
+
+fn left_of<T: std.Clone>(all: Vec<T>, i: u64) -> Vec<T> {
+    let out: Vec<T> = []
+    for k in 0..all.len() { if k != i { out.push(all[k].clone()) } }
+    out
+}
+
+/// The captions nobody says, which are the ones with numbers, by their place among all of them.
+fn silent(e: rolling.edit.Edit) -> Vec<u64> {
+    let all: Vec<u64> = []
+    for i in 0..e.captions.len() { if !rolling.words.is_said(e.lines, e.captions[i]) { all.push(i) } }
+    all
+}
+
+/// Gives everything there is a name of its own, if nothing has yet.
+fn Open.name_all(mut o: Open) {
+    if !o.ids.is_empty() { return }
+    for n in rolling.arrange.NAMES {
+        let some: Vec<u64> = []
+        for _ in 0..o.count(n.1) {
+            some.push(o.next)
+            o.next += 1
+        }
+        o.ids.push(some)
+    }
+}
+
+/// Names for what there is now, from what there was. What is the same keeps its name, what was
+/// changed is taken to be the one it stands in for, and the rest is new. `hit` is the one something was
+/// done to, when that is known, so that it isn't taken for another just like it.
+fn renamed<T: std.Eq>(was: Vec<T>, ids: Vec<u64>, now: Vec<T>, hit: Option<u64>, mut next: u64) -> Vec<u64> {
+    let out: Vec<u64> = [0 for _ in 0..now.len()]
+    let used: Vec<bool> = [hit == Option.Some(k) for k in 0..was.len()]
+    let from: u64 = 0
+    for i in 0..now.len() {
+        // Most are still in order, so the one after the last found is looked at first.
+        for k in 0..was.len() {
+            let at = (from + k) % was.len()
+            if used[at] || !(was[at] == now[i]) { continue }
+            used[at] = true
+            out[i] = ids[at]
+            from = at + 1
+            break
+        }
+    }
+    let left: Vec<u64> = [ids[k] for k in 0..was.len() if !used[k] || hit == Option.Some(k)]
+    let n: u64 = 0
+    for i in 0..now.len() {
+        if out[i] > 0 { continue }
+        if n < left.len() {
+            out[i] = left[n]
+            n += 1
+        } else {
+            out[i] = next
+            next += 1
+        }
+    }
+    out
+}
+
+fn spoken_for(e: rolling.edit.Edit) -> Vec<rolling.track.Caption> { [e.captions[i].clone() for i in silent(e)] }
+
+/// Which of a kind was changed, when it is one of that kind.
+fn among(hit: Option<(u64, u64)>, kind: u64) -> Option<u64> {
+    if hit is .Some(h) { if h.0 == kind { return .Some(h.1) } }
+    .None
+}
+
+fn Open.recount(mut o: Open, was: rolling.edit.Edit, hit: Option<(u64, u64)> = .None) {
+    if o.ids.is_empty() { return }
+    let on = [among(hit, k) for k in 0..rolling.arrange.NAMES.len()]
+    let long = o.track.seconds
+    let next = o.next
+    o.ids = [
+        renamed(was.laid(long), o.ids[0], o.edit.laid(long), on[0], mut next), renamed(
+            was.zooms, o.ids[1], o.edit.zooms, on[1], mut next
+        ), renamed(was.cams, o.ids[2], o.edit.cams, on[2], mut next)
+        renamed(was.titles, o.ids[3], o.edit.titles, on[3], mut next), renamed(
+            spoken_for(was), o.ids[4], spoken_for(o.edit), on[4], mut next
+        ), renamed(was.lines, o.ids[5], o.edit.lines, on[5], mut next)
+        renamed(was.music, o.ids[6], o.edit.music, on[6], mut next)
+    ]
+    o.next = next
+}
+
+/// The places of the things some numbers name: `2`, `2,4-6` or `all`. A script can also use what it
+/// was given for one: `@7`, or `#3` for the third thing it made.
+fn Open.picks(o: Open, what: rolling.arrange.What, text: str) -> Vec<u64> fails { Usage } {
+    let name = rolling.arrange.NAMES[seat(what)].0.clone()
+    let n = o.count(what)
+    let out: Vec<u64> = []
+    if text == "all" {
+        for i in 0..n { out.push(i) }
+        return out
+    }
+    if text.starts_with("@") || text.starts_with("#") {
+        let id: u64 = 0
+        if text.starts_with("@") {
+            id = std.num.parse_u64(text[1..text.len()]) ?? 0
+        } else {
+            for c in o.called { if c.0 == text { id = c.1 } }
+        }
+        if !o.ids.is_empty() { for i in 0..o.ids[seat(what)].len() { if o.ids[seat(what)][i] == id { return [i] } } }
+        fail Usage { why: "That $name isn't in the video any more." }
+    }
+    if n == 0 { fail Usage { why: "There's no $name in it yet." } }
+    for part in text.replace(" ", "").split(",") {
+        let cut: u64 = part.find("-") ?? part.len()
+        let a = std.num.parse_u64(part[0..cut]) ?? 0
+        let b = if cut < part.len() { std.num.parse_u64(part[cut + 1..part.len()]) ?? 0 } else { a }
+        if a < 1 || b < a || b > n {
+            fail Usage {
+                why: "\"$text\" isn't which $name. ${if n == 1 { "There is only 1" } else { "Use a number from 1 to $n, several as in 1,3-4, or all" }}. `rolling edit` lists them."
+            }
+        }
+        for i in a..b + 1 { if !out.contains(i - 1) { out.push(i - 1) } }
+    }
+    out
+}
+
+/// Changes, moves, copies or removes one thing or several.
+fn each(
+    verb: str, mut o: Open, w: Words
+) needs {
+    std.sys.Process
+    rolling.mac.C
+    rolling.control.Signals
+    rolling.follow.Pixels
+    std.sys.Env
+    std.sys.Fs
+    std.sys.Stdio
+    std.Unsafe
+} fails { Usage, Oops, rolling.voice.Mute, std.sys.IoError } {
+    let what = kind_of(w.values[1])?
+    let picks = o.picks(what, w.values[2])?
+    if verb != "change" && w.values.len() > 3 {
+        fail Usage { why: "\"${w.values[3]}\" means nothing here. Several are written as 1,3-4." }
+    }
+    if picks.len() == 1 {
+        act(verb, mut o, what, picks[0], w)?
+        return
+    }
+    // Their numbers change as they are dealt with, so each is found again by its name.
+    let named = !o.ids.is_empty()
+    o.name_all()
+    let ids = [o.ids[seat(what)][i] for i in picks]
+    for id in ids {
+        for i in 0..o.count(what) {
+            if o.ids[seat(what)][i] == id {
+                act(verb, mut o, what, i, w)?
+                break
+            }
+        }
+    }
+    if !named { o.ids = [] }
+}
+
+fn act(
+    verb: str, mut o: Open, what: rolling.arrange.What, i: u64, given: Words
+) needs {
+    std.sys.Process
+    rolling.mac.C
+    rolling.control.Signals
+    rolling.follow.Pixels
+    std.sys.Env
+    std.sys.Fs
+    std.sys.Stdio
+    std.Unsafe
+} fails { Usage, Oops, rolling.voice.Mute, std.sys.IoError } {
+    let was = if o.ids.is_empty() { rolling.edit.Edit {} } else { o.edit.clone() }
+    let w = Words { values: given.values.clone(), options: given.options.clone() }
+    if verb == "change" {
+        change_any(mut o, what, i, mut w)?
+    } else if verb == "remove" {
+        remove_any(mut o, what, i, w)?
+    } else if what is .Clip {
+        place_clip(verb, mut o, i, mut w)?
+    } else {
+        place_any(verb, mut o, what, i, mut w)?
+    }
+    if verb == "remove" {
+        if !o.ids.is_empty() { o.ids[seat(what)] = left_of(o.ids[seat(what)], i) }
+    } else {
+        o.recount(was, if verb == "copy" { .None } else { .Some((seat(what), i)) })
+    }
+}
+
+/// Changes one, by the command it was made with.
+fn change_any(
+    mut o: Open, what: rolling.arrange.What, i: u64, mut w: Words
+) needs {
+    std.sys.Process
+    rolling.mac.C
+    rolling.control.Signals
+    rolling.follow.Pixels
+    std.sys.Env
+    std.sys.Fs
+    std.sys.Stdio
+    std.Unsafe
+} fails { Usage, Oops, rolling.voice.Mute, std.sys.IoError } {
+    let words: Vec<str> = [w.values[0].clone()]
+    if what is .Clip { words.push("${i + 1}") } else { w.options.push(("change", "${i + 1}")) }
+    for v in w.values.slice(3, w.values.len()) { words.push(v.clone()) }
+    w.values = words
+    match what {
+        .Clip => {
+            if w.values.len() > 2 { fail Usage { why: "A clip has no words to change: \"${w.values[2]}\"." } }
+            clip(mut o, mut w)?
+        }
+        .Zoom => zoom(mut o, mut w)?
+        .Camera => camera(mut o, mut w)?
+        .Title => title(mut o, mut w)?
+        .Caption => caption(mut o, mut w)?
+        .Line => narrate(mut o, mut w)?
+        .Music => music(mut o, mut w)?
+    }
+}
+
+fn remove_any(mut o: Open, what: rolling.arrange.What, i: u64, w: Words) fails { Usage, Oops } {
+    w.done()?
+    if what is .Clip {
+        if !o.edit.drop(i, o.track.seconds) {
+            fail Oops { why: "That is the only clip there is, and a video needs one." }
+        }
+    } else if what is .Line {
+        rolling.words.drop(mut o.edit, i)
+    } else {
+        let k = o.real(what, i)
+        match what {
+            .Zoom => o.edit.zooms = left_of(o.edit.zooms, k)
+            .Camera => o.edit.cams = left_of(o.edit.cams, k)
+            .Title => o.edit.titles = left_of(o.edit.titles, k)
+            .Caption => o.edit.captions = left_of(o.edit.captions, k)
+            _ => o.edit.music = left_of(o.edit.music, k)
+        }
+    }
+    o.moved()
+}
+
+/// Moves or copies a clip. They follow each other, so what counts is their order.
+fn place_clip(verb: str, mut o: Open, i: u64, mut w: Words) fails { Usage } {
+    let n = o.count(.Clip)
+    let to = w.number("to", 0.0, 1.0, (if verb == "copy" { n + 1 } else { n }).to_f64())?
+    let by = w.number("by", 0.0, 0.0 - n.to_f64(), n.to_f64())?
+    for x in w.options {
+        if x.0 == "at" {
+            fail Usage { why: "Clips follow each other, so they go by their order: --to 1 makes it the first." }
+        }
+    }
+    w.done()?
+    let at = i
+    if verb == "copy" {
+        at = rolling.arrange.copy(mut o.edit, o.time, .Clip, i, 0.0)
+    } else if to <= 0.0 && by == 0.0 {
+        fail Usage { why: "Say where it goes: --to 1 makes it the first clip, --by -1 moves it one back." }
+    }
+    let most = o.edit.laid(o.track.seconds).len().to_f64()
+    if to > 0.0 {
+        o.edit.move_clip(at, to.to_u64() - 1, o.track.seconds)
+    } else if by != 0.0 {
+        o.edit.move_clip(at, std.f64.clamp(at.to_f64() + by, 0.0, most - 1.0).to_u64(), o.track.seconds)
+    }
+    o.moved()
+}
+
+/// Moves or copies anything else to a time.
+fn place_any(
+    verb: str, mut o: Open, what: rolling.arrange.What, i: u64, mut w: Words
+) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } fails { Usage, rolling.voice.Mute } {
+    let k = o.real(what, i)
+    let whole = o.time.seconds
+    let at = w.number("at", -1.0, 0.0, whole)?
+    let by = w.number("by", 0.0, 0.0 - whole, whole)?
+    w.done()?
+    let t = at
+    if at < 0.0 && by != 0.0 {
+        let .Some(s) = rolling.arrange.place(o.edit, o.time, what, k) else {
+            fail Usage { why: "It isn't in the video now, so say where it goes with --at." }
+        }
+        t = std.f64.clamp(s.from + by, 0.0, whole)
+    }
+    if verb == "move" {
+        if t < 0.0 {
+            fail Usage {
+                why: "Say where it goes: --at SECONDS, or --by how much later. --by -1 is a second earlier."
+            }
+        }
+        rolling.arrange.move_to(mut o.edit, o.time, what, k, t)
+    } else {
+        if t < 0.0 { t = rolling.arrange.after(o.edit, o.time, what, k) }
+        // Each line has a sound of its own, so that either can change without the other.
+        if what is .Line {
+            let l = o.edit.lines[k].clone()
+            rolling.words.add(
+                o.dir, mut o.edit, l.text, o.time.source(t), l.voice, rolling.settings.load().pace, ""
+            )?
+        } else {
+            let _ = rolling.arrange.copy(mut o.edit, o.time, what, k, t)
+        }
+    }
+    rolling.arrange.sort(mut o.edit)
+    o.moved()
+}

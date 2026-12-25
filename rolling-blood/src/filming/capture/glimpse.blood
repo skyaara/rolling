@@ -1,0 +1,196 @@
+/// Stills: small ones for choosing what to film, and the one taken before filming, which also tells how round the
+/// corners of the windows are.
+namespace rolling.capture
+
+/// A small still of a window, or of a whole display when `window` is 0, for choosing between them.
+///
+/// Four bytes a pixel, red first and the top row first, `wide * tall * 4` of them. The picture is
+/// fitted and centred with nothing around it, its colours already multiplied by how solid they
+/// are. Empty when there is none to be had. Nothing is kept or saved, and nothing is asked.
+pub fn glimpse(window: u32, display: u32, wide: u64, tall: u64) -> Vec<u8> needs { rolling.mac.C, std.Unsafe } {
+    if wide == 0 || tall == 0 || !rolling.mac.C.may_record() { return [] }
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let list = if window > 0 { rolling.mac.C.sel(c"windows") } else { rolling.mac.C.sel(c"displays") }
+    let number = if window > 0 { rolling.mac.C.sel(c"windowID") } else { rolling.mac.C.sel(c"displayID") }
+    let id = if window > 0 { window } else if display > 0 { display } else { rolling.mac.C.main_display() }
+    let content = lately(false)
+    let subject = if content.raw == 0 { content } else { numbered(rolling.mac.C.get(content, list), number, id) }
+    if subject.raw == 0 {
+        // It may have opened since.
+        content = lately(true)
+        if content.raw != 0 { subject = numbered(rolling.mac.C.get(content, list), number, id) }
+    }
+    if subject.raw == 0 { return [] }
+    let size = rolling.mac.C.get_rect(subject, rolling.mac.C.sel(c"frame"))
+    if size.w < 1.0 || size.h < 1.0 { return [] }
+    let scale = std.f64.min(wide.to_f64() / size.w, tall.to_f64() / size.h)
+    let w = std.f64.max(1.0, std.f64.round(size.w * scale))
+    let h = std.f64.max(1.0, std.f64.round(size.h * scale))
+    let filter = if window > 0 {
+        rolling.mac.C.with(
+            rolling.mac.alloc(c"SCContentFilter"), rolling.mac.C.sel(c"initWithDesktopIndependentWindow:"), subject
+        )
+    } else {
+        rolling.mac.C.with3(
+            rolling.mac.alloc(c"SCContentFilter"),
+            rolling.mac.C.sel(c"initWithDisplay:excludingApplications:exceptingWindows:"),
+            subject,
+            array(ourselves(content, 0)),
+            array([]),
+        )
+    }
+    defer rolling.mac.C.release(filter)
+    let cfg = rolling.mac.make(c"SCStreamConfiguration")
+    defer rolling.mac.C.release(cfg)
+    let _ = rolling.mac.C.set_i64(cfg, rolling.mac.C.sel(c"setWidth:"), w.to_i64())
+    let _ = rolling.mac.C.set_i64(cfg, rolling.mac.C.sel(c"setHeight:"), h.to_i64())
+    rolling.mac.C.set_bool(cfg, rolling.mac.C.sel(c"setShowsCursor:"), false)
+    rolling.mac.C.set_bool(cfg, rolling.mac.C.sel(c"setIgnoreShadowsSingleWindow:"), true)
+    let _ = rolling.mac.C.with(cfg, rolling.mac.C.sel(c"setColorSpaceName:"), rolling.mac.string("kCGColorSpaceSRGB"))
+    let r = rolling.mac.Reply.value()
+    let _ = rolling.mac.C.with3(
+        rolling.mac.C.class(c"SCScreenshotManager"),
+        rolling.mac.C.sel(c"captureImageWithFilter:configuration:completionHandler:"),
+        filter,
+        cfg,
+        r.block,
+    )
+    if !r.wait(1) || r.got().raw == 0 { return [] }
+    defer rolling.mac.C.release(r.got())
+    let rep = rolling.mac.C.with(
+        rolling.mac.alloc(c"NSBitmapImageRep"), rolling.mac.C.sel(c"initWithCGImage:"), r.got()
+    )
+    defer rolling.mac.C.release(rep)
+    let from = rolling.mac.C.get_ptr(rep, rolling.mac.C.sel(c"bitmapData"))
+    if from.is_null() || rolling.mac.C.get_i64(rep, rolling.mac.C.sel(c"bitsPerPixel")) != 32 { return [] }
+    let row = rolling.mac.C.get_u64(rep, rolling.mac.C.sel(c"bytesPerRow"))
+    let across = std.num.min(rolling.mac.C.get_u64(rep, rolling.mac.C.sel(c"pixelsWide")), wide)
+    let down = std.num.min(rolling.mac.C.get_u64(rep, rolling.mac.C.sel(c"pixelsHigh")), tall)
+    let order = channels(rolling.mac.C.get_u64(rep, rolling.mac.C.sel(c"bitmapFormat")))
+    centred(from, row, across, down, order, wide, tall)
+}
+
+/// Where red, green, blue and the rest are in each pixel: macOS hands them over in any of three orders.
+fn channels(kind: u64) -> [u64; 4] {
+    if kind & 1 == 0 { [0, 1, 2, 3] } else if kind & 512 != 0 { [2, 1, 0, 3] } else { [1, 2, 3, 0] }
+}
+
+/// A picture of `across` by `down` pixels, each line of it `row` bytes long, in the middle of one that is
+/// `wide` by `tall` and empty.
+fn centred(
+    from: std.ffi.Ptr<u8>, row: u64, across: u64, down: u64, order: [u64; 4], wide: u64, tall: u64
+) -> Vec<u8> needs { std.Unsafe } {
+    let left = (wide - across) / 2
+    let top = (tall - down) / 2
+    let out: Vec<u8> = Vec.with_capacity(wide * tall * 4)
+    for y in 0..tall {
+        for x in 0..wide {
+            let inside = x >= left && x < left + across && y >= top && y < top + down
+            for part in order {
+                out.push(if inside { from.read_at((y - top) * row + (x - left) * 4 + part) } else { 0 })
+            }
+        }
+    }
+    out
+}
+
+/// Saves a small still of each window as `FOLDER/ID`, for `rolling glimpses FOLDER WIDE TALL ID…`.
+/// The app window asks for them this way because a program that has taken stills keeps hold of
+/// macOS's recorder, and one it then starts to film gets no answer.
+pub fn glimpses(args: Vec<str>) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if args.len() < 4 { return }
+    let wide = std.num.parse_u64(args[1]) ?? 0
+    let tall = std.num.parse_u64(args[2]) ?? 0
+    for i in 3..args.len() {
+        let id = std.num.parse_u64(args[i]) ?? 0
+        let seen = glimpse(if id >= SCREEN { 0 } else { id.to_u32() }, 0, wide, tall)
+        std.sys.Fs.write_atomic(std.path.join(args[0], args[i]), seen) ?? ()
+    }
+}
+/// Stands for the whole screen among windows' numbers.
+pub const SCREEN: u64 = 4_000_000_000
+
+/// How many pixels in from its corner at (`x`, `y`) a window starts, along the diagonal.
+fn inset(rep: rolling.mac.Obj, x: i64, y: i64) -> i64 needs { rolling.mac.C } {
+    for d in 0..40i64 {
+        let c = rolling.mac.C.color_at(rep, rolling.mac.C.sel(c"colorAtX:y:"), x + d, y + d)
+        if c.raw != 0 && rolling.mac.C.get_f64(c, rolling.mac.C.sel(c"alphaComponent")) > 0.9 { return d }
+    }
+    0
+}
+
+/// Where a round corner's edge is along the diagonal in from (`x`, `y`), told by its colour: the
+/// first place it changes at once rather than bit by bit.
+fn edge(rep: rolling.mac.Obj, x: i64, y: i64, right: i64, down: i64) -> i64 needs { rolling.mac.C } {
+    let last: [f64; 3] = [0.0, 0.0, 0.0]
+    for d in 3..40i64 {
+        let c = rolling.mac.C.color_at(rep, rolling.mac.C.sel(c"colorAtX:y:"), x + d * right, y + d * down)
+        if c.raw == 0 { return 0 }
+        let now: [f64; 3] = [
+            rolling.mac.C.get_f64(c, rolling.mac.C.sel(c"redComponent"))
+            rolling.mac.C.get_f64(c, rolling.mac.C.sel(c"greenComponent"))
+            rolling.mac.C.get_f64(c, rolling.mac.C.sel(c"blueComponent"))
+        ]
+        let by = std.f64.abs(now[0] - last[0]) + std.f64.abs(now[1] - last[1]) + std.f64.abs(now[2] - last[2])
+        if d > 3 && by > 0.06 { return d }
+        last = now
+    }
+    0
+}
+
+/// The edge most corners share, or 0 when they don't agree and it was something in the picture.
+pub fn agreed(all: Vec<i64>) -> i64 {
+    for a in all {
+        if a == 0 { continue }
+        let same: u64 = 0
+        for b in all { if b >= a - 1 && b <= a + 1 { same += 1 } }
+        if same >= 3 { return a }
+    }
+    0
+}
+
+/// How far in from its corners the window at `p` starts, in pixels. A window of glass is filmed with
+/// what is behind it, so its corners are solid and only their colour tells.
+fn starts(rep: rolling.mac.Obj, p: (i64, i64, i64, i64)) -> i64 needs { rolling.mac.C } {
+    let clear = inset(rep, p.0, p.1)
+    if clear > 0 { return clear }
+    let right = p.0 + p.2 - 1
+    let bottom = p.1 + p.3 - 1
+    agreed([
+        edge(rep, p.0, p.1, 1, 1), edge(rep, right, p.1, -1, 1), edge(rep, p.0, bottom, 1, -1)
+        edge(rep, right, bottom, -1, -1)
+    ])
+}
+
+/// A still of what the filter shows, saved as a PNG. Taken before filming, it has no badge in it.
+/// Answers how round the corners at each of `at` are, in pixels.
+fn still(
+    filter: rolling.mac.Obj, cfg: rolling.mac.Obj, path: str, at: Vec<(i64, i64, i64, i64)>
+) -> Vec<f64> needs { rolling.mac.C, std.Unsafe } {
+    let r = rolling.mac.Reply.value()
+    let _ = rolling.mac.C.with3(
+        rolling.mac.C.class(c"SCScreenshotManager"),
+        rolling.mac.C.sel(c"captureImageWithFilter:configuration:completionHandler:"),
+        filter,
+        cfg,
+        r.block,
+    )
+    if !r.wait(5) || r.got().raw == 0 { return [] }
+    let rep = rolling.mac.C.with(
+        rolling.mac.alloc(c"NSBitmapImageRep"), rolling.mac.C.sel(c"initWithCGImage:"), r.got()
+    )
+    // 4 is a PNG.
+    let data = rolling.mac.C.packed(
+        rep, rolling.mac.C.sel(c"representationUsingType:properties:"), 4, rolling.mac.dict()
+    )
+    if data.raw != 0 {
+        let _ = rolling.mac.C.saved(
+            data, rolling.mac.C.sel(c"writeToURL:atomically:"), rolling.mac.file_url(path), true
+        )
+    }
+    // A circle's edge is this share of its radius in from the corner of the square around it.
+    let round: Vec<f64> = [starts(rep, p).to_f64() / (1.0 - 1.0 / std.f64.sqrt(2.0)) for p in at]
+    rolling.mac.C.release(rep)
+    round
+}

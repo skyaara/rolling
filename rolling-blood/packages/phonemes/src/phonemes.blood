@@ -1,0 +1,303 @@
+/// Turns written English into the sounds Kokoro reads. `reading` and `figures` say what is written in
+/// words, here words become phonemes, `british` has them the British way, and `sentences` parts long text.
+///
+/// The order words are looked up in follows KokoroEnglishFrontend, which kokoro-coreml
+/// (github.com/mattmireles/kokoro-coreml, Apache License 2.0) ported from FluidAudio
+/// (github.com/FluidInference/FluidAudio, Apache License 2.0). Written again here in Blood, with
+/// its own reading of numbers, splitting of long sentences and British pronunciation.
+namespace rolling.phonemes
+
+/// Every sound the voice knows, and the number it goes by.
+const SOUNDS: str = ";:,.!?—…\"()“” ̃ʣʥʦʨᵝꭧAIOQSTWYᵊabcdefhijklmnopqrstuvwxyzɑɐɒæβɔɕçɖðʤəɚɛɜɟɡɥɨɪʝɯɰŋɳɲɴøɸθœɹɾɻʁɽʂʃʈʧʊʋʌɣɤχʎʒʔˈˌːʰʲ↓→↗↘ᵻ"
+const NUMBERS: [u8; 114] = [
+    1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 31, 33, 35, 36, 39, 41, 42, 43, 44, 45, 46, 47, 48, 50, 51
+    52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 75, 76, 77, 78, 80, 81, 82, 83, 85, 86, 87, 90, 92, 99, 101
+    102, 103, 110, 111, 112, 113, 114, 115, 116, 118, 119, 120, 123, 125, 126, 128, 129, 130, 131, 132, 133, 135, 136, 138, 139, 140, 142, 143, 147
+    148, 156, 157, 158, 162, 164, 169, 171, 172, 173, 177
+]
+/// The number of a space, which is what parts one word from the next.
+pub const GAP: u32 = 16
+
+fn known(c: u32) -> u32 {
+    let i: u64 = 0
+    for s in SOUNDS.chars() {
+        if s == c { return NUMBERS[i].to_u32() }
+        i += 1
+    }
+    0
+}
+
+/// The part of the dictionary a text needs: words in small letters, words whose capitals matter,
+/// and words worked out by the model that guesses at unknown ones.
+pub struct Dictionary {
+    pub lower: Map<str, str> = Map.new(), pub cased: Map<str, str> = Map.new(), pub guessed: Map<str, str> = Map.new()
+}
+
+fn is_letter(c: u32) -> bool {
+    c >= 'a' && c <= 'z'
+        || c >= 'A' && c <= 'Z'
+        || c >= 0xC0 && c < 0x2000 && c != 0xD7 && c != 0xF7
+        || c >= 0x3040 && c < 0xE000
+}
+fn is_digit(c: u32) -> bool { c >= '0' && c <= '9' }
+
+/// Runs of letters and digits, apostrophes and hyphens inside them kept, and every other mark alone.
+fn tokens(text: str) -> Vec<str> {
+    let cs: Vec<u32> = []
+    for c in text.chars() { cs.push(c + 0) }
+    let out: Vec<str> = []
+    let run = ""
+    for i in 0..cs.len() {
+        let c = cs[i]
+        let next = i + 1 < cs.len() && (is_letter(cs[i + 1]) || is_digit(cs[i + 1]))
+        if is_letter(c) || is_digit(c) || c == '-' || c == '\'' && next {
+            std.text.push_scalar(mut run, c)
+            continue
+        }
+        if !run.is_empty() {
+            out.push(run.clone())
+            run = ""
+        }
+        if c != ' ' { out.push(std.text.from_scalar(c)) }
+    }
+    if !run.is_empty() { out.push(run) }
+    out
+}
+
+/// Small letters, digits and apostrophes only.
+fn key(w: str) -> str {
+    let out = ""
+    for c in std.text.ascii_lower_str(w).chars() {
+        if is_letter(c) || is_digit(c) || c == '\'' { std.text.push_scalar(mut out, c) }
+    }
+    out
+}
+
+/// `GitHub` as `Git Hub`. A word with no capital inside is itself.
+fn humps(w: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let run = ""
+    for i in 0..w.len() {
+        if w.byte(i) > 127 { return [w.clone()] }
+        if i > 0 && std.text.is_ascii_upper(w.byte(i)) && (
+            std.text.is_ascii_lower(w.byte(i - 1))
+                || i + 1 < w.len() && std.text.is_ascii_lower(w.byte(i + 1)) && std.text.is_ascii_upper(w.byte(i - 1))
+        ) {
+            out.push(run.clone())
+            run = ""
+        }
+        std.text.push_byte(mut run, w.byte(i) & 127)
+    }
+    out.push(run)
+    out
+}
+
+fn is_capitals(w: str) -> bool {
+    for i in 0..w.len() { if !std.text.is_ascii_upper(w.byte(i)) { return false } }
+    !w.is_empty()
+}
+
+/// Every spelling `sounds` might look up for these words, so the dictionary is read only once.
+pub fn needed(said: Vec<str>) -> Set<str> {
+    let out: Set<str> = Set.new()
+    for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ".chars() { let _ = out.insert(std.text.from_scalar(c)) }
+    for s in said {
+        for t in tokens(s) {
+            if t.starts_with("'") { want(mut out, t[1..].clone()) }
+            for part in t.split("-") {
+                want(mut out, part)
+                for h in humps(part) { want(mut out, h) }
+            }
+            want(mut out, t)
+        }
+    }
+    out
+}
+
+fn want(mut out: Set<str>, w: str) {
+    for x in [w.clone(), stem(w)] {
+        for e in [x.clone(), if x.len() > 1 && x.ends_with("s") { x[..x.len() - 1].clone() } else { x.clone() }] {
+            if e.is_empty() { continue }
+            let _ = out.insert(e.clone())
+            let _ = out.insert(std.text.ascii_lower_str(e))
+            let _ = out.insert(key(e))
+        }
+    }
+}
+
+fn stem(w: str) -> str {
+    if w.len() > 2 && (w.ends_with("'s") || w.ends_with("'S")) { w[..w.len() - 2].clone() } else { w.clone() }
+}
+
+/// With an s added, and the sound that makes.
+fn more(ipa: str) -> str { "$ipa${ending(ipa)}" }
+fn ending(ipa: str) -> str {
+    for x in ["p", "t", "k", "f", "θ"] { if ipa.ends_with(x) { return "s" } }
+    for x in ["s", "z", "ʃ", "ʒ", "ʧ", "ʤ"] { if ipa.ends_with(x) { return "ᵻz" } }
+    "z"
+}
+
+/// Words people who make software say, which the dictionary doesn't have.
+const NEWER: [(str, str); 15] = [
+    ("json", "ʤˈAsᵊn"), ("xcode", "ˈɛkskˌOd"), ("kokoro", "kˈOkəɹO"), ("github", "ɡˈɪthˌʌb"), ("gitlab", "ɡˈɪtlˌæb"), (
+        "wifi", "wˈIfˌI"
+    ), ("kubernetes", "kˌubəɹnˈɛɾiz"), ("postgres", "pˈOstɡɹˌɛs"), ("dropdown", "dɹˈɑpdˌWn")
+    ("oauth", "ˈOˌɔθ"), ("config", "kˈɑnfˌɪɡ"), ("async", "ˈAsˌɪŋk"), ("regex", "ɹˈɛʤˌɛks"), ("nginx", "ˌɛnʤənˈɛks"), (
+        "ubuntu", "ʊbˈʊntu"
+    )
+]
+
+fn look_up(d: Dictionary, w: str) -> str {
+    let k = key(w)
+    for n in NEWER { if n.0 == k { return n.1.clone() } }
+    d.cased.lookup(w) ?? d.cased.lookup(k) ?? d.lower.lookup(
+        std.text.ascii_lower_str(w)
+    ) ?? d.lower.lookup(k) ?? ""
+}
+
+/// The phonemes of `w` for the voice that says it.
+fn voiced(w: str, ipa: str, is_british: bool) -> str { if is_british { british(w, ipa) } else { ipa.clone() } }
+
+fn by_letter(d: Dictionary, w: str, british: bool) -> str {
+    let out: Vec<str> = []
+    for c in w.chars() {
+        let name = std.text.from_scalar(c)
+        let one = d.cased.lookup(name) ?? ""
+        if one.is_empty() { return "" }
+        out.push(voiced(name, one, british))
+    }
+    std.text.join(out, " ")
+}
+
+fn one_of(w: str, any: [str]) -> bool {
+    for x in any { if x == w { return true } }
+    false
+}
+
+/// Said letter by letter even in small letters, which the dictionary doesn't have.
+const LETTERED: [str; 22] = [
+    "url", "api", "cli", "gpu", "cpu", "gui", "ui", "ux", "usb", "ide", "aws", "ios", "faq", "eta", "ceo", "cto", "uk"
+    "eu", "iot", "urls", "apis", "ip"
+]
+
+fn is_lettered(k: str) -> bool {
+    if one_of(k, LETTERED) { return true }
+    if k.len() < 2 || k.len() > 5 { return false }
+    for i in 0..k.len() { if !std.text.is_ascii_lower(k.byte(i)) || "aeiouy".contains(k[i..i + 1]) { return false } }
+    true
+}
+
+const INITIALS: [str; 5] = ["AI", "US", "ID", "OS", "LED"]
+
+/// The phonemes of one word. One that can't be found is added to `unknown`.
+fn word(d: Dictionary, w: str, british: bool, mut unknown: Vec<str>) -> str {
+    if w.starts_with("'") && look_up(d, w).is_empty() { return word(d, w[1..].clone(), british, mut unknown) }
+    // More than one of something in capitals: URLs.
+    if w.len() > 2
+            && w.len() < 7
+            && w.ends_with("s")
+            && is_capitals(w[..w.len() - 1])
+            && look_up(d, w).is_empty()
+            && (one_of(w[..w.len() - 1].clone(), INITIALS) || look_up(d, w[..w.len() - 1].clone()).is_empty()) {
+        let s = by_letter(d, w[..w.len() - 1].clone(), british)
+        if !s.is_empty() { return more(s) }
+    }
+    // The dictionary says these as words; written in capitals they are letters.
+    if one_of(w, INITIALS) {
+        let s = by_letter(d, w, british)
+        if !s.is_empty() { return s }
+    }
+    let found = look_up(d, w)
+    if !found.is_empty() { return voiced(w, found, british) }
+    if w.len() > 1 && w.len() < 6 && is_capitals(w) {
+        let s = by_letter(d, w, british)
+        if !s.is_empty() { return s }
+    }
+    let root = stem(w)
+    if root.len() < w.len() {
+        let r = look_up(d, root)
+        if !r.is_empty() { return more(voiced(root, r, british)) }
+    }
+    let parts: Vec<str> = []
+    for p in w.split("-") { for h in humps(p) { if !h.is_empty() { parts.push(h.clone()) } } }
+    if parts.len() > 1 {
+        return std.text.join([word(d, p, british, mut unknown) for p in parts].filter { p => !p.is_empty() }, " ")
+    }
+    if parts.is_empty() { return "" }
+    // More than one of something the dictionary has one of.
+    let k = key(w)
+    if k.len() > 3 && k.ends_with("s") && !k.ends_with("ss") {
+        let r = look_up(d, k[..k.len() - 1])
+        if !r.is_empty() { return more(voiced(k[..k.len() - 1], r, british)) }
+    }
+    if is_lettered(k) {
+        let s = by_letter(d, std.text.ascii_upper_str(k), british)
+        if !s.is_empty() { return s }
+    }
+    let guess = d.guessed.lookup(k) ?? ""
+    if guess.is_empty() {
+        if is_latin(k) && !unknown.contains(k) { unknown.push(k) }
+        return ""
+    }
+    voiced(k, guess, british)
+}
+
+/// Another alphabet is left unsaid.
+fn is_latin(k: str) -> bool {
+    for i in 0..k.len() { if std.text.is_ascii_lower(k.byte(i)) { return true } }
+    false
+}
+
+/// What the voice is given: a number for each sound, and which written word each belongs to.
+pub struct Line { pub ids: Vec<u32>, pub of: Vec<u64> }
+/// Marks a sound that belongs to no word.
+pub const NONE: u64 = 1_000_000
+
+/// The sounds of `said`, whose entries stand for the written words from `first` on.
+pub fn sounds(d: Dictionary, said: Vec<str>, first: u64, british: bool, mut unknown: Vec<str>) -> Line {
+    let parts: Vec<(str, u64)> = []
+    for i in 0..said.len() {
+        for t in tokens(said[i]) {
+            let c: u32 = 0
+            for x in t.chars() {
+                c = x + 0
+                break
+            }
+            if letters(t) == 1 && !is_letter(c) && !is_digit(c) {
+                // Punctuation goes with the word before it.
+                if known(c) == 0 || c == '-' { continue }
+                if parts.is_empty() {
+                    parts.push((t.clone(), first + i))
+                } else {
+                    let last = parts.len() - 1
+                    let was = parts[last].clone()
+                    parts[last] = ("${was.0}$t", was.1)
+                }
+                continue
+            }
+            let ipa = word(d, t, british, mut unknown)
+            if !ipa.is_empty() { parts.push((ipa, first + i)) }
+        }
+    }
+    let ids: Vec<u32> = []
+    let of: Vec<u64> = []
+    for i in 0..parts.len() {
+        if i > 0 {
+            ids.push(GAP)
+            of.push(NONE)
+        }
+        for c in parts[i].0.chars() {
+            let id = known(c)
+            if id == 0 { continue }
+            ids.push(id)
+            of.push(if id == GAP { NONE } else { parts[i].1 })
+        }
+    }
+    Line { ids, of }
+}
+
+fn letters(s: str) -> u64 {
+    let n: u64 = 0
+    for _c in s.chars() { n += 1 }
+    n
+}

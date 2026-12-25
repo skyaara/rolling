@@ -6,10 +6,11 @@ import { load, renderer } from './ui/render.js'
 import { semantics, ensureOverlayCanvases, ensureHostStyle } from './ui/host.js'
 import { liquid } from './liquid.js'
 
-const SCROLLED = 100, TOOK = 101, TOLD = 884
-// The pictures by their numbers, after the clips: the icon twice, and then these, and past them an arrow each.
-const SIGN = 19, ICON = 20, MARKS = ['claude', 'codex', 'opencode', 'grok', 'cursor', 'github']
-const picture = id => id <= ICON ? 'mark.png' : `marks/${MARKS[id - ICON - 1] ?? 'arrow'}.svg`
+const SCROLLED = 100, TOOK = 101, TOLD = 1048
+// The pictures by their numbers, after the clips: the icon twice, and then these, past them an arrow each, and
+// then the dots under each link that leads to another site.
+const SIGN = 19, ICON = 20, MARKS = ['claude', 'codex', 'opencode', 'grok', 'cursor', 'github', 'x']
+const picture = id => id <= ICON ? 'mark.png' : id >= 58 ? 'marks/dots.svg' : `marks/${MARKS[id - ICON - 1] ?? 'arrow'}.svg`
 const HOME = 40, PLAIN = 7, TITLE = 8
 const el = id => document.getElementById(id)
 const page = el('page'), access = el('access'), back = el('back'), labels = el('labels'), clips = el('clips')
@@ -18,9 +19,11 @@ const still = matchMedia('(prefers-reduced-motion: reduce)')
 async function run() {
   const { overlayBack, overlayLabels, accessOverlay } = ensureOverlayCanvases(page, access)
   ensureHostStyle()
+  // The page can do without its own font, and does not wait long for it.
+  const face = document.fonts.load('15px OpenMono').catch(() => {}), lettered = Promise.race([face, new Promise(done => setTimeout(done, 2500))])
   // Compiled as it comes, where the server says what it is.
   const compiled = WebAssembly.instantiateStreaming(load('surface.wasm'), {}).catch(async () => WebAssembly.instantiate(await (await load('surface.wasm')).arrayBuffer(), {}))
-  const [made, [, draw]] = await Promise.all([compiled, renderer(back, fail, overlayBack), document.fonts.load('15px OpenMono')])
+  const [made, [, draw]] = await Promise.all([compiled, renderer(back, fail, overlayBack), lettered])
   const ui = await openWindow(made, document.documentElement.clientWidth, innerHeight, still.matches)
   const { exports: e, handle } = ui
   // Room in Blood's memory, and what a call left there.
@@ -40,16 +43,31 @@ async function run() {
       return { width, height, solid: from(width * height, Uint8Array, (at, n) => e.page_letters(handle, at, n)) }
     },
     words: what => new TextDecoder().decode(from(e.page_words(handle, what, 0, 0), Uint8Array, (at, n) => e.page_words(handle, what, at, n))),
+    many: () => e.page_mould(handle, 0, 0, fresh),
     told: TOLD,
   }
-  let metal = await liquid(blood, el('behind')), poured = 1
+  // /layers has this page in a frame, and draws it taken apart from the same numbers.
+  const apart = globalThis.frameElement?.shown
+  let drew = false
+  let metal = await liquid(blood, el('behind'), el('shine')), poured = 1
   // A graphics card can go away while the page is open. The headings are poured again, or drawn flat if that keeps on.
   const repour = async () => {
-    const next = await liquid(blood, el('behind'), poured++ > 2)
+    const next = await liquid(blood, el('behind'), el('shine'), poured++ > 2)
     // Another page may have been opened meanwhile, with a heading of its own.
     next.cast(); metal = next; scrolled = -1
   }
   const told = e.blood_alloc(TOLD * 4, 16) >>> 0
+
+  // The whole page flashes with the streetlight while it starts, and is dark until then. Where the headings are drawn
+  // flat there is none.
+  let seen = 0
+  page.style.opacity = 0
+  function light(now) {
+    const much = metal?.kind === 'WebGPU' ? e.page_seen(handle, now) : 1
+    if (much === seen) return
+    seen = much
+    page.style.opacity = much < 1 ? much : ''
+  }
 
   // The scrollbar and its light on the cards are painted in Blood, pixel by pixel, and only shown here.
   const painting = (canvas, call) => {
@@ -82,6 +100,7 @@ async function run() {
   const ink = labels.getContext('2d'), overlayInk = overlayLabels.getContext('2d')
   let width = 0, height = 0, scale = 1, sharp = 1, due = true, wake = 0, byPointer = false, down = null, sync = null, again = 0
   function send(kind = 0, mods = 0, a = 0, b = 0) {
+    drew = true
     const frame = ui.step(performance.now(), kind, mods, a, b)
     frame.pointerFocus = byPointer
     draw(frame, width, height, scale, { baseInk: ink, overlayInk, showShapes: true, showLabels: true })
@@ -107,7 +126,8 @@ async function run() {
 
   // Which page it is goes by the end of the address, so that each has one of its own and Back works.
   const article = document.querySelector('article'), first = article.innerHTML
-  let shown = HOME
+  let shown = HOME, tall = 0
+  const grown = () => { tall = e.page_tall(handle); document.body.style.height = `${tall}px` }
   function show() {
     const what = [1, 2, 3, 4].map(i => HOME + i).find(what => '#' + blood.words(what) === location.hash) ?? HOME
     if (what === shown || over) return
@@ -116,7 +136,7 @@ async function run() {
     document.title = blood.words(TITLE)
     if (what === HOME) { article.innerHTML = first; keyboard(false) }
     else article.replaceChildren(Object.assign(document.createElement('pre'), { textContent: blood.words(PLAIN) }))
-    document.body.style.height = `${e.page_tall(handle)}px`
+    grown()
     scrollTo({ top: 0, behavior: 'instant' })
     scrolled = -1
   }
@@ -157,19 +177,25 @@ async function run() {
     neon.size(Math.round(44 * scale), Math.round(height * scale)); cast.size(300, height)
     if (el('bits').width) bits.size(Math.round(300 * scale), Math.round(height * scale))
     // By name: without WebGPU this is no longer the canvas the page came with.
-    const c = el('behind')
-    c.width = Math.round(width * sharp); c.height = Math.round(height * sharp)
+    // Being given even the size it has would empty one, and what shines on the cards is only drawn as it changes.
+    const w = Math.round(width * sharp), h = Math.round(height * sharp)
+    for (const c of [el('behind'), el('shine')]) if (c.width !== w || c.height !== h) { c.width = w; c.height = h }
     send(EV.resize, 0, Math.round(width * 16), Math.round(height * 16))
-    document.body.style.height = `${e.page_tall(handle)}px`
+    grown()
     scrolled = -1
   }
   let scrolled = -1
+  // Its letters are shown as soon as they are here, if that is later.
+  face.then(() => { due = true })
   sync = semantics(access, accessOverlay, send, () => false, () => byPointer)
   show()
   resize()
   // Pinching in changes what some browsers say the window is, but not the page.
   const pinched = () => (globalThis.visualViewport?.scale ?? 1) > 1.01
   addEventListener('resize', () => { if (!pinched()) resize() })
+  // A window that is moved to another screen can stay as large as it was, and only have finer pixels.
+  const finer = () => matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener('change', () => { resize(); finer() }, { once: true })
+  finer()
   globalThis.visualViewport?.addEventListener('resize', () => { if (!pinched() && (width !== document.documentElement.clientWidth || height !== innerHeight)) resize() })
 
   const at = ev => [Math.round(ev.clientX * 16), Math.round(ev.clientY * 16)]
@@ -213,17 +239,23 @@ async function run() {
   }
   function shows(t) {
     if (document.hidden) return
-    const now = Math.max(0, scrollY)
+    // Safari goes on past either end, and springs back.
+    const now = Math.max(0, Math.min(scrollY, Math.max(0, tall - innerHeight)))
     // A screen that shows more than 60 pictures a second has them all while the page moves, and every other
     // one while it is only the lights and the metal that do.
     if (now === scrolled && !due && t - drawn < 12) return
     drawn = t
     if (metal?.lost) { metal = null; repour().catch(fail) }
     // With less motion asked for, the metal is as it was until the page moves.
-    const asleep = still.matches && now === scrolled && !due
+    const asleep = still.matches && !apart && now === scrolled && !due
     if (now !== scrolled) { scrolled = now; send(SCROLLED, 0, Math.round(now * 16)) }
     else if (due) send()
-    if (!asleep && metal && e.page_look(handle, performance.now() / 1000, sharp, told, TOLD)) metal.draw(new Float32Array(e.memory.buffer, told, TOLD))
+    if (!asleep && metal && e.page_look(handle, performance.now() / 1000, sharp, told, TOLD)) {
+      const look = new Float32Array(e.memory.buffer, told, TOLD)
+      if (apart) apart(look, { e, handle, blood, from, drew }); else metal.draw(look)
+      drew = false
+    }
+    light(performance.now() / 1000)
     neon.draw(); cast.draw(); bits.draw()
   }
   if (over) return
@@ -244,7 +276,7 @@ function fail(err) {
   console.error(err)
   const page = document.documentElement
   const began = page.classList.contains('runs')
-  page.classList.remove('runs', 'neon')
+  page.classList.remove('runs', 'neon', 'waits')
   document.body.style.height = ''
   keyboard(true)
   if (!began) return

@@ -1,0 +1,306 @@
+/// The menu bar and the context menus.
+namespace rolling.bar
+
+/// A menu item was chosen. Its order travels with it.
+@c_fn("rolling_bar_order")
+pub fn on_order(this: rolling.mac.Obj, cmd: rolling.mac.Sel, sender: rolling.mac.Obj) {
+    provide { std.Unsafe, rolling.mac.C, Native } {
+        give(rolling.mac.C.get(sender, rolling.mac.C.sel(c"representedObject")))
+    }
+}
+
+fn is_on(at: u64, order: rolling.mac.Obj) -> bool needs { rolling.mac.C, std.Unsafe } {
+    order.raw == 0 || !rolling.mac.C.with_bool(part(at, OFF), rolling.mac.C.sel(c"containsObject:"), order)
+}
+
+/// Whether a text field has the keyboard: the host gives a selection only then.
+fn is_typing(at: u64) -> bool needs { rolling.mac.C, std.Unsafe } {
+    let view = part(at, VIEW)
+    // NSNotFound
+    view.raw != 0 && rolling.mac.C.get_span(view, rolling.mac.C.sel(c"selectedRange")).at != 0x7fff_ffff_ffff_ffff
+}
+
+/// macOS asks this before it shows an item or lets its shortcut run.
+@c_fn("rolling_bar_may")
+pub fn on_may(this: rolling.mac.Obj, cmd: rolling.mac.Sel, item: rolling.mac.Obj) -> bool {
+    provide { std.Unsafe, rolling.mac.C } {
+        let at = state()
+        let order = rolling.mac.C.get(item, rolling.mac.C.sel(c"representedObject"))
+        if !is_on(at, order) { return false }
+        // In a text field command-delete clears the line. It mustn't throw a recording away.
+        !(
+            rolling.mac.C.with_bool(order, rolling.mac.C.sel(c"isEqualToString:"), rolling.mac.string("trash"))
+                && is_typing(at)
+        )
+    }
+}
+
+fn edit_order(action: rolling.mac.Sel) -> str needs { rolling.mac.C } {
+    if action.raw == rolling.mac.C.sel(c"undo:").raw {
+        "undo"
+    } else if action.raw == rolling.mac.C.sel(c"redo:").raw {
+        "redo"
+    } else {
+        ""
+    }
+}
+
+/// Edit > Undo and Redo go to whatever has the keyboard, so the window's own view answers them. The
+/// typed shortcuts never come here: the host hands those to the view as keys.
+@c_fn("rolling_bar_edit")
+pub fn on_edit(this: rolling.mac.Obj, cmd: rolling.mac.Sel, sender: rolling.mac.Obj) {
+    provide { std.Unsafe, rolling.mac.C, Native } { give(rolling.mac.string(edit_order(cmd))) }
+}
+
+@c_fn("rolling_bar_may_edit")
+pub fn on_may_edit(this: rolling.mac.Obj, cmd: rolling.mac.Sel, item: rolling.mac.Obj) -> bool {
+    provide { std.Unsafe, rolling.mac.C, Native } {
+        let order = edit_order(Native.get_sel(item, rolling.mac.C.sel(c"action")))
+        order.is_empty() || is_on(state(), rolling.mac.string(order))
+    }
+}
+
+/// A shortcut such as "cmd+shift+o", as the character and modifiers a menu item wants.
+fn shortcut(key: str) -> (str, u64) {
+    let flags: u64 = 0
+    let name = ""
+    for word in key.split("+") {
+        if word == "cmd" {
+            flags = flags | CMD
+        } else if word == "shift" {
+            flags = flags | SHIFT
+        } else if word == "ctrl" {
+            flags = flags | CTRL
+        } else if word == "option" || word == "alt" {
+            flags = flags | OPTION
+        } else { name = word.clone() }
+    }
+    let character = if name == "delete" {
+        "\u{8}"
+    } else if name == "return" {
+        "\r"
+    } else if name == "space" {
+        " "
+    } else if name == "left" {
+        "\u{F702}"
+    } else if name == "right" {
+        "\u{F703}"
+    } else if name == "up" {
+        "\u{F700}"
+    } else if name == "down" {
+        "\u{F701}"
+    } else {
+        name
+    }
+    // Menus name shift with a letter by its capital.
+    if flags & SHIFT != 0 && character.len() == 1 && character.byte(0) >= 97 && character.byte(0) <= 122 {
+        let capital = std.bytes.Bytes.with_capacity(1)
+        capital.push_byte(character.byte(0) - 32)
+        character = capital.to_str() ?? character
+    }
+    (character, flags)
+}
+
+fn new_item(at: u64, title: str, order: str, key: str) -> rolling.mac.Obj needs { rolling.mac.C, Native, std.Unsafe } {
+    if title.is_empty() && order.is_empty() {
+        return rolling.mac.C.get(rolling.mac.C.class(c"NSMenuItem"), rolling.mac.C.sel(c"separatorItem"))
+    }
+    let (character, flags) = shortcut(key)
+    let item = rolling.mac.C.get(
+        Native.menu_item(
+            rolling.mac.alloc(c"NSMenuItem"),
+            rolling.mac.C.sel(c"initWithTitle:action:keyEquivalent:"),
+            rolling.mac.string(title),
+            rolling.mac.C.sel(c"order:"),
+            rolling.mac.string(character),
+        ),
+        rolling.mac.C.sel(c"autorelease"),
+    )
+    let _ = rolling.mac.C.set_i64(item, rolling.mac.C.sel(c"setKeyEquivalentModifierMask:"), flags.to_i64())
+    let _ = rolling.mac.C.with(item, rolling.mac.C.sel(c"setTarget:"), part(at, TARGET))
+    let _ = rolling.mac.C.with(item, rolling.mac.C.sel(c"setRepresentedObject:"), rolling.mac.string(order))
+    item
+}
+
+/// Puts an item in the menu bar, where `enable` and `title` can find it by its order.
+fn place(
+    at: u64, menu: rolling.mac.Obj, i: u64, title: str, order: str, key: str
+) needs { rolling.mac.C, Native, std.Unsafe } {
+    let item = new_item(at, title, order, key)
+    if !order.is_empty() { rolling.mac.put(part(at, ITEMS), order, item) }
+    Native.insert_at(menu, rolling.mac.C.sel(c"insertItem:atIndex:"), item, i.to_i64())
+}
+
+fn new_menu(title: str) -> rolling.mac.Obj needs { rolling.mac.C } {
+    rolling.mac.C.get(
+        rolling.mac.C.with(
+            rolling.mac.alloc(c"NSMenu"), rolling.mac.C.sel(c"initWithTitle:"), rolling.mac.string(title)
+        ),
+        rolling.mac.C.sel(c"autorelease"),
+    )
+}
+
+/// Adds a menu to the menu bar, before the one at `i`.
+fn add_menu(bar: rolling.mac.Obj, i: u64, title: str) -> rolling.mac.Obj needs { rolling.mac.C, Native } {
+    let top = rolling.mac.C.get(rolling.mac.make(c"NSMenuItem"), rolling.mac.C.sel(c"autorelease"))
+    let menu = new_menu(title)
+    let _ = rolling.mac.C.with(top, rolling.mac.C.sel(c"setSubmenu:"), menu)
+    Native.insert_at(bar, rolling.mac.C.sel(c"insertItem:atIndex:"), top, i.to_i64())
+    menu
+}
+
+fn submenu(bar: rolling.mac.Obj, i: u64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    rolling.mac.C.get(rolling.mac.C.at(bar, rolling.mac.C.sel(c"itemAtIndex:"), i), rolling.mac.C.sel(c"submenu"))
+}
+
+fn title_of(menu: rolling.mac.Obj) -> str needs { rolling.mac.C, std.Unsafe } {
+    rolling.mac.text(rolling.mac.C.get(menu, rolling.mac.C.sel(c"title")))
+}
+
+/// Where a menu sits in the menu bar, or past the end when it isn't there.
+fn find_menu(bar: rolling.mac.Obj, title: str) -> u64 needs { rolling.mac.C, std.Unsafe } {
+    let n = rolling.mac.C.get_u64(bar, rolling.mac.C.sel(c"numberOfItems"))
+    for i in 0..n { if title_of(submenu(bar, i)) == title { return i } }
+    n
+}
+
+/// Adds our menus to the ones the host has made.
+fn fill_bar(at: u64, app: rolling.mac.Obj) needs { rolling.mac.C, Native, std.Unsafe } {
+    let bar = rolling.mac.C.get(app, rolling.mac.C.sel(c"mainMenu"))
+    if bar.raw == 0 || rolling.mac.C.get_u64(bar, rolling.mac.C.sel(c"numberOfItems")) == 0 { return }
+
+    let own = submenu(bar, 0)
+    // macOS's own panel, filled in from the bundle.
+    let about = Native.menu_item(
+        rolling.mac.alloc(c"NSMenuItem"),
+        rolling.mac.C.sel(c"initWithTitle:action:keyEquivalent:"),
+        rolling.mac.string("About ${title_of(own)}"),
+        rolling.mac.C.sel(c"orderFrontStandardAboutPanel:"),
+        rolling.mac.string(""),
+    )
+    let _ = rolling.mac.C.with(about, rolling.mac.C.sel(c"setTarget:"), app)
+    Native.insert_at(own, rolling.mac.C.sel(c"insertItem:atIndex:"), about, 0)
+    rolling.mac.C.release(about)
+    place(at, own, 1, "Check for Updates…", "update", "")
+    place(at, own, 2, "Welcome to Rolling", "welcome", "")
+    place(at, own, 3, "", "", "")
+    place(at, own, 4, "Settings…", "settings", "cmd+,")
+    place(at, own, 5, "", "", "")
+
+    fill_file(at, bar)
+    let edit = find_menu(bar, "Edit")
+    if edit < rolling.mac.C.get_u64(bar, rolling.mac.C.sel(c"numberOfItems")) {
+        let items = rolling.mac.C.get(submenu(bar, edit), rolling.mac.C.sel(c"itemArray"))
+        for i in 0..rolling.mac.count(items) {
+            let item = rolling.mac.item(items, i)
+            let order = edit_order(Native.get_sel(item, rolling.mac.C.sel(c"action")))
+            if !order.is_empty() { rolling.mac.put(part(at, ITEMS), order, item) }
+        }
+    }
+
+    let view = find_menu(bar, "View")
+    if view < rolling.mac.C.get_u64(bar, rolling.mac.C.sel(c"numberOfItems")) {
+        let menu = submenu(bar, view)
+        place(at, menu, 0, "Hide recordings", "left", "cmd+ctrl+s")
+        place(at, menu, 1, "Hide settings", "right", "cmd+option+0")
+        place(at, menu, 2, "", "", "")
+        view += 1
+    }
+
+    // No shortcuts here: space and the arrows have to keep working in text fields, so the window
+    // listens for those itself.
+    let playback = add_menu(bar, view, "Playback")
+    place(at, playback, 0, "Play or pause", "play", "")
+    place(at, playback, 1, "", "", "")
+    place(at, playback, 2, "Previous frame", "previous", "")
+    place(at, playback, 3, "Next frame", "next", "")
+    place(at, playback, 4, "", "", "")
+    place(at, playback, 5, "Go to start", "start", "")
+    place(at, playback, 6, "Go to end", "end", "")
+
+    fill_clip(at, bar, view)
+}
+
+fn fill_file(at: u64, bar: rolling.mac.Obj) needs { rolling.mac.C, Native, std.Unsafe } {
+    let file = add_menu(bar, 1, "File")
+    place(at, file, 0, "New recording", "new", "cmd+n")
+    place(at, file, 1, "Run a script…", "script", "cmd+shift+s")
+    place(at, file, 2, "Open recordings folder", "folder", "cmd+shift+o")
+    place(at, file, 3, "Open the sample", "sample", "")
+    place(at, file, 4, "", "", "")
+    place(at, file, 5, "Render video", "render", "cmd+r")
+    place(at, file, 6, "Show video in Finder", "reveal", "cmd+shift+r")
+    place(at, file, 7, "", "", "")
+    place(at, file, 8, "Rename", "rename", "")
+    place(at, file, 9, "Move to Trash", "trash", "cmd+delete")
+}
+
+fn fill_clip(at: u64, bar: rolling.mac.Obj, i: u64) needs { rolling.mac.C, Native, std.Unsafe } {
+    let clip = add_menu(bar, i, "Clip")
+    place(at, clip, 0, "Split at the playhead", "split", "cmd+b")
+    place(at, clip, 1, "Duplicate", "copy", "cmd+d")
+    place(at, clip, 2, "Merge with the next clip", "merge", "")
+    place(at, clip, 3, "", "", "")
+    place(at, clip, 4, "Add title", "add title", "")
+    place(at, clip, 5, "Add card", "add card", "")
+    place(at, clip, 6, "Add picture or video…", "add media", "")
+    place(at, clip, 7, "Add another recording…", "add recording", "")
+    place(at, clip, 8, "Add music…", "add sound", "")
+    place(at, clip, 9, "", "", "")
+    place(at, clip, 10, "Add zoom", "add zoom", "")
+    place(at, clip, 11, "Add camera move", "add camera", "")
+    place(at, clip, 12, "", "", "")
+    place(at, clip, 13, "Add narration", "add line", "")
+    place(at, clip, 14, "Add caption", "add caption", "")
+}
+
+/// Greys out a menu bar item, or brings it back. Its shortcut goes with it.
+pub fn enable(order: str, on: bool) needs { rolling.mac.C, std.Unsafe } {
+    let at = state()
+    if at == 0 { return }
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let name = rolling.mac.string(order)
+    if is_on(at, name) == on { return }
+    let _ = rolling.mac.C.with(
+        part(at, OFF), if on { rolling.mac.C.sel(c"removeObject:") } else { rolling.mac.C.sel(c"addObject:") }, name
+    )
+}
+
+/// Renames a menu bar item, as when "Hide recordings" becomes "Show recordings".
+pub fn title(order: str, title: str) needs { rolling.mac.C, std.Unsafe } {
+    let at = state()
+    if at == 0 { return }
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let item = rolling.mac.C.with(part(at, ITEMS), rolling.mac.C.sel(c"objectForKey:"), rolling.mac.string(order))
+    if item.raw == 0 { return }
+    let to = rolling.mac.string(title)
+    if rolling.mac.C.with_bool(
+        rolling.mac.C.get(item, rolling.mac.C.sel(c"title")), rolling.mac.C.sel(c"isEqualToString:"), to
+    ) {
+        return
+    }
+    let _ = rolling.mac.C.with(item, rolling.mac.C.sel(c"setTitle:"), to)
+}
+
+/// Opens a context menu at the mouse and waits for a choice, which `taken` then gives.
+pub fn popup(items: Vec<Item>) needs { rolling.mac.C, Native, std.Unsafe } {
+    prepare()
+    let at = state()
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let menu = new_menu("")
+    // These come with their own `on`, so macOS needn't ask about them.
+    rolling.mac.C.set_bool(menu, rolling.mac.C.sel(c"setAutoenablesItems:"), false)
+    for i in items {
+        let item = new_item(at, i.title, i.order, i.key)
+        rolling.mac.C.set_bool(item, rolling.mac.C.sel(c"setEnabled:"), i.on)
+        if i.ticked { let _ = rolling.mac.C.set_i64(item, rolling.mac.C.sel(c"setState:"), 1) }
+        let _ = rolling.mac.C.with(menu, rolling.mac.C.sel(c"addItem:"), item)
+    }
+    let mouse = Native.get_point(rolling.mac.C.class(c"NSEvent"), rolling.mac.C.sel(c"mouseLocation"))
+    let _ = Native.open_menu(
+        menu, rolling.mac.C.sel(c"popUpMenuPositioningItem:atLocation:inView:"), rolling.mac.NIL, mouse, rolling.mac.NIL
+    )
+}

@@ -1,0 +1,79 @@
+/// How one clip takes over from another.
+namespace rolling.scene
+
+/// How a transition gets under way and comes to rest.
+fn eased(u: f64) -> f64 { std.f64.smoothstep(0.0, 1.0, u) }
+
+/// How long clip `c` takes to come in: what it asks for, as far as it and the one before are long enough.
+fn Scene.joining(s: Scene, c: u64) -> f64 {
+    if c == 0 || c >= s.time.clips.len() || s.time.clips[c].join is .Cut { return 0.0 }
+    let here = s.time.spans[c]
+    let last = s.time.spans[c - 1]
+    std.f64.min(s.time.clips[c].join_time, std.f64.min(here.to - here.from, last.to - last.from) * 0.9)
+}
+
+/// The picture on frame `i`, with one clip taking over from another where they meet.
+fn Scene.joined(
+    mut s: Scene, i: u64, t: f64, mut shelf: rolling.reel.Shelf
+) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } fails { rolling.reel.Unreadable } {
+    let c = s.time.pieces[s.time.piece(t)].clip
+    let long = s.joining(c)
+    let since = t - s.time.spans[c].from
+    let how = s.time.clips[c].join
+    if long > 0.0 && since < long && !(how is .Fade) {
+        // The frame before the join stays up while this clip comes in over it.
+        if s.frozen.is_empty() || s.frozen[0].0 != c {
+            for f in s.frozen { rolling.mac.C.cf_release(f.1) }
+            s.frozen = []
+            let first = i
+            while first > 0 && s.time.pieces[s.time.piece((first - 1).to_f64() / s.look.fps.to_f64())].clip == c {
+                first -= 1
+            }
+            if first > 0 {
+                let was = s.window(first - 1, mut shelf)?
+                let b = new_buffer(s.w.to_u64(), s.h.to_u64())
+                paint_with(s.context, s.space, was, b, s.w, s.h)
+                s.frozen.push((c, b))
+            }
+        }
+        let now = rolling.image.crop(s.window(i, mut shelf)?, 0.0, 0.0, s.w, s.h)
+        if s.frozen.is_empty() { return now }
+        let last = rolling.image.from_buffer(s.frozen[0].1)
+        if rolling.cross.way(how) is .Some(kind) {
+            if s.cross.is_empty() { return now }
+            return s.cross[0].draw(s.context, s.space, last, now, c, kind, s.time.clips[c].join_color, since / long, i)
+        }
+        if how is .Own {
+            let id = s.time.clips[c].join_shader.clone()
+            for d in s.dresses {
+                if d.0 == c {
+                    for q in mut s.seams {
+                        if q.0 == id {
+                            q.1.wear(d.1)
+                            if !s.beats.is_empty() { q.1.hear(s.hit) }
+                            return q.1.between(s.context, s.space, last, now, c, i, since, since / long)
+                        }
+                    }
+                }
+            }
+            return now
+        }
+        let u = eased(since / long)
+        if how is .Dissolve { return rolling.image.over(rolling.image.fade(last, 1.0 - u), now) }
+        return rolling.image.over(
+            rolling.image.place(now, 1.0, (1.0 - u) * s.w, 0.0), rolling.image.place(last, 1.0, 0.0 - u * s.w, 0.0)
+        )
+    }
+    let drawn = s.window(i, mut shelf)?
+    let bright: f64 = 1.0
+    if how is .Fade && long > 0.0 { bright = eased(since / (long / 2.0)) }
+    let next = s.joining(c + 1)
+    if next > 0.0 {
+        if s.time.clips[c + 1].join is .Fade {
+            bright = std.f64.min(bright, eased((s.time.spans[c].to - t) / (next / 2.0)))
+        }
+    }
+    if bright > 0.999 { return drawn }
+    let dim = rolling.image.fade(drawn, bright)
+    if s.look.is_clear() { dim } else { rolling.image.over(dim, rolling.image.plain(0x000000, 1.0, s.w, s.h)) }
+}

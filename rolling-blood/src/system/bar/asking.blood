@@ -1,0 +1,125 @@
+/// What macOS asks people for: a file or a folder, something secret, or a colour off the screen.
+namespace rolling.bar
+
+/// The files that can be chosen for each kind: what macOS calls them, or how their names end.
+fn sorts(kind: str) -> (Vec<str>, Vec<str>) {
+    match kind {
+        "picture" => (["public.image"], [])
+        "media" => (["public.image", "public.movie"], [])
+        "sound" => (["public.audio"], [])
+        "font" => (["public.font"], [])
+        "script" => ([], ["js", "mjs", "ts"])
+        _ => ([], [kind.clone()])
+    }
+}
+
+/// Asks for a file or folder: "folder", "picture", "media" for a picture or video, "sound", "script" or "wgsl". Empty when it's called off.
+pub fn choose(kind: str, start: str = "") -> str needs { rolling.mac.C, std.Unsafe } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let panel = rolling.mac.C.get(rolling.mac.C.class(c"NSOpenPanel"), rolling.mac.C.sel(c"openPanel"))
+    if kind == "folder" || kind == "recording" {
+        rolling.mac.C.set_bool(panel, rolling.mac.C.sel(c"setCanChooseDirectories:"), true)
+        rolling.mac.C.set_bool(panel, rolling.mac.C.sel(c"setCanChooseFiles:"), false)
+        rolling.mac.C.set_bool(panel, rolling.mac.C.sel(c"setCanCreateDirectories:"), true)
+        let _ = rolling.mac.C.with(panel, rolling.mac.C.sel(c"setPrompt:"), rolling.mac.string("Choose"))
+        if !start.is_empty() {
+            let _ = rolling.mac.C.with(panel, rolling.mac.C.sel(c"setDirectoryURL:"), rolling.mac.file_url(start))
+        }
+    } else {
+        let types = rolling.mac.C.class(c"UTType")
+        let all = rolling.mac.C.get(rolling.mac.C.class(c"NSMutableArray"), rolling.mac.C.sel(c"array"))
+        let (names, ends) = sorts(kind)
+        for n in names {
+            let one = rolling.mac.C.with(types, rolling.mac.C.sel(c"typeWithIdentifier:"), rolling.mac.string(n))
+            if one.raw != 0 { let _ = rolling.mac.C.with(all, rolling.mac.C.sel(c"addObject:"), one) }
+        }
+        for e in ends {
+            let one = rolling.mac.C.with(types, rolling.mac.C.sel(c"typeWithFilenameExtension:"), rolling.mac.string(e))
+            if one.raw != 0 { let _ = rolling.mac.C.with(all, rolling.mac.C.sel(c"addObject:"), one) }
+        }
+        if rolling.mac.count(all) > 0 {
+            let _ = rolling.mac.C.with(panel, rolling.mac.C.sel(c"setAllowedContentTypes:"), all)
+        }
+    }
+    // NSModalResponseOK
+    if rolling.mac.C.get_i64(panel, rolling.mac.C.sel(c"runModal")) != 1 { return "" }
+    rolling.mac.text(rolling.mac.C.get(rolling.mac.C.get(panel, rolling.mac.C.sel(c"URL")), rolling.mac.C.sel(c"path")))
+}
+
+/// Asks for something nobody should see, such as a key. What is typed shows as dots, and never goes
+/// through the window. Empty when it's called off.
+pub fn secret(title: str, about: str) -> str needs { rolling.mac.C, std.Unsafe } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let box = rolling.mac.C.get(rolling.mac.make(c"NSAlert"), rolling.mac.C.sel(c"autorelease"))
+    let _ = rolling.mac.C.with(box, rolling.mac.C.sel(c"setMessageText:"), rolling.mac.string(title))
+    let _ = rolling.mac.C.with(box, rolling.mac.C.sel(c"setInformativeText:"), rolling.mac.string(about))
+    let _ = rolling.mac.C.with(box, rolling.mac.C.sel(c"addButtonWithTitle:"), rolling.mac.string("Save"))
+    let _ = rolling.mac.C.with(box, rolling.mac.C.sel(c"addButtonWithTitle:"), rolling.mac.string("Cancel"))
+    let field = rolling.mac.C.get(
+        rolling.mac.C.set_rect(
+            rolling.mac.alloc(c"NSSecureTextField"),
+            rolling.mac.C.sel(c"initWithFrame:"),
+            rolling.mac.Rect { x: 0.0, y: 0.0, w: 230.0, h: 24.0 },
+        ),
+        rolling.mac.C.sel(c"autorelease"),
+    )
+    let _ = rolling.mac.C.with(box, rolling.mac.C.sel(c"setAccessoryView:"), field)
+    let _ = rolling.mac.C.with(
+        rolling.mac.C.get(box, rolling.mac.C.sel(c"window")), rolling.mac.C.sel(c"setInitialFirstResponder:"), field
+    )
+    // NSAlertFirstButtonReturn
+    if rolling.mac.C.get_i64(box, rolling.mac.C.sel(c"runModal")) != 1000 { return "" }
+    rolling.mac.text(rolling.mac.C.get(field, rolling.mac.C.sel(c"stringValue")))
+}
+
+fn hex(mut out: str, v: f64) {
+    let digits = "0123456789ABCDEF"
+    let n = std.f64.round(std.f64.max(0.0, std.f64.min(1.0, v)) * 255.0).to_u64()
+    out.push(digits[n / 16..n / 16 + 1])
+    out.push(digits[n % 16..n % 16 + 1])
+}
+
+@c_fn("rolling_bar_colour")
+pub fn on_colour(block: std.ffi.Ptr<u8>, picked: rolling.mac.Obj) {
+    provide { std.Unsafe, rolling.mac.C, Native } {
+        // Nil means it was called off.
+        if picked.raw == 0 { return }
+        let plain = rolling.mac.C.with(
+            picked,
+            rolling.mac.C.sel(c"colorUsingColorSpace:"),
+            rolling.mac.C.get(rolling.mac.C.class(c"NSColorSpace"), rolling.mac.C.sel(c"sRGBColorSpace")),
+        )
+        if plain.raw == 0 { return }
+        let out = "colour #"
+        hex(mut out, rolling.mac.C.get_f64(plain, rolling.mac.C.sel(c"redComponent")))
+        hex(mut out, rolling.mac.C.get_f64(plain, rolling.mac.C.sel(c"greenComponent")))
+        hex(mut out, rolling.mac.C.get_f64(plain, rolling.mac.C.sel(c"blueComponent")))
+        give(rolling.mac.string(out))
+    }
+}
+
+/// Starts macOS's magnifier. What is picked arrives as "colour #RRGGBB", and nothing if it's called off.
+pub fn sample_colour() needs { rolling.mac.C, Native, std.Unsafe } {
+    prepare()
+    let at = state()
+    if part(at, SAMPLER).raw == 0 {
+        rolling.mac.poke<rolling.mac.Obj>(at + SAMPLER, rolling.mac.make(c"NSColorSampler"))
+        rolling.mac.poke<rolling.mac.Obj>(at + PICKED, block_for(Native.on_colour_fn().raw()))
+    }
+    let _ = rolling.mac.C.with(
+        part(at, SAMPLER), rolling.mac.C.sel(c"showSamplerWithSelectionHandler:"), part(at, PICKED)
+    )
+}
+
+/// A block that calls `function`, and is never copied or freed. See `mac.blood`.
+fn block_for(function: u64) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } {
+    let at = rolling.mac.C.calloc(1, 48)
+    rolling.mac.poke<u64>(at, rolling.mac.C.block_isa().raw())
+    rolling.mac.poke<u64>(at + 8, 0x1000_0000)
+    rolling.mac.poke<u64>(at + 16, function)
+    rolling.mac.poke<u64>(at + 24, at + 32)
+    rolling.mac.poke<u64>(at + 40, 32)
+    rolling.mac.Obj { raw: at }
+}

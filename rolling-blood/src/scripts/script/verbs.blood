@@ -1,0 +1,188 @@
+/// The steps there are, what each can be told, and whether one has all it needs.
+namespace rolling.script
+
+/// What a step is called.
+fn verb(named: str) -> Option<Step> {
+    let v = plain(named)
+    if v == "pause" || v == "sleep" { return .Some(Step { does: .Pause }) }
+    if v == "move" || v == "point" { return .Some(Step { does: .Move }) }
+    if v == "click" { return .Some(Step { does: .Click }) }
+    if v == "doubleclick" { return .Some(Step { does: .Click, twice: true }) }
+    if v == "rightclick" { return .Some(Step { does: .Click, right: true }) }
+    if v == "type" { return .Some(Step { does: .Type }) }
+    if v == "key" || v == "press" { return .Some(Step { does: .Key }) }
+    if v == "hold" { return .Some(Step { does: .Key, seconds: 1.0 }) }
+    if v == "scroll" { return .Some(Step { does: .Scroll }) }
+    if v == "drag" { return .Some(Step { does: .Drag }) }
+    if v == "zoom" { return .Some(Step { does: .Zoom }) }
+    if v == "zoomout" || v == "unzoom" { return .Some(Step { does: .ZoomOut }) }
+    if v == "camera" { return .Some(Step { does: .Camera }) }
+    if v == "wait" { return .Some(Step { does: .Wait }) }
+    if v == "marker" || v == "mark" || v == "chapter" { return .Some(Step { does: .Mark }) }
+    if v == "say" { return .Some(Step { does: .Say }) }
+    if v == "caption" { return .Some(Step { does: .Caption }) }
+    .None
+}
+
+/// Sets one option of a step.
+fn option(mut s: Step, named: str, value: str) fails { Wrong } {
+    let name = plain(named)
+    if s.does is .Camera {
+        s.words.push(rolling.path.Said { name, value: value.clone() })
+        return
+    }
+    if name == "in" {
+        s.app = value.clone()
+        return
+    }
+    if name == "at" || name == "from" {
+        s.at = target(value)
+        return
+    }
+    if name == "to" {
+        s.to = target(value)
+        return
+    }
+    if name == "duration" {
+        s.seconds = between(value, "duration", 0.0, 600.0)?
+        return
+    }
+    if name == "curve" {
+        let known = false
+        for c in CURVES { if c == value { known = true } }
+        if !known {
+            fail Wrong {
+                why: "there's no curve called $value; use smooth, snap, spring, natural, linear, ease-in, ease-out or jump"
+            }
+        }
+        s.curve = value.clone()
+        return
+    }
+    match s.does {
+        .Scroll => {
+            if name == "dy" {
+                s.dy = number(value, "dy")?
+                return
+            }
+            if name == "dx" {
+                s.dx = number(value, "dx")?
+                return
+            }
+        }
+        .Type => {
+            if name == "cps" {
+                s.cps = between(value, "cps", 1.0, 200.0)?
+                return
+            }
+        }
+        .Zoom => {
+            if name == "scale" {
+                s.scale = between(value, "zoom", 1.0, 8.0)?
+                return
+            }
+            if name == "follow" {
+                s.follow = yes(value, "follow")?
+                return
+            }
+            if name == "track" {
+                s.track = yes(value, "track")?
+                return
+            }
+            if name == "box" {
+                s.box = between(value, "box", 8.0, 2000.0)?
+                return
+            }
+            if name == "time" {
+                s.time = between(value, "time", 0.0, 10.0)?
+                return
+            }
+        }
+        .Wait => {
+            if name == "timeout" {
+                s.timeout = between(value, "timeout", 0.0, 3600.0)?
+                return
+            }
+            if name == "gone" {
+                s.gone = yes(value, "gone")?
+                return
+            }
+            if name == "value" {
+                s.value = value.clone()
+                return
+            }
+        }
+        .Say => {
+            if name == "voice" {
+                s.voice = value.clone()
+                return
+            }
+            if name == "pace" {
+                s.pace = between(value, "pace", 0.5, 2.0)?
+                return
+            }
+            if name == "overlap" {
+                s.overlap = yes(value, "overlap")?
+                return
+            }
+            if name == "caption" {
+                s.place = place(value)?
+                return
+            }
+        }
+        .Caption => {
+            if name == "place" || name == "caption" {
+                s.place = place(value)?
+                return
+            }
+        }
+        _ => {}
+    }
+    if aim(mut s.at, name, value)? { return }
+    fail Wrong { why: "it has no option called $named" }
+}
+
+/// Whether a step has what it needs.
+fn whole(s: Step) fails { Wrong } {
+    match s.does {
+        .Click | .Move => {
+            if s.at.is_empty() { fail Wrong { why: "it needs something to point at, by name or as x,y" } }
+        }
+        .Drag => {
+            if s.at.is_empty() || s.to.is_empty() {
+                fail Wrong { why: "a drag needs where it starts and where it ends" }
+            }
+        }
+        .Type | .Say | .Caption => { if s.text.is_empty() { fail Wrong { why: "it needs some text" } } }
+        .Key => {
+            if (if s.seconds > 0.0 { rolling.keys.holdable(s.text) } else { rolling.keys.chord(s.text) }).is_none() {
+                fail Wrong { why: "there's no key called \"${s.text}\"" }
+            }
+        }
+        .Scroll => { if s.dx == 0.0 && s.dy == 0.0 { fail Wrong { why: "it needs how far to scroll" } } }
+        .Pause => { if s.seconds < 0.0 { fail Wrong { why: "it needs how many seconds" } } }
+        .Wait => { if s.at.is_empty() { fail Wrong { why: "it needs what to wait for" } } }
+        .Camera => {
+            let tried: Vec<rolling.edit.Cam> = []
+            rolling.path.steer(mut tried, 0.0, s.words) catch { rolling.path.Bad { why } => fail Wrong { why } }
+        }
+        _ => {}
+    }
+}
+
+fn fits_together(d: Do) -> bool {
+    match d { .Pause | .Move | .Click | .Type | .Key | .Wait | .Mark => true, _ => false }
+}
+
+fn joint(line: u64, lists: Vec<Vec<Step>>) -> Step fails { Wrong } {
+    if lists.len() < 2 { fail Wrong { why: "together needs two lists of steps or more" } }
+    for l in lists {
+        for s in l {
+            if !fits_together(s.does) {
+                fail Wrong {
+                    why: "only pause, move, click, type, key, wait and marker can be done at the same time as others"
+                }
+            }
+        }
+    }
+    Step { line, does: .Together, lists: lists.clone() }
+}

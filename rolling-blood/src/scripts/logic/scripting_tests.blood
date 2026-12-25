@@ -1,0 +1,208 @@
+/// What a script can say, and finding and pressing what it names.
+namespace rolling.logic_tests
+
+test "a script's steps come in order, with the lines they are on" {
+    let got = script_of(
+        "// demo\n\napp('Notes')\nclick('New Note')\ntype('a \"b\" c')\npress('cmd+s') // save\nwait(1.5)"
+    )?
+    assert got.setup.apps.len() == 1 && got.setup.apps[0].app == "Notes"
+    let s = got.steps
+    assert s.len() == 4
+    assert s[0].does is .Click && s[0].at.what.text == "New Note" && s[0].line == 4
+    assert s[1].text == "a \"b\" c"
+    assert s[2].does is .Key && s[2].text == "cmd+s"
+    assert s[3].does is .Pause && s[3].seconds == 1.5
+}
+
+test "steps take targets and options in every form" {
+    let got = script_of(
+        "click({ text: '1', role: 'button', index: 2 })\nclick('10,20')\ndoubleClick(240, 300)\nmove('cursor')\nscroll(400, { at: 'Orders list' })\ndrag('A b', [10, 20], { duration: 2, curve: 'snap' })\nzoom(2, { at: 'Total', duration: 3, track: true })\nzoomOut()\nwaitGone('Loading', { timeout: 4 })\nwait('Status', { value: 'Done' })\nsay('Hello there', { overlap: true, pace: 1.2, caption: 'top' })",
+    )?.steps
+    assert got[0].at.what == rolling.ax.Wanted { text: "1", role: "button", index: 2 }
+    // What is in quotes is always a name.
+    assert !got[1].at.spot && got[1].at.what.text == "10,20"
+    assert got[2].twice && got[2].at.spot && got[2].at.x == 240.0 && got[2].at.y == 300.0
+    assert got[3].at.pointer
+    assert got[4].dy == 400.0 && got[4].at.what.text == "Orders list"
+    assert got[5].at.what.text == "A b" && got[5].to.spot && got[5].to.y == 20.0 && got[5].seconds == 2.0
+    assert got[6].scale == 2.0 && got[6].track && got[6].at.what.text == "Total" && got[6].seconds == 3.0
+    assert got[7].does is .ZoomOut
+    assert got[8].gone && got[8].at.what.text == "Loading" && got[8].timeout == 4.0
+    assert got[9].value == "Done" && !got[9].gone
+    assert got[10].overlap && got[10].text == "Hello there" && got[10].pace == 1.2 && got[10].place == "top"
+}
+
+test "what is filmed and how it looks is set before the steps" {
+    let s = script_of(
+        "app('Zed', { window: 'style.css', size: [1200, 800], position: [10, 20] })\nrender({ background: 'dusk', autoZoom: true })\ntogether(() => type('hi'), () => pause(1))",
+    )?
+    assert s.setup.apps[0].window == "style.css"
+        && s.setup.apps[0].w == 1200.0
+        && s.setup.apps[0].placed
+        && s.setup.apps[0].y == 20.0
+    assert s.setup.render == [("background", "dusk"), ("auto-zoom", "true")]
+    assert s.steps.len() == 1
+        && s.steps[0].lists.len() == 2
+        && s.steps[0].lists[0][0].text == "hi"
+        && s.steps[0].lists[1][0].seconds == 1.0
+}
+
+test "a script can ask for twice the pixels" {
+    assert script_of("app('Orders')\nset({ '2x': true })\nwait(1)")?.setup.sharp
+    assert !script_of("app('Orders')\nwait(1)")?.setup.sharp
+}
+
+fn complaint(script: str) -> (u64, str) {
+    try {
+        let _ = script_of(script)?
+        (0, "")
+    } catch {
+        rolling.script.Bad { line, why } => (line, why)
+    }
+}
+
+test "a mistake in a script names its line and says what is wrong" {
+    assert complaint("click('A')\n\nclik('B')").0 == 3 && complaint("clik('B')").1.contains("clik")
+    assert complaint("press('cmd+nope')").1.contains("nope")
+    assert complaint("click('A')\napp('Notes')").1.contains("before the first step")
+    assert complaint("click('A')\ntogether(() => click('A'))").0 == 2
+    assert complaint("together(() => click('A'), () => zoom(2))").1.contains("at the same time")
+    assert complaint("click('A").0 == 1
+    assert complaint("click('A', { speed: 2 })").1.contains("speed")
+    assert complaint("type('hello', { cps: 'fast' })").1.contains("number")
+}
+
+test "a key can be held, alone or with others, and a slip is caught" {
+    let s = script_of(
+        "app('A')\nset({ keys: 'real' })\nhold('right', 1.5)\nhold('shift+down')\nhold('option', 2)\npress('cmd+space')\nhold('5')",
+    )?
+    assert s.setup.keys == "real" && s.steps[0].text == "right" && s.steps[0].seconds == 1.5
+    assert s.steps[1].seconds == 1.0 && s.steps[2].text == "option" && s.steps[2].seconds == 2.0
+    assert s.steps[3].seconds < 0.0 && s.steps[4].text == "5" && s.steps[4].seconds == 1.0
+    for bad in ["set({ keys: 'fast' })", "hold('banana', 2)", "press('option')", "hold('right', 'soon')"] {
+        assert try {
+            let _ = script_of(bad)?
+            false
+        } catch {
+            rolling.script.Bad { .. } => true
+        }
+    }
+}
+
+test "the pill names each step without telling what is typed" {
+    let s = script_of("app('Orders')\nclick('Save order')\ntype('secret')\npress('cmd+shift+s')\nwait(1)") catch {
+        rolling.script.Bad { .. } => {
+            assert false
+            return
+        }
+    }
+    let all = [x.doing() for x in s.steps]
+    assert all[0] == "Clicking Save order"
+    assert all[1] == "Typing"
+    assert all[2] == "Pressing ⌘⇧S"
+    assert !std.text.join(all, " ").contains("secret")
+}
+
+test "a wait is told in plain numbers" {
+    assert rolling.actor.lasting(1.0) == "1 second"
+        && rolling.actor.lasting(10.0) == "10 seconds"
+        && rolling.actor.lasting(2.5) == "2.5 seconds"
+}
+
+test "a word's label is matched whole before in part" {
+    assert rolling.ax.fits("Save", "save") == 2
+        && rolling.ax.fits("Save As…", "save") == 1
+        && rolling.ax.fits("Open", "save") == 0
+    assert rolling.ax.role_fits("AXPopUpButton", "popup")
+        && rolling.ax.role_fits("AXButton", "button")
+        && !rolling.ax.role_fits("AXStaticText", "button")
+    assert rolling.ax.role_fits("AXTextArea", "field")
+}
+
+test "a target taller than its window is pointed at where it can be seen" {
+    let p = rolling.actor.middle(500.0, 100.0, 200.0, 1400.0, 0.0, 0.0, 900.0, 600.0)
+    assert p.x == 600.0 && p.y == 350.0
+    // A menu can hang outside the window altogether.
+    let m = rolling.actor.middle(1000.0, 700.0, 100.0, 20.0, 0.0, 0.0, 900.0, 600.0)
+    assert m.x == 1050.0 && m.y == 710.0
+}
+
+test "windows line up in rows, columns and grids" {
+    let sizes: Vec<rolling.direct.Size> = [
+        rolling.direct.Size { w: 100.0, h: 80.0 }, rolling.direct.Size { w: 200.0, h: 40.0 }
+        rolling.direct.Size { w: 50.0, h: 50.0 }, rolling.direct.Size { w: 60.0, h: 60.0 }
+    ]
+    let (row, whole) = rolling.direct.arrange("row", sizes, 10.0)
+    assert whole.w == 440.0 && whole.h == 80.0 && row[1].x == 110.0 && row[1].y == 20.0
+    let (grid, square) = rolling.direct.arrange("grid", sizes, 10.0)
+    assert square.w == 310.0 && square.h == 150.0 && grid[2].y == 95.0 && grid[3].x > grid[2].x
+    let (column, tall) = rolling.direct.arrange("column", sizes, 10.0)
+    assert tall.w == 200.0 && tall.h == 260.0 && column[0].x == 50.0
+}
+
+test "keys read as chords, and nonsense is refused" {
+    assert rolling.keys.chord("cmd+shift+N") == Option.Some(rolling.keys.Chord { code: 45, flags: 0x12_0000 })
+    assert rolling.keys.chord("return") == Option.Some(rolling.keys.Chord { code: 36, flags: 0 })
+    assert rolling.keys.chord("cmd+a+b") is .None
+    assert rolling.keys.chord("cmd") is .None
+    assert rolling.keys.chord("banana") is .None
+}
+
+test "shortcuts are shown, and typing never is" {
+    assert rolling.keys.worth(1, 0x10_0000, []) == "cmd+s"
+    assert rolling.keys.worth(1, 0x12_0000, []) == "cmd+shift+s"
+    assert rolling.keys.worth(1, 0, []) == "" && rolling.keys.worth(1, 0x2_0000, []) == ""
+    assert rolling.keys.worth(36, 0, []) == "return"
+    // Option by itself types a character; with an arrow it is a shortcut.
+    assert rolling.keys.worth(37, 0x8_0000, []) == "" && rolling.keys.worth(37, 0xA_0000, []) == ""
+    assert rolling.keys.worth(37, 0x18_0000, []) == "option+cmd+l"
+        && rolling.keys.worth(123, 0x8_0000, []) == "option+left"
+    // Where an American keyboard has Z, a German one has Y.
+    let german: Vec<rolling.board.Key> = [rolling.board.Key { character: 'y', code: 6, flags: 0 }]
+    assert rolling.keys.worth(6, 0x10_0000, german) == "cmd+y" && rolling.keys.worth(6, 0x10_0000, []) == "cmd+z"
+    assert rolling.keys.caps("cmd+shift+s") == ["⇧", "⌘", "S"]
+}
+
+fn at_home(all: Vec<rolling.board.Key>, text: str) -> rolling.keys.Chord {
+    rolling.board.settle(all, rolling.keys.chord(text) ?? rolling.keys.Chord { code: 0, flags: 0 })
+}
+
+test "a shortcut finds its key on another keyboard" {
+    // A French one has Q where A is on an American one, and its digits need shift.
+    let french: Vec<rolling.board.Key> = [
+        rolling.board.Key { character: 97, code: 12, flags: 0 }
+        rolling.board.Key { character: 49, code: 18, flags: rolling.board.SHIFT }
+    ]
+    assert at_home(french, "cmd+a") == rolling.keys.Chord { code: 12, flags: 0x10_0000 }
+    assert at_home(french, "cmd+1").code == 18 && at_home(french, "return").code == 36
+    assert rolling.keys.holdable("option") == Option.Some(rolling.keys.Chord {
+        code: rolling.keys.ONLY_MODIFIERS, flags: 0x8_0000
+    }) && rolling.keys.holdable("banana").is_none()
+}
+
+test "windows go to the sharpest screen with room for them, and stay where they are between equals" {
+    let main = rolling.mac.Rect { x: 0.0, y: 0.0, w: 1920.0, h: 1080.0 }
+    let side = rolling.mac.Rect { x: -1920.0, y: 0.0, w: 1920.0, h: 1080.0 }
+    let small = rolling.mac.Rect { x: 1920.0, y: 0.0, w: 1200.0, h: 800.0 }
+    let on_main = rolling.mac.Rect { x: 100.0, y: 100.0, w: 900.0, h: 600.0 }
+    let on_side = rolling.mac.Rect { x: -1800.0, y: 100.0, w: 900.0, h: 600.0 }
+    let want = rolling.direct.Size { w: 1568.0, h: 1008.0 }
+    // Twice the pixels win, wherever the window was.
+    assert rolling.direct.suits(side, side, true, want, on_main) > rolling.direct.suits(
+        main, main, false, want, on_main
+    )
+    // But not on a screen it doesn't fit on.
+    assert rolling.direct.suits(main, main, false, want, on_main) > rolling.direct.suits(
+        small, small, true, want, on_main
+    )
+    // One that fits on none of them still gets the most pixels.
+    let vast = rolling.direct.Size { w: 2560.0, h: 1600.0 }
+    assert rolling.direct.suits(side, side, true, vast, on_main) > rolling.direct.suits(
+        main, main, false, vast, on_main
+    )
+    // Between two alike, it stays.
+    assert rolling.direct.suits(side, side, true, want, on_side) > rolling.direct.suits(main, main, true, want, on_side)
+    assert rolling.direct.suits(main, main, false, want, on_main) > rolling.direct.suits(
+        side, side, false, want, on_main
+    )
+}

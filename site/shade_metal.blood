@@ -14,13 +14,16 @@ const SHAPES: str = r#"
 @id(1) override FILM_HERE: bool = true;
 @id(2) override BULBS_HERE: bool = true;
 @id(3) override CRASH_HERE: bool = true;
+// For the site taken apart, which has the lights themselves in the round: 1 leaves them out, and 2 the liquid as well.
+// See layers.blood.
+@id(4) override BARE: i32 = 0;
 
 const DARK = vec3f(0.0353, 0.0275, 0.0314);
 const RED = vec3f(0.8471, 0.0627, 0.1686);
 const SHINE = vec3f(1.0, 0.8314, 0.4784);
 const WILD = 0.6;
 
-// The clips, and then the cards.
+// The clips, and then the cards, and last the footer, which is no card: the blood is seen through it.
 fn card_at(i: i32) -> vec4f { return u[select(AT_CARDS + i, AT_MORE + i - 10, i >= 10)]; }
 
 // How thick the metal is where the liquid was last asked about, in points.
@@ -86,6 +89,24 @@ fn pools(p: vec2f) -> vec3f {
     let two = u[45 + i / 2];
     let r = select(two.xy, two.zw, i % 2 == 1);
     if (r.x > 0.002) { f += thread(h, u[21 + i].xy, u[29 + i].xy, r); }
+  }
+  // All of it runs together at the foot of the page, in one pool from side to side that the rest falls into.
+  // It is a bar lying past both edges, as far under its own top as fills the footer.
+  let foot = card_at(CARDS);
+  if (foot.w > 0.0) {
+    let unit = min(u[0].x, u[0].y) * u[1].y / u[1].z;
+    let r = max(0.30, (foot.w * 0.5 + 30.0) / unit);
+    let from_ = in_pools(vec2f(0.0, foot.y - 14.0) * u[1].z); let to = in_pools(vec2f(u[0].x, (foot.y - 14.0) * u[1].z));
+    f += thread(h, from_ - vec2f(r, r), to + vec2f(r, -r), vec2f(r));
+  }
+  // A narrow window is all words, and the pools are kept clear of those, past its edge. So there it has one more, that
+  // comes in under the buttons and lies along the top of the first card, by the light.
+  let first = card_at(0); let w = u[0].x / u[1].z;
+  if (first.w > 0.0 && w < 700.0) {
+    let slow = u[0].z * 0.35; let least = min(u[0].x, u[0].y) * u[1].y / u[1].z;
+    let from_ = in_pools(vec2f(w + 12.0, first.y - 36.0 + 4.0 * sin(slow)) * u[1].z);
+    let to = in_pools(vec2f(w * (0.66 + 0.05 * sin(slow * 0.7)), first.y - 3.0) * u[1].z);
+    f += thread(h, from_, to, vec2f(36.0, 22.0) / least);
   }
   f = vec3f(f.x, bx * f.y + by * f.z);
   let q = inverseSqrt(sqrt(f.x));
@@ -185,6 +206,8 @@ fn in_pools(px: vec2f) -> vec2f {
 // blood is where it is far. So that is worked out first, for one place in every LESS pixels each way, and
 // what lies between is read off. The pools are kept as how far from their edge, where a small number is a
 // fine one.
+// What the far light comes to: as cold as the night behind the sodium, and a little more of it from above.
+fn far_light(px: vec2f) -> vec3f { return vec3f(0.028, 0.029, 0.040) * mix(1.15, 0.85, px.y / u[0].y); }
 // Nearer than this to the blood, in points, it has to be exact.
 const NEAR = 44.0;
 struct Rough { @location(0) pool: vec4f, @location(1) light: vec4f, @location(2) shine: vec4f, @location(3) air: vec4f }
@@ -193,12 +216,11 @@ struct Rough { @location(0) pool: vec4f, @location(1) light: vec4f, @location(2)
   let px = (at.xy - 1.0) * LESS; let g = px / u[1].z;
   // Well under a card there is nothing that is ever read.
   let deep = 4.0 + 2.0 * LESS / u[1].z;
-  for (var i = 0; i < 12; i++) {
+  for (var i = 0; i < CARDS; i++) {
     let c = card_at(i);
     if (all(g > c.xy + deep) && all(g < c.xy + c.zw - deep)) { return Rough(vec4f(9.0, 0.0, 0.0, 0.0), vec4f(0.0, 0.0, 0.0, 900.0), vec4f(0.0, 0.0, 0.0, 900.0), vec4f(0.0)); }
   }
-  var pool = vec3f(9.0, 0.0, 0.0);
-  if (u[121].w > 0.5) { pool = pools(in_pools(px)) - vec3f(1.0, 0.0, 0.0); }
+  let pool = pools(in_pools(px)) - vec3f(1.0, 0.0, 0.0);
   lit(g);
   return Rough(vec4f(pool, mist(g)), vec4f(bright, side, liquid(g)), vec4f(shine, button(g)), airs(g));
 }
@@ -224,16 +246,18 @@ fn metal(px: vec2f) -> vec4f {
     slope = vec2f(liquid(g + vec2f(e, 0.0)) - liquid(g - vec2f(e, 0.0)), liquid(g - vec2f(0.0, e)) - liquid(g + vec2f(0.0, e))) / (2.0 * e);
   }
   var h = 1.0;
+  // How far the pool under this goes in from its edge.
+  var deep = 0.0;
   var most = 9.0;
   let pool = roughly(px, 0); let far_ = roughly(px, 2); let airs_ = roughly(px, 3);
-  // The pools are only there with the name in its own letters: while it is ローリング there are none.
-  if (u[121].w > 0.5) {
+  {
     let at = pool.xyz + vec3f(1.0, 0.0, 0.0);
     let steep = max(length(at.yz), 1e-4);
     let climb = sqrt(steep * steep + 11.0);
     let gp = at.yz / climb;
     let dp = (at.x - 1.0) / climb * unit;
     let near = length(gp) * pow(max(0.5 - 0.5 * at.z / steep, 0.0), 2.2);
+    deep = -dp / sharp;
     let k = 26.0 * sharp;
     h = clamp(0.5 + 0.5 * (dp - d) / k, 0.0, 1.0);
     d = mix(dp, d, h) - k * h * (1.0 - h);
@@ -243,6 +267,8 @@ fn metal(px: vec2f) -> vec4f {
   let b = px / sharp;
   var db = far_.w * sharp;
   if (far_.w < NEAR) { db = button(b) * sharp; }
+  // It is out with the cards and its own words, before the lights and what they stand on, and throws its shadow from there.
+  let front = db < min(d, 1.5 * sharp); let edge = db / sharp;
   if (db < d) {
     let s = 0.7;
     slope = vec2f(button(b + vec2f(s, 0.0)) - button(b - vec2f(s, 0.0)), button(b - vec2f(0.0, s)) - button(b + vec2f(0.0, s))) / (2.0 * s);
@@ -250,6 +276,8 @@ fn metal(px: vec2f) -> vec4f {
     // Its label is to be read even as the light surges.
     most = 1.1;
   }
+  // Taken apart, this picture is only ever read where there is liquid. The wall has one of its own.
+  if (BARE == 1 && d > 4.0 * sharp) { return vec4f(DARK, 1.0); }
   let s = clamp(-d / rim, 0.0, 1.0);
   let sure = min(length(slope), 1.0);
   let out = slope / max(length(slope), 1e-4);
@@ -263,8 +291,16 @@ fn metal(px: vec2f) -> vec4f {
   let mirror = smoothstep(-0.012, 0.05, under);
   c = DARK + bright * RED * (0.17 * mirror + 0.05 * smoothstep(0.02, 0.045, under) + 0.055 * exp(-max(-inside, 0.0) * 7.0));
   c *= 1.0 - 0.75 * exp(-max(-inside, 0.0) * 34.0);
-  c += air(g, airs_, pool.w, light.w);
-  if (d < 1.5) {
+  // Which way the light comes from here, all of the lamps taken together, and how far out from the wall this is.
+  let from_ = vec2f(side.x, -side.y);
+  let high = max(POOL_HIGH * rises(max(deep, 0.0), 30.0), h * min(rim / sharp * 0.62, WORD_HIGH) * rises(s, 1.0));
+  if (d > -2.0) {
+    // Where a lamp lights the wall well, that has its own shadows, and there is less for the rest to be missed from.
+    let lamps = air(g, airs_, pool.w, light.w);
+    let less = 1.0 - 0.65 * clamp(max(lamps.r, lamps.b) * 1.8, 0.0, 1.0);
+    c = (c + lamps) * (1.0 - 0.60 * less * blocked(g, from_ * 0.8, 3.0));
+  }
+  if (d < 1.5 && BARE < 2) {
     let near = sure * pow(max(0.5 - 0.5 * out.y, 0.0), 2.2);
     let lean = pow(1.0 - s, 1.7) * mix(sure, 1.0, smoothstep(0.25, 0.0, s));
     let sway = vec2f(vnoise(p * 1.7 + vec2f(0.0, 3.0)) - 0.5, vnoise(p * 1.7 + vec2f(9.0, 0.0)) - 0.5);
@@ -296,30 +332,54 @@ fn metal(px: vec2f) -> vec4f {
       let turned = max(dot(n, normalize(vec3f(to_it.x, -to_it.y, 90.0))), 0.0);
       skin += (skin * 0.55 + hue(i) * 0.40 * smoothstep(0.75, 1.0, turned) * lean) * min(there * 1.6, 1.4);
     }
+    // A lamp's own glint is not the room's light, and stays through most of that.
+    let glint = clamp(hot, 0.0, 1.0);
+    if (STREET_HERE && !front) {
+      let shaded = behind_pole(g, high) * min(lamp(STREET).z, 1.0) * fall(length(lamp(STREET).xy - g), 480.0);
+      skin *= 1.0 - 0.60 * (1.0 - 0.60 * glint) * shaded;
+    }
+    skin = 1.0 - (1.0 - min(skin, vec3f(1.0))) * (1.0 - min(given_back(g, high, n), vec3f(1.0)));
     if (by_tube(g, 760.0)) { let more = in_metal(g, n) * smoothstep(0.02, 0.12, lean); skin = 1.0 - (1.0 - min(skin, vec3f(1.0))) * (1.0 - min(more, vec3f(1.0))); }
     cover = smoothstep(1.0, -1.0, d);
     c = mix(c, skin, cover);
   }
-  // A light is before the pools, and behind the headings and what runs from them.
-  let f = fixtures(g, sharp);
+  // The lights stand before all of the blood.
+  var f = vec4f(0.0);
+  if (BARE == 0) { f = fixtures(g, sharp); }
   let word_ = cover * smoothstep(0.3, 0.7, h);
-  c = clamp(mix(c, f.rgb / max(f.a, 1e-4), f.a * (1.0 - word_)), vec3f(0.0), vec3f(1.0));
+  var dark_ = 0.0;
+  if (FILM_HERE) { dark_ = behind_word(g, min(light.w, 900.0), word_); c *= 1.0 - 0.60 * dark_; }
+  if (front) { f *= 1.0 - cover; } else if (edge < NEAR) { c *= 1.0 - 0.62 * smoothstep(26.0, -12.0, button(g + from_ * 22.0)); }
+  c = clamp(mix(c, f.rgb / max(f.a, 1e-4), f.a), vec3f(0.0), vec3f(1.0));
+  // The cards are before the lights as well, and throw a shadow on all of it.
+  if (!front) { c *= 1.0 - 0.62 * under_cards(g, from_); }
+  // None of that is to be seen but by some light.
+  c = mix(DARK, c, u[1].w);
+  // Far off there is a very dim light on all of the page. It comes from everywhere, and only the letters keep some of it off.
+  c += far_light(px) * (1.0 - 0.7 * cover) * (1.0 - 0.45 * dark_) * (1.0 - f.a) * u[1].w;
   // What shines into the eye lies over all of it.
   var dim = vec3f(1.0);
-  if (STREET_HERE) { dim *= 1.0 - glare(g); }
-  if (FILM_HERE) { dim *= 1.0 - min(filmed(g, airs_.w), vec3f(1.0)) * (1.0 - 0.80 * word_); }
-  if (CRASH_HERE) { dim *= 1.0 - crashed(g); }
+  if (STREET_HERE && BARE == 0) { dim *= 1.0 - glare(g); }
+  if (FILM_HERE) { dim *= 1.0 - min(filmed(g, airs_.w, dark_), vec3f(1.0)); }
+  if (CRASH_HERE && BARE == 0) { dim *= 1.0 - crashed(g); }
   if (by_tube(g, 300.0)) { dim *= 1.0 - glow_of_gas(g); }
   c = 1.0 - (1.0 - c) * dim;
+  // The blood runs on through the footer, where there are words to be read on it: it keeps its shape and its
+  // colour there, but nothing in it is as bright as they are.
+  let foot = card_at(CARDS);
+  if (foot.w > 0.0 && g.y > foot.y - 50.0) {
+    let top = max(c.r, max(c.g, c.b));
+    c *= mix(1.0, 1.0 / (1.0 + 1.6 * top), smoothstep(foot.y - 50.0, foot.y + 70.0, g.y));
+  }
   c = clamp(c, vec3f(0.0), vec3f(1.0)) + (hash12(px) - 0.5) / 255.0;
   return vec4f(c, 1.0);
 }
 @fragment fn behind(@builtin(position) at: vec4f) -> @location(0) vec4f {
   // Nothing shows through a card, so there is nothing to work out under one, but for its round corners.
   let p = at.xy / u[1].z;
-  for (var i = 0; i < 12; i++) {
+  for (var i = 0; i < CARDS; i++) {
     let c = card_at(i);
-    if (all(p > c.xy + 4.0) && all(p < c.xy + c.zw - 4.0)) { return vec4f(0.0, 0.0, 0.0, 1.0); }
+    if (all(p > c.xy + 4.0) && all(p < c.xy + c.zw - 4.0)) { return vec4f(DARK, 1.0); }
   }
   return metal(at.xy);
 }

@@ -1,0 +1,158 @@
+/// The pictures and shaders to pick from, the settings a shader has, and mixing a colour.
+namespace rolling.studio
+
+/// Over the ones that were added.
+fn added(mut v: ui.View<Msg>) {
+    v.row("added", ui.Box { h: .Fixed(kit.ROW), align: .Center }) { mut v =>
+        kit.words(mut v, "say", "Added by you", kit.TEXT, ui.FACE_REGULAR, kit.SOFT)
+    }
+}
+
+/// Small pictures to pick from, by what to call them and their files. One that was added can be taken
+/// away where it is.
+fn tiles(s: State, mut v: ui.View<Msg>, key: str, all: Vec<(str, str)>, at: str, send: |move str| -> Msg) {
+    v.col(key, ui.Box { gap: kit.NEAR }) { mut v =>
+        let per = kit.across(inner(s), std.num.max(9u64, all.len()), 68.0)
+        let w = kit.each(inner(s), per)
+        let h = std.f32.round(w * 0.63)
+        for row in 0..(all.len() + per - 1) / per {
+            // A row that isn't full keeps its places.
+            v.row_ix(row, ui.Box {
+                gap: (inner(s) - w * per.to_f32()) / std.f32.max(1.0, (per - 1).to_f32())
+            }) { mut v =>
+                for i in row * per..std.num.min(row * per + per, all.len()) {
+                    let picture = ui.ImageId.none()
+                    for x in s.samples { if x.0 == all[i].1 { picture = x.1 } }
+                    if all[i].1.starts_with("/") {
+                        kit.own_thumb(
+                            mut v,
+                            all[i].0,
+                            picture,
+                            all[i].1 == at,
+                            w,
+                            h,
+                            send(all[i].1.clone()),
+                            .Forget(all[i].1.clone()),
+                        )
+                    } else { kit.thumb(mut v, all[i].0, picture, all[i].1 == at, w, h, send(all[i].1.clone())) }
+                }
+            }
+        }
+    }
+}
+
+/// The shaders to pick from, then whatever the chosen one lets you change.
+fn shader_settings(s: State, mut v: ui.View<Msg>, over: bool) {
+    let all = shaders(s, over)
+    let id = if over { s.look.effect.clone() } else { s.look.shader.clone() }
+    let shown = if id.is_empty() { "No shader" } else { rolling.library.file_name(id) }
+    for x in all { if x.1 == id { shown = x.0.clone() } }
+    let theirs = [x.clone() for x in all].filter { x => x.1.starts_with("/") }
+    tiles(s, mut v, "shaders", [x.clone() for x in all].filter { x => !x.1.starts_with("/") }, id) { move to =>
+        if over { .Lay(move to) } else { .Shade(move to) }
+    }
+    if theirs.len() > 0 {
+        added(mut v)
+        tiles(s, mut v, "own shaders", theirs, id) { move to => if over { .Lay(move to) } else { .Shade(move to) } }
+    }
+    v.row("chosen", ui.Box { h: .Fixed(kit.ROW), align: .Center, gap: kit.NEAR }) { mut v =>
+        picked_name(mut v, shown, id.is_empty())
+        if over && !id.is_empty() { kit.button(mut v, "off", "Take off", .Soft, .Hug, false, .Lay(id.clone())) }
+        if id.starts_with("/") { kit.button(mut v, "forget", "Remove", .Bare, .Hug, false, .Forget(id.clone())) }
+        kit.button(mut v, "file", "Add file", .Soft, .Hug, false, .BrowseShade)
+    }
+    let from = if over { s.laid_from } else { 0 }
+    let to = std.num.min(if over { s.cut_from } else { s.laid_from }, s.dials.len())
+    shader_dials(s, mut v, from, to)
+}
+
+/// The settings of a shader, which are some of `dials`.
+fn shader_dials(s: State, mut v: ui.View<Msg>, from: u64, to: u64) {
+    let tints = inks(s).filter { i => i >= from && i < to }
+    if tints.len() > 0 {
+        let each = (field(s) - 8.0 * (tints.len() - 1).to_f32()) / tints.len().to_f32()
+        kit.setting(mut v, "Colours") { mut v =>
+            v.row("wells", ui.Box { gap: kit.NEAR }) { mut v =>
+                for i in 0..tints.len() {
+                    let c = rolling.shade.color_of(dial_text(s, tints[i]))
+                    let name = dial_well(tints[i])
+                    kit.swatch(mut v, s.dials[tints[i]].label, c, c, s.well == name, each, .Well(name.clone()))
+                }
+            }
+        }
+        let mixing = false
+        for i in tints { if s.well == dial_well(i) { mixing = true } }
+        mixer(s, mut v, mixing)
+    }
+    for i in from..to {
+        let d = s.dials[i].clone()
+        let x = d.at(dial_text(s, i))
+        match d.kind {
+            .Color => {}
+            .Slide => kit.knob(mut v, d.label, reading(x, d.step), kit.Slide {
+                value: x, low: d.low, high: d.high, step: d.step, usual: .Some(d.at(d.normal)), width: track(s)
+            }) { to =>
+                .Dial(i, to)
+            }
+            .Turn => {
+                let degrees = x * 180.0 / std.f64.PI
+                kit.knob(mut v, d.label, "${std.f64.round(degrees).to_i64()}°", kit.Slide {
+                    value: degrees
+                    high: 360.0
+                    step: 1.0
+                    usual: .Some(d.at(d.normal) * 180.0 / std.f64.PI)
+                    width: track(s)
+                }) { to => .Dial(i, to * std.f64.PI / 180.0) }
+            }
+            .Toggle => kit.toggle(mut v, d.label, x > 0.5, .Dial(i, 1.0 - x))
+            .Choice => choose(s, mut v, "dial $i", d.label, d.options.clone(), x.to_u64()) { to =>
+                .Dial(i, to.to_f64())
+            }
+        }
+    }
+}
+
+/// Whether the colour being mixed belongs to the shader over the video.
+fn mixes_over(s: State) -> bool {
+    for i in inks(s) { if i >= s.laid_from && i < s.cut_from && s.well == dial_well(i) { return true } }
+    false
+}
+
+/// The same for the shader the chosen clip comes in with.
+fn mixes_cut(s: State) -> bool {
+    for i in inks(s) { if i >= s.cut_from && s.well == dial_well(i) { return true } }
+    false
+}
+
+/// How tall the mixer is, up to the colours used lately: the square, the hues and the row under them.
+const MIXER: f32 = kit.SQUARE + kit.ROW * 2.0 + kit.NEAR * 3.0
+
+/// Right under the colours it changes: a square of every shade of a hue, the hue itself, its number, a
+/// dropper, and colours used lately.
+fn mixer(s: State, mut v: ui.View<Msg>, open: bool) {
+    kit.unfold(
+        mut v, "mixer", open, if s.settings.colors.is_empty() { MIXER } else { MIXER + kit.ROW + kit.NEAR }
+    ) { mut v =>
+        let w = inner(s)
+        kit.shades(mut v, w, s.hue, s.saturation, s.brightness, well_color(s), { x, y => .Square(x, y) }, { x =>
+            .Mix(0, x)
+        })
+        v.spacer("after hue", .Fill, .Fixed(kit.NEAR))
+        v.row("hexes", ui.Box { h: .Fixed(kit.ROW), gap: kit.NEAR, align: .Center }) { mut v =>
+            if s.typing is .Hex {
+                kit.field(mut v, "field", "Colour number", s.field, .Fixed(92.0)) { move c => .Typed(move c) }
+            } else { kit.button(mut v, "hex", kit.hex_text(well_color(s)), .Soft, .Fixed(92.0), false, .Type(.Hex)) }
+            kit.icon(mut v, "dropper", "Pick a colour from the screen", "eyedropper", .Soft, false, .Dropper)
+            v.space()
+            if s.well == "middle" { kit.button(mut v, "no middle", "Remove", .Bare, .Hug, false, .NoMiddle) }
+            kit.button(mut v, "done", "Done", .Bare, .Hug, false, .Well(s.well.clone()))
+        }
+        v.spacer("after hex", .Fill, .Fixed(kit.NEAR))
+        v.row("recent", ui.Box { h: .Fixed(kit.ROW), gap: kit.NEAR }) { mut v =>
+            for i in 0..std.num.min(8u64, s.settings.colors.len()) {
+                let c = s.settings.colors[i]
+                kit.swatch(mut v, "Recent ${kit.hex_text(c)}", c, c, c == well_color(s), kit.each(w, 8), .Colour(c))
+            }
+        }
+    }
+}

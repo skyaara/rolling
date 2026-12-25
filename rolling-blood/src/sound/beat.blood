@@ -18,10 +18,14 @@ pub fn samples(path: str) -> Vec<f32> needs { rolling.mac.C, std.Unsafe } {
     let pool = rolling.mac.C.pool_push()
     defer rolling.mac.C.pool_pop(pool)
     let out: Vec<f32> = []
-    let asset = rolling.mac.C.with(rolling.mac.C.class(c"AVURLAsset"), rolling.mac.C.sel(c"assetWithURL:"), rolling.mac.file_url(path))
+    let asset = rolling.mac.C.with(
+        rolling.mac.C.class(c"AVURLAsset"), rolling.mac.C.sel(c"assetWithURL:"), rolling.mac.file_url(path)
+    )
     let tracks = rolling.mac.C.with(asset, rolling.mac.C.sel(c"tracksWithMediaType:"), rolling.mac.string("soun"))
     if rolling.mac.count(tracks) == 0 { return out }
-    let r = rolling.mac.C.with_err1(rolling.mac.alloc(c"AVAssetReader"), rolling.mac.C.sel(c"initWithAsset:error:"), asset, 0)
+    let r = rolling.mac.C.with_err1(
+        rolling.mac.alloc(c"AVAssetReader"), rolling.mac.C.sel(c"initWithAsset:error:"), asset, 0
+    )
     if r.raw == 0 { return out }
     defer rolling.mac.C.release(r)
     let how = rolling.mac.dict()
@@ -33,7 +37,12 @@ pub fn samples(path: str) -> Vec<f32> needs { rolling.mac.C, std.Unsafe } {
     rolling.mac.put(how, "AVLinearPCMIsFloatKey", rolling.mac.int(1))
     rolling.mac.put(how, "AVLinearPCMIsBigEndianKey", rolling.mac.int(0))
     rolling.mac.put(how, "AVLinearPCMIsNonInterleaved", rolling.mac.int(0))
-    let output = rolling.mac.C.with2(rolling.mac.alloc(c"AVAssetReaderTrackOutput"), rolling.mac.C.sel(c"initWithTrack:outputSettings:"), rolling.mac.item(tracks, 0), how)
+    let output = rolling.mac.C.with2(
+        rolling.mac.alloc(c"AVAssetReaderTrackOutput"),
+        rolling.mac.C.sel(c"initWithTrack:outputSettings:"),
+        rolling.mac.item(tracks, 0),
+        how,
+    )
     defer rolling.mac.C.release(output)
     let _ = rolling.mac.C.with(r, rolling.mac.C.sel(c"addOutput:"), output)
     if !rolling.mac.C.get_bool(r, rolling.mac.C.sel(c"startReading")) { return out }
@@ -44,7 +53,9 @@ pub fn samples(path: str) -> Vec<f32> needs { rolling.mac.C, std.Unsafe } {
         if b.raw != 0 {
             let n = rolling.mac.C.bytes_length(b)
             let room = rolling.mac.C.calloc(n + 4, 1)
-            if rolling.mac.C.bytes_copy(b, 0, n, room) == 0 { for i in 0..n / 4 { out.push(rolling.mac.peek<f32>(room + i * 4)) } }
+            if rolling.mac.C.bytes_copy(b, 0, n, room) == 0 {
+                for i in 0..n / 4 { out.push(rolling.mac.peek<f32>(room + i * 4)) }
+            }
             rolling.mac.C.free(room)
         }
         rolling.mac.C.cf_release(s)
@@ -66,7 +77,10 @@ fn starts(sound: [f32]) -> (Vec<f64>, Vec<f64>) {
         let sum: [f64; 4] = [0.0; 4]
         for j in 0..HOP {
             let x = sound[i * HOP + j].to_f64()
-            for b in 0..3u64 { low[b] += k[b] * (x - low[b]); twice[b] += k[b] * (low[b] - twice[b]) }
+            for b in 0..3u64 {
+                low[b] += k[b] * (x - low[b])
+                twice[b] += k[b] * (low[b] - twice[b])
+            }
             let parts = [twice[0], twice[1] - twice[0], twice[2] - twice[1], x - twice[2]]
             for b in 0..4u64 { sum[b] += parts[b] * parts[b] }
         }
@@ -118,7 +132,10 @@ fn period(x: Vec<f64>) -> f64 {
     for lag in 0..far {
         let sum: f64 = 0.0
         let i: u64 = 0
-        while i + lag < x.len() { sum += x[i] * x[i + lag]; i += 1 }
+        while i + lag < x.len() {
+            sum += x[i] * x[i + lag]
+            i += 1
+        }
         like.push(sum / (x.len() - lag).to_f64())
     }
     let best: f64 = 0.0
@@ -129,7 +146,10 @@ fn period(x: Vec<f64>) -> f64 {
         // People hear a beat near two a second before one half or twice as fast.
         let off = std.f64.ln(lag.to_f64() * STEP / 0.5) / 0.6931471805599453
         v *= std.f64.exp(-0.5 * off * off / 0.81)
-        if v > best { best = v; at = lag }
+        if v > best {
+            best = v
+            at = lag
+        }
     }
     if at == 0 { return 0.0 }
     let (a, b, c) = (like[at - 1], like[at], like[at + 1])
@@ -144,14 +164,20 @@ fn run(x: Vec<f64>, every: f64) -> Vec<u64> {
     let near = std.f64.floor(every * 0.6).to_u64()
     let far = std.f64.ceil(every * 1.7).to_u64()
     let cost: Vec<f64> = []
-    for d in 0..=far { let l = if d == 0 { 0.0 } else { std.f64.ln(d.to_f64() / every) }; cost.push(320.0 * l * l) }
+    for d in 0..=far {
+        let l = if d == 0 { 0.0 } else { std.f64.ln(d.to_f64() / every) }
+        cost.push(320.0 * l * l)
+    }
     for i in 0..x.len() {
         let best: f64 = 0.0
         let at = i
         for d in near..=far {
             if d > i || d == 0 { break }
             let v = score[i - d] - cost[d]
-            if v > best { best = v; at = i - d }
+            if v > best {
+                best = v
+                at = i - d
+            }
         }
         score.push(x[i] + best)
         from.push(at)
@@ -159,12 +185,42 @@ fn run(x: Vec<f64>, every: f64) -> Vec<u64> {
     let last = x.len() - 1
     let most: f64 = -1.0
     let back = std.num.min(x.len(), far)
-    for i in x.len() - back..x.len() { if score[i] > most { most = score[i]; last = i } }
+    for i in x.len() - back..x.len() {
+        if score[i] > most {
+            most = score[i]
+            last = i
+        }
+    }
     let out: Vec<u64> = [last]
-    while from[last] != last { last = from[last]; out.push(last) }
+    while from[last] != last {
+        last = from[last]
+        out.push(last)
+    }
     let turned: Vec<u64> = []
     for i in 0..out.len() { turned.push(out[out.len() - 1 - i]) }
     turned
+}
+
+/// Which of the first four beats starts a bar. Bars most often start where the bass comes in.
+fn first_bar(at: Vec<f64>, bass: Vec<f64>) -> u64 {
+    let bar: u64 = 0
+    let most: f64 = -1.0
+    for p in 0..4u64 {
+        let sum: f64 = 0.0
+        let i = p
+        while i < at.len() {
+            let k = std.f64.round(at[i] / STEP).to_u64()
+            let peak: f64 = 0.0
+            for j in if k > 4 { k - 4 } else { 0 }..std.num.min(bass.len(), k + 5) { peak = std.f64.max(peak, bass[j]) }
+            sum += peak
+            i += 4
+        }
+        if sum > most * 1.05 {
+            most = sum
+            bar = p
+        }
+    }
+    bar
 }
 
 /// Finds the beats in some sound.
@@ -183,11 +239,15 @@ pub fn find(sound: [f32]) -> Beats {
     for s in some { mid_t += s.to_f64() / n }
     let top: f64 = 0.0
     let low: f64 = 0.0
-    for i in 0..some.len() { let d = i.to_f64() - mid_i; top += d * (some[i].to_f64() - mid_t); low += d * d }
+    for i in 0..some.len() {
+        let d = i.to_f64() - mid_i
+        top += d * (some[i].to_f64() - mid_t)
+        low += d * d
+    }
     let pace = top / low
     let off: Vec<f64> = []
     for i in 0..some.len() { off.push(std.f64.abs(mid_t + (i.to_f64() - mid_i) * pace - some[i].to_f64()) * STEP) }
-    off.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    off.sort_by { a, b => rolling.numbers.sooner(a, b) }
     let at: Vec<f64> = []
     // A start is heard at the end of the moment it is in; half of one is the fairest guess.
     let lag = 0.5 * STEP
@@ -200,33 +260,21 @@ pub fn find(sound: [f32]) -> Beats {
         let first = middle_of(some, beat) + lag
         first -= std.f64.floor((first + 0.03) / beat) * beat
         let t = first
-        while t < seconds { at.push(std.f64.max(0.0, t)); t += beat }
+        while t < seconds {
+            at.push(std.f64.max(0.0, t))
+            t += beat
+        }
     } else { for s in some { at.push(s.to_f64() * STEP + lag) } }
     if at.len() < 4 { return none }
-    // Bars most often start where the bass comes in.
-    let bar: u64 = 0
-    let most: f64 = -1.0
-    for p in 0..4u64 {
-        let sum: f64 = 0.0
-        let i = p
-        while i < at.len() {
-            let k = std.f64.round(at[i] / STEP).to_u64()
-            let peak: f64 = 0.0
-            for j in if k > 4 { k - 4 } else { 0 }..std.num.min(bass.len(), k + 5) { peak = std.f64.max(peak, bass[j]) }
-            sum += peak
-            i += 4
-        }
-        if sum > most * 1.05 { most = sum; bar = p }
-    }
     let long = (at[at.len() - 1] - at[0]) / (at.len() - 1).to_f64()
-    Beats { at, bar, bpm: 60.0 / long }
+    Beats { at, bar: first_bar(at, bass), bpm: 60.0 / long }
 }
 
 /// Where the first of an even run is, taking the middle of what each one says.
 fn middle_of(some: Vec<u64>, beat: f64) -> f64 {
     let says: Vec<f64> = []
     for i in 0..some.len() { says.push(some[i].to_f64() * STEP - i.to_f64() * beat) }
-    says.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    says.sort_by { a, b => rolling.numbers.sooner(a, b) }
     says[says.len() / 2]
 }
 
@@ -235,7 +283,10 @@ pub fn grid(bpm: f64, first: f64, seconds: f64) -> Beats {
     let beat = 60.0 / bpm
     let at: Vec<f64> = []
     let i: u64 = 0
-    while first + i.to_f64() * beat < seconds { at.push(first + i.to_f64() * beat); i += 1 }
+    while first + i.to_f64() * beat < seconds {
+        at.push(first + i.to_f64() * beat)
+        i += 1
+    }
     Beats { at, bar: 0, bpm }
 }
 
@@ -250,7 +301,7 @@ pub fn heard(music: Vec<rolling.edit.Music>, seconds: f64) -> Vec<f64> {
             if t >= -0.001 && t < m.seconds && m.at + t <= seconds { out.push(std.f64.max(0.0, m.at + t)) }
         }
     }
-    out.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    out.sort_by { a, b => rolling.numbers.sooner(a, b) }
     // Two pieces of music on the same beat are one beat.
     let one: Vec<f64> = []
     for t in out { if one.is_empty() || t - one[one.len() - 1] > 0.04 { one.push(t) } }
@@ -272,7 +323,10 @@ pub fn bars(music: Vec<rolling.edit.Music>, seconds: f64) -> Vec<f64> {
 fn before(beats: Vec<f64>, t: f64) -> u64 {
     let low: u64 = 0
     let high = beats.len()
-    while low < high { let mid = (low + high) / 2; if beats[mid] <= t { low = mid + 1 } else { high = mid } }
+    while low < high {
+        let mid = (low + high) / 2
+        if beats[mid] <= t { low = mid + 1 } else { high = mid }
+    }
     low
 }
 
@@ -308,9 +362,19 @@ fn number(s: str) -> Option<f64> {
 }
 
 /// A time as it can be written with music: `b12` is beat 12, `bar3` the start of bar 3, both from 0,
-/// and `2b` is how long two beats last. Anything else isn't one of these.
+/// and `2b` is how long two beats last. `b12+0.1` and `b12-0.4` are that many seconds after and before
+/// one. Anything else isn't one of these.
 pub fn read(word: str, beats: Vec<f64>, bars: Vec<f64>) -> Option<Option<f64>> {
     if word.len() < 2 { return .None }
+    if word.starts_with("b") {
+        let sign: u64 = word.find("+") ?? (word.find("-") ?? word.len())
+        if sign < word.len() {
+            let .Some(by) = number(word[sign + 1..word.len()]) else { return .None }
+            let .Some(near) = read(word[0..sign], beats, bars) else { return .None }
+            let .Some(t) = near else { return .Some(.None) }
+            return .Some(.Some(if word.byte(sign) == '+' { t + by } else { t - by }))
+        }
+    }
     if word.starts_with("bar") { if number(word[3..word.len()]) is .Some(n) { return .Some(at(bars, n)) } }
     if word.starts_with("b") { if number(word[1..word.len()]) is .Some(n) { return .Some(at(beats, n)) } }
     if word.ends_with("b") {

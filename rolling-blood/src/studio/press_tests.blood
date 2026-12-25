@@ -5,10 +5,7 @@ struct Pressed { s: State, got: Vec<Msg> }
 
 /// What pressing there sends.
 fn sent_by(s: State, x: f32, y: f32) -> Vec<Msg> {
-    let shell = ui.FakeShell {}
-    let w = ui.Scene.open<Msg>(1024, s.w, s.h)
-    w.prefer(.Instant)
-    for _ in 0..2 { let _ = w.step_with(s, mut shell, Mac {}, draw) }
+    let w = drawn(s)
     let p = Pressed { s: s.clone(), got: [] }
     for i in [ui.Input.Move { x, y }, .Down { x, y }, .Up { x, y }] {
         w.input_with(mut p, i, { p, mut v => draw(p.s, mut v) }, { mut p, move m, move c =>
@@ -24,7 +21,7 @@ fn sent_by(s: State, x: f32, y: f32) -> Vec<Msg> {
 fn stays_in(m: Msg) -> bool {
     match m {
         .Put(_, _) | .Num(_, _) | .Well(_) | .NoMiddle | .Mix(_, _) | .Square(_, _) | .Colour(_) => true
-        .Shade(_) | .Lay(_) | .Dial(_, _) | .Show(_) | .Drop(_) | .Preset(_) | .ResetPreset | .Type(_) => true
+        .Shade(_) | .Lay(_) | .Dial(_, _) | .Show(_) | .Drop(_) | .Preset(_) | .NoPreset | .ResetPreset | .Type(_) => true
         .Tidy(_) | .Border(_) | .Asks(_) | .Often(_) | .Sized(_) | .Accent(_) | .Limit(_, _) | .KeepLook | .ForgetLook => true
         .Remove | .Take(_) | .Auto | .Tune(_, _) | .TitleFont(_) | .FollowPath(_) | .AddStop | .DropStop(_) | .GoStop(_) | .Way(_) => true
         .Angle(_) | .Stand(_, _) | .Shifting(_) | .ZoomBy(_) | .ZoomAim(_) | .LinePlace(_) | .Pace(_) | .Silence | .Loud(_, _) => true
@@ -40,7 +37,9 @@ fn is_settled(d: ui.engine.Decl, i: u64) -> bool {
 }
 
 /// Presses it, and says what is wrong with what came of it.
-fn trying(s: State, move m: Msg) -> str needs { rolling.mac.C, rolling.bar.Native, std.sys.Fs, std.sys.Env, std.sys.Process, std.Unsafe } {
+fn trying(
+    s: State, move m: Msg
+) -> str needs { rolling.mac.C, rolling.bar.Native, std.sys.Fs, std.sys.Env, std.sys.Process, std.Unsafe } {
     let t = s.clone()
     let was = written(t)
     on(mut t, move m)
@@ -48,7 +47,9 @@ fn trying(s: State, move m: Msg) -> str needs { rolling.mac.C, rolling.bar.Nativ
     keep_dragged(mut t)
     if t.note.bad { return "it says ${t.note.text}" }
     if t.settings != s.settings && rolling.settings.load() != t.settings { return "it isn't kept" }
-    if t.look.write() != rolling.look.read(t.look.write(), plain_look()).write() { return "the look reads back as another" }
+    if t.look.write() != rolling.look.read(t.look.write(), plain_look()).write() {
+        return "the look reads back as another"
+    }
     ""
 }
 
@@ -59,45 +60,104 @@ fn written(s: State) -> str {
 }
 
 test "everything in the settings does something when it is pressed, and what is chosen for Rolling is kept" {
-    provide { std.sys.Host, rolling.mac.C, rolling.bar.Native, std.Unsafe } { provide { std.sys.MemFs } {
-        let idle: Vec<str> = []
-        let tried: u64 = 0
-        for n in 0..SHOWN {
-            if n < 4 { continue }
-            let s = busy(1500.0, 4200.0)
-            s.look.ground = .Colors
-            s.look.window_buttons = true
-            showing(mut s, n)
-            let w = drawn(s)
-            let d = w.slab.v.decl
-            for i in 0..d.len() {
-                if w.slab.shown.alpha[i] <= 0.02 || !(d.kind[i] is ui.engine.Kind.Button) { continue }
-                let r = w.slab.shown.presented[i]
-                // Only the panel, or the card when there is one.
-                if s.sheet is .Nothing && r.x < s.w - s.right_w || r.w <= 0.0 || r.y > 4100.0 || is_settled(d, i) { continue }
-                let label = says(d, i)
-                for share in [0.1f32, 0.85] {
-                    let to = sent_by(s, r.x + r.w * share, r.y + r.h / 2.0)
-                    if to.is_empty() { idle.push("$n nothing sent: $label at ${r.x},${r.y}"); continue }
-                    let last = to[to.len() - 1].clone()
-                    if !stays_in(last) { continue }
-                    if last is .Drop(menu) {
-                        for k in 0..menu.sends.len() {
-                            if k == menu.ticked || !(menu.entries[k] is .Action { .. }) { continue }
-                            tried += 1
-                            let bad = trying(s, menu.sends[k].clone())
-                            if !bad.is_empty() { idle.push("$n $label, line $k: $bad") }
-                        }
+    provide { std.sys.Host, rolling.mac.C, rolling.bar.Native, std.Unsafe } {
+        provide { std.sys.MemFs } {
+            let idle: Vec<str> = []
+            let tried: u64 = 0
+            for n in 0..SHOWN {
+                if n < 4 { continue }
+                let s = busy(1500.0, 4200.0)
+                s.look.ground = .Colors
+                s.look.window_buttons = true
+                showing(mut s, n)
+                let w = drawn(s)
+                let d = w.slab.v.decl
+                for i in 0..d.len() {
+                    if w.slab.shown.alpha[i] <= 0.02 || !(d.kind[i] is ui.engine.Kind.Button) { continue }
+                    let r = w.slab.shown.presented[i]
+                    // Only the panel, or the card when there is one.
+                    if s.sheet is .Nothing && r.x < s.w - s.right_w || r.w <= 0.0 || r.y > 4100.0 || is_settled(d, i) {
                         continue
                     }
-                    tried += 1
-                    let bad = trying(s, move last)
-                    if !bad.is_empty() { idle.push("$n $label: $bad") }
+                    let label = says(d, i)
+                    for share in [0.1f32, 0.85] {
+                        let to = sent_by(s, r.x + r.w * share, r.y + r.h / 2.0)
+                        if to.is_empty() {
+                            idle.push("$n nothing sent: $label at ${r.x},${r.y}")
+                            continue
+                        }
+                        let last = to[to.len() - 1].clone()
+                        if !stays_in(last) { continue }
+                        if last is .Drop(menu) {
+                            for k in 0..menu.sends.len() {
+                                if k == menu.ticked
+                                        || !(menu.entries[k] is .Action { .. })
+                                        || !stays_in(menu.sends[k]) {
+                                    continue
+                                }
+                                tried += 1
+                                let bad = trying(s, menu.sends[k].clone())
+                                if !bad.is_empty() { idle.push("$n $label, line $k: $bad") }
+                            }
+                            continue
+                        }
+                        tried += 1
+                        let bad = trying(s, move last)
+                        if !bad.is_empty() { idle.push("$n $label: $bad") }
+                    }
                 }
             }
+            assert first(idle) == ""
+            // As many as there are, so that a page that is no longer drawn is noticed.
+            assert tried > 1000
         }
-        assert first(idle) == ""
-        // As many as there are, so that a page that is no longer drawn is noticed.
-        assert tried > 1000
-    } }
+    }
+}
+
+test "a preset is saved with its note, which can be changed by itself, and taken off again" {
+    provide { std.sys.Host, rolling.mac.C, rolling.bar.Native, std.Unsafe } {
+        provide { std.sys.MemFs } {
+            let s = busy(1410.0, 900.0)
+            s.folder = "/r"
+            s.presets = []
+            s.look = plain_look()
+            s.look.padding = 0.2
+            on(mut s, .NamePreset)
+            assert s.saving && said(drawn(s), "Save as new preset")
+            s.field.set("Docs")
+            s.about.set("Still and plain")
+            on(mut s, .Accept)
+            assert !s.saving && s.typing is .Nothing && s.presets.len() == 1
+            assert s.presets[0].name == "Docs"
+                && s.presets[0].note == "Still and plain"
+                && s.look.origin(s.presets) == .Some((0, false))
+            // The look goes on being changed, and only the note is written.
+            s.look.padding = 0.3
+            on(mut s, .NotePreset)
+            assert s.saving && s.about.value == "Still and plain" && said(drawn(s), "Note about Docs")
+            s.about.set("For the help pages")
+            on(mut s, .Accept)
+            assert !s.saving
+                && s.presets[0].note == "For the help pages"
+                && s.presets[0].look.padding == 0.2
+                && s.look.padding == 0.3
+            // Saving the look to it keeps the note.
+            on(mut s, .KeepPreset)
+            assert s.presets[0].note == "For the help pages" && s.presets[0].look.padding == 0.3
+            // The same name is refused, and the card stays with what was written.
+            on(mut s, .NamePreset)
+            s.field.set("docs")
+            s.about.set("Another")
+            on(mut s, .Accept)
+            assert s.saving
+                && s.about.value == "Another"
+                && s.presets.len() == 1
+                && s.presets[0].note == "For the help pages"
+            on(mut s, .Dismiss)
+            on(mut s, .NoPreset)
+            assert s.look == plain_look() && s.presets.len() == 1
+            on(mut s, .Preset(0))
+            assert s.look.padding == 0.3 && s.look.base == "Docs"
+        }
+    }
 }

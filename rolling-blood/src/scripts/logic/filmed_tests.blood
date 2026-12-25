@@ -1,0 +1,101 @@
+/// What is on the screen while filming, and when filming ends.
+namespace rolling.logic_tests
+
+test "the pill says what matters now" {
+    let n = rolling.control.Now { pid: 1, app: "Orders", folder: "", began: 1000, limit: 300.0 }
+    let w = rolling.pill.words(n, 1072, false, false)
+    assert w.main == "1:12"
+    assert w.about == "Orders"
+    assert w.live && w.can_stop && !w.urgent
+    assert rolling.pill.words(n, 1072, true, false).about == "Script in Orders"
+    let step = rolling.pill.words(n, 1072, true, false, "Clicking Save")
+    assert step.main == "1:12" && step.about == "Clicking Save" && step.urgent
+    let near = rolling.pill.words(n, 1255, false, false)
+    assert near.about == "Stops in 0:45"
+    assert near.urgent
+    // One asked to be short isn't warned about.
+    n.limit = 20.0
+    assert rolling.pill.words(n, 1015, false, false).about == "Orders"
+    assert !rolling.pill.words(n, 1015, false, true).can_stop
+    n.phase = "saving"
+    assert rolling.pill.words(n, 1015, false, false).main == "Saving"
+    n.phase = "rendering"
+    n.percent = 42
+    let making = rolling.pill.words(n, 1015, false, false)
+    assert making.main == "42%" && making.about == "Making the video" && !making.can_stop
+}
+
+test "what went wrong is broken into rows that fit, and loses no words" {
+    let text = "Line 4: nothing called \"Save\" turned up in the window within ten seconds of looking for it"
+    let rows = rolling.pill.broken(text, 30.0) { t => t.len().to_f64() }
+    assert rows.len() > 1 && rows.len() <= 5
+    assert std.text.join(rows, " ") == text
+    for i in 0..rows.len() { assert rows[i].len() <= 30 }
+    assert rolling.pill.broken("", 30.0) { t => t.len().to_f64() }.is_empty()
+}
+
+test "the pill keeps clear of what is filmed" {
+    let screen = rolling.mac.Rect { x: 0.0, y: 0.0, w: 1470.0, h: 920.0 }
+    let (at, clear) = rolling.pill.spot(screen, rolling.mac.Rect { x: 200.0, y: 100.0, w: 900.0, h: 600.0 })
+    assert clear && at.y > 800.0
+    // A window that reaches the top sends it to the bottom.
+    let (low, free) = rolling.pill.spot(screen, rolling.mac.Rect { x: 200.0, y: 200.0, w: 900.0, h: 720.0 })
+    assert free && low.y < 100.0
+    let (over, room) = rolling.pill.spot(screen, screen)
+    assert !room && over.y > 800.0
+}
+
+test "the pill says why filming stopped without saying it twice" {
+    assert rolling.cli.brief(0.0, "the app quit") == "The app quit. What was filmed is saved."
+    assert rolling.cli.brief(
+        0.0, "macOS ended the recording: no"
+    ) == "macOS ended the recording: no. What was filmed is saved."
+    assert rolling.cli.brief(0.0, "you stopped it").is_empty()
+}
+
+test "the border hugs a window, and moves inside one that fills the screen" {
+    let screen = rolling.mac.Rect { x: 0.0, y: 0.0, w: 1470.0, h: 956.0 }
+    let (a, inside) = rolling.ring.outside(rolling.mac.Rect { x: 200.0, y: 100.0, w: 900.0, h: 600.0 }, screen)
+    assert !inside && a.x == 198.0 && a.y == 98.0 && a.w == 904.0 && a.h == 604.0
+    let (b, full) = rolling.ring.outside(screen, screen)
+    assert full && b.w == 1470.0
+    // Its corners share a middle with the window's; square ones stay square.
+    assert rolling.ring.bend(16.0, false) == 18.0
+        && rolling.ring.bend(16.0, true) == 16.0
+        && rolling.ring.bend(0.0, false) == 0.0
+        && rolling.ring.bend(-1.0, true) > 0.0
+}
+
+test "a hidden display is 16 by 9, even, and holds the window" {
+    for s in [(640.0f64, 512.0f64), (1464.0, 456.0), (401.0, 933.0)] {
+        let (w, h) = rolling.display.around(s.0, s.1)
+        assert w >= 1280
+        assert w % 2 == 0 && h % 2 == 0
+        assert w.to_f64() >= s.0 + 64.0 && h.to_f64() >= s.1 + 96.0
+        assert std.f64.abs(w.to_f64() / h.to_f64() - 16.0 / 9.0) < 0.01
+    }
+}
+
+test "a video ends where its window was last there" {
+    let g = rolling.guard.fresh(rolling.settings.Settings {}, 100.0, 5000, 2, false)
+    assert g.lasted() == 0.0
+    let warning = ""
+    let gone = rolling.guard.Facts {
+        now: 101.0
+        wall: 5001
+        cut: ""
+        locked: false
+        untouched: 0.0
+        sounded: 0.0
+        quit: false
+        open: [true, false]
+        free: 90_000_000_000.0
+    }
+    let _ = g.judge(gone, mut warning)
+    assert g.lasted() == 100.0
+    gone.now = 102.0
+    gone.wall = 5002
+    gone.open = [true, true]
+    let _ = g.judge(gone, mut warning)
+    assert g.lasted() == 0.0
+}
