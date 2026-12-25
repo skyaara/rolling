@@ -76,3 +76,31 @@ test "only a picture that is there can be a background" {
         dir.close()?
     }
 }
+
+test "a name nobody knows is answered with those there are" {
+    let why = unfit("purpel")
+    assert why.starts_with("There's no background called purpel. There are dark, light, ")
+    for name in ["sea", "forest", "desktop", "none", "aura"] { assert why.contains(name) }
+    provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
+        for x in [("shader", "aura", "crt"), ("effect", "crt", "aura")] {
+            let said = try {
+                let w = Words { values: [], options: [(x.0.clone(), "purpel")] }
+                meant(mut w)?
+                ""
+            } catch {
+                Usage { why } => why
+                Oops { why } => why
+            }
+            assert said.starts_with("There's no ${x.0} called purpel. There are ")
+            assert said.contains(x.1) && !said.contains(x.2)
+        }
+    }
+    let said = try {
+        let l = rolling.look.Look {}
+        dress(mut l, "blom", "0.4")?
+        ""
+    } catch {
+        Usage { why } => why
+    }
+    assert said == "There's no setting called blom. Did you mean bloom?"
+}

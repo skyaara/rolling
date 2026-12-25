@@ -64,6 +64,9 @@ fn set_effect(mut l: Look, v: str) fails { Bad } {
     l.lay(id)
 }
 
+/// The moving backgrounds there are, by the names they are asked for with.
+fn shaders() -> str { std.text.join([n.1.clone() for n in rolling.shade.names()], ", ") }
+
 fn set_background(mut l: Look, v: str) fails { Bad } {
     if named(v) is .Some(i) {
         l.ground = .Preset
@@ -91,7 +94,11 @@ fn set_background(mut l: Look, v: str) fails { Bad } {
         l.ground = .Colors
     } else if rolling.shade.known(v) is .Some(id) {
         l.shade(id)
-    } else { fail Bad { why: "There's no background called $v." } }
+    } else {
+        fail Bad {
+            why: "There's no background called $v. There are ${std.text.join([plain(p.0) for p in PRESETS], ", ")}, desktop and none, colours like #0E4D64,#7FC8B8, a picture's path, and the shaders ${shaders()}."
+        }
+    }
 }
 
 fn set_shape(mut l: Look, v: str) fails { Bad } {
@@ -139,7 +146,9 @@ pub fn Look.set(mut l: Look, name: str, v: str) fails { Bad } {
     match name {
         "preset" => l.base = v.clone()
         "shader" => {
-            let .Some(id) = rolling.shade.known(v) else { fail Bad { why: "There's no shader called $v." } }
+            let .Some(id) = rolling.shade.known(v) else {
+                fail Bad { why: "There's no shader called $v. There are ${shaders()}, or the path of a .wgsl file." }
+            }
             l.shade(id)
         }
         "effect" => set_effect(mut l, v)?

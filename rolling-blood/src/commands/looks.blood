@@ -14,7 +14,7 @@ fn saved(name: str) -> rolling.look.Preset needs { std.sys.Env, std.sys.Fs } fai
         why: if all.is_empty() {
             "There's no preset called $name, and none is saved yet. `rolling preset save` makes one."
         } else {
-            "There's no preset called $name. `rolling preset list` shows them."
+            "There's no preset called $name. There ${if all.len() == 1 { "is" } else { "are" }} ${std.text.join([p.name.clone() for p in all], ", ")}."
         }
     }
 }
@@ -302,6 +302,18 @@ fn show_dials(id: str) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { 
 /// The option that uses a shader.
 fn way_of(id: str) -> str needs { std.sys.Fs } {
     match rolling.shade.part(id) { .Ground => "shader", .Over => "effect", .Cut => "join" }
+}
+
+/// The shaders that go with an option, those that come with Rolling and your own, by their names.
+fn shaders_for(option: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    let over = option == "effect"
+    let all: Vec<str> = [n.1.clone() for n in if over { rolling.shade.over_names() } else { rolling.shade.names() }]
+    for s in rolling.library.shaders(home()) {
+        if (rolling.shade.part(s) is .Over) != over || rolling.shade.part(s) is .Cut { continue }
+        let name = rolling.library.file_name(s)
+        all.push(name[0..name.len() - 5].clone())
+    }
+    std.text.join(all, ", ")
 }
 
 /// A shader by its name, by a file's path, or by the name of one of your own.

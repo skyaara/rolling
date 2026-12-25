@@ -209,7 +209,10 @@ fn meaning(
         return rolling.fonts.known(home(), full(v), trial) catch { rolling.fonts.Bad { why } => fail Usage { why } }
     }
     if (name == "effect" || name == "shader") && v != "none" && v != "off" {
-        return shader_named(if v.ends_with(".wgsl") { from_here(full(v)) } else { v.clone() })?
+        if v.ends_with(".wgsl") { return shader_named(from_here(full(v)))? }
+        return shader_named(v) catch {
+            Oops { .. } => fail Usage { why: "There's no $name called $v. There are ${shaders_for(name)}." }
+        }
     }
     if name == "join" && v.ends_with(".wgsl") { return from_here(full(v)) }
     // What a look keeps is used from anywhere, so a file is written down whole.
@@ -283,7 +286,17 @@ pub fn dress(mut look: rolling.look.Look, name: str, value: str) fails { Usage }
     if name == "quality" {
         v = if v == "1" { "small" } else if v == "2" { "normal" } else if v == "3" { "best" } else { v }
     }
-    look.set(name, v) catch { rolling.look.Bad { why } => fail Usage { why } }
+    look.set(name, v) catch {
+        rolling.look.Bad { why } => {
+            // A setting nobody knows may be one with a slip in it.
+            let near = if why.starts_with("There's no setting") {
+                nearly(name, [p.0.clone() for p in look.pairs()], "")
+            } else {
+                ""
+            }
+            fail Usage { why: "$why$near" }
+        }
+    }
 }
 
 fn out(s: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$s\n") ?? () }
