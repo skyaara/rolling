@@ -153,6 +153,9 @@ fn is_due(last: Vec<Put>, lane: u64, x: f64, y: f64, t: f64) -> bool {
     true
 }
 
+/// Whether a place is on a thing.
+pub fn within(r: rolling.mac.Rect, x: f64, y: f64) -> bool { x >= r.x && y >= r.y && x <= r.x + r.w && y <= r.y + r.h }
+
 /// Notes where a pointer is, and answers whether it has just left what it was over.
 pub fn Asker.moved(mut a: Asker, lane: u64, x: f64, y: f64, t: f64) -> bool {
     for s in mut a.seen {
@@ -165,7 +168,7 @@ pub fn Asker.moved(mut a: Asker, lane: u64, x: f64, y: f64, t: f64) -> bool {
             s.y = y
         }
         let .Some(r) = s.on else { return false }
-        if x >= r.x && y >= r.y && x <= r.x + r.w && y <= r.y + r.h { return false }
+        if within(r, x, y) { return false }
         s.on = .None
         s.left = t
         return true
@@ -197,6 +200,16 @@ pub fn Asker.over(mut a: Asker, got: Answer) -> bool {
         s.on = if got.shape == .Arrow { .None } else { .Some(got.place) }
     }
     true
+}
+
+/// A pointer has come over something that is known without asking. What was asked on the way there comes too late.
+pub fn Asker.entered(mut a: Asker, lane: u64, x: f64, y: f64, t: f64, place: rolling.mac.Rect) {
+    let _ = a.moved(lane, x, y, t)
+    for s in mut a.seen {
+        if s.lane != lane { continue }
+        s.on = .Some(place)
+        s.left = t
+    }
 }
 
 fn Asker.is_slow(a: Asker, lane: u64) -> bool { a.seen.any { s => s.lane == lane && s.slow } }

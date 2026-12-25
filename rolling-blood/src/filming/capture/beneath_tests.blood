@@ -100,6 +100,16 @@ test "only a pointer that has slowed down is asked about, and one that leaves a 
     assert !a.moved(0, 400.0, 5.0, 1.41)
 }
 
+test "what a script points at needs no asking, and an answer from the way there comes too late" {
+    let a = silent()
+    let field = rolling.mac.Rect { x: 10.0, y: 10.0, w: 40.0, h: 20.0 }
+    assert within(field, 10.0, 30.0) && !within(field, 9.0, 20.0) && !within(field, 20.0, 31.0)
+    a.entered(0, 12.0, 12.0, 1.0, field)
+    assert !a.over(Answer { lane: 0, t: 0.9, shape: .Arrow, place: NOWHERE }) && !a.moved(0, 14.0, 12.0, 1.1)
+    // What it says once it is there still counts, and so does leaving.
+    assert a.over(Answer { lane: 0, t: 1.2, shape: .Text, place: field }) && a.moved(0, 60.0, 12.0, 1.3)
+}
+
 test "a pointer that leaves the window is an arrow, however far the thing it was over goes on" {
     let a = silent()
     assert !a.left(0, 1.0) && !a.moved(0, 5.0, 5.0, 1.0)

@@ -118,6 +118,15 @@ pub fn Recorder.wonder(
     r.asker.ask(lane, pid, x, y, t)
 }
 
+/// Notes that pointer `lane`, at a place on the screen, has come over something, where it looks like `shape`.
+pub fn Recorder.enters(
+    mut r: Recorder, lane: u64, x: f64, y: f64, shape: rolling.track.Shape, place: rolling.mac.Rect
+) needs { rolling.mac.C, std.Unsafe } {
+    let t = r.clock()
+    r.asker.entered(lane, x, y, t, place)
+    r.is_over(lane, t, shape)
+}
+
 /// Notes that pointer `lane` is over none of the windows, where it is an arrow.
 fn Recorder.beside(mut r: Recorder, lane: u64, down: bool) needs { rolling.mac.C, std.Unsafe } {
     let t = r.clock()

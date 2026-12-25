@@ -127,9 +127,15 @@ pub fn Words.has(mut w: Words, name: str) -> bool { w.take(name).is_some() }
 
 /// Fails on an option nothing has used, so a slip of the hand isn't passed over.
 pub fn Words.done(w: Words) fails { Usage } {
-    if w.options.len() > 0 {
-        fail Usage { why: "There's no option called --${w.options[0].0} here.${nearly(w.options[0].0, w.asked, "--")}" }
-    }
+    if w.options.len() > 0 { fail w.unknown(w.options[0].0) }
+}
+
+/// Fails on an option no command has. Something that is missing may be what it was meant to say, so this comes before
+/// asking for that.
+fn Words.slip(w: Words) fails { Usage } { for o in w.options { if !is_option(o.0) { fail w.unknown(o.0) } } }
+
+fn Words.unknown(w: Words, name: str) -> Usage {
+    Usage { why: "There's no option called --$name here.${nearly(name, w.asked, "--")}" }
 }
 
 fn Words.number(mut w: Words, name: str, fallback: f64, low: f64, high: f64) -> f64 fails { Usage } {

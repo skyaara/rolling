@@ -53,7 +53,16 @@ fn seek(s: Stage, mut a: Act, first: bool, t: f64) -> bool needs { rolling.mac.C
     if look_for(s, mut a, what) is .Some(h) {
         if first { a.to = h } else { a.end = h }
         // By the time it is pressed, what was found is where the drag ends.
-        if first && a.step.does is .Drag && a.found.len() > 0 { a.on = rolling.ax.called(a.found[0].element) }
+        if first && a.found.len() > 0 {
+            let e = a.found[0].element
+            if a.step.does is .Drag {
+                a.on = rolling.ax.called(e)
+            } else {
+                let role = rolling.ax.words(e, "AXRole")
+                // Which way a splitter is pulled takes another question, so that is left to be asked as usual.
+                if role != "AXSplitter" { a.shape = rolling.asking.shape_for([role], false) }
+            }
+        }
         return true
     }
     // Apps take time to show things, so it gets a few seconds.

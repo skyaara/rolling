@@ -12,6 +12,8 @@
 #   app/film/film.sh BINARY sample     films longway.js and makes app/sample.take, which comes with Rolling,
 #                                      with sample.js and the music score.swift writes
 #   app/film/film.sh BINARY sample cut only the making, from the last film of it
+#   app/film/film.sh BINARY ride       films ride.js and makes .build/film/ride.mp4 with ridecut.js
+#   app/film/film.sh BINARY ride cut   only the making, from the last film of it
 #
 #   +----------------+-----------------+
 #   | agent          | studio          |    each 708 by 560 pixels, or 1464 across, over 224 left
@@ -35,7 +37,7 @@ clips="agent studio zoom camera words scenes cuts script"
 # Films a script, and only once that worked puts it in the place of the last one, which is kept.
 film() {
   local name=$1 at; at=$(date +%s); shift
-  "$rolling" run "$here/$name.js" "$@" --no-video --out "$work/$name-$at.take"
+  HOME="${VOICES:-$HOME}" CFFIXED_USER_HOME="${VOICES:-$HOME}" "$rolling" run "$here/$name.js" "$@" --no-video --out "$work/$name-$at.take"
   [ ! -e "$raw/$name.take" ] || mv "$raw/$name.take" "$work/$name-before-$at.take"
   mv "$work/$name-$at.take" "$raw/$name.take"
 }
@@ -105,12 +107,30 @@ if [ "$what" = shoot ]; then
   exit
 fi
 
+# Writes a piece of music, unless it is there: score NAME and what score.swift takes.
+score() {
+  local at="$work/$1"; shift
+  [ ! -e "$at.m4a" ] || return 0
+  [ "$work/app/score" -nt "$here/score.swift" ] || swiftc -O "$here/score.swift" -o "$work/app/score"
+  "$work/app/score" "$at.wav" "$@"
+  ffmpeg -v error -y -i "$at.wav" -c:a aac_at -b:a 160k "$at.m4a"
+}
+
+if [ "$what" = ride ]; then
+  [ "${1:-}" = cut ] || longway ride
+  score ride-score --intro 0 --app 4 --plucks 12 --full 18 --break 28 --back 34 --end 42 --length 47 --accents 4,30,42
+  made="$work/ride-$(date +%s).take"; cp -Rc "$raw/ride.take" "$made"
+  export HOME="${VOICES:-$HOME}" CFFIXED_USER_HOME="${VOICES:-$HOME}"
+  "$rolling" edit "$made" "$here/ridecut.js" --set music="$work/ride-score.m4a"
+  "$rolling" render "$made" "$work/ride.mp4" --force
+  exit
+fi
+
 if [ "$what" = sample ]; then
   if [ "${1:-}" != cut ]; then
     longway longway
   fi
-  [ -e "$work/score.m4a" ] || { swiftc -O "$here/score.swift" -o "$work/app/score"; "$work/app/score" "$work/score.wav" --intro 0 --app 4 --plucks 14 --full 24 --break 34 --back 42 --end 52 --length 57 --accents 4,47,52
-    ffmpeg -v error -y -i "$work/score.wav" -c:a aac_at -b:a 160k "$work/score.m4a"; }
+  score score --intro 0 --app 4 --plucks 14 --full 24 --break 34 --back 42 --end 52 --length 57 --accents 4,47,52
   made="$work/sample-$(date +%s).take"; cp -R "$raw/longway.take" "$made"
   mv "$made/before.png" "$work/sample-before.png" 2>/dev/null || true
   # Filmed that large it takes hundreds of megabytes, and this comes with the app. The moments the pictures
