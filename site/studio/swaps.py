@@ -112,6 +112,8 @@ SWAPS = {
         'graphics': '    rolling.easel.SOMETHING',
         'Card.open': '    Card { device: rolling.easel.SOMETHING, queue: rolling.easel.SOMETHING, context: rolling.easel.SOMETHING, kits: [], pipes: .None }',
         'room_for': '    rolling.mac.C.room(w, h, kind)',
+        # Only shaders that come with the app are drawn here, and a browser can't be asked how long one took.
+        'Card.bears': '    ()',
         'compiled': '    rolling.mac.C.pipe(code, corners, name, mixed)',
         'pass_with': '    rolling.mac.C.pass(pipeline, to, from, first, second, third)',
         'into_texture': '    rolling.mac.C.paint(picture, to, w, h)',
@@ -162,6 +164,10 @@ SWAPS = {
     'reel': {
         'open': '    Reel { asset: rolling.mac.NIL, starts: [0.0], reader: rolling.mac.NIL, output: rolling.mac.NIL, now: rolling.mac.NIL, at: 0, turned: 1 }',
         'Shelf.frame': '    rolling.mac.C.film(t)',
+        # The page has the film ready by itself, so no reader is started before a cut.
+        'Shelf.expect_of': '    ()',
+        # This writes to memory that macOS hands out. There is none here, and nothing to read with it.
+        'Reel.leap': '    false',
     },
     'mac': {'send': '', 'string': '    NIL', 'put': ''},
 }

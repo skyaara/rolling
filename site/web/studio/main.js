@@ -58,9 +58,15 @@ function paced(plays) {
 }
 addEventListener('resize', () => { if (send) sized() })
 
-// Each is fetched whole, since not every server lets a browser jump about in a file. One that didn't come that way is
+// Each is fetched whole, since not every server lets a browser jump about in a file. It goes by way of memory: Chrome
+// writes a big one that is taken as a blob to the disk, and fails when that is nearly full. One that didn't come is
 // played from where it is.
-const whole = path => fetch(path).then(r => r.ok ? r.blob() : Promise.reject()).then(b => URL.createObjectURL(b)).catch(() => path)
+const got = async path => {
+  const r = await fetch(path)
+  if (!r.ok) throw r.status
+  return URL.createObjectURL(new Blob([await r.arrayBuffer()], { type: r.headers.get('content-type') ?? '' }))
+}
+const whole = path => got(path).catch(() => path)
 const reelful = whole('studio/film.mp4'), words = whole('studio/say.m4a'), music = whole('studio/music.m4a')
 
 /** The recording, played twice over so that a cut from one part of it to another has both at hand. */

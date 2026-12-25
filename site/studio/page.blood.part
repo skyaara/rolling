@@ -176,7 +176,7 @@ fn web_menu(mut o: Page) needs { std.Unsafe } {
 fn web_stage(mut o: Page, again: bool) needs { std.Unsafe } {
     if o.page.player.is_empty() { return }
     provide { rolling.mac.C.Quiet(o.page.now, o.easel), std.sys.MemFs } {
-        if !again { rolling.easel.between(o.easel) }
+        if again { rolling.easel.anew(o.easel) } else { rolling.easel.between(o.easel) }
         learn(mut o.page)
         let settled = ease(mut o.page)
         if glide(mut o.page) { settled = false }
