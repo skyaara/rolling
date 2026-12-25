@@ -93,6 +93,14 @@ test "every pointer's clicks are told, in order, each with its app and what it w
     assert back.presses == t.presses && back.others[0].presses == t.others[0].presses
 }
 
+test "what one click was on isn't told of the next" {
+    let t = track([sample(1.0, 5.0, true), sample(1.1, 5.0, false), sample(1.6, 90.0, true), sample(1.7, 90.0, false)])
+    t.presses = [rolling.track.Press { t: 1.0, app: "Notes", label: "Save", role: "Button" }]
+    let all = rolling.track.every_click(t)
+    assert all.len() == 2 && all[0].on.label == "Save"
+    assert all[1].on.app == "Notes" && all[1].on.label.is_empty()
+}
+
 test "a click nothing was noted about has the only app there was, and none when there were several" {
     let t = track([sample(1.0, 5.0, true), sample(1.1, 5.0, false)])
     assert rolling.track.every_click(t)[0].on.app == "Notes"
