@@ -84,7 +84,7 @@ A script is a Psychoscript program, which is written as JavaScript or TypeScript
 file. Rolling runs it itself, so nothing else has to be installed.
 
 rolling run demo.js [--set NAME=VALUE] [--no-video] [--video FILE] [--force] [--name NAME] [look options]
-rolling check demo.js                       run it without filming, and say what is wrong
+rolling check demo.js                       run it without filming, look for what it names, and say what is wrong
 rolling edit TAKE changes.js                change a recording
 rolling run -                               read it from another program
 
@@ -144,8 +144,12 @@ It can look at the app while it is filmed, and decide by what is there:
   find(target)      { text, value, role, id, x, y, width, height } or null; click takes it too
   findAll(target)   all that fit, as a list
 
-`check` can only go as far as the first of these. What `say` is given after one may not be known before
-filming, so it is spoken then, with a short wait. A line written out in full never waits.
+What `say` is given after one of these may not be known before filming, so it is spoken then, with a short
+wait. A line written out in full never waits.
+
+`check` looks for what steps name in the app as it is now, so have it open; nothing in it is touched. It
+fails on a name that isn't there, and lists those a step before may still bring up. It can't go past the
+first `read`, `has` or `find`.
 
 Changing a recording: every change in `rolling help edit` is a function with the same name and options,
 options last: cut split merge add zoom track camera title caption say music beat look change move copy

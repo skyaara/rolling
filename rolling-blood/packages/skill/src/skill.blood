@@ -39,8 +39,9 @@ Open the app, then `rolling elements APP` lists what a script can click. Write a
     wait('408')
     pause(1.5)
 
-`rolling check film.js` rehearses it without filming, and `rolling run film.js` films it and prints the recording
-and its video.
+`rolling check film.js` rehearses it without filming, with the app open. It fails on a label that isn't there, and lists
+those that only filming can tell, so check their spelling. `rolling run film.js` films it and prints the recording and
+its video.
 
 - Wait for what the app shows, never for a guessed time: `wait('Results')`, `waitGone('Loading')`,
   `wait('Status', { value: 'Done' })`. Keep `pause` for giving people time to read.
