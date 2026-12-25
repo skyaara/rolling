@@ -32,6 +32,21 @@ test "steps take targets and options in every form" {
     assert got[10].overlap && got[10].text == "Hello there" && got[10].pace == 1.2 && got[10].place == "top"
 }
 
+test "a drag by a distance needs what is dragged only once" {
+    let s = script_of(
+        "drag('Position', { dx: 330 })\ndrag({ text: 'Size', role: 'slider', dx: 10 }, { dx: -40, dy: 5, duration: 2, curve: 'snap' })\ndrag([10, 20], { dy: 30 }, { duration: 1 })\ndrag('cursor', { dx: 5 })\ndrag('A', { text: 'B', dx: 3 })",
+    )?.steps
+    assert s[0].to.what.text == "Position" && s[0].to.dx == 330.0 && s[0].at.dx == 0.0
+    // From where it starts, which may be beside the middle of what was named.
+    assert s[1].to.what == s[1].at.what && s[1].to.dx == -30.0 && s[1].to.dy == 5.0
+    assert s[1].seconds == 2.0 && s[1].curve == "snap"
+    assert s[2].to.spot && s[2].to.x == 10.0 && s[2].to.y == 20.0 && s[2].to.dy == 30.0 && s[2].seconds == 1.0
+    assert s[3].to.pointer && s[3].to.dx == 5.0
+    assert s[4].to.what.text == "B" && s[4].to.dx == 3.0
+    assert complaint("drag('Position', {})").1.contains("where it ends")
+    assert complaint("drag('Position', { duration: 2 })").1.contains("where it ends")
+}
+
 test "what is filmed and how it looks is set before the steps" {
     let s = script_of(
         "app('Zed', { window: 'style.css', size: [1200, 800], position: [10, 20] })\nrender({ background: 'dusk', autoZoom: true })\ntogether(() => type('hi'), () => pause(1))",
