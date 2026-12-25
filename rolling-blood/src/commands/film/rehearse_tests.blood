@@ -12,7 +12,10 @@ fn told(text: str, there: Vec<str>, resized: bool) -> (Vec<str>, Vec<str>) fails
     let s = read(text)?
     let all = rolling.cli.all_sought(s)
     rolling.cli.judged(
-        all, [there.contains(x.what.text) for x in all], [a.called() for a in s.setup.apps], [
+        all, [there.contains(x.what.text) for x in all], ["" for _ in 0..all.len()], [
+            a.called()
+            for a in s.setup.apps
+        ], [
             resized for _ in 0..s.setup.apps.len()
         ]
     )
@@ -27,6 +30,12 @@ test "a label that isn't there is wrong before anything has changed, and may sti
     ]
     assert later == ["  Line 5: something called \"Saved\" in Notes.", "  Line 6: something called \"Done\" in Notes."]
     assert told("app('Notes')\nclick('New')\nclick('Old')", ["New", "Old"], false)? == ([], [])
+}
+
+test "a missing label is told with what comes closest to it" {
+    let all = rolling.cli.all_sought(read("app('Notes')\nclick('Sav')")?)
+    let (wrong, _) = rolling.cli.judged(all, [false], [" The closest name there is \"Save\"."], ["Notes"], [false])
+    assert wrong == ["Line 2: there's nothing called \"Sav\" in Notes. The closest name there is \"Save\"."]
 }
 
 test "what a step waits for may come by itself, and what it waits to see gone may be gone" {

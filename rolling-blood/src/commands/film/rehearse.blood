@@ -70,9 +70,11 @@ fn Sought.name(s: Sought) -> str {
     "${rolling.script.Target { what: s.what.clone() }.name()}$which$says"
 }
 
-/// What is wrong, and what only filming can tell, of what wasn't there. `resized` are the apps the script gives another
-/// size, where other things may show.
-fn judged(all: Vec<Sought>, there: Vec<bool>, apps: Vec<str>, resized: Vec<bool>) -> (Vec<str>, Vec<str>) {
+/// What is wrong, and what only filming can tell, of what wasn't there. `near` is what to say of what comes closest to
+/// each, and `resized` are the apps the script gives another size, where other things may show.
+fn judged(
+    all: Vec<Sought>, there: Vec<bool>, near: Vec<str>, apps: Vec<str>, resized: Vec<bool>
+) -> (Vec<str>, Vec<str>) {
     let wrong: Vec<str> = []
     let later: Vec<str> = []
     for i in 0..all.len() {
@@ -80,7 +82,7 @@ fn judged(all: Vec<Sought>, there: Vec<bool>, apps: Vec<str>, resized: Vec<bool>
         let s = all[i].clone()
         let app = apps[s.app].clone()
         let (list, said) = if s.now && !resized[s.app] {
-            (true, rolling.script.sentence(s.line, "there's nothing ${s.name()} in $app"))
+            (true, "${rolling.script.sentence(s.line, "there's nothing ${s.name()} in $app")}${near[i]}")
         } else {
             let why = if s.now { ", as the script gives $app another size" } else { "" }
             (false, "  ${rolling.script.sentence(s.line, "something ${s.name()} in $app$why")}")
@@ -195,7 +197,19 @@ fn rehearsed(
         if !missing || rolling.mac.C.now() > until { break }
         let _ = rolling.mac.C.usleep(300_000)
     }
-    let (wrong, later) = judged(all, there, [a.called() for a in setup.apps], resized)
+    // What there is, once for each app that lacks something.
+    let have: Vec<Option<Vec<rolling.ax.Thing>>> = [.None for _ in 0..hands.len()]
+    let near: Vec<str> = []
+    for i in 0..all.len() {
+        let s = all[i].clone()
+        if there[i] || !s.now || resized[s.app] || !s.value.is_empty() {
+            near.push("")
+            continue
+        }
+        if have[s.app].is_none() { have[s.app] = .Some(rolling.ax.list(hands[s.app].1, 2.0)) }
+        near.push(rolling.ax.instead(s.what, have[s.app].clone() ?? []))
+    }
+    let (wrong, later) = judged(all, there, near, [a.called() for a in setup.apps], resized)
     if !wrong.is_empty() {
         fail Oops { why: "${std.text.join(wrong, "\n")}\n`rolling elements APP` lists what a script can name." }
     }
