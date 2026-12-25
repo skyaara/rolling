@@ -49,10 +49,13 @@ pub fn elements(
 } {
     let role = w.take("role") ?? ""
     let json = w.has("json")
+    let png = full(w.take("png") ?? "")
     let app = w.take("app") ?? if w.values.len() > 0 { w.values[0].clone() } else { "" }
     let title = w.take("window") ?? ""
     w.done()?
-    if app.is_empty() { fail Usage { why: "Use it like this: rolling elements APP [--window TITLE] [--role button]" } }
+    if app.is_empty() {
+        fail Usage { why: "Use it like this: rolling elements APP [--window TITLE] [--role button] [--png FILE]" }
+    }
     let setup = rolling.script.Setup { apps: [rolling.script.App { app, window: title }] }
     let (windows, cast) = rolling.direct.gather(setup)?
     let origin = rolling.capture.window_origin(windows[0].id, rolling.mac.Point { x: 0.0, y: 0.0 })
@@ -66,19 +69,42 @@ pub fn elements(
         all = more
         if same { break }
     }
-    for t in all {
-        if !rolling.ax.role_fits("AX${t.role}", role) { continue }
+    // Counted among all there are, as a script does.
+    let nth = rolling.mapping.indexes(all)
+    let frame = rolling.mac.Rect { x: origin.x, y: origin.y, w: windows[0].width, h: windows[0].height }
+    let marks = rolling.mapping.numbers(all, frame)
+    for i in 0..all.len() {
+        let t = all[i].clone()
+        if !rolling.ax.role_fits("AX${t.role}", role) {
+            marks[i] = 0
+            continue
+        }
         let short = rolling.ax.brief(t.label)
         let x = (t.place.x + t.place.w / 2.0 - origin.x).to_i64()
         let y = (t.place.y + t.place.h / 2.0 - origin.y).to_i64()
         if json {
             parts.push(
-                "{\"role\":${std.json.encode(t.role)},\"label\":${std.json.encode(short)},\"id\":${std.json.encode(t.id)},\"x\":$x,\"y\":$y,\"width\":${t.place.w},\"height\":${t.place.h}}",
+                "{\"role\":${std.json.encode(t.role)},\"label\":${std.json.encode(short)},\"id\":${std.json.encode(t.id)},\"x\":$x,\"y\":$y,\"width\":${t.place.w},\"height\":${t.place.h},\"index\":${nth[i]}${if png.is_empty() || marks[i] == 0 { "" } else { ",\"number\":${marks[i]}" }}}",
             )
-        } else { out("${t.role}\t$short\t$x,$y${if t.id.is_empty() { "" } else { "\tid=${t.id}" }}") }
+        } else {
+            out(
+                "${if png.is_empty() { "" } else if marks[i] == 0 { "-\t" } else { "${marks[i]}\t" }}${t.role}\t$short\t$x,$y${if t.id.is_empty() { "" } else { "\tid=${t.id}" }}${if nth[i] == 0 { "" } else { "\tindex=${nth[i]}" }}",
+            )
+        }
     }
     if json { out("[${std.text.join(parts, ",")}]") }
     if !all.is_empty() { say(PLACES) }
+    if png.is_empty() { return }
+    if !rolling.mac.C.may_record() {
+        fail Oops { why: "There's no picture, since Screen Recording is off. `rolling check` helps turn it on." }
+    }
+    let picture = rolling.capture.portrait(windows[0].id)
+    if picture.raw == 0 { fail Oops { why: "macOS gave no picture of that window. Is it minimised?" } }
+    defer rolling.mac.C.release(picture)
+    if !rolling.mapping.save(picture, frame, all, marks, png) {
+        fail Oops { why: "Couldn't save the picture at $png." }
+    }
+    say("The numbers are on the picture at $png.")
 }
 
 /// Says whether macOS lets Rolling film and work other apps, and asks for what is missing.

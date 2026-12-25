@@ -184,6 +184,8 @@ What a step points at:
 
 `rolling elements APP` lists the labels, roles and places. A place is the middle of a thing, counted from the
 window's top left. For a script that sets `zoomed: 2`, halve them; `find` in a script gives them right already.
+`rolling elements APP --png map.png` also saves a picture of the window with a number on each thing in view, and
+puts the same numbers first in the list. Where several have the same role and label, `index` tells them apart.
 
 """
 

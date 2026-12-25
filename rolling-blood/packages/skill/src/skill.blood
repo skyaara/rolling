@@ -28,7 +28,8 @@ video you haven't looked at.
 
 # Film
 
-Open the app, then `rolling elements APP` lists what a script can click. Write a Psychoscript, `film.js`:
+Open the app, then `rolling elements APP --png map.png` lists what a script can click and saves a picture of the
+window with the same numbers on it. Read both. Write a Psychoscript, `film.js`:
 
     app('Calculator', { size: [460, 820] })
     render({ background: 'sunset' })

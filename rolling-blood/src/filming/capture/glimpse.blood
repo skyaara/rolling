@@ -41,6 +41,27 @@ pub fn glimpse(window: u32, display: u32, wide: u64, tall: u64) -> Vec<u8> needs
         )
     }
     defer rolling.mac.C.release(filter)
+    let seen = photo(filter, w, h, 1)
+    if seen.raw == 0 { return [] }
+    defer rolling.mac.C.release(seen)
+    let rep = rolling.mac.C.with(
+        rolling.mac.alloc(c"NSBitmapImageRep"), rolling.mac.C.sel(c"initWithCGImage:"), seen
+    )
+    defer rolling.mac.C.release(rep)
+    let from = rolling.mac.C.get_ptr(rep, rolling.mac.C.sel(c"bitmapData"))
+    if from.is_null() || rolling.mac.C.get_i64(rep, rolling.mac.C.sel(c"bitsPerPixel")) != 32 { return [] }
+    let row = rolling.mac.C.get_u64(rep, rolling.mac.C.sel(c"bytesPerRow"))
+    let across = std.num.min(rolling.mac.C.get_u64(rep, rolling.mac.C.sel(c"pixelsWide")), wide)
+    let down = std.num.min(rolling.mac.C.get_u64(rep, rolling.mac.C.sel(c"pixelsHigh")), tall)
+    let order = channels(rolling.mac.C.get_u64(rep, rolling.mac.C.sel(c"bitmapFormat")))
+    centred(from, row, across, down, order, wide, tall)
+}
+
+/// What a filter shows now, `w` by `h` pixels, without the pointer, or nil. macOS gets `seconds` to answer. The
+/// caller releases it.
+fn photo(
+    filter: rolling.mac.Obj, w: f64, h: f64, seconds: i64
+) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } {
     let cfg = rolling.mac.make(c"SCStreamConfiguration")
     defer rolling.mac.C.release(cfg)
     let _ = rolling.mac.C.set_i64(cfg, rolling.mac.C.sel(c"setWidth:"), w.to_i64())
@@ -56,19 +77,23 @@ pub fn glimpse(window: u32, display: u32, wide: u64, tall: u64) -> Vec<u8> needs
         cfg,
         r.block,
     )
-    if !r.wait(1) || r.got().raw == 0 { return [] }
-    defer rolling.mac.C.release(r.got())
-    let rep = rolling.mac.C.with(
-        rolling.mac.alloc(c"NSBitmapImageRep"), rolling.mac.C.sel(c"initWithCGImage:"), r.got()
+    if r.wait(seconds) { r.got() } else { rolling.mac.NIL }
+}
+
+/// A window as it is now, whatever covers it, with two pixels to a point, or nil. The caller releases it.
+pub fn portrait(window: u32) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } {
+    let content = lately(true)
+    if content.raw == 0 { return rolling.mac.NIL }
+    let subject = numbered(
+        rolling.mac.C.get(content, rolling.mac.C.sel(c"windows")), rolling.mac.C.sel(c"windowID"), window
     )
-    defer rolling.mac.C.release(rep)
-    let from = rolling.mac.C.get_ptr(rep, rolling.mac.C.sel(c"bitmapData"))
-    if from.is_null() || rolling.mac.C.get_i64(rep, rolling.mac.C.sel(c"bitsPerPixel")) != 32 { return [] }
-    let row = rolling.mac.C.get_u64(rep, rolling.mac.C.sel(c"bytesPerRow"))
-    let across = std.num.min(rolling.mac.C.get_u64(rep, rolling.mac.C.sel(c"pixelsWide")), wide)
-    let down = std.num.min(rolling.mac.C.get_u64(rep, rolling.mac.C.sel(c"pixelsHigh")), tall)
-    let order = channels(rolling.mac.C.get_u64(rep, rolling.mac.C.sel(c"bitmapFormat")))
-    centred(from, row, across, down, order, wide, tall)
+    if subject.raw == 0 { return rolling.mac.NIL }
+    let size = rolling.mac.C.get_rect(subject, rolling.mac.C.sel(c"frame"))
+    let filter = rolling.mac.C.with(
+        rolling.mac.alloc(c"SCContentFilter"), rolling.mac.C.sel(c"initWithDesktopIndependentWindow:"), subject
+    )
+    defer rolling.mac.C.release(filter)
+    photo(filter, std.f64.round(size.w * 2.0), std.f64.round(size.h * 2.0), 10)
 }
 
 /// Where red, green, blue and the rest are in each pixel: macOS hands them over in any of three orders.

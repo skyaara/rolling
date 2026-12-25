@@ -173,6 +173,7 @@ pub extern service C {
     fn ask_record() -> bool = "CGRequestScreenCaptureAccess"
 
     fn bitmap(data: u64, w: u64, h: u64, bits: u64, row: u64, space: Obj, info: u32) -> Obj = "CGBitmapContextCreate"
+    fn draw_image(ctx: Obj, move into: Rect, image: Obj) = "CGContextDrawImage"
     fn bitmap_image(ctx: Obj) -> Obj = "CGBitmapContextCreateImage"
     fn fill_color(ctx: Obj, r: f64, g: f64, b: f64, a: f64) = "CGContextSetRGBFillColor"
     fn stroke_color(ctx: Obj, r: f64, g: f64, b: f64, a: f64) = "CGContextSetRGBStrokeColor"

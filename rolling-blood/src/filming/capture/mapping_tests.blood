@@ -1,0 +1,54 @@
+/// Tests of the picture that shows what a script can click.
+namespace rolling.mapping
+
+fn thing(role: str, label: str, x: f64, y: f64, w: f64, h: f64) -> rolling.ax.Thing {
+    rolling.ax.Thing {
+        role: role.clone(), label: label.clone(), value: "", id: "", place: rolling.mac.Rect { x, y, w, h }
+    }
+}
+
+fn window() -> rolling.mac.Rect { rolling.mac.Rect { x: 100.0, y: 50.0, w: 400.0, h: 300.0 } }
+
+fn things() -> Vec<rolling.ax.Thing> {
+    [
+        thing("Toolbar", "Tools", 100.0, 50.0, 400.0, 40.0), thing("Button", "Save", 110.0, 60.0, 60.0, 24.0)
+        thing("StaticText", "Save", 120.0, 64.0, 40.0, 16.0), thing("Button", "Save", 200.0, 60.0, 60.0, 24.0)
+        thing("Row", "Groceries", 100.0, 120.0, 200.0, 30.0), thing("Cell", "Groceries", 101.0, 120.0, 198.0, 30.0)
+        thing("StaticText", "3 notes", 320.0, 300.0, 80.0, 16.0), thing("Button", "Far", 110.0, 900.0, 60.0, 24.0)
+        thing("TextField", "Search", 400.0, 60.0, 90.0, 24.0), thing("Button", "save", 300.0, 60.0, 60.0, 24.0)
+    ]
+}
+
+test "each thing in view that can be clicked gets one number, in the order of the list" {
+    // Not what holds others, words in a button, the cell of a row, nor what is scrolled out of view.
+    assert numbers(things(), window()) == [0u64, 1, 0, 2, 3, 0, 4, 0, 5, 6]
+    assert numbers([], window()).is_empty()
+}
+
+test "things of one role and label are told apart by their place among them" {
+    assert indexes(things()) == [0u64, 0, 0, 1, 0, 0, 0, 0, 0, 2]
+}
+
+test "the picture has a line round what has a number, and nothing else changes" {
+    provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
+        let d = std.r#test.TempDir.with_prefix("map")?
+        let c = rolling.image.canvas(800, 600)
+        rolling.mac.C.fill_color(c, 1.0, 1.0, 1.0, 1.0)
+        rolling.mac.C.add_ellipse(c, rolling.mac.Rect { x: -400.0, y: -400.0, w: 1600.0, h: 1400.0 })
+        rolling.mac.C.draw_path(c, 0)
+        let picture = rolling.mac.C.bitmap_image(c)
+        let to = std.path.join(d.path(), "map.png")
+        assert save(picture, window(), things(), numbers(things(), window()), to)
+        let context = rolling.mac.make(c"CIContext")
+        let made = rolling.stills.picture(context, to, 800, 600)
+        assert made.len() == 800 * 600 * 4
+        // Two pixels to a point: the left edge of the first button, and the middle of the empty part.
+        let edge = (40 * 800 + 20) * 4
+        assert made[edge] > 150 && made[edge + 1] < 90
+        let empty = (400 * 800 + 200) * 4
+        assert made[empty] > 250 && made[empty + 1] > 250
+        // The one that is out of view leaves the picture the size it was, and a folder that isn't there is told.
+        assert !save(picture, window(), things(), numbers(things(), window()), std.path.join(d.path(), "no/map.png"))
+        d.close()?
+    }
+}

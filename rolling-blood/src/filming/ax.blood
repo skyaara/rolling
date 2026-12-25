@@ -226,7 +226,7 @@ const PRESSED: [str; 12] = [
     "AXButton", "AXLink", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuButton", "AXMenuItem", "AXTab"
     "AXDisclosureTriangle", "AXSlider", "AXIncrementor", "AXColorWell"
 ]
-fn is_pressed(role: str) -> bool {
+pub fn is_pressed(role: str) -> bool {
     for r in PRESSED { if r == role { return true } }
     false
 }
