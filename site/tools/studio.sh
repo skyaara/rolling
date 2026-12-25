@@ -28,5 +28,5 @@ sed -e '/^R"/d' -e '/^)[A-Za-z]*"/d' ../.blood/pkgs/*/linux/shaders.wgsl.inc > s
 cp -f ../rolling-blood/app/fonts/ChainsawCarnage-Regular.ttf site/studio/chainsaw.ttf
 cd site/studio
 perl -0pi -e "s/import \{ readRuns \} from '\.\/render\.js'/import { readRuns, opened } from '.\/render.js'/ or die 'runs'; s/(  let headerPtr\n)/  opened(e, handle)\n\$1/ or die 'opened'" window.js
-perl -0pi -e "s/(function fail\(err\) \{\n)/\$1  console.error(err)\n/ or die 'fail'" host.js
-perl -0pi -e "s/load\('surface\.wasm'\)/load('studio\/studio.wasm')/ or die 'wasm'; s/if \(typeof document !== 'undefined' && document\.getElementById\('surface'\)\) \{\n  start\(\)\.catch\(fail\)\n\}\n// or die 'start'; s/(import \{ load, renderer \} from '\.\/render\.js'\n)/\$1import { driven, followed } from '.\/main.js'\n/ or die 'main'; s/(      paint\(frame\)\n)/\$1      followed()\n/ or die 'followed'; s/(    setText\('status', .Blood)/    driven(send)\n\$1/ or die 'driven'" host.js
+perl -0pi -e "s/(function fail\(err\) \{\n)/\$1  failed(err)\n/ or die 'fail'" host.js
+perl -0pi -e "s/load\('surface\.wasm'\)/load('studio\/studio.wasm')/ or die 'wasm'; s/if \(typeof document !== 'undefined' && document\.getElementById\('surface'\)\) \{\n  start\(\)\.catch\(fail\)\n\}\n// or die 'start'; s/(import \{ load, renderer \} from '\.\/render\.js'\n)/\$1import { driven, followed, failed } from '.\/main.js'\n/ or die 'main'; s/(      paint\(frame\)\n)/\$1      followed()\n/ or die 'followed'; s/(    setText\('status', .Blood)/    driven(send)\n\$1/ or die 'driven'" host.js

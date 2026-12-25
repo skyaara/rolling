@@ -24,13 +24,14 @@ perl -0pi -e 's/get dead\(\) \{ return dead \},/get dead() { return dead }, expo
 sed -e '/^R"/d' -e '/^)[A-Za-z]*"/d' ../.blood/pkgs/*/linux/shaders.wgsl.inc > site/ui/ui.wgsl
 # The Studio, for its own page.
 tools/studio.sh
-# Every file is asked for by its build, or a browser goes on with those it kept from the last one.
-v=$(cat site/surface.wasm site/*.js site/ui/* site/studio/*.js site/studio/*.wasm site/studio/*.wgsl | shasum | cut -c1-10)
-perl -pi -e "s/((?:from|import\(?|load\(|fetch\(|URL\()\s*'[\w.\/]+\.(?:js|wasm|wgsl))'/\$1?v=$v'/g" site/*.js site/ui/*.js site/studio/*.js
-perl -pi -e "s/\"((?:ui\/|studio\/)?\w+\.js|(?:studio\/)?\w+\.wasm)\"/\"\$1?v=$v\"/g" site/index.html site/layers.html site/studio.html
 # The clips and the font by their own, so that a new build alone does not have them fetched again.
 c=$(cat site/clips/* site/OpenMono.woff2 | shasum | cut -c1-10)
 perl -pi -e "s/(clips\/\\\$\{[^}]*\}\.(?:jpg|mp4))/\$1?v=$c/g" site/main.js
 perl -pi -e "s/OpenMono\.woff2/OpenMono.woff2?v=$c/g" site/index.html site/layers.html site/studio.html
 s=$(cat site/studio/*.mp4 site/studio/*.jpg site/studio/*.m4a site/studio/*.ttf | shasum | cut -c1-10)
 perl -pi -e "s/(studio\/\w+\.(?:mp4|m4a|jpg|ttf))/\$1?v=$s/g" site/studio.html site/studio/main.js site/studio/render.js
+# Every file is asked for by its build, or a browser goes on with those it kept from the last one. This comes last, so
+# that a script which asks for a new clip has a new address as well.
+v=$(cat site/surface.wasm site/*.js site/ui/* site/studio/*.js site/studio/*.wasm site/studio/*.wgsl | shasum | cut -c1-10)
+perl -pi -e "s/((?:from|import\(?|load\(|fetch\(|URL\()\s*'[\w.\/]+\.(?:js|wasm|wgsl))'/\$1?v=$v'/g" site/*.js site/ui/*.js site/studio/*.js
+perl -pi -e "s/\"((?:ui\/|studio\/)?\w+\.js|(?:studio\/)?\w+\.wasm)\"/\"\$1?v=$v\"/g" site/index.html site/layers.html site/studio.html

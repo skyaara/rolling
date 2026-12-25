@@ -5,7 +5,7 @@ import { module_of, film } from './render.js'
 
 const $ = id => document.getElementById(id)
 const surface = $('surface')
-let send = null
+let send = null, shut = false
 
 /** Keys the window's host leaves alone, by the numbers the Mac gives them. */
 const KEYS = { ArrowUp: 63232, ArrowDown: 63233, ArrowLeft: 63234, ArrowRight: 63235, Delete: 63272, Home: 63273, End: 63275, Backspace: 127, Enter: 13 }
@@ -13,7 +13,7 @@ const mac = /Mac|iPhone|iPad/.test(navigator.platform)
 export function driven(to) {
   send = to
   addEventListener('keydown', e => {
-    if (e.defaultPrevented || e.isComposing || e.target.closest?.('input,textarea')) return
+    if (!send || e.defaultPrevented || e.isComposing || e.target.closest?.('input,textarea')) return
     const cmd = mac ? e.metaKey : e.ctrlKey
     const mods = (cmd ? 1 : 0) | (e.shiftKey ? 2 : 0) | (e.altKey ? 4 : 0)
     if (cmd && 'zbd'.includes(e.key.toLowerCase()) && e.key.length === 1) {
@@ -25,6 +25,7 @@ export function driven(to) {
   }, true)
   surface.addEventListener('contextmenu', e => {
     e.preventDefault()
+    if (!send) return
     const box = surface.getBoundingClientRect(), { e: x, handle } = module_of()
     x.ask_surface(handle, e.clientX - box.left, e.clientY - box.top)
     send()
@@ -70,6 +71,7 @@ function reel(r) {
   Object.assign(v, { muted: true, playsInline: true, preload: 'auto' })
   reelful.then(url => { v.src = url })
   const next = (_, m) => {
+    if (shut) return
     r.came = m.mediaTime
     if (film) film.put(r.k, v)
     // One that is stood still is drawn again now. While it plays the next frame is on its way anyway.
@@ -114,6 +116,7 @@ export function followed() {
   if (n) open(new TextDecoder().decode(new Uint8Array(e.memory.buffer, paper, n)), '_blank', 'noopener')
 }
 let paper = 0
+const sounds = []
 /** The narration and the music, which go along with the video in the same way. */
 const said = alongside(words), scored = alongside(music)
 function alongside(file) {
@@ -121,7 +124,7 @@ function alongside(file) {
   return (plays, at, loud) => {
     if (!plays || at < 0) { if (a && !a.paused) a.pause(); return }
     if (!touched) return
-    if (!a) { a = new Audio(); file.then(url => { a.src = url }) }
+    if (!a) { a = new Audio(); sounds.push(a); file.then(url => { a.src = url }) }
     if (a.readyState < 1) return
     a.volume = Math.min(1, loud)
     if (a.ended && at > a.duration - 0.1) return
@@ -135,9 +138,15 @@ addEventListener('pointerdown', () => { touched = true }, true)
 addEventListener('keydown', () => { touched = true }, true)
 
 const why = { gpu: 'The Studio needs a browser with WebGPU, such as a recent Chrome, Edge or Safari on a computer.', lost: 'The graphics card stopped. Load the page again to go on.' }
-start({ captureScroll: true }).then(() => { document.body.classList.add('open') }, err => {
-  document.body.classList.add('shut')
-  $('home').hidden = false
-  $('why').firstChild.data = why[err.message] ?? 'The Studio couldn’t open here. Load the page again to try once more.'
+/** Says why there is no Studio, whether it never opened or has stopped since, and stops all that was playing. */
+export function failed(err) {
   console.error(err)
-})
+  if (shut) return
+  shut = true
+  send = null
+  for (const m of [...reels.map(r => r.video), ...sounds]) m?.pause()
+  $('why').firstChild.data = why[err?.message] ?? (document.body.classList.contains('open') ? 'The Studio stopped. Load the page again to go on.' : 'The Studio couldn’t open here. Load the page again to try once more.')
+  $('home').hidden = false
+  document.body.classList.replace('open', 'shut') || document.body.classList.add('shut')
+}
+start({ captureScroll: true }).then(() => { if (!shut) document.body.classList.add('open') }, failed)
