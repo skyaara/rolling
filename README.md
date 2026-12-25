@@ -46,7 +46,7 @@ say('That is a note.')
 
 ## Build
 
-With Blood 0.0.22:
+With Blood 0.0.23:
 
 ```sh
 cd rolling-blood

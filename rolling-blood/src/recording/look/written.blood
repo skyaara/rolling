@@ -133,8 +133,11 @@ fn set_caption_place(mut l: Look, v: str) fails { Bad } {
     } else { l.caption_place = choice("caption-place", PLACES, v)? }
 }
 
-/// Changes one setting by its written name.
-pub fn Look.set(mut l: Look, name: str, v: str) fails { Bad } {
+/// Changes one setting by its written name. Space around the value is left out, as it is when a file is read.
+pub fn Look.set(mut l: Look, name: str, value: str) fails { Bad } {
+    let v = value.trim()
+    // Each has one line in the file, so a second one would be read as another setting.
+    if v.contains("\n") { fail Bad { why: "$name takes one line." } }
     if name.starts_with("shader.") && name.len() > 7 {
         l.tune(name[7..name.len()].clone(), v)
         return

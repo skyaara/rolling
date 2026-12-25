@@ -37,7 +37,7 @@ pub fn grip<Msg: std.Clone>(
     keys: Option<(Msg, Msg)>,
     over: Option<(Msg, Msg)>,
     move back: Msg,
-    pull: |ui.DragEvent| -> Msg,
+    pull: |ui.DragEvent| -> Msg from {},
 ) {
     v.stack(key, ui.Box { h: .Fill }) { mut v =>
         let id = v.scope_id().child("grip")

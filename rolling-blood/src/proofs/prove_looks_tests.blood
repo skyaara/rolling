@@ -1,10 +1,10 @@
 /// Looks, paths, settings and times: anything written is read back the same.
 namespace rolling.path
 
-const VALUES: [str; 30] = [
+const VALUES: [str; 33] = [
     "0", "0.5", "1", "2", "30", "60", "-1", "360", "1e999", "inf", "nan", "on", "off", "#0E4D64", "#0E4D64,#7FC8B8"
     "#000000,#111111,#222222", "none", "left", "snap", "spring", "1:1", "1920x1080", "0.5,0.2", "bottom", "top"
-    "aurora", "/a b/c.png", "cut", "é", ""
+    "aurora", "/a b/c.png", "cut", "é", "", " ", " 0.5 ", "1\nzoom 3"
 ]
 
 fn named(mut t: std.Tape, usual: Vec<(str, str)>) -> str {
