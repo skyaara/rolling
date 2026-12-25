@@ -1,10 +1,8 @@
 /clips/*
   Cache-Control: public, max-age=604800
-/*.js
-  Cache-Control: public, max-age=604800
+/b/*
+  Cache-Control: public, max-age=31536000, immutable
 /studio/*
-  Cache-Control: public, max-age=604800
-/surface.wasm
   Cache-Control: public, max-age=604800
 /OpenMono.woff2
   Cache-Control: public, max-age=604800
