@@ -231,8 +231,8 @@ How the video looks. Use these with render, run, record and preset save:
 
 rolling render [TAKE] [VIDEO] [--force]               the newest recording when none is named
 rolling render TAKE --frame 3 --output frame.png     one moment as a picture
-rolling render TAKE --sheet all.png [--frames 12] [--from 4 --to 7]     frames from all through it, or
-                                                     from one part, on one picture
+rolling render TAKE --sheet all.png [--frames 12] [--from 4 --to 7]     its titles, joins, captions and
+                                                     clicks, or one part's, on one picture
 
 """
 
@@ -428,8 +428,9 @@ Every time is in seconds into the video as it plays now, so cuts and speed count
 points from the window's top left, as `clicks` in `rolling edit --json` gives them; --place is shares
 of the picture.
 
-To see it as it is: `rolling render TAKE --sheet all.png` lays frames from all through it on one picture, with
-their times; --frames 12 is how many, and --from 4 --to 7 looks closer at one part.
+To see it as it is: `rolling render TAKE --sheet all.png` puts every title, join, caption and click it has room
+for on one picture, then frames evenly between, each with its time. --frames 12 is how many, and --from 4 --to 7
+looks closer at one part.
 `--frame 3 --output f.png` is one moment in full.
 
 Filming part of it again: `rolling run part.js --into TAKE --over 4-7.5` films a script and puts it in
@@ -514,8 +515,7 @@ With music, let the middle fall on the beat, by starting half its length before:
 
     split('b16-0.2').change({ join: 'whip', joinTime: 0.4 })
 
-To look at one, take its middle: the clip's `at` and half its `join_time`, from `rolling edit TAKE --json`.
-rolling render TAKE --frame 6.65 --output middle.png
+`rolling render TAKE --sheet all.png` shows each one half way, with its time and the clip that comes in.
 
 """
 
