@@ -226,6 +226,8 @@ How the video looks. Use these with render, run, record and preset save:
                        --caption-font a family or a font file --caption-weight --caption-color --caption-lit
                        --caption-ahead --caption-plate --caption-solid (0 is none, only a soft shade)
   --sound on|off --sound-level --voice on|off --voice-level --under
+                       how loud they are beside each other: a video as a whole is made as loud as
+                       others online, about -16 LUFS
   --codec hevc h264 prores    --quality 1 to 3
   --preset NAME        put on a preset whole; what else is given goes over it (rolling help preset)
 

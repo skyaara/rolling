@@ -135,7 +135,7 @@ fn weight(wide: u64, tall: u64, look: rolling.look.Look, seconds: f64) -> f64 {
 /// `room` is for one that goes in another video: how much of the height that one keeps for captions, so that the
 /// window is as large in both.
 ///
-/// Says what is soft about it, or nothing. A video already at `to` stays as it is until the new one is whole, whatever goes wrong.
+/// Says what is soft or quiet about it, or nothing. A video already at `to` stays as it is until the new one is whole, whatever goes wrong.
 pub fn run(
     folder: str,
     track: rolling.track.Track,
@@ -394,7 +394,10 @@ fn make(
     let _ = rolling.mac.C.with(writer, rolling.mac.C.sel(c"addInput:"), input)
     let mix = rolling.sound.arrange(folder, rolling.clock.of(track, edit, look), edit, look)
     defer rolling.mac.C.release(mix.whole)
-    let sound = listen(mix, writer)?
+    // A clip is heard in another video, which is brought there as a whole.
+    let level = if room.is_none() { mix.level() } else { rolling.sound.Level {} }
+    let quiet = faint(level)
+    let sound = listen(mix, move level, writer)?
     if !rolling.mac.C.get_bool(writer, rolling.mac.C.sel(c"startWriting")) {
         fail Failed {
             why: rolling.mac.why(rolling.mac.C.get(writer, rolling.mac.C.sel(c"error")), "Couldn't start the video.")
@@ -417,5 +420,13 @@ fn make(
     if !wrong.is_empty() { fail Failed { why: wrong } }
     finish(writer, input, mut sound, total, look.fps)?
     let _ = progress(1.0)
-    rolling.scene.soft(scene.stretched, track.dense)
+    let soft = rolling.scene.soft(scene.stretched, track.dense)
+    if soft.is_empty() || quiet.is_empty() { "$soft$quiet" } else { "$soft $quiet" }
+}
+
+/// What to say of sound too quiet to be brought to where other videos are, or nothing.
+fn faint(l: rolling.sound.Level) -> str {
+    let .Some(after) = l.after else { return "" }
+    if after > -18.0 { return "" }
+    "Its sound is still quiet: ${rolling.look.said(std.f64.round(after))} LUFS, where online video is near -16. --voice-level, --sound-level and a music's --volume make it louder."
 }
