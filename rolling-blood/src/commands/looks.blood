@@ -305,7 +305,9 @@ fn shaders_for(option: str) -> str needs { std.sys.Env, std.sys.Fs } {
         let name = rolling.library.file_name(s)
         all.push(name[0..name.len() - 5].clone())
     }
-    std.text.join(all, ", ")
+    // An effect can be left out again.
+    if over { all.push("none") }
+    "${std.text.join(all.slice(0, all.len() - 1), ", ")} and ${all[all.len() - 1]}"
 }
 
 /// A shader by its name, by a file's path, or by the name of one of your own.

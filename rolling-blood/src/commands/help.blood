@@ -624,6 +624,11 @@ fn one_edit(command: str) -> str {
         if on { out.push("$line\n") }
     }
     if out.is_empty() { return out }
+    // These two take neither a time nor a number.
+    if command.starts_with("undo") || command.starts_with("redo") {
+        out.push("\n`rolling help edit` has the rest.\n\n")
+        return out
+    }
     out.push("\nTimes are seconds into the video as it plays now. ")
     if out.contains("--y Y") || out.contains("--y 200") {
         out.push("--x and --y are points from the window's top left. ")

@@ -50,11 +50,13 @@ fn split(
     o.moved()
 }
 
-/// Which clips are two halves of one, to go on from "Clips 3 and 4 aren't": "Clips 1 and 2 are."
+/// Which clips are two halves of one, to go on from "Clips 3 and 4 aren't": "Clips 1 and 2 are.", or
+/// "These are: 1 and 2, 2 and 3."
 fn Open.halves(o: Open, are: str) -> str {
     let all = o.time.clips
     let pairs: Vec<str> = ["${i + 1} and ${i + 2}" for i in 0..all.len() if rolling.arrange.meets(all, i)]
-    if pairs.is_empty() { "No two clips here $are." } else { "Clips ${std.text.join(pairs, ", and ")} $are." }
+    if pairs.is_empty() { return "No two clips here $are." }
+    if pairs.len() == 1 { "Clips ${pairs[0]} $are." } else { "These $are: ${std.text.join(pairs, ", ")}." }
 }
 
 /// Makes a clip and the one after it one again.

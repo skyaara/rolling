@@ -26,6 +26,12 @@ test "a moment past the end is answered in plain words" {
         assert refusal("cut", mut o, ["One", "0", "100"]) == "The end has to be between 0 and 20."
         assert refusal("cut", mut o, ["One", "x", "3"]) == "The start has to be between 0 and 20."
         assert refusal("split", mut o, ["One", "21"]) == "The moment has to be between 0 and 20."
+        // It is told as the timeline tells it, and goes when it is typed.
+        o.track.seconds = 15.6757
+        o.moved()
+        assert refusal("split", mut o, ["One", "40"]) == "The moment has to be between 0 and 15.68."
+        assert refusal("cut", mut o, ["One", "15", "15.68"]).is_empty() && o.time.seconds == 15.0
+        o = bench(rolling.edit.Edit {})
         // The end as it is told may be a hair past the real one.
         assert refusal("cut", mut o, ["One", "5", "20.005"]).is_empty() && o.time.seconds == 5.0
     }
@@ -40,8 +46,8 @@ test "a merge that can't be made says which can" {
         assert refusal("cut", mut o, ["One", "8", "10"]).is_empty()
         assert refusal("merge", mut o, ["One", "2"]).ends_with("between them. Clips 1 and 2 are.")
         assert refusal("split", mut o, ["One", "12"]).is_empty()
-        assert refusal("merge", mut o, ["One", "2"]).ends_with("Clips 1 and 2, and 3 and 4 are.")
-        assert refusal("merge", mut o, ["One", "4"]).ends_with("Clips 1 and 2, and 3 and 4 can be merged.")
+        assert refusal("merge", mut o, ["One", "2"]).ends_with("between them. These are: 1 and 2, 3 and 4.")
+        assert refusal("merge", mut o, ["One", "4"]).ends_with("These can be merged: 1 and 2, 3 and 4.")
         assert refusal("merge", mut o, ["One", "3"]).is_empty() && o.time.clips.len() == 3
     }
 }
@@ -94,6 +100,7 @@ test "a name nobody knows is answered with those there are" {
             }
             assert said.starts_with("There's no ${x.0} called purpel. There are ")
             assert said.contains(x.1) && !said.contains(x.2)
+            assert said.ends_with(if x.0 == "effect" { "glitch and none." } else { "horizon and beams." })
         }
     }
     let said = try {
@@ -189,6 +196,12 @@ test "undo says what it took back" {
     four.auto = false
     assert between(four, one) == "clip 2 is gone, clip 1 is as it was, zooming in on clicks by itself is on"
     assert between(two, rolling.edit.Edit {}) == "titles 1, 2 and 3 are gone" && between(one, one).is_empty()
+    // Several clips changed at once.
+    let five = one.clone()
+    assert five.split(0, 4.0, 20.0) && five.split(1, 6.0, 20.0)
+    five.clips[2].speed = 2.0
+    five.clips[0].from = 1.0
+    assert between(five, one) == "the clips are as they were"
     let was = bench(one)
     was.name_all()
     let now = bench(one)

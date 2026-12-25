@@ -101,6 +101,13 @@ fn differs(was: Open, mut now: Open) -> str {
                 if was.ids[k][j] == now.ids[k][i] && before[k][j] != after[k][i] { other.push(i + 1) }
             }
         }
+        // With this many it can't be told which of them became which.
+        let many = gone.len() + back.len() + other.len() > 2 && gone.len() + back.len() > 0 && !other.is_empty()
+        if many {
+            let name = called_as(k)
+            parts.push(if name == "music" { "the music is as it was" } else { "the ${name}s are as they were" })
+            continue
+        }
         if !gone.is_empty() { parts.push(counted(k, gone, "is gone", "are gone")) }
         if !back.is_empty() { parts.push(counted(k, back, "is there again", "are there again")) }
         if !other.is_empty() { parts.push(counted(k, other, "is as it was", "are as they were")) }

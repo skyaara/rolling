@@ -194,6 +194,8 @@ test "help for one edit is about that one" {
             if other != named { assert !page.contains("rolling $other TAKE") }
         }
     }
+    // Undoing takes no time and no number.
+    assert !rolling.help.topic("undo").contains("Times are") && rolling.help.topic("cut").contains("Times are")
     // Lines under a command go with it.
     assert rolling.help.topic("cut").contains("--clear starts over")
         && rolling.help.topic("add").contains("--over 4-7.5")

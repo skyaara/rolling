@@ -150,7 +150,7 @@ fn ranged(s: str, name: str, low: f64, high: f64) -> f64 fails { Usage } {
 /// A moment of a video `most` long that was typed without an option. `what` says which one it is.
 fn moment(s: str, what: str, most: f64) -> f64 fails { Usage } {
     ranged(s, what, 0.0, most) catch {
-        Usage { .. } => fail Usage { why: "$what has to be between 0 and ${rolling.look.said(most)}." }
+        Usage { .. } => fail Usage { why: "$what has to be between 0 and ${in_seconds(most)}." }
     }
 }
 
