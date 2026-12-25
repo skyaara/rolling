@@ -51,24 +51,20 @@ fn rendered(
     }
     for f in unheard(dir, edit, time, look) { say(f) }
     let place = if to.is_empty() { rolling.library.video_as(dir, look) } else { to.clone() }
-    let live = std.sys.Stdio.is_tty(2) && status.is_empty()
-    let shown: u64 = 101
+    let told = progress("Making ${rolling.library.file_name(place)}", !status.is_empty())
     let soft = rolling.export.run(dir, track, edit, look, place) { share =>
-        let now = (share * 100.0).to_u64()
-        if now != shown {
-            shown = now
-            rolling.control.report(status, "$now")
-            if filming { rolling.control.reached("rendering", now) }
-            if live { std.sys.Stdio.write_err_bytes(std.bytes.of_str("\rMaking the video: $now%")) ?? () }
+        if told.at(share) {
+            rolling.control.report(status, "${told.shown}")
+            if filming { rolling.control.reached("rendering", told.shown) }
         }
         ears.asked() == .Nothing
     } catch { rolling.export.Failed { why } =>
         {
-            if live { std.sys.Stdio.write_err_bytes(std.bytes.of_str("\n")) ?? () }
+            told.over(false)
             fail rolling.export.Failed { why: if filming { "$why The recording is saved in $dir." } else { why } }
         }
     }
-    if live { std.sys.Stdio.write_err_bytes(std.bytes.of_str("\r                         \r")) ?? () }
+    told.over(true)
     if !soft.is_empty() { say(soft) }
     rolling.words.save(place, track, edit, look)?
     // Subtitles from the last time would no longer match. Beside a video put elsewhere they may be someone's own.
