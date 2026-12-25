@@ -132,6 +132,9 @@ fn weight(wide: u64, tall: u64, look: rolling.look.Look, seconds: f64) -> f64 {
 
 /// Exports the take. `progress` hears a share from 0 to 1 and answers `false` to stop early.
 ///
+/// `room` is for one that goes in another video: how much of the height that one keeps for captions, so that the
+/// window is as large in both.
+///
 /// Says what is soft about it, or nothing. A video already at `to` stays as it is until the new one is whole, whatever goes wrong.
 pub fn run(
     folder: str,
@@ -139,6 +142,7 @@ pub fn run(
     edit: rolling.edit.Edit,
     look: rolling.look.Look,
     to: str,
+    room: Option<f64>,
     progress: f64 -> bool,
 ) -> str needs { rolling.mac.C, std.sys.Fs, std.Unsafe } fails { Failed } {
     if look.ending() == "mov" && !to.ends_with(".mov") {
@@ -160,7 +164,7 @@ pub fn run(
     // Gone already when all went well.
     defer std.sys.Fs.remove(part) ?? ()
     let done: u64 = 0
-    let soft = make(folder, track, edit, look, part, to.ends_with(".mov")) { share =>
+    let soft = make(folder, track, edit, look, part, to.ends_with(".mov"), room) { share =>
         let now = (share * 100.0).to_u64()
         if now != done {
             done = now
@@ -357,6 +361,7 @@ fn make(
     look: rolling.look.Look,
     to: str,
     quicktime: bool,
+    room: Option<f64>,
     progress: f64 -> bool,
 ) -> str needs { rolling.mac.C, std.sys.Fs, std.Unsafe } fails { Failed } {
     let outer = rolling.mac.C.pool_push()
@@ -368,7 +373,7 @@ fn make(
     defer card.close()
     let clean = rolling.scene.clean_of(folder, track)
     defer if clean.raw != 0 { rolling.mac.C.release(clean) }
-    let scene = rolling.scene.open(mut card, clean, track, edit, look, wide, tall)
+    let scene = rolling.scene.open(mut card, clean, track, edit, look, wide, tall, room)
     defer scene.close()
     if !scene.trouble.is_empty() { fail Failed { why: scene.trouble.clone() } }
 

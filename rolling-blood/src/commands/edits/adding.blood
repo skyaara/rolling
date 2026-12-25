@@ -115,8 +115,14 @@ fn Open.filmed(
     let file = rolling.take.claimed(o.dir, "in", look.ending())
     errdefer std.sys.Fs.remove(std.path.join(o.dir, file)) ?? ()
     let name = std.path.file_name(dir) ?? dir.clone()
+    // This video keeps room for its captions, so the window has to leave as much in the clip.
+    let room = if look.captions {
+        rolling.caption.room(o.edit.captions, look, w.to_f64(), h.to_f64())
+    } else { 0.0 }
     let told = progress("Making a clip of ${name.replace(".take", "")}", false)
-    let _ = rolling.export.run(dir, track, rolling.take.edit(dir, track), look, std.path.join(o.dir, file)) { share =>
+    let _ = rolling.export.run(
+        dir, track, rolling.take.edit(dir, track), look, std.path.join(o.dir, file), .Some(room)
+    ) { share =>
         let _ = told.at(share)
         true
     } catch { rolling.export.Failed { why } =>

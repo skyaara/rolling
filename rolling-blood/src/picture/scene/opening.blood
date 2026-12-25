@@ -1,8 +1,25 @@
 /// Gets a scene ready to draw: opening one for a take, and taking on changes without starting over.
 namespace rolling.scene
 
+/// Where the window goes on a canvas `w` by `h`. Captions beside it get room of their own: as much as this
+/// recording's need, or `room` when it is to go in a video that keeps that much.
+fn stage_of(
+    track: rolling.track.Track, edit: rolling.edit.Edit, look: rolling.look.Look, w: f64, h: f64, room: Option<f64>
+) -> rolling.camera.Stage {
+    let own = room ?? if look.captions { rolling.caption.room(edit.captions, look, w, h) } else { 0.0 }
+    rolling.camera.stage(
+        track.width,
+        track.height,
+        w,
+        h,
+        look.padding,
+        if look.caption_place is .Above { own } else { 0.0 },
+        if look.caption_place is .Below { own } else { 0.0 },
+    )
+}
+
 /// Sets the video up at `wide` by `tall` pixels, which can be smaller than it will be exported.
-/// The card and `clean`, which `clean_of` finds, outlive the scene.
+/// The card and `clean`, which `clean_of` finds, outlive the scene. `room` is as `stage_of` says.
 pub fn open(
     mut card: rolling.shade.Card,
     clean: rolling.mac.Obj,
@@ -11,23 +28,14 @@ pub fn open(
     look: rolling.look.Look,
     wide: u64,
     tall: u64,
+    room: Option<f64> = .None,
 ) -> Scene needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
     let pool = rolling.mac.C.pool_push()
     defer rolling.mac.C.pool_pop(pool)
     let context = card.context
     let w = wide.to_f64()
     let h = tall.to_f64()
-    // Captions beside the window get room of their own.
-    let room = if look.captions { rolling.caption.room(edit.captions, look, w, h) } else { 0.0 }
-    let stage = rolling.camera.stage(
-        track.width,
-        track.height,
-        w,
-        h,
-        look.padding,
-        if look.caption_place is .Above { room } else { 0.0 },
-        if look.caption_place is .Below { room } else { 0.0 },
-    )
+    let stage = stage_of(track, edit, look, w, h, room)
     let time = rolling.clock.of(track, edit, look)
     let clicks = rolling.track.clicks(track)
     let views = rolling.motion.plan(

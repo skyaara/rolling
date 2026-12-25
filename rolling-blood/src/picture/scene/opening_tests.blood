@@ -1,0 +1,17 @@
+/// Tests of where the window goes in a video.
+namespace rolling.scene
+
+test "a clip for another video has its window as large as that video's" {
+    let look = rolling.look.Look {}
+    let t = rolling.track.Track { app: "A", width: 1120.0, height: 720.0, seconds: 9.0, samples: [], captions: [] }
+    let plain = rolling.edit.Edit {}
+    let said = rolling.edit.Edit {
+        captions: [rolling.track.Caption { start: 1.0, end: 3.0, text: "Each hill is one day of the trip" }]
+    }
+    let room = rolling.caption.room(said.captions, look, 1920.0, 1080.0)
+    let outer = stage_of(t, said, look, 1920.0, 1080.0, .None)
+    assert stage_of(t, plain, look, 1920.0, 1080.0, .None).scale > outer.scale * 1.05
+    assert stage_of(t, plain, look, 1920.0, 1080.0, .Some(room)) == outer
+    // Also when only the clip has captions.
+    assert stage_of(t, said, look, 1920.0, 1080.0, .Some(0.0)) == stage_of(t, plain, look, 1920.0, 1080.0, .None)
+}

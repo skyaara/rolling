@@ -52,7 +52,7 @@ fn rendered(
     for f in unheard(dir, edit, time, look) { say(f) }
     let place = if to.is_empty() { rolling.library.video_as(dir, look) } else { to.clone() }
     let told = progress("Making ${rolling.library.file_name(place)}", !status.is_empty())
-    let soft = rolling.export.run(dir, track, edit, look, place) { share =>
+    let soft = rolling.export.run(dir, track, edit, look, place, .None) { share =>
         if told.at(share) {
             rolling.control.report(status, "${told.shown}")
             if filming { rolling.control.reached("rendering", told.shown) }
