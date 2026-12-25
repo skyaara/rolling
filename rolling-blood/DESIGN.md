@@ -65,7 +65,8 @@ It looks as the site does:
 - What is chosen is light with dark words, in a rail and in a menu alike. A menu has no ticks.
 - What the pointer is on in a menu is `HELD`, a little lighter than the menu.
 - The accent is only for the one thing a screen is for.
-- Each kind of layer has its own: `ZOOMS`, `CAMERAS`, `TITLES`, `CAPTIONS`, `MUSIC`.
+- Each kind of layer has its own: `ZOOMS`, `CAMERAS`, `TITLES`, `OVERLAYS`, `CAPTIONS`, `MUSIC`. Labels
+  share the titles' row and colour.
 
 ## Metal
 
@@ -94,6 +95,8 @@ The light comes from the top left and never moves. Edges stay plain.
 - Yellow on the timeline is only the line that says what a drag has landed on.
 - The ends of a `layer` show two marks once it is pointed at or chosen, if they can be dragged.
 - A row of the timeline is always there. Empty, it says how to put something on it. Things at the same moment get a row each.
+- Something picked on the video by a click, like what a label is on: a message says what to click, with Cancel, the
+  pointer over the video is a cross, and Escape calls it off.
 - A symbol without words: nothing to add. A `tip` comes up beside whatever the pointer rests on, or the keyboard comes to, with
   the name the control was given and the key that does the same (`KEYS` in `tips.blood`). It is looked up in what was drawn, so a
   new button has one as soon as it has a name. Words that were cut short are told in full the same way.

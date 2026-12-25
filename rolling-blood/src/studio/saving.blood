@@ -30,6 +30,7 @@ fn write_down(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
     if s.edit != was {
         find_again(mut s, was)
         settle(mut s)
+        choose_due(mut s, was, false)
     }
     let failed = false
     if s.look != s.kept_look {
@@ -90,13 +91,11 @@ fn meet(mut s: State) needs { std.sys.Fs } {
             std.json.decode<rolling.edit.Edit>(edit_text) catch { std.json.Bad { .. } => return }
         }
         theirs.folded(s.length)
-        // What a zoom follows is kept with the recording itself.
-        for z in theirs.zooms {
-            if z.aim is .Thing && z.path >= s.player[0].track.paths.len() {
-                s.player[0].track = rolling.take.load(s.chosen) catch { rolling.take.Unreadable { .. } => break }
-                break
-            }
-        }
+        // What a zoom or a label follows is kept with the recording itself.
+        let known = s.player[0].track.paths.len()
+        let fresh = theirs.zooms.any({ z => z.aim is .Thing && z.path >= known })
+            || theirs.notes.any({ n => n.path > known })
+        if fresh { s.player[0].track = rolling.take.load(s.chosen) ?? s.player[0].track }
         let added = theirs.clips != s.kept_edit.clips
         s.edit = s.edit.merged(s.kept_edit, theirs)
         if added && s.chosen == s.held_in { s.held = s.edit.clips.clone() }
@@ -128,13 +127,14 @@ fn take_in(mut s: State) needs { std.sys.Process, std.sys.Env, rolling.mac.C, st
     // It may be in a font that was only just added.
     rolling.fonts.ready(rolling.library.root())
     let new_look = std.mem.replace(mut s.look, look)
-    let new_edit = std.mem.replace(mut s.edit, edit)
+    let new_edit = std.mem.replace(mut s.edit, edit.clone())
     remember(mut s, "from outside ${s.now}")
     if has_other_ground(s.look, new_look) { s.fade = true }
     s.look = new_look
     s.edit = new_edit
     s.pick = .Nothing
     settle(mut s)
+    choose_due(mut s, edit, true)
     read_well(mut s)
 }
 

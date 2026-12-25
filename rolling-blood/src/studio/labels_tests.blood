@@ -1,0 +1,214 @@
+/// Labels, and what lies on top of the video, from the press that adds one to taking it off again. These work on a
+/// copy of the sample, with the commands the Studio would have run beside it run here. Those are given a box to go
+/// round and not a point alone, since reading the words at a point is up to macOS and can take long.
+namespace rolling.studio
+
+/// The sample, copied to `to`, opened and drawn at second `at`.
+fn sampled(
+    to: str, at: f64
+) -> State needs { rolling.mac.C, std.sys.Fs, std.Unsafe } fails { std.sys.IoError, rolling.reel.Unreadable } {
+    std.sys.Fs.make_dir_all(to)?
+    for e in std.sys.Fs.list("app/sample.take")? {
+        let _ = std.sys.Fs.copy_file("app/sample.take/${e.name}", "$to/${e.name}")?
+    }
+    let s = State {}
+    s.w = 1410.0
+    s.h = 860.0
+    open_take(mut s, to)
+    see(mut s, at)?
+    s
+}
+
+fn see(
+    mut s: State, at: f64
+) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } fails { rolling.reel.Unreadable } {
+    go(mut s, at)
+    s.player[0].dress(s.look, 640, 360)
+    let _ = s.player[0].draw()?
+}
+
+/// Runs what the Studio would have had a copy of itself run, and takes in what it did. What went wrong, or nothing.
+fn run_here(mut s: State, words: Vec<str>) -> str needs {
+    std.sys.Process
+    rolling.mac.C
+    rolling.control.Signals
+    rolling.follow.Pixels
+    std.sys.Env
+    std.sys.Fs
+    std.sys.Stdio
+    std.Unsafe
+} {
+    keep(mut s)
+    try {
+        let w = rolling.cli.read(words.slice(1, words.len()))?
+        rolling.cli.change_one(words[0], mut w)?
+    } catch {
+        rolling.cli.Usage { why } => return why
+        rolling.cli.Oops { why } => return why
+        rolling.voice.Mute { why } => return why
+        std.sys.IoError { .. } => return "Couldn't write."
+    }
+    s.checked_files = -1.0
+    take_in(mut s)
+    ""
+}
+
+/// Presses on the video and drags from there.
+fn drag_on(mut s: State, x: f64, y: f64, dx: f64, dy: f64) needs {
+    rolling.mac.C
+    std.sys.Fs
+    std.sys.Process
+    std.Unsafe
+} {
+    on_stage(mut s, x, y, 1)
+    on_stage(mut s, x + dx, y + dy, 0)
+    off_stage(mut s)
+}
+
+fn near_to(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 0.004 }
+
+test "a label goes on what was pressed, is written on at once, and can be dragged, set and undone" {
+    provide {
+        std.sys.Host
+        rolling.mac.C
+        rolling.control.Signals
+        rolling.follow.Pixels
+        std.Unsafe
+    } {
+        let room = std.r#test.TempDir.with_prefix("labels")?
+        defer room.close_quiet()
+        let s = sampled("${room.path()}/One.take", 12.0)?
+        assert s.edit.notes.is_empty() && s.typing is .Nothing
+        // Armed, a press is for the label, and never plays the video.
+        aim(mut s, .Fresh)
+        assert s.aiming is .Fresh && s.note.action == "Cancel" && !s.note.bad
+        // The very corner is background.
+        assert pointed_at(mut s, 0.002, 0.002).is_none() && s.aiming is .Fresh && s.note.text.contains("beside")
+        let .Some(on) = pointed_at(mut s, 0.5, 0.5) else { assert false }
+        let words = label_words(s, .Fresh, "$on,60,30")
+        assert words[0] == "note" && words[4].ends_with(",60,30") && words[words.len() - 1] == "12.0"
+        unaim(mut s)
+        s.due = .Label
+        assert run_here(mut s, words) == ""
+        assert s.edit.notes.len() == 1 && s.pick == Pick.Note(0) && s.typing == Typing.Label(0) && s.due is .Nothing
+        assert s.blocks.any({ b => b.pick == Pick.Note(0) && b.lane is .Titles && b.text == "Label" })
+        // What is typed is on it, and leaving it puts back what it said.
+        s.field.set("Tap here")
+        dismiss(mut s)
+        assert s.edit.notes[0].text == "Label"
+        type_in(mut s, .Label(0))
+        s.edit.notes[0].text = "Tap here"
+        s.typing = .Nothing
+        settle(mut s)
+        see(mut s, s.at)?
+        // It is taken hold of on the video, and stays where it is dropped.
+        let .Some(at) = s.player[0].note_place(0) else { assert false }
+        s.pick = .Nothing
+        drag_on(mut s, at.0, at.1, 0.1, 0.05)
+        assert s.pick == Pick.Note(0) && s.edit.notes[0].is_placed()
+        assert near_to(s.edit.notes[0].at_x, at.0 + 0.1) || s.edit.notes[0].at_x == 0.5
+        assert near_to(s.edit.notes[0].at_y, at.1 + 0.05) || s.edit.notes[0].at_y == 0.5
+        tune(mut s, "auto", 1.0)
+        assert !s.edit.notes[0].is_placed()
+        go_back(mut s, false)
+        assert s.edit.notes[0].is_placed()
+        // Its settings.
+        s.pick = .Note(0)
+        tune(mut s, "mark", 1.0)
+        assert s.edit.notes[0].mark is .Circle && s.edit.notes[0].w > 0.0
+        tune(mut s, "dim", 0.4)
+        tune(mut s, "size", 0.05)
+        assert s.edit.notes[0].dim == 0.4 && s.edit.notes[0].size == 0.05
+        s.well = "note-color"
+        paint(mut s, 0x2F6FEB)
+        assert s.edit.notes[0].color == 0x2F6FEB && well_color(s) == 0x2F6FEB
+        // There always stays something of it to see.
+        s.edit.notes[0].text = ""
+        tune(mut s, "dim", 0.0)
+        tune(mut s, "mark", 2.0)
+        assert s.note.bad && s.edit.notes[0].mark is .Circle
+        // On something else.
+        let .Some(there) = pointed_at(mut s, 0.4, 0.4) else { assert false }
+        let was = s.edit.notes[0].clone()
+        s.due = .Moved
+        assert run_here(mut s, label_words(s, .Chosen, "$there,60,30")) == ""
+        assert (s.edit.notes[0].x != was.x || s.edit.notes[0].y != was.y) && s.pick == Pick.Note(0)
+        assert s.typing is .Nothing
+        // Taken off, and brought back.
+        remove(mut s)
+        assert s.edit.notes.is_empty() && s.pick is .Nothing
+        go_back(mut s, false)
+        assert s.edit.notes.len() == 1
+        close_take(mut s)
+    }
+}
+
+test "a card has nothing for a label, and the press that says so is called off" {
+    provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
+        let room = std.r#test.TempDir.with_prefix("cards")?
+        defer room.close_quiet()
+        let s = sampled("${room.path()}/One.take", 1.0)?
+        aim(mut s, .Fresh)
+        assert s.aiming is .Nothing && s.note.bad && s.note.text.contains("card")
+        see(mut s, 12.0)?
+        aim(mut s, .Fresh)
+        assert s.aiming is .Fresh
+        // Going to the card meanwhile doesn't get round it.
+        see(mut s, 1.0)?
+        assert pointed_at(mut s, 0.5, 0.5).is_none() && s.aiming is .Nothing && s.note.bad
+        see(mut s, 12.0)?
+        aim(mut s, .Fresh)
+        aim(mut s, .Nothing)
+        assert s.aiming is .Nothing && s.note.until == 0.0
+        close_take(mut s)
+    }
+}
+
+test "a picture is laid on top, chosen, dragged along its lane and about the video, and copied" {
+    provide {
+        std.sys.Host
+        rolling.mac.C
+        rolling.control.Signals
+        rolling.follow.Pixels
+        std.Unsafe
+    } {
+        let room = std.r#test.TempDir.with_prefix("tops")?
+        defer room.close_quiet()
+        let s = sampled("${room.path()}/One.take", 12.0)?
+        assert goes_on_top("/p/A.PNG") && goes_on_top("/p/b.MOV") && !goes_on_top("/p/hum.wav")
+        s.due = .Laid
+        assert run_here(mut s, overlay_words(s, "app/icon.png")) == ""
+        assert s.edit.overlays.len() == 1 && s.pick == Pick.Overlay(0)
+        let o = s.edit.overlays[0].clone()
+        assert o.x == 0.78 && o.y == 0.24 && o.size == 0.32
+        assert s.blocks.any({ b => b.pick == Pick.Overlay(0) && b.lane is .Tops })
+        // Along its lane.
+        s.settings.snap = false
+        s.grab = .Whole
+        s.grab_t = 13.0
+        s.before = s.edit.clone()
+        drag(mut s, 2.0, 1000.0)
+        assert near_to(s.edit.overlays[0].start, o.start + 2.0) && near_to(s.edit.overlays[0].end, o.end + 2.0)
+        s.grab = .Back
+        s.before = s.edit.clone()
+        drag(mut s, 1.0, 1000.0)
+        assert near_to(s.edit.overlays[0].start, o.start + 2.0) && near_to(s.edit.overlays[0].end, o.end + 3.0)
+        s.grab = .Nothing
+        // On the video, where the middle holds it.
+        see(mut s, 15.0)?
+        s.pick = .Nothing
+        drag_on(mut s, 0.78, 0.24, -0.275, 0.1)
+        assert s.pick == Pick.Overlay(0) && s.edit.overlays[0].x == 0.5 && near_to(s.edit.overlays[0].y, 0.34)
+        tune(mut s, "size", 0.5)
+        assert s.edit.overlays[0].size == 0.5
+        duplicate(mut s)
+        assert s.edit.overlays.len() == 2 && s.pick == Pick.Overlay(1)
+        assert s.edit.overlays[1].start >= s.edit.overlays[0].end - 0.01
+        // It stays chosen when another is put in before it.
+        let was = s.edit.clone()
+        s.edit.overlays.insert(0, rolling.edit.Overlay { start: 1.0, end: 2.0 }) ?? ()
+        find_again(mut s, was)
+        assert s.pick == Pick.Overlay(2)
+        close_take(mut s)
+    }
+}

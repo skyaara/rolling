@@ -12,6 +12,7 @@ fn well_color(s: State) -> u64 {
     if s.well == "title-color" {
         if s.pick is .Title(i) { if i < s.edit.titles.len() { return s.edit.titles[i].color } }
     }
+    if s.well == "note-color" { if s.pick is .Note(i) { if i < s.edit.notes.len() { return s.edit.notes[i].color } } }
     if s.well == "join-color" { if s.pick is .Clip(i) { if i < s.clips.len() { return s.clips[i].join_color } } }
     if s.well == "title-block" {
         if s.pick is .Title(i) { if i < s.edit.titles.len() { return s.edit.titles[i].block } }
@@ -46,6 +47,13 @@ fn paint(mut s: State, c: u64) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
         if s.pick is .Title(i) {
             if i < s.edit.titles.len() {
                 s.edit.titles[i].color = c
+                settle(mut s)
+            }
+        }
+    } else if s.well == "note-color" {
+        if s.pick is .Note(i) {
+            if i < s.edit.notes.len() {
+                s.edit.notes[i].color = c
                 settle(mut s)
             }
         }

@@ -165,6 +165,7 @@ fn obey_open(
         if s.pick is .Line(i) { type_in(mut s, .Line(i)) }
         if s.pick is .Caption(i) { type_in(mut s, .Caption(i)) }
         if s.pick is .Title(i) { type_in(mut s, .Title(i)) }
+        if s.pick is .Note(i) { type_in(mut s, .Label(i)) }
     }
 }
 
@@ -184,6 +185,12 @@ fn add_named(
         add_caption(mut s)
     } else if kind == "line" {
         fresh_line(mut s)
+    } else if kind == "label" {
+        aim(mut s, .Fresh)
+    } else if kind == "top" {
+        if must_wait(mut s) { return }
+        let path = rolling.bar.choose("media")
+        if !path.is_empty() { add_overlay(mut s, path) }
     } else {
         let path = rolling.bar.choose(kind)
         if !path.is_empty() { add_file(mut s, path) }
@@ -191,8 +198,10 @@ fn add_named(
 }
 
 /// What can be put in the video, and the order for each.
-const ADDING: [(str, str); 13] = [
-    ("Title", "add title"), ("Card", "add card"), ("Picture or video…", "add media"), (
+const ADDING: [(str, str); 15] = [
+    ("Title", "add title"), ("Label", "add label"), ("Card", "add card"), ("Picture or video…", "add media"), (
+        "Picture or video on top…", "add top"
+    ), (
         "Another recording…", "add recording"
     ), ("Music…", "add sound"), ("", "")
     ("Zoom", "add zoom"), ("Camera move", "add camera"), ("", ""), ("Narration", "add line"), ("Caption", "add caption")
@@ -218,7 +227,10 @@ fn choices(s: State) -> Vec<rolling.bar.Item> {
         return out
     }
     if s.asking == 3 {
-        for x in ADDING { out.push(rolling.bar.Item { title: x.0.clone(), order: x.1.clone() }) }
+        for x in ADDING {
+            let waits = s.changer.is_some() && (x.1 == "add label" || x.1 == "add top" || x.1 == "add recording")
+            out.push(rolling.bar.Item { title: x.0.clone(), order: x.1.clone(), on: !waits })
+        }
         return out
     }
     if s.asking == 4 {
@@ -239,6 +251,15 @@ fn choices(s: State) -> Vec<rolling.bar.Item> {
         .Zoom(_) => ("", "Remove zoom")
         .Cam(_) => ("", "Remove camera move")
         .Title(_) => ("Edit title", "Remove title")
+        .Note(_) => ("Edit label", "Remove label")
+        .Overlay(i) => (
+            "",
+            if i < s.edit.overlays.len() && s.edit.overlays[i].kind is .Video {
+                "Remove video"
+            } else {
+                "Remove picture"
+            }
+        )
         .Music(_) => ("", "Remove music")
         .Caption(_) => ("Edit caption", "Remove caption")
         .Line(_) => ("Edit line", "Remove line")
@@ -248,6 +269,15 @@ fn choices(s: State) -> Vec<rolling.bar.Item> {
     if thing(s.pick).is_some() { out.push(rolling.bar.Item { title: "Duplicate", order: "copy", key: "cmd+d" }) }
     if !gone.is_empty() { out.push(rolling.bar.Item { title: gone, order: "remove" }) }
     out
+}
+
+/// Whether the pointer is where the video is.
+fn over_video(s: State) -> bool {
+    let left = if s.left { s.left_w + SEAM } else { 0.0 }
+    s.hint.x >= left
+        && s.hint.x < s.w - if s.right { s.right_w } else { 0.0 }
+        && s.hint.y > BAR
+        && s.hint.y < deep(s) - s.low - BAR
 }
 
 /// Keeps the menus true to what can be done now.
@@ -271,12 +301,16 @@ fn menus(s: State) needs { rolling.mac.C, rolling.bar.Native, std.Unsafe } {
     }
     rolling.bar.enable("copy", free && thing(s.pick).is_some())
     rolling.bar.enable("merge", free && can_merge(s))
-    rolling.bar.enable("add recording", free && s.changer.is_none())
+    for name in ["add recording", "add label", "add top"] {
+        rolling.bar.enable(name, free && s.changer.is_none())
+    }
     rolling.bar.enable("trash", here && !(s.rendering && s.work == s.chosen))
     rolling.bar.enable("undo", here && !s.past.is_empty())
     rolling.bar.enable("redo", here && !s.future.is_empty())
     rolling.bar.title("left", if s.left { "Hide recordings" } else { "Show recordings" })
     rolling.bar.title("right", if s.right { "Hide settings" } else { "Show settings" })
     // The shapes the window can't make by itself.
-    rolling.bar.cursor(if s.grab is .Whole { "grabbing" } else { "" })
+    rolling.bar.cursor(
+        if s.grab is .Whole { "grabbing" } else if !(s.aiming is .Nothing) && over_video(s) { "cross" } else { "" }
+    )
 }

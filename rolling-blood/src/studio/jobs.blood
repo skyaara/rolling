@@ -133,6 +133,7 @@ fn hear_changer(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
     if job.worked() {
         tell(mut s, s.changing.clone(), "")
     } else {
+        s.due = .Nothing
         blame(
             mut s,
             if word.starts_with("!") {

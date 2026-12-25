@@ -26,12 +26,14 @@ fn thing(p: Pick) -> Option<(rolling.arrange.What, u64)> {
         .Title(i) => .Some((.Title, i))
         .Music(i) => .Some((.Music, i))
         .Caption(i) => .Some((.Caption, i))
+        .Note(i) => .Some((.Note, i))
+        .Overlay(i) => .Some((.Overlay, i))
         _ => .None
     }
 }
 
 /// Puts another one like what is chosen right after it.
-fn duplicate(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+fn duplicate(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.Unsafe } {
     let .Some(t) = thing(s.pick) else { return }
     if s.player.is_empty() { return }
     remember(mut s, "copy ${s.now}")
@@ -46,10 +48,13 @@ fn duplicate(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
             .Camera => .Cam(i)
             .Title => .Title(i)
             .Music => .Music(i)
+            .Note => .Note(i)
+            .Overlay => .Overlay(i)
             _ => .Caption(i)
         },
     )
     if t.0 is .Clip { go(mut s, s.spans[i].from) }
+    if t.0 is .Note { find_label(mut s, i) }
 }
 
 /// Whether the chosen clip and the next were parted and nothing was left out between them.
@@ -189,6 +194,8 @@ fn remove(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
         .Title(i) => s.edit.titles = without(s.edit.titles, i)
         .Music(i) => s.edit.music = without(s.edit.music, i)
         .Caption(i) => s.edit.captions = without(s.edit.captions, i)
+        .Note(i) => s.edit.notes = without(s.edit.notes, i)
+        .Overlay(i) => s.edit.overlays = without(s.edit.overlays, i)
         .Line(i) => if i < s.edit.lines.len() { rolling.words.drop(mut s.edit, i) }
         _ => {}
     }

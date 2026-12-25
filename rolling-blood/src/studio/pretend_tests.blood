@@ -71,6 +71,16 @@ fn busy(w: f32, h: f32) -> State {
     s.edit.titles = [
         rolling.edit.Title { start: 0.5, end: 3.0, text: "A weekend in Lisbon, with everyone who could come along" }
     ]
+    s.edit.notes = [
+        rolling.edit.Note {
+            start: 6.0, end: 9.0, text: "Every place on one map", x: 200.0, y: 120.0, w: 90.0, h: 28.0, on: "Map"
+        }
+    ]
+    s.edit.overlays = [
+        rolling.edit.Overlay {
+            start: 7.0, end: 10.0, kind: .Video, file: "in-1.mov", name: "A long name for a video.mov"
+        }
+    ]
     s.edit.music = [
         rolling.edit.Music {
             file: "/a/hum.wav", name: "A piece of music with a long name.wav", seconds: 14.0, long: 14.0
@@ -189,7 +199,7 @@ fn wrong(s: State) -> Vec<str> {
 }
 
 /// Everything the settings can be showing.
-const SHOWN: u64 = 22
+const SHOWN: u64 = 25
 fn showing(mut s: State, n: u64) {
     if n < 5 {
         s.tab = TABS[n % 4].1
@@ -219,6 +229,15 @@ fn showing(mut s: State, n: u64) {
                 s.pick = .Caption(0)
             }
             21 => s.mixing = true
+            22 => s.pick = .Note(0)
+            23 => s.pick = .Overlay(0)
+            24 => {
+                // Where it was put by hand, with its colour being mixed.
+                s.pick = .Note(0)
+                s.edit.notes[0].at_x = 0.2
+                s.edit.notes[0].at_y = 0.3
+                s.well = "note-color"
+            }
             _ => {
                 s.sheet = .Settings
                 s.page = n - 16

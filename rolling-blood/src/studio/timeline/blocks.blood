@@ -28,6 +28,8 @@ fn block_said(b: Block) -> str {
         .Auto(_) => "Zoom on a click"
         .Cam(_) => "Camera move"
         .Title(_) => "Title"
+        .Note(_) => "Label"
+        .Overlay(_) => "On top"
         .Line(_) => "Narration"
         .Caption(_) => "Caption"
         .Music(_) => "Music"

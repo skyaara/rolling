@@ -145,6 +145,7 @@ pub const FILMING: u64 = 0xFF453A
 pub const ZOOMS: u64 = 0x0090FF
 pub const CAMERAS: u64 = 0x12A594
 pub const TITLES: u64 = 0xD6409F
+pub const OVERLAYS: u64 = 0x6E56CF
 pub const CAPTIONS: u64 = 0xFFC53D
 pub const MUSIC: u64 = 0x46A758
 /// Round the wheel, for picking any colour.
