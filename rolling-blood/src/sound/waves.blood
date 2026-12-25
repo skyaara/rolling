@@ -77,12 +77,12 @@ const AUDIBLE: f64 = 0.00316
 /// Sound is judged this many samples at a time, 20 thousandths of a second.
 const CHUNK: u64 = 160
 
-/// Plain numbers, so many a second, for a reader to hand back.
-fn plainly(hz: u64) -> rolling.mac.Obj needs { rolling.mac.C } {
+/// Plain numbers, so many a second, for a reader to hand back: for one ear, or for each of two by turns.
+pub fn plainly(hz: u64, ears: i64 = 1) -> rolling.mac.Obj needs { rolling.mac.C } {
     let plain = rolling.mac.dict()
     rolling.mac.put(plain, "AVFormatIDKey", rolling.mac.int(1819304813))
     rolling.mac.put(plain, "AVSampleRateKey", rolling.mac.int(hz.to_i64()))
-    rolling.mac.put(plain, "AVNumberOfChannelsKey", rolling.mac.int(1))
+    rolling.mac.put(plain, "AVNumberOfChannelsKey", rolling.mac.int(ears))
     rolling.mac.put(plain, "AVLinearPCMBitDepthKey", rolling.mac.int(32))
     rolling.mac.put(plain, "AVLinearPCMIsFloatKey", rolling.mac.yes())
     plain
@@ -107,28 +107,48 @@ pub fn wave(path: str, which: u64, hz: u64 = 8000) -> Vec<f32> needs { rolling.m
     )
 }
 
-/// The same for a mix, just as a player would play it.
-pub fn Mix.wave(m: Mix) -> Vec<f32> needs { rolling.mac.C, std.Unsafe } {
-    let pool = rolling.mac.C.pool_push()
-    defer rolling.mac.C.pool_pop(pool)
+/// What hands a mix out just as a player would play it, or nothing when no sound is in it.
+pub fn Mix.output(m: Mix, as_what: rolling.mac.Obj) -> rolling.mac.Obj needs { rolling.mac.C } {
     let tracks = rolling.mac.C.with(m.whole, rolling.mac.C.sel(c"tracksWithMediaType:"), rolling.mac.string("soun"))
-    if rolling.mac.count(tracks) == 0 { return [] }
+    if rolling.mac.count(tracks) == 0 { return rolling.mac.NIL }
     let output = rolling.mac.C.with2(
         rolling.mac.alloc(c"AVAssetReaderAudioMixOutput"),
         rolling.mac.C.sel(c"initWithAudioTracks:audioSettings:"),
         tracks,
-        plainly(8000),
+        as_what,
     )
     let _ = rolling.mac.C.with(output, rolling.mac.C.sel(c"setAudioMix:"), m.mix)
-    drained(m.whole, output, 8000)
+    output
+}
+
+/// A mix as plain numbers.
+pub fn Mix.wave(m: Mix) -> Vec<f32> needs { rolling.mac.C, std.Unsafe } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let output = m.output(plainly(8000))
+    if output.raw == 0 { [] } else { drained(m.whole, output, 8000) }
 }
 
 fn drained(asset: rolling.mac.Obj, output: rolling.mac.Obj, hz: u64) -> Vec<f32> needs { rolling.mac.C, std.Unsafe } {
     let out: Vec<f32> = []
+    poured(asset, output) { t, room, bytes =>
+        // Sound that starts late is padded, so a place in the list is a moment.
+        let at = std.f64.round(t * hz.to_f64())
+        while at > 0.0 && out.len().to_f64() < at { out.push(0.0) }
+        for i in 0..bytes / 4 { out.push(rolling.mac.peek<f32>(room + i * 4)) }
+    }
+    out
+}
+
+/// Reads sound to its end. `each` is told of every stretch of it: when it starts, where its numbers are for as long
+/// as that takes, and how many bytes they are.
+fn poured(
+    asset: rolling.mac.Obj, output: rolling.mac.Obj, each: (f64, u64, u64) -> ()
+) needs { rolling.mac.C, std.Unsafe } {
     let reader = rolling.mac.C.with_err1(
         rolling.mac.alloc(c"AVAssetReader"), rolling.mac.C.sel(c"initWithAsset:error:"), asset, 0
     )
-    if reader.raw == 0 { return out }
+    if reader.raw == 0 { return }
     let _ = rolling.mac.C.with(reader, rolling.mac.C.sel(c"addOutput:"), output)
     if rolling.mac.C.get_bool(reader, rolling.mac.C.sel(c"startReading")) {
         loop {
@@ -136,13 +156,10 @@ fn drained(asset: rolling.mac.Obj, output: rolling.mac.Obj, hz: u64) -> Vec<f32>
             if s.raw == 0 { break }
             let b = rolling.mac.C.sample_bytes(s)
             if b.raw != 0 {
-                // Sound that starts late is padded, so a place in the list is a moment.
-                let at = std.f64.round(rolling.mac.C.time_seconds(rolling.mac.C.sample_pts(s)) * hz.to_f64())
-                while at > 0.0 && out.len().to_f64() < at { out.push(0.0) }
                 let n = rolling.mac.C.bytes_length(b)
                 let room = rolling.mac.C.calloc(1, n + 8)
                 let _ = rolling.mac.C.bytes_copy(b, 0, n, room)
-                for i in 0..n / 4 { out.push(rolling.mac.peek<f32>(room + i * 4)) }
+                each(rolling.mac.C.time_seconds(rolling.mac.C.sample_pts(s)), room, n)
                 rolling.mac.C.free(room)
             }
             rolling.mac.C.cf_release(s)
@@ -150,7 +167,6 @@ fn drained(asset: rolling.mac.Obj, output: rolling.mac.Obj, hz: u64) -> Vec<f32>
     }
     rolling.mac.C.release(output)
     rolling.mac.C.release(reader)
-    out
 }
 
 /// The stretches of a wave that can be heard. Short silences between sounds count as part of them.

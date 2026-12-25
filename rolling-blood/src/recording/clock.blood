@@ -156,6 +156,14 @@ pub fn Clock.shows(c: Clock, s: f64) -> bool {
 /// The clip playing `t` seconds into the video.
 pub fn Clock.clip_at(c: Clock, t: f64) -> u64 { c.pieces[c.piece(t)].clip }
 
+/// How long clip `i` takes to come in: what it asks for, as far as it and the one before are long enough.
+pub fn Clock.joining(c: Clock, i: u64) -> f64 {
+    if i == 0 || i >= c.clips.len() || c.clips[i].join is .Cut { return 0.0 }
+    let here = c.spans[i]
+    let last = c.spans[i - 1]
+    std.f64.min(c.clips[i].join_time, std.f64.min(here.to - here.from, last.to - last.from) * 0.9)
+}
+
 /// Puts a clip in where the video is at `t`, parting whatever plays there unless that is at its
 /// end or beginning. Answers which clip it is.
 pub fn put_in(

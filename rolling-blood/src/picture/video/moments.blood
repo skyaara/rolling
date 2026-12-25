@@ -1,0 +1,116 @@
+/// Which frames of a video a sheet shows: what happens in it, as far as there is room, then evenly between.
+namespace rolling.export
+
+/// A frame, what it shows, and how much that matters: the lower, the more.
+@derive(Eq, Show)
+struct Moment { n: u64, what: str, rank: u64 }
+
+/// All that happens in the video: titles, one clip taking over from another, captions and clicks, each when
+/// there is the most to see of it.
+fn moments(
+    track: rolling.track.Track, edit: rolling.edit.Edit, look: rolling.look.Look, time: rolling.clock.Clock
+) -> Vec<Moment> {
+    let out: Vec<Moment> = []
+    let fps = look.fps.to_f64()
+    for i in 0..edit.titles.len() {
+        for s in time.shown(edit.titles[i].start, edit.titles[i].end) {
+            out.push(Moment { n: frame_at((s.from + s.to) / 2.0, fps), what: "title ${i + 1}", rank: 0 })
+        }
+    }
+    for i in 1..time.clips.len() {
+        // Half way through, or the first frame after a plain cut.
+        let n = std.f64.ceil((time.spans[i].from + time.joining(i) / 2.0) * fps - 0.01).to_u64()
+        out.push(Moment { n, what: "clip ${i + 1}", rank: 1 })
+    }
+    if look.captions {
+        for c in rolling.words.shown(edit, time) {
+            out.push(Moment { n: frame_at((c.start + c.end) / 2.0, fps), what: "caption", rank: 2 })
+        }
+    }
+    for c in rolling.track.every_click(track) {
+        // Just after, when it is lit and what it did begins to show.
+        if time.shows(c.click.t) {
+            out.push(Moment { n: frame_at(time.video(c.click.t) + 0.1, fps), what: "click", rank: 3 })
+        }
+    }
+    out
+}
+
+fn frame_at(t: f64, fps: f64) -> u64 { std.f64.floor(t * fps + 0.001).to_u64() }
+
+/// The frames to show, at most `count`, all from `first` to `last`. Of a kind there is no room for all of, those
+/// shown are spread over the video.
+fn picked(all: Vec<Moment>, count: u64, first: u64, last: u64, fps: u64) -> Vec<Moment> {
+    let out: Vec<Moment> = []
+    // What is closer than this looks the same.
+    let near = std.num.max(1u64, std.num.min(fps / 4, (last - first) / count / 3))
+    for rank in 0..4u64 {
+        let some: Vec<Moment> = []
+        let within = all.filter { m => m.rank == rank && m.n >= first && m.n <= last }
+        within.sort_by { a, b => a.n.cmp(b.n) }
+        for m in within { if is_apart(out, m.n, near) && is_apart(some, m.n, near) { some.push(m.clone()) } }
+        let room = std.num.min(count - out.len(), some.len())
+        for i in 0..room { out.push(some[(i * 2 + 1) * some.len() / (room * 2)].clone()) }
+    }
+    out.sort_by { a, b => a.n.cmp(b.n) }
+    for n in between([m.n for m in out], count - out.len(), first, last) {
+        out.push(Moment { n, what: "", rank: 4 })
+    }
+    out.sort_by { a, b => a.n.cmp(b.n) }
+    out
+}
+
+fn is_apart(all: Vec<Moment>, n: u64, near: u64) -> bool {
+    for m in all { if (if m.n > n { m.n - n } else { n - m.n }) < near { return false } }
+    true
+}
+
+/// Up to `more` frames that leave the smallest gaps between those there are and the two ends.
+fn between(there: Vec<u64>, more: u64, first: u64, last: u64) -> Vec<u64> {
+    if there.is_empty() {
+        let some = std.num.min(more, last - first + 1)
+        return if some < 2 { [first] } else { [first + i * (last - first) / (some - 1) for i in 0..some] }
+    }
+    // The stretches: where each begins and ends, how many go in it, and whether its beginning or its end is open.
+    let from: Vec<u64> = [first]
+    let to: Vec<u64> = []
+    for n in there {
+        to.push(n)
+        from.push(n)
+    }
+    to.push(last)
+    let gaps = from.len()
+    let held: Vec<u64> = [0u64 for _ in 0..gaps]
+    for _ in 0..more {
+        let widest: f64 = 0.0
+        let where_to = gaps
+        for i in 0..gaps {
+            let long = to[i] - from[i]
+            let edge = i == 0 || i + 1 == gaps
+            // A frame more has to be another one.
+            if long < held[i] + if edge { 1 } else { 2 } { continue }
+            let gap = long.to_f64() / (held[i].to_f64() + if edge { 0.5 } else { 1.0 })
+            if gap > widest {
+                widest = gap
+                where_to = i
+            }
+        }
+        if where_to == gaps { break }
+        held[where_to] += 1
+    }
+    let out: Vec<u64> = []
+    for i in 0..gaps {
+        let long = to[i] - from[i]
+        for k in 0..held[i] {
+            // The first and the last stretch go right up to their end of the video.
+            out.push(
+                if i == 0 {
+                    from[i] + k * long / held[i]
+                } else if i + 1 == gaps {
+                    to[i] - k * long / held[i]
+                } else { from[i] + (k + 1) * long / (held[i] + 1) },
+            )
+        }
+    }
+    out
+}

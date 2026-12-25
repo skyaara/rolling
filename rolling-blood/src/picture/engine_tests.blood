@@ -124,12 +124,12 @@ test "a thing that turns see-through is out of sight, not somewhere along the li
     assert h.seen == last
 }
 
-test "frames close together on a sheet each say their own time, which leads back to them" {
-    assert rolling.export.stamp(80, 60.0, 90.0) == "1.3"
+test "the frames on a sheet each say their own time, which leads back to them" {
+    assert rolling.export.stamp(80, 60.0) == "1.34"
     for fps in [24.0f64, 30.0, 60.0] {
         let last = ""
         for n in 0..200u64 {
-            let said = rolling.export.stamp(n, fps, 1.0)
+            let said = rolling.export.stamp(n, fps)
             assert said != last
             last = said.clone()
             assert std.f64.floor((rolling.numbers.parse(said) ?? -1.0) * fps + 0.001).to_u64() == n

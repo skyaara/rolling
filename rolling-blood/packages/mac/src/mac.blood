@@ -154,6 +154,7 @@ pub extern service C {
     fn sample_bytes(s: Obj) -> Obj = "CMSampleBufferGetDataBuffer"
     fn bytes_length(b: Obj) -> u64 = "CMBlockBufferGetDataLength"
     fn bytes_copy(b: Obj, from: u64, n: u64, to: u64) -> i32 = "CMBlockBufferCopyDataBytes"
+    fn bytes_put(from: u64, b: Obj, at: u64, n: u64) -> i32 = "CMBlockBufferReplaceDataBytes"
     fn buffer_new(alloc: u64, w: u64, h: u64, format: u32, attrs: Obj, out: u64) -> i32 = "CVPixelBufferCreate"
     fn buffer_width(b: Obj) -> u64 = "CVPixelBufferGetWidth"
     fn buffer_height(b: Obj) -> u64 = "CVPixelBufferGetHeight"

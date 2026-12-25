@@ -82,7 +82,7 @@ pub fn frame(cx: f64, cy: f64, zoom: f64, canvas_w: f64, canvas_h: f64) -> View 
 }
 
 /// Where the window sits on the canvas, and pixels per window point.
-@derive(Copy, Show)
+@derive(Copy, Eq, Show)
 pub struct Stage {
     pub x: f64
     pub y: f64

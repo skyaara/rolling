@@ -4,20 +4,12 @@ namespace rolling.scene
 /// How a transition gets under way and comes to rest.
 fn eased(u: f64) -> f64 { std.f64.smoothstep(0.0, 1.0, u) }
 
-/// How long clip `c` takes to come in: what it asks for, as far as it and the one before are long enough.
-fn Scene.joining(s: Scene, c: u64) -> f64 {
-    if c == 0 || c >= s.time.clips.len() || s.time.clips[c].join is .Cut { return 0.0 }
-    let here = s.time.spans[c]
-    let last = s.time.spans[c - 1]
-    std.f64.min(s.time.clips[c].join_time, std.f64.min(here.to - here.from, last.to - last.from) * 0.9)
-}
-
 /// The picture on frame `i`, with one clip taking over from another where they meet.
 fn Scene.joined(
     mut s: Scene, i: u64, t: f64, mut shelf: rolling.reel.Shelf
 ) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } fails { rolling.reel.Unreadable } {
     let c = s.time.pieces[s.time.piece(t)].clip
-    let long = s.joining(c)
+    let long = s.time.joining(c)
     let since = t - s.time.spans[c].from
     let how = s.time.clips[c].join
     if long > 0.0 && since < long && !(how is .Fade) {
@@ -67,7 +59,7 @@ fn Scene.joined(
     let drawn = s.window(i, mut shelf)?
     let bright: f64 = 1.0
     if how is .Fade && long > 0.0 { bright = eased(since / (long / 2.0)) }
-    let next = s.joining(c + 1)
+    let next = s.time.joining(c + 1)
     if next > 0.0 {
         if s.time.clips[c + 1].join is .Fade {
             bright = std.f64.min(bright, eased((s.time.spans[c].to - t) / (next / 2.0)))

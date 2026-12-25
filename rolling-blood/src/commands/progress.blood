@@ -1,0 +1,61 @@
+/// Telling how far something long has got: in a terminal as one line that changes, and anywhere else, as to an
+/// agent, as a line now and then.
+namespace rolling.cli
+
+/// Seconds between two lines.
+const EVERY: f64 = 10.0
+
+struct Progress {
+    /// What is being done, as in "Making film.mp4".
+    what: str
+    live: bool
+    quiet: bool
+    began: f64
+    /// When the last line was said, and how many hundredths were done when anything last was.
+    told: f64
+    shown: u64 = 101
+}
+
+/// Sets off. `quiet` is for when somebody else shows how far it is.
+fn progress(what: str, quiet: bool) -> Progress needs { rolling.mac.C, std.sys.Stdio } {
+    let now = rolling.mac.C.now()
+    let p = Progress { what: what.clone(), live: !quiet && std.sys.Stdio.is_tty(2), quiet, began: now, told: now }
+    if !p.quiet && !p.live { say("$what.") }
+    p
+}
+
+/// How long that is, roughly, as people say it.
+fn about(seconds: f64) -> str {
+    if seconds < 8.0 { return "a few seconds" }
+    if seconds < 55.0 { return "about ${std.f64.ceil(seconds / 5.0).to_u64() * 5} seconds" }
+    let minutes = std.f64.round(seconds / 60.0).to_u64()
+    if minutes < 2 { "about a minute" } else { "about $minutes minutes" }
+}
+
+/// The line to say at a moment when `share` of it is done, or nothing when the last is still new.
+fn Progress.line(mut p: Progress, share: f64, now: f64) -> str {
+    if p.quiet || p.live || now - p.told < EVERY || share >= 1.0 { return "" }
+    p.told = now
+    let done = "${p.what}: ${(share * 100.0).to_u64()}%"
+    // Too little is done to tell from.
+    if share < 0.02 { return "$done." }
+    "$done, ${about((now - p.began) * (1.0 - share) / share)} left."
+}
+
+/// `share` of it is done, from 0 to 1. Answers whether that is another hundredth than before.
+fn Progress.at(mut p: Progress, share: f64) -> bool needs { rolling.mac.C, std.sys.Stdio } {
+    let line = p.line(share, rolling.mac.C.now())
+    if !line.is_empty() { say(line) }
+    let now = (share * 100.0).to_u64()
+    if now == p.shown { return false }
+    p.shown = now
+    if p.live { std.sys.Stdio.write_err_bytes(std.bytes.of_str("\r${p.what}: $now%")) ?? () }
+    true
+}
+
+/// Leaves the terminal's line empty, or as it is when it went wrong.
+fn Progress.over(p: Progress, good: bool) needs { std.sys.Stdio } {
+    if !p.live { return }
+    let blank = std.text.join([" " for _ in 0..p.what.len() + 8], "")
+    std.sys.Stdio.write_err_bytes(std.bytes.of_str(if good { "\r$blank\r" } else { "\n" })) ?? ()
+}
