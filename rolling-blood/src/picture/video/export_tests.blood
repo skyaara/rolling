@@ -1,0 +1,30 @@
+/// Tests of making one video at a time in one place.
+namespace rolling.export
+
+fn refused(to: str) -> str needs { std.sys.Fs } {
+    try {
+        give_back(claim(to)?, to)
+        ""
+    } catch {
+        Failed { why } => why
+    }
+}
+
+test "a video that is being made isn't made a second time meanwhile" {
+    provide { std.sys.Host } {
+        let room = std.r#test.TempDir.with_prefix("twice")?
+        defer room.close() ?? ()
+        let film = std.path.join(room.path(), "film.mp4")
+        let first = claim(film)?
+        assert refused(film) == "film.mp4 is being made already, 0% done."
+        first.reached(40)
+        assert refused(film) == "film.mp4 is being made already, 40% done."
+        // Another one can be made beside it.
+        assert refused(std.path.join(room.path(), "other.mp4")) == ""
+        give_back(move first, film)
+        assert refused(film) == ""
+        // What a crash leaves is nobody's.
+        std.sys.write_text(sign_of(film), "70")?
+        assert refused(film) == "" && std.sys.Fs.list(room.path())?.is_empty()
+    }
+}
