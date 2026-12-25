@@ -23,6 +23,9 @@ pub struct Player {
     pub tall: u64
     pub pixels: Vec<u8>
     drawn: Option<u64>
+    /// The frame whose picture is being read while nothing plays. It is shown even when another is wanted by the
+    /// time it is there, or nothing would be seen while the needle is dragged.
+    sought: Option<u64> = .None
     /// What couldn't be drawn as asked, if anything.
     pub trouble: str
     missing: str
@@ -32,6 +35,8 @@ pub struct Player {
     /// Seconds a moving background has been going, for one that goes on while the video starts over.
     pub flow: Option<f64> = .None
     asked: f64
+    /// Where the speaker was last told to go on from.
+    began: f64 = 0.0
     /// Where the speaker is waiting, ready to go on.
     warmed: f64 = -1.0
     /// When the time was last moved on.
@@ -75,6 +80,7 @@ fn Player.drop_scene(mut p: Player) needs { rolling.mac.C } {
     for s in mut p.scene { s.close() }
     p.scene.clear()
     p.drawn = .None
+    p.sought = .None
 }
 
 /// Reads a shader's file again the next time it is drawn.
@@ -84,7 +90,7 @@ pub fn Player.reload(mut p: Player, shader: str) needs { rolling.mac.C } {
     p.card.forget(shader)
 }
 
-pub fn Player.close(mut p: Player) needs { rolling.mac.C } {
+pub fn Player.close(mut p: Player) needs { rolling.mac.C, std.Unsafe } {
     let _ = rolling.mac.C.get(p.speaker, rolling.mac.C.sel(c"pause"))
     p.drop_scene()
     p.shelf.close()
@@ -145,6 +151,7 @@ fn Player.load(mut p: Player) needs { rolling.mac.C, std.Unsafe } {
         p.point_at(p.at)
         let _ = rolling.mac.C.get(p.speaker, rolling.mac.C.sel(c"play"))
         p.asked = rolling.mac.C.now()
+        p.began = p.at
     }
 }
 
@@ -202,11 +209,15 @@ pub fn Player.play(mut p: Player) needs { rolling.mac.C, std.Unsafe } {
     p.playing = true
     p.asked = rolling.mac.C.now()
     p.went = p.asked
+    p.began = p.at
 }
 
 /// Has the sound ready where the video is, so that nothing waits for it when it starts to play.
 pub fn Player.warm(mut p: Player) needs { rolling.mac.C, std.Unsafe } {
-    if !p.playing { p.shelf.settle() }
+    if !p.playing {
+        p.shelf.settle()
+        p.shelf.welcome(p.edit.clips)
+    }
     if p.playing || p.silent { return }
     if p.at == p.warmed && rolling.sound.stamp(p.edit, p.look) == p.loaded { return }
     p.load()
@@ -236,6 +247,7 @@ pub fn Player.mute(mut p: Player, on: bool) needs { rolling.mac.C, std.Unsafe } 
     p.silent = on
     if on { let _ = rolling.mac.C.get(p.speaker, rolling.mac.C.sel(c"pause")) } else if p.playing { p.sound() }
     p.asked = rolling.mac.C.now()
+    p.began = p.at
 }
 
 /// Gets ready to show a moment soon, so that going there doesn't hold up a frame.
@@ -251,6 +263,7 @@ pub fn Player.seek(mut p: Player, t: f64) needs { rolling.mac.C } {
     if p.playing {
         if !p.silent { p.point_at(p.at) }
         p.asked = rolling.mac.C.now()
+        p.began = p.at
     }
 }
 
@@ -263,9 +276,60 @@ fn kept(at: f64, heard: f64, dt: f64, settled: bool) -> f64 {
     at + dt * std.f64.clamp(1.0 + apart * 2.0, 0.5, 1.5)
 }
 
+/// How far the video goes on ahead of a sound that is to start with it, and after how long it goes on without.
+const LEAD: f64 = 0.35
+const ENOUGH: f64 = 4.0
+
+/// The same when the speaker was told `since` seconds ago to go on from `began`, and its clock says `heard` and
+/// whether it runs. That clock can still be the one from before.
+fn followed(at: f64, began: f64, heard: f64, runs: bool, since: f64, dt: f64) -> f64 {
+    if since > ENOUGH { return if runs { kept(at, heard, dt, true) } else { at + dt } }
+    if !runs { return std.f64.max(at, std.f64.min(at + dt, began + LEAD)) }
+    let arrived = heard > began - 0.1 && heard < at + LEAD
+    kept(at, heard, dt, arrived && since > 0.3)
+}
+
+/// Where the speaker is, and whether it is going. Asking the speaker itself can take half a second while it gets
+/// ready, but its clock always answers.
+fn Player.hears(p: Player) -> (f64, bool) needs { rolling.mac.C } {
+    let item = rolling.mac.C.get(p.speaker, rolling.mac.C.sel(c"currentItem"))
+    let clock = if item.raw == 0 { item } else { rolling.mac.C.get(item, rolling.mac.C.sel(c"timebase")) }
+    if clock.raw == 0 { return (p.began, false) }
+    (rolling.mac.C.time_seconds(rolling.mac.C.clock_time(clock)), rolling.mac.C.clock_rate(clock) != 0.0)
+}
+
+/// Seconds before a cut at which reading on from behind it is begun, and at which it is too late for that.
+const SOON: f64 = 1.5
+const LATE: f64 = 0.05
+
+/// Where the video will next go on from somewhere else in what it plays, as one of its pieces.
+fn turning(c: rolling.clock.Clock, at: f64) -> Option<u64> {
+    let i = c.piece(at) + 1
+    while i < c.pieces.len() && c.pieces[i].at - at < SOON {
+        let was = c.pieces[i - 1]
+        // A few pictures on are read quicker than a reader is started.
+        let gap = c.pieces[i].from - was.to
+        let same = c.clips[was.clip].file == c.clips[c.pieces[i].clip].file
+        if (!same || gap < -0.001 || gap > 0.1) && c.pieces[i].at - at > LATE { return .Some(i) }
+        i += 1
+    }
+    .None
+}
+
+/// Has the picture after the next cut on its way before it is needed.
+fn Player.look_ahead(mut p: Player) needs { rolling.mac.C, std.Unsafe } {
+    let .Some(i) = turning(p.time, p.at) else { return }
+    p.shelf.expect_of(p.time.clips[p.time.pieces[i].clip], p.time.pieces[i].from)
+}
+
+/// Has what takes long done on queues of its own from now on, by `on_read_fn`. Without that, all of it is done
+/// when it is needed.
+pub fn Player.read_behind(mut p: Player, work: u64) { p.shelf.read_behind(work) }
+
 /// Moves the time on while playing.
 pub fn Player.tick(mut p: Player) needs { rolling.mac.C, std.Unsafe } {
     if !p.playing { return }
+    p.look_ahead()
     if p.silent {
         let now = rolling.mac.C.now()
         p.at += std.f64.clamp(now - p.asked, 0.0, 0.1)
@@ -277,13 +341,13 @@ pub fn Player.tick(mut p: Player) needs { rolling.mac.C, std.Unsafe } {
         return
     }
     p.load()
-    let heard = rolling.mac.C.time_seconds(rolling.mac.C.get_time(p.speaker, rolling.mac.C.sel(c"currentTime")))
+    let (heard, runs) = p.hears()
     let now = rolling.mac.C.now()
-    // Just after a jump the player can still say where it was.
-    let settled = now - p.asked > 0.3
-    p.at = std.f64.clamp(kept(p.at, heard, std.f64.clamp(now - p.went, 0.0, 0.1), settled), 0.0, p.time.seconds)
+    let since = now - p.asked
+    let at = followed(p.at, p.began, heard, runs, since, std.f64.clamp(now - p.went, 0.0, 0.1))
+    p.at = std.f64.clamp(at, 0.0, p.time.seconds)
     p.went = now
-    let stopped = settled && rolling.mac.C.get_f32(p.speaker, rolling.mac.C.sel(c"rate")) == 0.0
+    let stopped = since > 0.3 && rolling.mac.C.get_f32(p.speaker, rolling.mac.C.sel(c"rate")) == 0.0
     if stopped || p.at >= p.time.seconds - 0.01 {
         p.at = p.time.seconds
         p.pause()
@@ -312,7 +376,24 @@ fn Player.wanted(mut p: Player, at: f64) -> Option<u64> needs { rolling.mac.C, s
     p.trouble = if p.scene[0].trouble.is_empty() { p.missing.clone() } else { p.scene[0].trouble.clone() }
     let n = std.num.min(due(at * p.look.fps.to_f64(), if p.playing { p.drawn } else { .None }), p.scene[0].frames() - 1)
     // What moves by itself can have moved on where the video hasn't.
-    if p.drawn == Option.Some(n) && p.flow == p.flown { .None } else { .Some(n) }
+    if p.drawn == Option.Some(n) && p.flow == p.flown {
+        p.sought = .None
+        return .None
+    }
+    .Some(n)
+}
+
+/// Which frame to draw when `n` is due.
+fn Player.next(p: Player, n: u64) -> u64 {
+    if p.playing { n } else { std.num.min(p.sought ?? n, p.scene[0].frames() - 1) }
+}
+
+/// Whether the frame that is due can be drawn at once. If not, its picture is being read, and this is asked again.
+pub fn Player.is_ready(mut p: Player) -> bool needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let .Some(due) = p.wanted(p.ahead()) else { return true }
+    let n = p.next(due)
+    p.sought = .Some(n)
+    p.scene[0].is_there(n, p.playing, mut p.shelf)
 }
 
 /// Which frame is due `at` frames into the video, once `last` has been drawn. A screen that shows as
@@ -337,7 +418,9 @@ fn Player.ahead(p: Player) -> f64 { if p.playing { p.at + 0.012 } else { p.at } 
 pub fn Player.start(
     mut p: Player, into: rolling.mac.Obj
 ) -> Option<rolling.scene.Job> needs { rolling.mac.C, std.sys.Fs, std.Unsafe } fails { rolling.reel.Unreadable } {
-    let .Some(n) = p.wanted(p.ahead()) else { return .None }
+    let .Some(due) = p.wanted(p.ahead()) else { return .None }
+    let n = p.next(due)
+    p.sought = .None
     let pool = rolling.mac.C.pool_push()
     defer rolling.mac.C.pool_pop(pool)
     p.scene[0].flow = p.flow

@@ -61,6 +61,7 @@ fn marks(s: State) -> Marks {
 pub fn open(
     take: str, first: str
 ) -> u8 needs {
+    rolling.ahead.Behind
     ui.WindowHost
     ui.MacUnsafeHost
     rolling.mac.C
@@ -70,7 +71,7 @@ pub fn open(
     std.sys.Process
     std.Unsafe
 } {
-    let s = State {}
+    let s = State { reads: rolling.ahead.prepare() }
     wake(mut s, take, first)
     see_version(mut s)
     let still = calm()

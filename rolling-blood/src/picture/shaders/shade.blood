@@ -120,9 +120,34 @@ fn load(id: str) -> (shader.Shader, shader.Schema, Part) needs { std.sys.Fs } fa
         // Its settings are private in what was just made, as of Blood 0.0.22, and are worked out again.
         let whole = shader.assemble(text)
         let before = shader.line_count(whole[0..whole.find(text) ?? 0])
-        (made, shader.derive_schema(text, shader.parse(whole)?, before)?, part)
-    } catch { e => fail Broken { why: "The shader has a mistake: ${e.text()}" } }
+        let schema = shader.derive_schema(text, shader.parse(whole)?, before)?
+        if id.contains("/") { bearable(made, shader.default_values(schema))? }
+        (made, schema, part)
+    } catch {
+        Broken { why } => fail Broken { why }
+        e => fail Broken { why: "The shader has a mistake: ${e.text()}" }
+    }
 }
+
+/// Works out a few points of a shader without the graphics card, which could hang on it, and the whole screen with
+/// that. A loop ends by itself after 256 rounds, but functions can call each other without end, or so often
+/// that even compiling them would take for ever.
+fn bearable(made: shader.Shader, values: Vec<shader.V>) fails { Broken } {
+    let out: Vec<u8> = []
+    try {
+        for t in [0.0f32, 2.0, 11.0] { made.render_cpu(values, 5, 3, t, mut out)? }
+    } catch {
+        e => {
+            // Anything else it says is about numbers, which the graphics card takes as they come.
+            let why = e.text()
+            for w in ["budget exceeded", "nesting limit", "too deep"] {
+                if why.contains(w) { fail Broken { why: "$ENDLESS (${why.trim()})" } }
+            }
+        }
+    }
+}
+
+const ENDLESS: str = "The shader never ends, or works out far too much for one point: look for functions that call each other, and for loops in loops."
 
 /// The text of one that comes with Rolling.
 fn written(id: str) -> Option<str> {
@@ -145,11 +170,12 @@ pub fn part(id: str) -> Part needs { std.sys.Fs } { part_of(source(id) ?? "") }
 
 /// Whether a shader can be used with these settings of its own.
 pub fn suits(id: str, tuned: Vec<rolling.look.Setting>) needs { std.sys.Fs } fails { Broken } {
-    let (_, schema, _) = load(id)?
+    let (made, schema, _) = load(id)?
     let given: Vec<shader.Setting> = [shader.Setting { name: s.name.clone(), value: s.value.clone() } for s in tuned]
-    let _ = shader.bind_values(schema, given, []) catch {
+    let values = shader.bind_values(schema, given, []) catch {
         e => fail Broken { why: "The shader can't use a setting: ${e.text()}" }
     }
+    if id.contains("/") { bearable(made, values)? }
 }
 
 /// How bright the lamp over `blood` is after so long, from 0 to 1: it may flicker for its first

@@ -369,6 +369,8 @@ struct State {
     save_again: f64 = 0.0
     /// Whether nothing of the window can be seen, so nothing needs drawing.
     covered: bool = false
+    /// What starts reading a recording from somewhere else while the window goes on. See `rolling.ahead`.
+    reads: u64 = 0
     /// Whether the window has come up.
     seen: bool = false
     /// When the window was last drawn without anybody touching it.

@@ -220,6 +220,7 @@ fn hello_open(mut s: State, step: u64) needs { rolling.mac.C, std.sys.Env, std.s
     s.picture = ui.ImageId { raw: 0 }
     try {
         let p = rolling.player.open(supplied("bento.take"))?
+        p.read_behind(s.reads)
         p.mute(true)
         p.lay(kit.SEAM)
         s.length = p.track.seconds

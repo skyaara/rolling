@@ -4,6 +4,55 @@ namespace rolling.scene
 /// How a transition gets under way and comes to rest.
 fn eased(u: f64) -> f64 { std.f64.smoothstep(0.0, 1.0, u) }
 
+/// The frame whose picture stays up while the clip on frame `i` comes in over it, when that has still to be drawn.
+fn Scene.unfrozen(s: Scene, i: u64) -> Option<u64> {
+    let fps = s.look.fps.to_f64()
+    let t = i.to_f64() / fps
+    let c = s.time.pieces[s.time.piece(t)].clip
+    let long = s.time.joining(c)
+    if long <= 0.0 || t - s.time.spans[c].from >= long || s.time.clips[c].join is .Fade { return .None }
+    if !s.frozen.is_empty() && s.frozen[0].0 == c { return .None }
+    let first = i
+    while first > 0 && s.time.pieces[s.time.piece((first - 1).to_f64() / fps)].clip == c { first -= 1 }
+    if first > 0 { .Some(first - 1) } else { .None }
+}
+
+/// Draws that one.
+fn Scene.freeze(
+    mut s: Scene, i: u64, mut shelf: rolling.reel.Shelf
+) needs { rolling.mac.C, std.Unsafe } fails { rolling.reel.Unreadable } {
+    let c = s.time.pieces[s.time.piece(i.to_f64() / s.look.fps.to_f64())].clip
+    if !s.frozen.is_empty() && s.frozen[0].0 != c {
+        for f in s.frozen { rolling.mac.C.cf_release(f.1) }
+        s.frozen = []
+    }
+    let .Some(last) = s.unfrozen(i) else { return }
+    let was = s.window(last, mut shelf)?
+    let b = new_buffer(s.w.to_u64(), s.h.to_u64())
+    paint_with(s.context, s.space, was, b, s.w, s.h)
+    s.frozen.push((c, b))
+}
+
+/// Whether frame `n` can be drawn without waiting for a picture. See `Reel.is_there`.
+pub fn Scene.is_there(
+    mut s: Scene, n: u64, playing: bool, mut shelf: rolling.reel.Shelf
+) -> bool needs { rolling.mac.C, std.Unsafe } {
+    let i = std.num.min(n, s.views.len() - 1)
+    if s.unfrozen(i) is .Some(last) {
+        if !shelf.is_there(s.clip_on(last), s.moment(last), playing) { return false }
+        let pool = rolling.mac.C.pool_push()
+        defer rolling.mac.C.pool_pop(pool)
+        // What can't be read is said when the frame itself is drawn.
+        try { s.freeze(i, mut shelf)? } catch { rolling.reel.Unreadable { .. } => return true }
+    }
+    shelf.is_there(s.clip_on(i), s.moment(i), playing)
+}
+
+/// The clip that is on at frame `i`.
+fn Scene.clip_on(s: Scene, i: u64) -> rolling.edit.Clip {
+    s.time.clips[s.time.pieces[s.time.piece(i.to_f64() / s.look.fps.to_f64())].clip].clone()
+}
+
 /// The picture on frame `i`, with one clip taking over from another where they meet.
 fn Scene.joined(
     mut s: Scene, i: u64, t: f64, mut shelf: rolling.reel.Shelf
@@ -13,21 +62,7 @@ fn Scene.joined(
     let since = t - s.time.spans[c].from
     let how = s.time.clips[c].join
     if long > 0.0 && since < long && !(how is .Fade) {
-        // The frame before the join stays up while this clip comes in over it.
-        if s.frozen.is_empty() || s.frozen[0].0 != c {
-            for f in s.frozen { rolling.mac.C.cf_release(f.1) }
-            s.frozen = []
-            let first = i
-            while first > 0 && s.time.pieces[s.time.piece((first - 1).to_f64() / s.look.fps.to_f64())].clip == c {
-                first -= 1
-            }
-            if first > 0 {
-                let was = s.window(first - 1, mut shelf)?
-                let b = new_buffer(s.w.to_u64(), s.h.to_u64())
-                paint_with(s.context, s.space, was, b, s.w, s.h)
-                s.frozen.push((c, b))
-            }
-        }
+        s.freeze(i, mut shelf)?
         let now = rolling.image.crop(s.window(i, mut shelf)?, 0.0, 0.0, s.w, s.h)
         if s.frozen.is_empty() { return now }
         let last = rolling.image.from_buffer(s.frozen[0].1)

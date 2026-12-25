@@ -147,6 +147,8 @@ pub extern service C {
     fn now() -> f64 = "CACurrentMediaTime"
     fn time_make(value: i64, scale: i32) -> Time = "CMTimeMake"
     fn time_seconds(move t: Time) -> f64 = "CMTimeGetSeconds"
+    fn clock_time(clock: Obj) -> Time = "CMTimebaseGetTime"
+    fn clock_rate(clock: Obj) -> f64 = "CMTimebaseGetRate"
     fn time_from(seconds: f64, scale: i32) -> Time = "CMTimeMakeWithSeconds"
 
     fn sample_pts(s: Obj) -> Time = "CMSampleBufferGetPresentationTimeStamp"

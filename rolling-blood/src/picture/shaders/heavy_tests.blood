@@ -1,0 +1,59 @@
+/// Shaders that would hold the graphics card up, and with it the whole screen.
+namespace rolling.shade
+
+const FACE: str = "fn shade(uv: vec2f, px: vec2f) -> vec4f"
+
+/// Loops that take `rounds` rounds, with some work in each.
+fn busy(rounds: u64) -> str {
+    let sum = ["sin(a + uv.x * $i.5) * cos(a - uv.y * $i.25)" for i in 1..21u64]
+    "$FACE { var a = frame.time; for (var i = 0; i < $rounds; i = i + 1) { a = a + ${std.text.join(sum, "; a = a + ")}; } return vec4f(fract(a), uv, 1.0); }"
+}
+
+/// Functions that each call the one before twice.
+fn doubling(deep: u64) -> str {
+    let code = "fn f0(x: f32) -> f32 { return sin(x); }\n"
+    for i in 1..deep { code.push("fn f$i(x: f32) -> f32 { return f${i - 1}(x) + f${i - 1}(x + 1.0); }\n") }
+    "$code$FACE { return vec4f(f${deep - 1}(uv.x)); }"
+}
+
+/// Why a shader isn't taken, or nothing.
+fn refused(dir: str, code: str) -> str needs { rolling.mac.C, std.sys.Fs, std.Unsafe } fails { std.sys.IoError } {
+    let path = "$dir/one.wgsl"
+    std.sys.write_text(path, code)?
+    let c = Card.open()
+    defer c.close()
+    try {
+        suits(path, [])?
+        c.shade(path, [], 64, 36)?.close()
+        ""
+    } catch { Broken { why } => why.clone() }
+}
+
+test "a shader that never ends or is far too heavy is refused, and says why" {
+    provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
+        let room = std.r#test.TempDir.with_prefix("heavy")?
+        defer room.close_quiet()
+        let dir = room.path()
+        // Calling each other in a circle, and so often that compiling it would take for ever.
+        let round = "fn f(x: f32) -> f32 { return g(x); }\nfn g(x: f32) -> f32 { return f(x + 1.0); }\n$FACE { return vec4f(f(uv.x)); }"
+        let a = refused(dir, round)?
+        let b = refused(dir, doubling(30))?
+        assert a.starts_with(ENDLESS) && b.starts_with(ENDLESS)
+        // A loop without an end has one after 256 rounds.
+        assert refused(dir, "$FACE { var a = 0.0; loop { a = a + 0.1; } return vec4f(a); }")? == ""
+        assert refused(dir, "$FACE { var a = 0.0; while (true) { a = a + sin(a); } return vec4f(a); }")? == ""
+        assert refused(dir, busy(8))? == "" && refused(dir, busy(256))?.starts_with(ENDLESS)
+        // One that ends is timed on the graphics card. Nothing is done in no time at all.
+        let path = "$dir/busy.wgsl"
+        std.sys.write_text(path, busy(64))?
+        let c = Card.open()
+        defer c.close()
+        let k = c.kit(path)?
+        c.bears(k, [], 10.0)?
+        let said = try {
+            c.bears(k, [], 0.000001)?
+            ""
+        } catch { Broken { why } => why.clone() }
+        assert said.starts_with("The shader is too heavy")
+    }
+}

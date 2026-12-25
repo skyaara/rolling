@@ -66,3 +66,98 @@ test "a picture that is lent stays as it is until what was drawn from it is fini
         s.close()
     }
 }
+
+test "readers started behind give the same pictures, whether they are there yet, late or not wanted after all" {
+    provide { std.sys.Host, rolling.mac.C, rolling.ahead.Behind, std.Unsafe } {
+        let s = shelf("app/sample.take")?
+        s.read_behind(rolling.ahead.Behind.on_read_fn().raw())
+        let n = s.film.starts.len()
+        for k in 0..18u64 {
+            let to = (k * 37 + 60) % (n - 8)
+            s.film.expect(s.film.starts[to])
+            assert s.film.coming != 0
+            // At once, a little later, or while it goes on from somewhere else, and asked for again meanwhile.
+            if k % 3 == 1 { let _ = rolling.mac.C.usleep(60_000) }
+            if k % 3 == 2 {
+                checked(mut s.film, s.film.starts[(k * 11) % n])?
+                s.film.expect(s.film.starts[to])
+            }
+            let first = if k % 4 == 3 { to + 5 } else { to }
+            for i in first..to + 8 { checked(mut s.film, s.film.starts[i])? }
+            for i in 1..6u64 { checked(mut s.film, s.film.starts[to + 7 - i])? }
+        }
+        // One that is still being started is waited for before what it reads from goes.
+        s.film.expect(s.film.starts[n / 2])
+        assert s.film.coming != 0
+        s.close()
+    }
+}
+
+test "a movie that can't be opened is tried once ahead of time, and leaves the rest alone" {
+    provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
+        let s = shelf("app/sample.take")?
+        let gone = rolling.edit.Clip { from: 0.0, to: 1.0, kind: .Video, file: "not there.mp4" }
+        s.welcome([gone.clone(), rolling.edit.Clip { from: 0.0, to: 1.0 }])
+        assert s.movies.is_empty() && s.welcomed.len() == 1
+        s.welcome([gone.clone()])
+        s.expect_of(gone, 0.5)
+        assert s.welcomed.len() == 1 && s.film.spare.raw == 0
+        s.close()
+    }
+}
+
+test "a reader begins with the picture it was sent to, not with the end of the one before" {
+    provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
+        let s = shelf("app/sample.take")?
+        let n = s.film.starts.len()
+        for k in 0..12u64 {
+            let i = (k * 53 + 61) % n
+            let pool = rolling.mac.C.pool_push()
+            let (r, output) = pictures(s.film, i)?
+            let first = next(output)
+            while first.raw != 0 && rolling.mac.C.sample_image(first).raw == 0 {
+                rolling.mac.C.cf_release(first)
+                first = next(output)
+            }
+            // One that ends there would begin before it, or right on it and be over at once.
+            assert first.raw != 0 && started(first) >= s.film.starts[i]
+            rolling.mac.C.cf_release(first)
+            end(r, output)
+            rolling.mac.C.pool_pop(pool)
+        }
+        s.close()
+    }
+}
+
+test "a picture that isn't there yet is waited for from outside, and then it is the right one" {
+    provide { std.sys.Host, rolling.mac.C, rolling.ahead.Behind, std.Unsafe } {
+        let s = shelf("app/sample.take")?
+        s.read_behind(rolling.ahead.Behind.on_read_fn().raw())
+        let film = rolling.edit.Clip { from: 0.0, to: 1.0 }
+        let n = s.film.starts.len()
+        for k in 0..16u64 {
+            let playing = k % 2 == 1
+            let to = (k * 41 + 90) % (n - 20)
+            // It was on its way to somewhere else, and is asked to look ahead all the while.
+            if k % 3 == 0 { assert !s.is_there(film, s.film.starts[(to + 1200) % n], playing) }
+            let rounds: u64 = 0
+            while !s.is_there(film, s.film.starts[to], playing) {
+                s.expect_of(film, s.film.starts[(to + 700) % n])
+                let _ = rolling.mac.C.usleep(2000)
+                rounds += 1
+                assert rounds < 5000
+            }
+            checked(mut s.film, s.film.starts[to])?
+            // On from there and back again, a picture at a time.
+            for i in 1..5u64 {
+                while !s.is_there(film, s.film.starts[to + i], playing) { let _ = rolling.mac.C.usleep(2000) }
+                checked(mut s.film, s.film.starts[to + i])?
+            }
+            for i in 0..5u64 {
+                while !s.is_there(film, s.film.starts[to + 3 - i], false) { let _ = rolling.mac.C.usleep(2000) }
+                checked(mut s.film, s.film.starts[to + 3 - i])?
+            }
+        }
+        s.close()
+    }
+}
