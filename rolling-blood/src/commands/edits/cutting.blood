@@ -19,8 +19,8 @@ fn cut(
     if w.values.len() == 2 { fail Usage { why: "A cut needs where it starts and where it ends, in seconds." } }
     let parts: Vec<(f64, f64)> = [(end, whole)]
     if w.values.len() >= 3 {
-        let a = ranged(w.values[1], "FROM", 0.0, whole)?
-        let b = ranged(w.values[2], "TO", 0.0, whole)?
+        let a = moment(w.values[1], "The start", whole)?
+        let b = moment(w.values[2], "The end", whole)?
         parts.push((std.f64.min(a, b), std.f64.max(a, b)))
     }
     parts.push((0.0, start))
@@ -43,7 +43,7 @@ fn split(
     mut o: Open, mut w: Words
 ) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { Usage, Oops, std.sys.IoError } {
     w.done()?
-    let t = ranged(w.values[1], "AT", 0.0, o.time.seconds)?
+    let t = moment(w.values[1], "The moment", o.time.seconds)?
     if !o.edit.split(o.time.clip_at(t), o.time.source(t), o.track.seconds) {
         fail Oops { why: "That is too near the end of a clip to part it there." }
     }

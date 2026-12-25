@@ -1,0 +1,32 @@
+/// What the editing commands answer.
+namespace rolling.cli
+
+/// What a command says is wrong, or nothing when it goes through.
+fn refusal(verb: str, mut o: Open, args: Vec<str>) -> str needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } {
+    try {
+        let w = read(args)?
+        if verb == "cut" {
+            cut(mut o, mut w)?
+        } else if verb == "split" {
+            split(mut o, mut w)?
+        } else {
+            merge(mut o, w)?
+        }
+        ""
+    } catch {
+        Usage { why } => why
+        Oops { why } => why
+        std.sys.IoError { .. } => "Couldn't write."
+    }
+}
+
+test "a moment past the end is answered in plain words" {
+    provide { std.sys.Host } {
+        let o = bench(rolling.edit.Edit {})
+        assert refusal("cut", mut o, ["One", "0", "100"]) == "The end has to be between 0 and 20."
+        assert refusal("cut", mut o, ["One", "x", "3"]) == "The start has to be between 0 and 20."
+        assert refusal("split", mut o, ["One", "21"]) == "The moment has to be between 0 and 20."
+        // The end as it is told may be a hair past the real one.
+        assert refusal("cut", mut o, ["One", "5", "20.005"]).is_empty() && o.time.seconds == 5.0
+    }
+}
