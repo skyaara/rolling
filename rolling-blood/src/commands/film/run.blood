@@ -317,6 +317,8 @@ pub fn run(
     // A voice that isn't there is found out now.
     for s in script.steps { if s.does is .Say { let _ = voice_of(s, setup, limits.voice)? } }
     if only_check {
+        // Its windows are compared with the sizes they are filmed at.
+        magnified(mut setup)
         out(rehearsed(script, setup, !ran.asks.is_empty())?)
         return ""
     }

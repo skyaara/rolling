@@ -112,12 +112,23 @@ pub fn Recorder.wonder(
     mut r: Recorder, lane: u64, pid: i32, x: f64, y: f64, down: bool
 ) needs { rolling.mac.C, std.Unsafe } {
     let t = r.clock()
-    if r.asker.answer(t) is .Some(got) {
-        if r.asker.over(got) { r.is_over(got.lane, got.t, got.shape) }
-    }
+    r.hear(t)
     if down { return }
     if r.asker.moved(lane, x, y, t) { r.is_over(lane, t, .Arrow) }
     r.asker.ask(lane, pid, x, y, t)
+}
+
+/// Notes that pointer `lane` is over none of the windows, where it is an arrow.
+fn Recorder.beside(mut r: Recorder, lane: u64, down: bool) needs { rolling.mac.C, std.Unsafe } {
+    let t = r.clock()
+    r.hear(t)
+    if !down && r.asker.left(lane, t) { r.is_over(lane, t, .Arrow) }
+}
+
+/// Takes in the answer that has come, if one has.
+fn Recorder.hear(mut r: Recorder, t: f64) needs { rolling.mac.C, std.Unsafe } {
+    let .Some(got) = r.asker.answer(t) else { return }
+    if r.asker.over(got) { r.is_over(got.lane, got.t, got.shape) }
 }
 
 fn Recorder.is_over(mut r: Recorder, lane: u64, t: f64, shape: rolling.track.Shape) {
@@ -142,7 +153,9 @@ pub fn Recorder.tick(mut r: Recorder) needs { rolling.mac.C, std.Unsafe } {
         r.track.presses.push(rolling.track.Press { t, app })
     }
     r.track.samples.push(rolling.track.Sample { t, x: p.x - r.origin.x, y: p.y - r.origin.y, down })
-    if window_at(r.windows, r.corners, p) is .Some(i) { r.wonder(0, r.windows[i].pid, p.x, p.y, down) }
+    if window_at(r.windows, r.corners, p) is .Some(i) {
+        r.wonder(0, r.windows[i].pid, p.x, p.y, down)
+    } else { r.beside(0, down) }
     if r.listens {
         let now: Vec<u16> = []
         for code in 0..127u16 {
