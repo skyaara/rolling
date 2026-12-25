@@ -12,6 +12,7 @@ pub fn main() -> u8 {
         rolling.capture.Callbacks
         rolling.control.Signals
         rolling.waiting.Watch
+        rolling.ahead.Behind
         rolling.follow.Pixels
         rolling.bar.Native
         rolling.pill.Native

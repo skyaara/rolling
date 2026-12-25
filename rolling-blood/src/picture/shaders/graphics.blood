@@ -16,6 +16,8 @@ pub struct Card {
     smear: rolling.mac.Obj = rolling.mac.NIL
     /// What draws titles, and what lays the welcome's cards, the same.
     letters: rolling.mac.Obj = rolling.mac.NIL
+    /// What carries one clip into the next, the same.
+    cross: rolling.mac.Obj = rolling.mac.NIL
     /// Set when backgrounds are only ever drawn straight into a picture, so none need room of their own.
     pub bare: bool = false
     table: Option<rolling.cards.Table> = .None
@@ -70,6 +72,8 @@ pub fn Card.close(mut c: Card) needs { rolling.mac.C } {
     c.smear = rolling.mac.NIL
     if c.letters.raw != 0 { rolling.mac.C.release(c.letters) }
     c.letters = rolling.mac.NIL
+    if c.cross.raw != 0 { rolling.mac.C.release(c.cross) }
+    c.cross = rolling.mac.NIL
     if c.table is .Some(t) { t.close() }
     c.table = .None
     rolling.mac.C.release(c.context)
@@ -103,7 +107,8 @@ pub fn Card.cross(
     mut c: Card, w: u64, h: u64
 ) -> rolling.cross.Cross needs { rolling.mac.C, std.Unsafe } fails { Broken } {
     if c.device.raw == 0 { fail Broken { why: "This Mac has no graphics card for that." } }
-    rolling.cross.open(c.device, c.queue, w, h)?
+    if c.cross.raw == 0 { c.cross = rolling.cross.pipeline(c.device)? }
+    rolling.cross.open(c.device, c.queue, c.cross, w, h)
 }
 
 /// What draws titles, at one size.
@@ -219,19 +224,84 @@ pub fn Card.dress(
         let all = tuned.filter { s => s.name != "color" }
         all.push(rolling.look.Setting { name: "color", value: kit.hex_text(ink) })
         let made: Option<Vec<u8>> = try { .Some(c.kits[k].pack(all)?) } catch { Broken { .. } => .None }
-        if made is .Some(params) { return Dress { params, beat_at: c.kits[k].beat_at(all) } }
+        if made is .Some(params) {
+            c.bears(k, all)?
+            return Dress { params, beat_at: c.kits[k].beat_at(all) }
+        }
     }
+    c.bears(k, tuned)?
     Dress { params: c.kits[k].pack(tuned)?, beat_at: c.kits[k].beat_at(tuned) }
 }
 
+/// The size of the small picture a shader is tried on, and the most seconds it may take for a full HD one. The whole
+/// screen waits for the graphics card, not only this window.
+const TRIED_W: u64 = 480
+const TRIED_H: u64 = 270
+const MOST: f64 = 0.1
+const TRIES: u64 = 12
+/// How many times over the limit there is no use in trying again.
+const HOPELESS: f64 = 20.0
+
+/// Seconds a shader takes for a full HD picture, going by a small one.
+fn Card.takes(
+    mut c: Card, k: u64, settings: Vec<rolling.look.Setting>, most: f64, w: u64, h: u64
+) -> f64 needs { rolling.mac.C, std.Unsafe } fails { Broken } {
+    let s = c.fitted(k, settings, w, h)?
+    defer s.close()
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let least: f64 = std.f64.INFINITY
+    // A graphics card that had nothing to do is up to four times slower at first, and other work can get in between:
+    // a slow one has more goes, unless it is hopeless.
+    for i in 0..TRIES {
+        let work = rolling.mac.C.get(s.queue, rolling.mac.C.sel(c"commandBuffer"))
+        s.drawn_by(work, i, 2.0 + i.to_f64(), s.under)
+        let _ = rolling.mac.C.get(work, rolling.mac.C.sel(c"commit"))
+        let _ = rolling.mac.C.get(work, rolling.mac.C.sel(c"waitUntilCompleted"))
+        // MTLCommandBufferStatusError: macOS stopped it.
+        if rolling.mac.C.get_u64(work, rolling.mac.C.sel(c"status")) == 5 { return std.f64.INFINITY }
+        let long = rolling.mac.C.get_f64(work, rolling.mac.C.sel(c"GPUEndTime"))
+            - rolling.mac.C.get_f64(work, rolling.mac.C.sel(c"GPUStartTime"))
+        least = std.f64.min(least, long * 1920.0 * 1080.0 / (w * h).to_f64())
+        if least < most || least > most * HOPELESS { break }
+    }
+    least
+}
+
+/// A shader ready to be drawn at one size. One of somebody's own is tried first.
 pub fn Card.shade(
     mut c: Card, id: str, settings: Vec<rolling.look.Setting>, w: u64, h: u64
 ) -> Shade needs { rolling.mac.C, std.sys.Fs, std.Unsafe } fails { Broken } {
     let k = c.kit(id)?
+    c.bears(k, settings)?
+    c.fitted(k, settings, w, h)?
+}
+
+fn Card.bears(
+    mut c: Card, k: u64, settings: Vec<rolling.look.Setting>, most: f64 = MOST
+) needs { rolling.mac.C, std.Unsafe } fails { Broken } {
+    if !c.kits[k].id.contains("/") { return }
+    // On a tiny one first: one that is hopeless would hold the screen up on the other as well.
+    let long = c.takes(k, settings, most * HOPELESS, TRIED_W / 5, TRIED_H / 5)?
+    if long < most * HOPELESS { long = c.takes(k, settings, most, TRIED_W, TRIED_H)? }
+    if long < most { return }
+    let said = if long < 100.0 {
+        "about ${std.f64.round(long * 1000.0).to_u64()} ms"
+    } else {
+        "longer than macOS allows"
+    }
+    fail Broken {
+        why: "The shader is too heavy: a full HD picture takes $said, and ${(most * 1000.0).to_u64()} is the most. Use fewer rounds in its loops, or less in each."
+    }
+}
+
+fn Card.fitted(
+    mut c: Card, k: u64, settings: Vec<rolling.look.Setting>, w: u64, h: u64
+) -> Shade needs { rolling.mac.C, std.Unsafe } fails { Broken } {
     let params = c.kits[k].pack(settings)?
     let textures: Vec<rolling.mac.Obj> = if c.bare { [] } else { [texture(c.device, w, h) for _ in 0..3u64] }
     let s = Shade {
-        id: id.clone()
+        id: c.kits[k].id.clone()
         queue: c.queue
         pipeline: c.kits[k].pipeline
         field: c.kits[k].field
@@ -264,6 +334,19 @@ pub fn Shade.tune(
     mut s: Shade, mut c: Card, settings: Vec<rolling.look.Setting>
 ) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } fails { Broken } {
     let k = c.kit(s.id)?
+    c.bears(k, settings)?
     s.params = c.kits[k].pack(settings)?
     s.beat_at = c.kits[k].beat_at(settings)
+}
+
+/// Compiles all that any video may need, so that macOS has it ready when one does.
+pub fn prepare() needs { rolling.mac.C, std.Unsafe } {
+    let device = graphics()
+    if device.raw == 0 { return }
+    defer rolling.mac.C.release(device)
+    // One that can't be made says why when it is needed.
+    try { rolling.mac.C.release(rolling.cross.pipeline(device)?) } catch { Broken { .. } => () }
+    try { rolling.mac.C.release(rolling.smear.pipeline(device)?) } catch { Broken { .. } => () }
+    try { rolling.mac.C.release(rolling.letters.pipeline(device)?) } catch { Broken { .. } => () }
+    try { rolling.finish.pipes(device)?.close() } catch { Broken { .. } => () }
 }

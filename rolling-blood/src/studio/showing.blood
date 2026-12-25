@@ -83,7 +83,16 @@ fn show_frame(
         s.picture_shape = next.shape
         s.busy = true
     }
-    if s.wall.has_room() && s.player[0].is_behind() { start_frame(mut s, mut r) }
+    if s.wall.has_room() && s.player[0].is_behind() {
+        // A picture that is still being read holds nothing up: the window goes on, and shows it when it is there.
+        if s.player[0].is_ready() {
+            start_frame(mut s, mut r)
+            // The needle can have been dragged on meanwhile, and the next one can be read while this one is drawn.
+            if !s.playing && s.player[0].is_behind() { let _ = s.player[0].is_ready() }
+        } else {
+            s.busy = true
+        }
+    }
     if s.wall.is_busy() { s.busy = true }
 }
 

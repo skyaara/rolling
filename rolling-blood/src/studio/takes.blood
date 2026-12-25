@@ -18,6 +18,7 @@ fn reopen_take(
     try {
         let lost = rolling.take.is_damaged(dir)
         let p = rolling.player.open(dir)?
+        p.read_behind(s.reads)
         if lost { warn(mut s, rolling.take.LOST) }
         s.chosen = dir.clone()
         s.length = std.f64.max(0.05, p.track.seconds)

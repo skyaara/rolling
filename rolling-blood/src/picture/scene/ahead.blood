@@ -1,0 +1,24 @@
+/// Gets ready, on queues of their own, what would hold up the Studio's window at the moment it is needed: small
+/// programs for the graphics card, and reading a recording from somewhere else.
+namespace rolling.ahead
+
+pub extern service Behind {
+    @c_symbol("rolling_prepare") fn on_prepare_fn() -> std.ffi.CFn<fn(u64) -> ()>
+    @c_symbol("rolling_read_ahead") fn on_read_fn() -> std.ffi.CFn<fn(u64) -> ()>
+}
+
+@c_fn("rolling_prepare")
+pub fn on_prepare(nothing: u64) {
+    provide { std.Unsafe, rolling.mac.C } {
+        let pool = rolling.mac.C.pool_push()
+        rolling.image.prepare()
+        rolling.shade.prepare()
+        rolling.mac.C.pool_pop(pool)
+    }
+}
+
+/// Has the graphics card's programs compiled, and returns at once with what `Player.read_behind` takes.
+pub fn prepare() -> u64 needs { rolling.mac.C, Behind } {
+    rolling.mac.C.async(rolling.mac.C.queue_new(c"video.rolling.preparing", 0), 0, Behind.on_prepare_fn().raw())
+    Behind.on_read_fn().raw()
+}

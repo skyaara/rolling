@@ -112,10 +112,16 @@ pub struct Cross {
     h: u64
 }
 
+pub fn pipeline(
+    device: rolling.mac.Obj
+) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } fails { rolling.shade.Broken } {
+    rolling.shade.compile(device, "${rolling.shade.ROOM}\n$CODE", "crossing")?
+}
+
+/// The card keeps `pipeline`.
 pub fn open(
-    device: rolling.mac.Obj, queue: rolling.mac.Obj, w: u64, h: u64
-) -> Cross needs { rolling.mac.C, std.Unsafe } fails { rolling.shade.Broken } {
-    let pipeline = rolling.shade.compile(device, "${rolling.shade.ROOM}\n$CODE", "crossing")?
+    device: rolling.mac.Obj, queue: rolling.mac.Obj, pipeline: rolling.mac.Obj, w: u64, h: u64
+) -> Cross needs { rolling.mac.C } {
     Cross {
         queue
         pipeline
@@ -129,7 +135,6 @@ pub fn open(
 }
 
 pub fn Cross.close(c: Cross) needs { rolling.mac.C } {
-    rolling.mac.C.release(c.pipeline)
     for t in [c.was, c.now] { if t.raw != 0 { rolling.mac.C.release(t) } }
     for t in c.done { if t.raw != 0 { rolling.mac.C.release(t) } }
 }

@@ -51,21 +51,28 @@ pub fn Shade.wear(mut s: Shade, d: Dress) {
 fn Shade.drawn(
     s: Shade, n: u64, t: f64, under: rolling.mac.Obj, k: f64 = 1.0, x: f64 = 0.0, y: f64 = 0.0
 ) -> rolling.mac.Obj needs { rolling.mac.C } {
-    let to = s.textures[n % 3]
-    let (frame, start) = s.told(t, k, x, y)
     let work = rolling.mac.C.get(s.queue, rolling.mac.C.sel(c"commandBuffer"))
-    s.count(work, frame, start)
-    pass_with(
-        work,
-        s.pipeline,
-        to,
-        if s.grid.raw != 0 { [s.grid] } else if under.raw == 0 { [] } else { [under] },
-        frame,
-        s.params,
-        start,
-    )
+    s.drawn_by(work, n, t, under, k, x, y)
     rolling.mac.send(work)
-    to
+    s.textures[n % 3]
+}
+
+/// Adds that to some work, for whoever sends it. A cut has the picture before for both.
+fn Shade.drawn_by(
+    s: Shade, work: rolling.mac.Obj, n: u64, t: f64, under: rolling.mac.Obj, k: f64 = 1.0, x: f64 = 0.0, y: f64 = 0.0
+) needs { rolling.mac.C } {
+    let (frame, start) = s.told(t, k, x, y)
+    s.count(work, frame, start)
+    let from: Vec<rolling.mac.Obj> = if s.grid.raw != 0 {
+        [s.grid]
+    } else if under.raw == 0 {
+        []
+    } else if s.next.raw != 0 {
+        [under, under]
+    } else {
+        [under]
+    }
+    pass_with(work, s.pipeline, s.textures[n % 3], from, frame, s.params, start)
 }
 
 /// What a shader is told of the frame, and where what is drawn of it starts.

@@ -1,28 +1,44 @@
 /// Puts right what macOS leaves on a recorded window: its sharing badge, its round corners and its buttons.
 namespace rolling.image
 
-/// One of the small programs below, made ready the first time it is needed and kept for good:
-/// making one takes longer than drawing with it.
-fn kernel(name: str, code: str) -> rolling.mac.Obj needs { rolling.mac.C } {
+/// The small programs below, by their place among them.
+const PURPLE_AT: u64 = 0
+const LEVEL_AT: u64 = 1
+const SMOKE_AT: u64 = 2
+const MILK_AT: u64 = 3
+
+/// One of the small programs below, made ready the first time any is needed and kept for good: making them takes
+/// far longer than drawing with one, and no longer for all of them than for one.
+fn kernel(which: u64) -> rolling.mac.Obj needs { rolling.mac.C } {
     let kept = rolling.mac.C.get(
         rolling.mac.C.get(rolling.mac.C.class(c"NSThread"), rolling.mac.C.sel(c"currentThread")),
         rolling.mac.C.sel(c"threadDictionary"),
     )
-    let there = rolling.mac.C.with(kept, rolling.mac.C.sel(c"objectForKey:"), rolling.mac.string(name))
-    if there.raw != 0 { return there }
-    let made = rolling.mac.C.with(
-        rolling.mac.C.class(c"CIColorKernel"), rolling.mac.C.sel(c"kernelWithString:"), rolling.mac.string(code)
-    )
-    if made.raw != 0 { rolling.mac.put(kept, name, made) }
-    made
+    let all = rolling.mac.C.with(kept, rolling.mac.C.sel(c"objectForKey:"), rolling.mac.string("rolling kernels"))
+    if all.raw == 0 {
+        all = kernels()
+        if all.raw != 0 { rolling.mac.put(kept, "rolling kernels", all) }
+    }
+    if which < rolling.mac.count(all) { rolling.mac.item(all, which) } else { rolling.mac.NIL }
 }
+
+fn kernels() -> rolling.mac.Obj needs { rolling.mac.C } {
+    rolling.mac.C.with(
+        rolling.mac.C.class(c"CIKernel"),
+        rolling.mac.C.sel(c"kernelsWithString:"),
+        rolling.mac.string("$PURPLE\n$LEVEL\n$SMOKE\n$MILK"),
+    )
+}
+
+/// Makes them ready on whatever thread this is. Once macOS has done that, any other has them in no time.
+pub fn prepare() needs { rolling.mac.C } { let _ = kernels() }
 
 /// Finds macOS's sharing purple, which no window button has, in either kind of colour space.
 const PURPLE: str = "kernel vec4 purple(__sample s) { float v = step(0.28, s.b - s.g) * step(-0.03, s.r - s.g) * step(s.r, 0.62); return vec4(v, v, v, 1.0); }"
 
 /// White when any of `part` is the sharing purple, black when none is, whatever its size.
 fn purple_in(i: rolling.mac.Obj, x: f64, y: f64, w: f64, h: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
-    let kernel = kernel("rolling purple", PURPLE)
+    let kernel = kernel(PURPLE_AT)
     if kernel.raw == 0 { return flood(color(0.0, 0.0, 0.0, 1.0)) }
     let area = rolling.mac.Rect { x, y, w, h }
     let all = rolling.mac.C.with(rolling.mac.C.class(c"NSArray"), rolling.mac.C.sel(c"arrayWithObject:"), i)
@@ -56,7 +72,7 @@ const LEVEL: str = "kernel vec4 level(__sample s, __sample want, __sample have) 
 fn level(
     i: rolling.mac.Obj, like: rolling.mac.Obj, x: f64, y: f64, w: f64, h: f64
 ) -> rolling.mac.Obj needs { rolling.mac.C } {
-    let kernel = kernel("rolling level", LEVEL)
+    let kernel = kernel(LEVEL_AT)
     if kernel.raw == 0 { return i }
     let all = rolling.mac.make(c"NSMutableArray")
     let _ = rolling.mac.C.with(all, rolling.mac.C.sel(c"addObject:"), i)
@@ -118,7 +134,7 @@ pub fn glass(
     let (left, low) = (std.f64.floor(x), std.f64.floor(y))
     let area = rolling.mac.Rect { x: left, y: low, w: std.f64.ceil(w) + 1.0, h: std.f64.ceil(h) + 1.0 }
     let through = crop(blurred(endless(crop(i, area.x, area.y, area.w, area.h)), soft), area.x, area.y, area.w, area.h)
-    let kernel = if dark { kernel("rolling smoke", SMOKE) } else { kernel("rolling milk", MILK) }
+    let kernel = kernel(if dark { SMOKE_AT } else { MILK_AT })
     if kernel.raw == 0 { return through }
     let all = rolling.mac.C.with(rolling.mac.C.class(c"NSArray"), rolling.mac.C.sel(c"arrayWithObject:"), through)
     rolling.mac.C.applied(kernel, rolling.mac.C.sel(c"applyWithExtent:arguments:"), area, all)
