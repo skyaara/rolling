@@ -45,3 +45,34 @@ test "a merge that can't be made says which can" {
         assert refusal("merge", mut o, ["One", "3"]).is_empty() && o.time.clips.len() == 3
     }
 }
+
+/// What is wrong with a background, or nothing.
+fn unfit(v: str) -> str {
+    provide {
+        std.sys.Host, rolling.mac.C, std.Unsafe
+    } {
+        try {
+            let w = Words { values: [], options: [("background", v.clone())] }
+            meant(mut w)?
+            let _ = w.look(rolling.look.Look {})?
+            ""
+        } catch {
+            Usage { why } => why
+            Oops { why } => why
+        }
+    }
+}
+
+test "only a picture that is there can be a background" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("rolling")?
+        let at = dir.path.clone()
+        for f in ["clip.mp4", "wall.png"] { std.sys.write_text(std.path.join(at, f), "x")? }
+        assert unfit(
+            "$at/clip.mp4"
+        ) == "$at/clip.mp4 isn't a picture, so it can't be the background. `rolling help look` says what can."
+        assert unfit("$at/gone.png") == "There's no picture at $at/gone.png."
+        for v in ["$at/wall.png", "sea", "aura", "#112233", "none", "desktop"] { assert unfit(v).is_empty() }
+        dir.close()?
+    }
+}

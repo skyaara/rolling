@@ -214,8 +214,19 @@ fn meaning(
     if name == "join" && v.ends_with(".wgsl") { return from_here(full(v)) }
     // What a look keeps is used from anywhere, so a file is written down whole.
     if name == "background" {
+        // A name is a name, whatever else is called that in this folder.
+        let usual = rolling.look.Look {}
+        if !v.contains("/") && (try usual.set("background", v)).is_ok() { return v.clone() }
         let file = from_here(full(v))
-        return if std.sys.Fs.exists(file) ?? false { file } else { full(v) }
+        if !(std.sys.Fs.exists(file) ?? false) {
+            // One that isn't a path is a name nobody knows, which the look answers with those there are.
+            if !v.contains("/") { return v.clone() }
+            fail Usage { why: "There's no picture at $v." }
+        }
+        if !rolling.take.is_picture(file) {
+            fail Usage { why: "$v isn't a picture, so it can't be the background. `rolling help look` says what can." }
+        }
+        return file
     }
     v.clone()
 }
