@@ -106,10 +106,10 @@ pub fn wiped(i: rolling.mac.Obj, x: f64, y: f64, w: f64, h: f64) -> rolling.mac.
     over(crop(endless(edge), std.f64.floor(x), std.f64.floor(y), std.f64.ceil(w), std.f64.ceil(h)), i)
 }
 
-/// Glass over a frame. What is dark stays as it is, and the lighter it is the more of its light is taken, so
-/// that nothing seen through it is lighter than a dark grey. The other is the same for what is light.
-const SMOKE: str = "kernel vec4 smoke(__sample s) { float m = max(s.r, max(s.g, s.b)); return vec4(s.rgb * min(1.0, 0.045 / (m + 0.035)), 1.0); }"
-const MILK: str = "kernel vec4 milk(__sample s) { vec3 c = 1.0 - s.rgb; float m = max(c.r, max(c.g, c.b)); return vec4(1.0 - c * min(1.0, 0.045 / (m + 0.035)), 1.0); }"
+/// Glass over a frame. Light things seen through it are a dark grey, and dark ones are nearly that too, so that
+/// it can be told from what it covers. Only what is all but black stays as it is. The other is the same for light.
+const SMOKE: str = "kernel vec4 smoke(__sample s) { float m = max(s.r, max(s.g, s.b)); return vec4(s.rgb * 0.046 * m / (m * m + 0.00006), 1.0); }"
+const MILK: str = "kernel vec4 milk(__sample s) { vec3 c = 1.0 - s.rgb; float m = max(c.r, max(c.g, c.b)); return vec4(1.0 - c * 0.046 * m / (m * m + 0.00006), 1.0); }"
 
 /// A part of a frame as it looks through dark or light glass, which softens it too.
 pub fn glass(

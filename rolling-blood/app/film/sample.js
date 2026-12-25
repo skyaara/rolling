@@ -32,7 +32,6 @@ title('A sample, made with Rolling', { ...small, at: 1.1, for: start - 1.2, plac
 title('Now film yours', {
   at: done + 0.9, for: end - 0.9, font: horror, size: 0.17, color: gold, metal: 1, place: '0.5,0.44', enter: 'melt', leave: 'still',
 })
-title('Press New recording, or ask your agent', { ...small, at: done + 1.6, for: end - 1.6, place: '0.5,0.72', leave: 'still' })
 
 // Round the window and back to the front, while it says so.
 camera({ from: keys + 2.4, to: keys + 7, path: '0 front, 1.3 turn=-28 tilt=10 size=0.94, 3.2 turn=26 tilt=14 size=0.94, 4.6 front', through: 'flow' })
@@ -48,7 +47,7 @@ const lines = [
   [keys - 0.5, 'Press a shortcut, and people see which keys.'],
   [keys + 2.8, 'The camera can go round the window in 3D.'],
   [cutAt - 2.3, 'Titles, music, backgrounds and cuts are all on the timeline, to change as you like.'],
-  [done + 1.2, 'Now, film one of yours.'],
+  [done + 1.2, 'Press New recording, or ask your agent.'],
 ]
 for (const [at, text] of lines) say(text, { at, voice: 'af_heart' })
 

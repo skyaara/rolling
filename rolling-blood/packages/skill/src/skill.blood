@@ -21,6 +21,7 @@ video you haven't looked at.
 
 1. Run `rolling check`. If something is off, ask the user to turn it on: you can't. If there is no `rolling`,
    use `~/.local/bin/rolling` or `/Applications/Rolling.app/Contents/MacOS/rolling`.
+   A command that says macOS is asking something waits for the user: tell them, and don't start it again.
 2. Know which app, what it should show, and where the video will be seen. 15 to 40 seconds is enough for most
    things, and one idea to a video. Ask only for what you can't work out.
 3. Everything in the window ends up in the video. Use made-up data, and keep passwords, messages and other

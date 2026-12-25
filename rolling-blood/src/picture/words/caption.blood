@@ -6,7 +6,7 @@ namespace rolling.caption
 struct Box { x: f64, y: f64, w: f64, row: u64 }
 
 /// What words lie on: a plate of their own colour, or a pane of glass that darkens what is behind light
-/// words and lightens what is behind dark ones. Over something that is dark already it can't be seen.
+/// words and lightens what is behind dark ones. Over black it can hardly be seen.
 @derive(Copy)
 enum Pane { None, Dark, Light }
 

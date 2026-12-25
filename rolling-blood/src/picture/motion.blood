@@ -278,8 +278,9 @@ pub fn plan(
             } else {
                 stage.at(z.x, z.y)
             }
-            aim_x = to_x
-            aim_y = to_y
+            let (look_x, look_y) = rolling.camera.filled(to_x, to_y, close, stage, w, h)
+            aim_x = look_x
+            aim_y = look_y
         }
         was_in = is_in
         if leap {

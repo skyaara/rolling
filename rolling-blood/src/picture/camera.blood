@@ -117,6 +117,28 @@ pub fn stage(
     }
 }
 
+/// The most of a view's width that is background on one side of a window it is close to.
+const GUTTER: f64 = 0.06
+
+/// Where to look for `c`, one way across, so that a view `view` long has no more background past the window's
+/// ends than `before` and `after`. A window that is shorter than that is kept in the middle.
+fn along(c: f64, view: f64, from: f64, long: f64, before: f64, after: f64) -> f64 {
+    let low = from - before + view / 2.0
+    let high = from + long + after - view / 2.0
+    if low > high { (low + high) / 2.0 } else { std.f64.clamp(c, low, high) }
+}
+
+/// Where a view `zoom` times closer looks for (`x`, `y`), so that it is filled by the window and not by what is
+/// behind it. Above and below there is as much of that as from further away, since a caption may be there.
+pub fn filled(x: f64, y: f64, zoom: f64, s: Stage, w: f64, h: f64) -> (f64, f64) {
+    let z = std.f64.max(1.0, zoom)
+    let side = std.f64.min(s.x / w, GUTTER) * w / z
+    (
+        along(x, w / z, s.x, s.w, side, side),
+        along(y, h / z, s.y, s.h, s.y / z, (h - s.y - s.h) / z)
+    )
+}
+
 /// The box round one or more points: its left, top, right and bottom.
 fn bounds(points: Vec<(f64, f64)>) -> (f64, f64, f64, f64) {
     let (x0, y0) = points[0]

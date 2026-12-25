@@ -1,0 +1,70 @@
+/// Says so when a command stands still because macOS is asking something, which can be on another screen.
+namespace rolling.waiting
+
+/// What asks the questions a program waits for: about folders and the like, about passwords, and about files that
+/// were downloaded. The one about Accessibility holds nobody up.
+const ASKING: [str; 3] = ["UserNotificationCenter", "SecurityAgent", "CoreServicesUIAgent"]
+
+/// Seconds between looks, and how much of one a program works at least that isn't standing still.
+const ROUND: f64 = 3.0
+const WORK: f64 = 0.15
+
+pub const SAID: str = "macOS is asking something, and this may be waiting for the answer. Look on all of your screens."
+
+pub extern service Watch {
+    @c_symbol("rolling_watch_waiting") fn on_watch_fn() -> std.ffi.CFn<fn(u64) -> ()>
+}
+
+/// Whether a window of `owner`, `w` by `h`, is a question that holds a program up.
+fn is_question(owner: str, w: f64, h: f64) -> bool {
+    if w < 100.0 || h < 60.0 { return false }
+    for a in ASKING { if a == owner { return true } }
+    false
+}
+
+/// Whether macOS has such a question open on any screen.
+fn is_asked() -> bool needs { rolling.mac.C, std.Unsafe } {
+    let all = rolling.mac.C.window_info(1, 0)
+    if all.raw == 0 { return false }
+    defer rolling.mac.C.cf_release(all)
+    let box = rolling.mac.C.calloc(1, 32)
+    defer rolling.mac.C.free(box)
+    let key = rolling.mac.C.sel(c"objectForKey:")
+    for i in 0..rolling.mac.count(all) {
+        let w = rolling.mac.item(all, i)
+        let bounds = rolling.mac.C.with(w, key, rolling.mac.string("kCGWindowBounds"))
+        if bounds.raw == 0 || !rolling.mac.C.rect_from(bounds, box) { continue }
+        let r = rolling.mac.peek<rolling.mac.Rect>(box)
+        let owner = rolling.mac.text(rolling.mac.C.with(w, key, rolling.mac.string("kCGWindowOwnerName")))
+        if is_question(owner, r.w, r.h) { return true }
+    }
+    false
+}
+
+/// Looks now and then, on a queue of its own, until it has said so once. The end of the command ends it.
+@c_fn("rolling_watch_waiting")
+pub fn on_watch(nothing: u64) {
+    provide { std.Unsafe, rolling.mac.C } {
+        let worked = rolling.mac.C.worked()
+        loop {
+            let _ = rolling.mac.C.usleep((ROUND * 1_000_000.0).to_u32())
+            let by_now = rolling.mac.C.worked()
+            let still = (by_now - worked).to_f64() / 1_000_000.0 < WORK
+            worked = by_now
+            if !still { continue }
+            let pool = rolling.mac.C.pool_push()
+            let asked = is_asked()
+            rolling.mac.C.pool_pop(pool)
+            if asked {
+                let line = std.bytes.of_str("$SAID\n")
+                let _ = rolling.mac.C.write_to(2, line, line.len())
+                return
+            }
+        }
+    }
+}
+
+/// Starts looking.
+pub fn watch() needs { rolling.mac.C, Watch } {
+    rolling.mac.C.async(rolling.mac.C.queue_new(c"video.rolling.waiting", 0), 0, Watch.on_watch_fn().raw())
+}
