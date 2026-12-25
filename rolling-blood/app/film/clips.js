@@ -13,7 +13,7 @@ const clips = {
     words('“Film my Sunday ride, and make it look good.”', { y: 0.2, size: 0.036, color: '#F2EFEA' })
     // Each command lights up while what it does is seen beside it.
     code([
-      { text: 'rolling run demo.js', on: [[0.6, 2.9]] },
+      { text: 'rolling run ride.js', on: [[0.6, 2.9]] },
       { text: 'rolling title last "By night" --at 4', on: [[2.9, 4.6]] },
       { text: 'rolling camera last --at 5 --path orbit', on: [[4.6, 6.6]] },
       { text: 'rolling render last', on: [[6.6, 7.9]] },

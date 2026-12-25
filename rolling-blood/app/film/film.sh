@@ -56,7 +56,7 @@ studio() (
   take="$HOME/Documents/Rolling/Longway.take"; support="$HOME/Library/Application Support/Rolling"
   mkdir -p "$HOME/Documents/Rolling" "$support"; cp -R "$raw/hills.take" "$take"
   echo '{"welcomed":true,"zoom":2.0,"folds":["Background"]}' > "$support/settings.json"
-  "$rolling" edit "$take" --do "cut(10.6, video().seconds); zoom({ clicks: 'off' }); zoom({ from: 1.6, to: 4.4, scale: 1.8, x: 240, y: 300 }); look({ shader: 'blood', padding: 0.12 })" >/dev/null
+  "$rolling" edit "$take" --do "const from = Math.max(0.1, video().clicks[0].at - 1.9); cut(from + 10.6, video().seconds); cut(0, from); zoom({ clicks: 'off' }); zoom({ from: 1.6, to: 4.4, scale: 1.8, x: 240, y: 300 }); look({ shader: 'blood', padding: 0.12 })" >/dev/null
   "$rolling" studio >/dev/null 2>&1 & open=$!
   agent=""; trap 'kill $open $agent 2>/dev/null || true' EXIT
   window=""; for n in $(seq 40); do sleep 0.25; window=$("$rolling" windows --json 2>/dev/null | python3 -I -c 'import json,sys
@@ -139,7 +139,7 @@ side="pad=iw+48:ih:0:0:black"; foot="pad=iw:ih+224:0:0:0x$ground"
 for i in 0 2 3 5 6; do join+="[t$i]$side[u$i];"; done
 join+="[u0][t1]hstack=2,$foot,pad=iw:ih+600:0:0:black[x];[u2][u3][t4]hstack=3,$foot,pad=iw:ih+48:0:0:black[y];[u5][u6][t7]hstack=3,$foot[z];[x][y][z]vstack=3,trim=duration=$long,format=yuv420p[v]"
 take="$app/bento.take"; mkdir -p "$take"
-ffmpeg -v error -y "${in[@]}" -filter_complex "$join" -map "[v]" -an -c:v hevc_videotoolbox -q:v "${QUALITY:-62}" -g 60 -tag:v hvc1 -colorspace bt709 -color_primaries bt709 -color_trc bt709 "$take/recording.mov"
+ffmpeg -v error -y "${in[@]}" -filter_complex "$join" -map "[v]" -an -c:v hevc_videotoolbox -q:v "${QUALITY:-52}" -g 60 -tag:v hvc1 -colorspace bt709 -color_primaries bt709 -color_trc bt709 "$take/recording.mov"
 panes=""; for p in "0 0 732" "756 0 732" "0 692 732" "756 692 354" "1134 692 354" "0 1108 354" "378 1108 354" "756 1108 732"; do set -- $p; panes+=",{\"x\":$1.0,\"y\":$2.0,\"w\":$3.0,\"h\":392.0}"; done
 cat > "$take/track.json" <<JSON
 {"app":"Rolling","width":1488.0,"height":1500.0,"seconds":$long.0,"samples":[],"captions":[],"panes":[${panes:1}],"dense":2.0}
