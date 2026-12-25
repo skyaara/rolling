@@ -195,3 +195,55 @@ test "undo says what it took back" {
     now.look.zoom = 3.0
     assert differs(was, mut now) == "the look is as it was"
 }
+
+/// A bench whose recording has clicks, typing and a shortcut in it.
+fn busy(e: rolling.edit.Edit) -> Open {
+    let o = bench(e)
+    for t in [3.0f64, 10.0] {
+        for x in [(t, true), (t + 0.1, false)] {
+            o.track.samples.push(rolling.track.Sample { t: x.0, x: 100.0, y: 100.0, down: x.1 })
+        }
+    }
+    o.track.typing = [14.0, 14.2, 14.4, 17.0]
+    o.track.keys = [rolling.track.Key { t: 19.0, text: "cmd+s" }]
+    o
+}
+
+fn row(o: Open, name: str) -> str {
+    for line in o.drawn() { if line.starts_with(name) { return line.clone() } }
+    ""
+}
+
+test "the timeline tells of zooms nobody placed, and of what was done" {
+    let o = busy(rolling.edit.Edit {})
+    assert row(o, "zooms") == "zooms   on 2 clicks, by itself"
+    let did = row(o, "done")
+    assert did.ends_with("(t typing, s shortcut, c click)")
+    // One letter for each click, each stretch of typing and each shortcut, where it is.
+    let drawn = did[8..did.len()].clone().split("(")[0].clone()
+    assert drawn.byte(o.across(3.0)) == 'c' && drawn.byte(o.across(10.0)) == 'c' && drawn.byte(o.across(14.0)) == 't'
+    assert drawn.byte(o.across(17.0)) == 't' && drawn.byte(o.across(19.0)) == 's'
+    assert drawn.trim().replace(" ", "").len() == 5
+    // A zoom of one's own takes the place of the one it is over.
+    let asked = busy(rolling.edit.Edit { zooms: [rolling.track.Zoom { start: 1.0, end: 7.0 }] })
+    assert row(asked, "zooms").contains("[1 1.7x") && asked.drawn().contains("        on 1 click, by itself")
+    let off = busy(rolling.edit.Edit { auto: false })
+    assert row(off, "zooms").contains("nothing yet")
+    let still = bench(rolling.edit.Edit {})
+    assert row(still, "zooms").contains("nothing yet") && row(still, "done").is_empty()
+    // A second pointer's clicks are among what was done.
+    o.track.others = [
+        rolling.track.Hand {
+            samples: [
+                rolling.track.Sample { t: 8.0, x: 9.0, y: 9.0, down: true }
+                rolling.track.Sample { t: 8.1, x: 9.0, y: 9.0, down: false }
+            ]
+        }
+    ]
+    assert row(o, "done").byte(8 + o.across(8.0)) == 'c'
+    o.track.others = []
+    // What was cut is not told of.
+    assert rolling.clock.cut_out(mut o.edit, 9.0, 20.0, o.track, o.look)
+    o.moved()
+    assert row(o, "zooms") == "zooms   on 1 click, by itself" && row(o, "done").ends_with("(c click)")
+}

@@ -364,7 +364,8 @@ TAKE is a name from the list, a folder, or `last`. `rolling help edit` is about 
 """
 
 const EDIT: str = """
-rolling timeline TAKE                   its timeline, drawn: a row for each kind of thing, more where they overlap
+rolling timeline TAKE                   its timeline, drawn: a row for each kind of thing, more where they
+                                        overlap, and what was clicked, typed and pressed while filming
 rolling edit TAKE [--json]              all that is in it, with numbers, and what was clicked and typed when
 rolling edit TAKE CHANGES.js            many changes at once: all, or none when one can't be made
 rolling edit TAKE --do "title('Hi', { at: 1 })"     the same, typed here; - reads them from another program

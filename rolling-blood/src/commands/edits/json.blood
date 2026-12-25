@@ -109,6 +109,18 @@ fn music_json(o: Open, rows: Vec<Vec<u64>>) -> str {
     joined(some)
 }
 
+/// When each stretch of typing in the video begins. Keys pressed one after the other are one.
+fn Open.typed(o: Open) -> Vec<f64> {
+    let out: Vec<f64> = []
+    let last: f64 = -9.0
+    for k in o.track.typing {
+        if !o.time.shows(k) { continue }
+        if k - last > 1.0 { out.push(o.time.video(k)) }
+        last = k
+    }
+    out
+}
+
 /// What was done while filming, as far as it is in the video, to know where to cut and point.
 fn done_json(o: Open) -> str {
     let t = o.time
@@ -116,15 +128,7 @@ fn done_json(o: Open) -> str {
     let some: Vec<str> = []
     for c in rolling.track.every_click(o.track) { if t.shows(c.click.t) { some.push(click_json(t, c)) } }
     parts.push("\"clicks\":${joined(some)}")
-    some = []
-    let last: f64 = -9.0
-    for k in o.track.typing {
-        if !t.shows(k) { continue }
-        // Keys pressed one after the other are one stretch of typing.
-        if k - last > 1.0 { some.push(round2(t.video(k))) }
-        last = k
-    }
-    parts.push("\"typing_starts\":${joined(some)}")
+    parts.push("\"typing_starts\":${joined([round2(x) for x in o.typed()])}")
     parts.push(
         "\"shortcuts\":${joined([ "{\"at\":${round2(t.video(k.t))},\"keys\":${text_of(k.text)}}" for k in o.track.keys if t.shows(k.t)])}",
     )
