@@ -1,0 +1,69 @@
+/// How finely the metal is drawn, by how well the graphics card keeps up. A desktop starts with all there is to see,
+/// a tablet or a phone with less, and either goes down or up from there. Only the metal and the lights change: the
+/// words, the cards and the buttons are always as sharp as the screen.
+namespace site
+
+/// The most pixels it is ever drawn with, and the most it starts with where there is a finger and not a mouse. The
+/// liquid is soft, so past the first of these nobody can tell.
+const MOST_PIXELS: f32 = 4.2e6
+const FIRST_TOUCH: f32 = 1.6e6
+/// It is judged by so many pictures at a time, and each step is this much of the last, or less where the card is far
+/// behind. The first rounds are not judged, while the page is still being fetched and the card has yet to get its
+/// shaders ready.
+const JUDGED: u32 = 16
+const SETTLES: u32 = 4
+const STEP: f32 = 0.84
+/// Never coarser than this many pixels to a point, or the headings would show it.
+const COARSEST: f32 = 1.0
+
+/// `fine` is how much of the full sharpness it has, and `most` how much it may have, which is less once more was tried
+/// and was too much. The rest is of the pictures it is being judged by: how many, how many of them were late, the
+/// least the card took over one, how many rounds there have been, and how many in a row were hard or easy.
+@derive(Copy)
+pub struct Pace { fine: f32 = 0.0, most: f32 = 1.0, seen: u32 = 0, late: u32 = 0, least: f32 = NOT_TOLD, rounds: u32 = 0, hard: u32 = 0, easy: u32 = 0 }
+const NOT_TOLD: f32 = 1000.0
+
+fn full(s: Page, dense: f32) -> f32 { std.f32.min(std.f32.min(dense, 2.0), std.f32.sqrt(MOST_PIXELS / std.f32.max(s.w * s.h, 1.0))) }
+
+/// How many pixels to a point it is drawn with, on a screen that has `dense`.
+pub fn sharp_of(mut s: Page, dense: f32, touch: bool) -> f32 {
+    let all = full(s, dense)
+    if s.pace.fine <= 0.0 { s.pace.fine = if touch { std.f32.min(1.0, std.f32.sqrt(FIRST_TOUCH / std.f32.max(s.w * s.h * all * all, 1.0))) } else { 1.0 } }
+    std.f32.min(all, std.f32.max(all * s.pace.fine, COARSEST))
+}
+
+/// Takes note of a picture that came `gap` milliseconds after the one before, and of how long the card took over one
+/// where it has newly said, or else nothing. Says whether it is to be drawn more or less finely from here.
+pub fn paced(mut s: Page, gap: f32, took: f32, sharp: f32, dense: f32) -> bool {
+    // The page was out of sight.
+    if gap > 250.0 { return false }
+    s.pace.seen += 1
+    if gap > 25.0 { s.pace.late += 1 }
+    if took > 0.0 { s.pace.least = std.f32.min(s.pace.least, took) }
+    if s.pace.seen < JUDGED { return false }
+    let late = s.pace.late * 4 >= JUDGED
+    let least = s.pace.least
+    s.pace.seen = 0
+    s.pace.late = 0
+    s.pace.least = NOT_TOLD
+    if s.pace.rounds < SETTLES { s.pace.rounds += 1 }
+    if s.pace.rounds < SETTLES || least == NOT_TOLD { return false }
+    // What is late while the card has little to do is not the card's doing, and a coarser picture would not help.
+    if (late && least > 8.0) || least > 24.0 {
+        s.pace.easy = 0
+        // Twice in a row, as something else may only have wanted the card for a moment.
+        s.pace.hard += 1
+        if s.pace.hard < 2 || sharp <= COARSEST { return false }
+        s.pace.hard = 0
+        // What the card has to do goes by the square of this.
+        s.pace.fine *= std.f32.clamp(std.f32.sqrt(8.0 / least), 0.6, STEP)
+        s.pace.most = s.pace.fine
+        return true
+    }
+    s.pace.hard = 0
+    s.pace.easy = if !late && least < 5.0 { s.pace.easy + 1 } else { 0 }
+    if s.pace.easy < 10 || s.pace.fine >= s.pace.most || sharp >= full(s, dense) { return false }
+    s.pace.easy = 0
+    s.pace.fine = std.f32.min(s.pace.fine / STEP, s.pace.most)
+    true
+}

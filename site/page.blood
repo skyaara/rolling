@@ -50,6 +50,8 @@ pub struct Page {
     glow: [f32; 6] = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
     tube: Tube = Tube {}
     painted: Painted = Painted {}
+    /// How finely the metal is drawn. See pace.blood.
+    pace: Pace = Pace {}
     /// The tube breaking, its pieces and its sparks, and where they were last painted. See smash.blood.
     smash: Smash = Smash {}
     shards: Vec<Bit>

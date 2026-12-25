@@ -6,12 +6,13 @@ namespace site
 pub struct Pour { at: f32 = 0.0, rate: f32 = 0.0, on: bool = false }
 
 /// How many numbers the shader is told, and where each part of them starts.
-pub const TOLD: u64 = 1048
+pub const TOLD: u64 = 1052
 const WORDS: u64 = 16
 const LEVELS: u64 = 28
 const BUTTONS: u64 = 40
 const CARDS: u64 = 44
-/// The last three cards, for which there is no room by the rest.
+/// The last three cards and the footer, for which there is no room by the rest, and then the download button at the
+/// top right, where there is a tube beside it to light it.
 const SPARE: u64 = 1036
 const POOLS: u64 = 84
 const STREAMS: u64 = 196
@@ -158,6 +159,13 @@ pub fn look(mut s: Page, now: f64, sharp: f32, mut out: [f32]) -> u32 {
         out[at + 1] = y
         out[at + 2] = c.w
         out[at + 3] = c.h
+    }
+    if s.tube.long > 0.0 && s.down < 80.0 {
+        let c = download_at(s, p)
+        out[SPARE + 12] = c.x
+        out[SPARE + 13] = c.y - s.down
+        out[SPARE + 14] = c.w
+        out[SPARE + 15] = c.h
     }
     pools(Pools { aside, size: large, edge_x: edge, edge_y: s.h / least / 2.0 }, s.flow, mut out, POOLS)
 
