@@ -146,7 +146,11 @@ const look = (t, all, what) => {
 const find = t => look(t, false, 'find')[0] || null
 
 give({
-  app: (name, o) => { if (!first) first = (o && o.name) || name; setup({ apps: [{ app: text(name, 'app'), ...o }] }) },
+  app: (name, o) => {
+    if (typeof o === 'string') throw new Error("app takes one name. For several, it's apps('" + name + "', '" + o + "')")
+    if (!first) first = (o && o.name) || name
+    setup({ apps: [{ app: text(name, 'app'), ...o }] })
+  },
   apps: (...names) => { for (const n of names.flat()) G.app(n) },
   render: o => setup({ render: o }),
   set: o => setup(o),

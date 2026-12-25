@@ -286,7 +286,7 @@ pub fn steer(mut cams: Vec<rolling.edit.Cam>, t: f64, words: Vec<Said>) fails { 
         fail Bad { why: "Say where the camera goes: ${names()}, turn=20 tilt=10, a path, or out." }
     }
     let read_route = if route.is_empty() { Route { stops: [], timed: false } } else { read(route, pose)? }
-    if out && (some || !route.is_empty()) { fail Bad { why: "`camera out` goes back, so it takes no place to go." } }
+    if out && (some || !route.is_empty()) { fail Bad { why: "Going back to the front takes no place to go." } }
     let whole = if route.is_empty() { 0.0 } else if long > 0.0 { long } else { read_route.usual() }
     if !route.is_empty() { next.path = read_route.fitted(whole)? }
     stop(mut cams, t)

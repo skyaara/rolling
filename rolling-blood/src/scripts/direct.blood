@@ -269,7 +269,9 @@ pub fn place(
             setup.gap,
         )
         if all.w > own.w + 1.0 || all.h > own.h + 1.0 {
-            fail Lost { why: "Those windows don't fit on the screen together. Try fewer, or `layout grid`." }
+            fail Lost {
+                why: "Those windows don't fit on the screen together. Try fewer, smaller ones with `size`, or set({ layout: 'grid' })."
+            }
         }
         for i in 0..n {
             rolling.ax.move_to(

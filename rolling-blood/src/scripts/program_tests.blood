@@ -120,6 +120,7 @@ test "scripts share functions and lists" {
 test "what is wrong with a program, and where" {
     provide { std.sys.MemFs, std.sys.Clock.Fixed } {
         assert told("app('A')\n\nclik('x')") == "3! there's no step called clik. Did you mean click?"
+        assert told("app('A', 'B')") == "1! app takes one name. For several, it's apps('A', 'B')"
         assert told("app('A')\nlet b = = 3").starts_with("2! ")
         assert told("app('A')\nclick('x')\nset({ fps: 30 })").starts_with(
             "3! how it is filmed is set before the first step"
