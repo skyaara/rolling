@@ -73,9 +73,14 @@ pub struct Pane { pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
 @derive(std.Json)
 pub struct Path { pub samples: Vec<Sample> }
 
+/// What the button was pressed on: the app, and what the thing is called there when that is known. Never what
+/// somebody typed.
+@derive(Eq, Show, std.Json)
+pub struct Press { pub t: f64, pub app: str, pub label: str = "", pub role: str = "" }
+
 /// Another pointer, when several things were done at once.
 @derive(std.Json)
-pub struct Hand { pub samples: Vec<Sample> }
+pub struct Hand { pub samples: Vec<Sample>, pub presses: Vec<Press> = [] }
 
 @derive(std.Json)
 pub struct Track {
@@ -84,6 +89,8 @@ pub struct Track {
     pub height: f64
     pub seconds: f64
     pub samples: Vec<Sample>
+    /// What the first pointer pressed, in order.
+    pub presses: Vec<Press> = []
     pub captions: Vec<Caption>
     pub keys: Vec<Key> = []
     /// When something was typed, though never what.
@@ -194,6 +201,33 @@ pub fn presses(t: Track, samples: Vec<Sample>) -> Vec<Click> {
             last = 0
         }
         was = s.down
+    }
+    out
+}
+
+/// A click, and what it was on.
+pub struct Clicked { pub click: Click, pub on: Press }
+
+/// Each click of every pointer there was, in order.
+pub fn every_click(t: Track) -> Vec<Clicked> {
+    let out = clicked(t, t.samples, t.presses)
+    for h in t.others { for c in clicked(t, h.samples, h.presses) { out.push(c.clone()) } }
+    out.sort_by { a, b =>
+        if a.click.t < b.click.t { .Less } else if a.click.t > b.click.t { .Greater } else { .Equal }
+    }
+    out
+}
+
+/// How long pressing something may take, from when it is noted to when the button counts as down.
+const PRESSING: f64 = 2.0
+
+fn clicked(t: Track, samples: Vec<Sample>, notes: Vec<Press>) -> Vec<Clicked> {
+    let out: Vec<Clicked> = []
+    for c in presses(t, samples) {
+        // The app is known anyway when there is only one.
+        let on = Press { t: c.t, app: if t.app.contains(", ") { "" } else { t.app.clone() } }
+        for n in notes { if n.t <= c.t && n.t > c.t - PRESSING { on = n.clone() } }
+        out.push(Clicked { click: c, on })
     }
     out
 }
