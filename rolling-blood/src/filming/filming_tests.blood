@@ -331,6 +331,47 @@ test "a label is told on one line, and cut between letters when it is long" {
     assert long.ends_with("é…") && long.len() < 90
 }
 
+fn a_thing(role: str, label: str) -> Thing {
+    Thing {
+        role: role.clone()
+        label: label.clone()
+        value: ""
+        id: ""
+        place: rolling.mac.Rect { x: 0.0, y: 0.0, w: 9.0, h: 9.0 }
+    }
+}
+
+test "the names closest to one that isn't there come first" {
+    let names: Vec<str> = ["Open", "Save all", "Cancel", "Sava", "save", "Save", "", "Share", "Save all"]
+    assert closest("Save", names, 3) == ["save", "Save", "Save all"]
+    assert closest("Svae", ["Open", "Cancel", "Save"], 1) == ["Save"]
+    // A letter alone is in nearly everything.
+    assert closest("Save", ["a", "Sove"], 1) == ["Sove"]
+    assert closest("Save", [], 3).is_empty()
+    assert closest("Save", [std.text.join(["Save it" for _ in 0..20], " "), "Open"], 3) == ["Open"]
+}
+
+test "what isn't found is answered with what there is" {
+    let all: Vec<Thing> = [
+        a_thing("Button", "Save as"), a_thing("StaticText", "Saved"), a_thing("MenuButton", "Share"), a_thing(
+            "Button", "Go"
+        )
+    ]
+    assert instead(
+        Wanted { text: "Sav as" }, all
+    ) == " The closest names there are \"Save as\", \"Saved\" and \"Share\"."
+    // Of the kind that was asked for, when there are any.
+    assert instead(
+        Wanted { text: "Shar", role: "button" }, all
+    ) == " The closest names there are \"Save as\" and \"Go\"."
+        || instead(
+        Wanted { text: "Shar", role: "button" }, all
+    ) == " The closest names there are \"Go\" and \"Save as\"."
+    assert instead(Wanted { text: "Share", role: "button" }, all) == " There is one, but its role is MenuButton."
+    assert instead(Wanted { text: "Go", index: 1 }, all) == " There is only one."
+    assert instead(Wanted { text: "Go" }, []).is_empty() && instead(Wanted { role: "slider" }, all).is_empty()
+}
+
 /// What is kept of a recording.
 namespace rolling.track
 

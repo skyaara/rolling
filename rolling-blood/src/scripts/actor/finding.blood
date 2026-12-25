@@ -57,9 +57,16 @@ fn seek(s: Stage, mut a: Act, first: bool, t: f64) -> bool needs { rolling.mac.C
     // Apps take time to show things, so it gets a few seconds.
     a.looked = s.r.clock()
     if a.looked - a.began > 3.0 {
-        fail Stuck { why: "Couldn't find anything ${what.name()} in ${s.cast[a.who].name}." }
+        fail Stuck {
+            why: "Couldn't find anything ${what.name()} in ${s.cast[a.who].name}.${instead(s, a.who, what.what)}"
+        }
     }
     false
+}
+
+/// What an app has that comes closest to what isn't there. Only asked once a script has failed, so it may take a moment.
+fn instead(s: Stage, who: u64, what: rolling.ax.Wanted) -> str needs { rolling.mac.C, std.Unsafe } {
+    rolling.ax.instead(what, rolling.ax.list(s.cast[who].window, 2.0))
 }
 
 /// Waits for something to be there, to go, or to say what it should.
@@ -81,7 +88,7 @@ fn await_it(s: Stage, mut a: Act, t: f64) -> bool needs { rolling.mac.C, std.Uns
             why: if a.step.gone {
                 "Something $name was still there after ${lasting(a.step.timeout)}."
             } else if a.step.value.is_empty() {
-                "Nothing $name appeared within ${lasting(a.step.timeout)}."
+                "Nothing $name appeared within ${lasting(a.step.timeout)}.${instead(s, a.who, a.step.at.what)}"
             } else {
                 "What is $name didn't come to say ${a.step.value} within ${lasting(a.step.timeout)}."
             }

@@ -50,6 +50,9 @@ and its video.
   `if (has('Error')) click('OK')`, `read('Total')`.
 - To do the clicking yourself: `rolling record APP`, act, then `rolling stop`. `--capture display` films
   everything on the screen, so tell the user first.
+- When a step can't be done, it says which line, what in the app comes closest, and where a picture of that moment
+  is. Read that picture before you film again.
+- It says how sharp and how smooth the film came out. When it warns you, do what it says and film again.
 - One recording is made at a time. `rolling status --json` says whether one is.
 
 # Look

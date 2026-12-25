@@ -1,6 +1,27 @@
 /// Tests of the small pictures for lists and the timeline.
 namespace rolling.stills
 
+test "the picture at a moment is saved whole, and is the one the movie shows then" {
+    provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
+        let track = rolling.take.load("app/sample.take")?
+        let d = std.r#test.TempDir.with_prefix("moment")?
+        let film = rolling.take.movie("app/sample.take")
+        let to = std.path.join(d.path(), "a.png")
+        assert moment(film, 1.5, to)
+        let size = rolling.image.extent(rolling.image.upright(to))
+        // As many pixels as were filmed, not a small one.
+        assert size.w >= track.width && size.h >= track.height
+        let first = std.sys.Fs.read(to) ?? []
+        assert moment(film, track.seconds - 0.5, to)
+        assert first.len() > 0 && first != (std.sys.Fs.read(to) ?? [])
+        // Without a movie no file is made.
+        let none = std.path.join(d.path(), "none.png")
+        assert !moment("/no such film.mov", 1.0, none)
+        assert !(std.sys.Fs.exists(none) ?? true)
+        d.close()?
+    }
+}
+
 test "small pictures ordered from the background are the same as those made here" {
     provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
         let d = std.r#test.TempDir.with_prefix("faces")?

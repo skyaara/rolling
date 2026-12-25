@@ -27,6 +27,23 @@ fn nearest(maker: rolling.mac.Obj, t: f64) -> rolling.mac.Obj needs { rolling.ma
     )
 }
 
+/// Saves the picture a movie shows at `t`, whole, as a PNG. `false` when it couldn't be.
+pub fn moment(movie: str, t: f64, to: str) -> bool needs { rolling.mac.C, std.Unsafe } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    // 0 is as large as it is.
+    let from = maker(movie, 0.0)
+    defer rolling.mac.C.release(from)
+    // The very one, not the nearest that is quick to get.
+    for name in [c"setRequestedTimeToleranceBefore:", c"setRequestedTimeToleranceAfter:"] {
+        rolling.mac.C.set_time(from, rolling.mac.C.sel(name), rolling.mac.C.time_make(0, 1))
+    }
+    let one = nearest(from, t)
+    if one.raw == 0 { return false }
+    defer rolling.mac.C.drop_still(one)
+    rolling.image.written(one, to)
+}
+
 /// How much of the top is left out: a window's title bar, where macOS draws its own mark while it's
 /// being filmed.
 const ABOVE: f64 = 0.065

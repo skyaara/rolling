@@ -75,7 +75,7 @@ pub fn read(args: Vec<str>) -> Words fails { Usage } {
 }
 
 /// How many letters have to change to make one word the other.
-fn apart(a: str, b: str) -> u64 {
+pub fn apart(a: str, b: str) -> u64 {
     let row: Vec<u64> = [i for i in 0..b.len() + 1]
     for i in 0..a.len() {
         let last = row[0]

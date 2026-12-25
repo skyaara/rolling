@@ -75,6 +75,12 @@ test "it says how sharp and smooth a film came out, and what to do when it is to
     assert rolling.cli.came_out(3136, 2016, 1568.0, 60.0, 120, true).len() == 1
 }
 
+test "a script that couldn't go on says where to see why" {
+    assert rolling.cli.stuck("Line 4: No.", "/r/A.take", "/r/A.take/stuck.png")
+    == "Line 4: No. A picture of that moment is at /r/A.take/stuck.png. What was filmed is in /r/A.take."
+    assert rolling.cli.stuck("Line 4: No.", "/r/A.take", "") == "Line 4: No. What was filmed is in /r/A.take."
+}
+
 test "the border hugs a window, and moves inside one that fills the screen" {
     let screen = rolling.mac.Rect { x: 0.0, y: 0.0, w: 1470.0, h: 956.0 }
     let (a, inside) = rolling.ring.outside(rolling.mac.Rect { x: 200.0, y: 100.0, w: 900.0, h: 600.0 }, screen)

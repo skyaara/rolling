@@ -268,6 +268,11 @@ fn perform_script(
     (trouble, whole)
 }
 
+/// What to say when a script couldn't go on: why, where there is a `picture` of that moment, and where the film is.
+pub fn stuck(trouble: str, dir: str, picture: str) -> str {
+    "$trouble ${if picture.is_empty() { "" } else { "A picture of that moment is at $picture. " }}What was filmed is in $dir."
+}
+
 /// Films while a script does the work, then makes the video.
 pub fn run(
     mut w: Words, text: str, path: str, status: str
@@ -352,6 +357,8 @@ pub fn run(
     // The movie is finished even if the script gets stuck, so the take can be watched.
     let (trouble, whole) = perform_script(mut stage, mut script, mut program, mut ran, limits.voice, early, dir)
     stage.close()
+    let seen = stage.r.track.samples.len()
+    let failed = if seen > 0 { stage.r.track.samples[seen - 1].t } else { 0.0 }
     let away = stage.r.away
     let odd = stage.r.odd.clone()
     stage.r.until = stage.guard.lasted()
@@ -367,7 +374,11 @@ pub fn run(
     if !trouble.is_empty() {
         // The pill says it without the path, which nobody could read off it.
         rolling.control.announce("$trouble What was filmed is saved.", true)
-        fail Oops { why: "$trouble What was filmed is in $dir." }
+        let picture = std.path.join(dir, "stuck.png")
+        // What comes last may not have got into the movie any more.
+        let shown = rolling.stills.moment(rolling.take.movie(dir), failed, picture)
+            || rolling.stills.moment(rolling.take.movie(dir), failed - 0.2, picture)
+        fail Oops { why: stuck(trouble, dir, if shown { picture } else { "" }) }
     }
     // Half a script is not what was asked for, unless whoever asked stopped it. The Studio shows what there is.
     if !whole && !watched && !ended.is_empty() && ended != BY_YOU {

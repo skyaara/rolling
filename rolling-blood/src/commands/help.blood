@@ -147,6 +147,9 @@ It can look at the app while it is filmed, and decide by what is there:
 `check` can only go as far as the first of these. What `say` is given after one may not be known before
 filming, so it is spoken then, with a short wait. A line written out in full never waits.
 
+A step that can't be done ends the script. It says which line, what in the app comes closest to what wasn't found,
+and where there is a picture of that moment. What was filmed until then is kept.
+
 Changing a recording: every change in `rolling help edit` is a function with the same name and options,
 options last: cut split merge add zoom track camera title caption say music beat look change move copy
 remove. What puts something in gives it back, to go on with, whatever its number becomes:
