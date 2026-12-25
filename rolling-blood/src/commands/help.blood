@@ -252,7 +252,8 @@ rolling caption TAKE FILE --from-sound --with elevenlabs [--at 0]    or in anoth
 ElevenLabs is a paid service. Rolling sends it only the sound, or the words, of a command that names
 it or a voice of its (`eleven:...`), or that speaks when the voice you chose in Settings is one of its.
 
-rolling sync TAKE                       listens to the video, and checks each line and the subtitles
+rolling sync TAKE [VIDEO]               listens to the last video made of it, and checks each line and the
+                                        subtitles
 rolling sync TAKE --preview             the same for what the Studio plays, word by word
 rolling sync TAKE --preview --stills FOLDER   also saves a picture of each caption
 

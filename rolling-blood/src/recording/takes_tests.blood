@@ -79,3 +79,26 @@ test "a recording that isn't finished is kept apart" {
         assert rolling.library.list("/r", []).len() == 2 && rolling.library.unfinished("/r").is_empty()
     }
 }
+
+test "the last video of a take is found wherever it went" {
+    provide { std.sys.Host } {
+        let room = std.r#test.TempDir.with_prefix("went")?
+        defer room.close() ?? ()
+        let dir = std.path.join(room.path(), "Demo.take")
+        std.sys.Fs.make_dir_all(dir)?
+        assert rolling.library.last_made(dir) == ""
+        let film = std.path.join(room.path(), "film.mp4")
+        std.sys.write_text(film, "a film")?
+        rolling.library.went(dir, film)
+        assert rolling.library.last_made(dir) == film
+        // Gone since, or made beside the take after that.
+        let own = std.path.join(room.path(), "Demo.mp4")
+        std.sys.write_text(own, "a film")?
+        assert rolling.library.last_made(dir) == film
+        std.sys.Fs.remove(film)?
+        assert rolling.library.last_made(dir) == own
+        std.sys.write_text(film, "a film")?
+        rolling.library.went(dir, "")
+        assert rolling.library.last_made(dir) == own
+    }
+}

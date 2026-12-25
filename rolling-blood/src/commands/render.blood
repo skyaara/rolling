@@ -66,6 +66,7 @@ fn rendered(
     }
     told.over(true)
     if !soft.is_empty() { say(soft) }
+    rolling.library.went(dir, if to.is_empty() { "" } else { from_here(to) })
     rolling.words.save(place, track, edit, look)?
     // Subtitles from the last time would no longer match. Beside a video put elsewhere they may be someone's own.
     if to.is_empty() && rolling.words.cues(track, edit, look).is_empty() { rolling.words.clear_away(place) }
@@ -198,11 +199,18 @@ pub fn sync(
     if preview && w.values.len() > 1 {
         fail Usage { why: "--preview checks what the Studio plays, so it takes no video." }
     }
-    let video = if preview { "" } else if w.values.len() > 1 { full(w.values[1]) } else { rolling.library.made(dir) }
+    let video = if preview {
+        ""
+    } else if w.values.len() > 1 {
+        full(w.values[1])
+    } else {
+        rolling.library.last_made(dir)
+    }
     let look = w.look(rolling.take.look(dir))?
     if !preview && (video.is_empty() || !(std.sys.Fs.exists(video) ?? false)) {
         fail Oops { why: "There's no video to check yet. `rolling render ${w.values[0]}` makes it." }
     }
+    if !preview { say("Listening to $video") }
     let track = loaded(dir)?
     let edit = rolling.take.edit(dir, track)
     let time = rolling.clock.of(track, edit, look)
