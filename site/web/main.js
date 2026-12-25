@@ -6,7 +6,7 @@ import { load, renderer } from './ui/render.js'
 import { semantics, ensureOverlayCanvases, ensureHostStyle } from './ui/host.js'
 import { liquid } from './liquid.js'
 
-const SCROLLED = 100, TOOK = 101, TOLD = 1048
+const SCROLLED = 100, TOOK = 101, TOLD = 1052, TUBE = 12
 // The pictures by their numbers, after the clips: the icon twice, and then these, past them an arrow each, and
 // then the dots under each link that leads to another site.
 const SIGN = 19, ICON = 20, MARKS = ['claude', 'codex', 'opencode', 'grok', 'cursor', 'github', 'x']
@@ -15,15 +15,20 @@ const HOME = 40, PLAIN = 7, TITLE = 8
 const el = id => document.getElementById(id)
 const page = el('page'), access = el('access'), back = el('back'), labels = el('labels'), clips = el('clips')
 const still = matchMedia('(prefers-reduced-motion: reduce)')
+// A finger, and so a phone or a tablet.
+const touch = matchMedia('(hover: none) and (pointer: coarse)').matches
 
 async function run() {
+  // Nothing on this page lies over the rest of it, and two more layers as large as the window would each cost as much as
+  // any other, so there are none.
   const { overlayBack, overlayLabels, accessOverlay } = ensureOverlayCanvases(page, access)
+  overlayBack.remove(); overlayLabels.remove()
   ensureHostStyle()
   // The page can do without its own font, and does not wait long for it.
   const face = document.fonts.load('15px OpenMono').catch(() => {}), lettered = Promise.race([face, new Promise(done => setTimeout(done, 2500))])
   // Compiled as it comes, where the server says what it is.
   const compiled = WebAssembly.instantiateStreaming(load('surface.wasm'), {}).catch(async () => WebAssembly.instantiate(await (await load('surface.wasm')).arrayBuffer(), {}))
-  const [made, [, draw]] = await Promise.all([compiled, renderer(back, fail, overlayBack), lettered])
+  const [made, [, draw]] = await Promise.all([compiled, renderer(back, fail), lettered])
   const ui = await openWindow(made, document.documentElement.clientWidth, innerHeight, still.matches)
   const { exports: e, handle } = ui
   // Room in Blood's memory, and what a call left there.
@@ -53,23 +58,27 @@ async function run() {
   // A graphics card can go away while the page is open. The headings are poured again, or drawn flat if that keeps on.
   const repour = async () => {
     const next = await liquid(blood, el('behind'), el('shine'), poured++ > 2)
+    // It may have canvases of its own now.
+    sharpen()
     // Another page may have been opened meanwhile, with a heading of its own.
     next.cast(); metal = next; scrolled = -1
   }
   const told = e.blood_alloc(TOLD * 4, 16) >>> 0
+  new Float32Array(e.memory.buffer, told, TOLD).fill(0)
 
   // The whole page flashes with the streetlight while it starts, and is dark until then. Where the headings are drawn
   // flat there is none.
   let seen = 0
   page.style.opacity = 0
   function light(now) {
-    const much = metal?.kind === 'WebGPU' ? e.page_seen(handle, now) : 1
+    const much = metal && metal.kind !== 'flat' ? e.page_seen(handle, now) : 1
     if (much === seen) return
     seen = much
     page.style.opacity = much < 1 ? much : ''
   }
 
-  // The scrollbar and its light on the cards are painted in Blood, pixel by pixel, and only shown here.
+  // The scrollbar is painted in Blood, pixel by pixel, and only shown here. So is its light on the cards where there is no
+  // metal, and for /layers. Else that is the graphics card's to do, with the rest of the light on them.
   const painting = (canvas, call) => {
     const on = canvas.getContext('2d')
     let at = 0, room = 0
@@ -89,6 +98,15 @@ async function run() {
     }
   }
   const neon = painting(el('neon'), (c, at, room) => e.page_neon(handle, c.width, c.height, scale, at, room))
+  // It is painted when it changes, and goes down the page without that. What is above it and below it is its glow.
+  const ROUND = 34
+  let slid = ''
+  function slide() {
+    const [, top, foot] = new Float32Array(e.memory.buffer, told + TUBE * 4, 3), tall = foot - top + ROUND * 2
+    neon.size(Math.round(44 * scale), Math.round(tall * scale)); neon.draw()
+    const now = `height:${tall}px;transform:translateY(${Math.round((top - ROUND) * scale) / scale}px)`
+    if (now !== slid) el('neon').style.cssText = slid = now
+  }
   const cast = painting(el('cast'), (c, at, room) => e.page_cast(handle, c.height, at, room))
   // What flies off it when it breaks, for which there is only room made once it has. Only what is new is shown.
   const fresh = e.blood_alloc(16, 16) >>> 0
@@ -97,13 +115,13 @@ async function run() {
     return now === 1 ? [...new Uint32Array(e.memory.buffer, fresh, 4)] : now
   })
 
-  const ink = labels.getContext('2d'), overlayInk = overlayLabels.getContext('2d')
+  const ink = labels.getContext('2d')
   let width = 0, height = 0, scale = 1, sharp = 1, due = true, wake = 0, byPointer = false, down = null, sync = null, again = 0
   function send(kind = 0, mods = 0, a = 0, b = 0) {
     drew = true
     const frame = ui.step(performance.now(), kind, mods, a, b)
     frame.pointerFocus = byPointer
-    draw(frame, width, height, scale, { baseInk: ink, overlayInk, showShapes: true, showLabels: true })
+    draw(frame, width, height, scale, { baseInk: ink, showShapes: true, showLabels: true })
     sync(frame, kind === EV.down)
     place(frame.surfaces)
     clearTimeout(wake)
@@ -146,7 +164,7 @@ async function run() {
   // asked for when it is in sight, and once the page has moved, when it is less than a window away.
   const films = new Map()
   function place(surfaces) {
-    const seen = new Set(), early = scrollY > 0 ? innerHeight : 0
+    const seen = new Set(), early = scrollY > 0 ? height : 0
     for (const s of surfaces) {
       let v = films.get(s.slotId)
       if (!v) {
@@ -154,35 +172,56 @@ async function run() {
         const film = s.slotId >= SIGN ? Object.assign(new Image(), { src: picture(s.slotId), alt: '' }) : Object.assign(document.createElement('video'), { muted: true, loop: true, playsInline: true, preload: 'none' })
         v.append(film); (s.slotId >= SIGN ? el('marks') : clips).append(v); films.set(s.slotId, v)
       }
-      const [x, y, w, h] = s.rect
-      v.style.cssText = `transform:translate(${x}px,${y}px);width:${w}px;height:${h}px`
-      const film = v.firstChild
-      if (s.slotId < SIGN && !film.poster && y < innerHeight + early && y + h > -early) {
+      const [x, y, w, h] = s.rect, film = v.firstChild
+      // Only what is new is said, as most of them are only moved, and all of them at each step of the page.
+      const at = `translate(${x}px,${y}px)`, wide = `${w}px`, high = `${h}px`
+      if (v.at !== at) v.style.transform = v.at = at
+      if (v.wide !== wide) v.style.width = v.wide = wide
+      if (v.high !== high) v.style.height = v.high = high
+      if (v.away) { v.style.display = ''; v.away = false }
+      if (s.slotId < SIGN && !film.poster && y < height + early && y + h > -early) {
         film.poster = `clips/${s.slotId - 1}.jpg`; film.src = `clips/${s.slotId - 1}.mp4`
         if (!still.matches) film.preload = 'auto'
       }
-      if (y < innerHeight && y + h > 0) { seen.add(s.slotId); if (film.paused && film.src && !still.matches && s.slotId < SIGN) film.play().catch(() => {}) }
+      if (y < height && y + h > 0) { seen.add(s.slotId); if (film.paused && film.src && !still.matches && s.slotId < SIGN) film.play().catch(() => {}) }
     }
-    for (const [id, v] of films) if (!seen.has(id)) { v.style.display = 'none'; v.firstChild.pause?.() }
+    for (const [id, v] of films) if (!seen.has(id) && !v.away) { v.style.display = 'none'; v.away = true; v.firstChild.pause?.() }
   }
 
+  // A phone's own bars come and go as the page is scrolled, and the window with them. To be laid out and given new
+  // canvases at each step of that would be seen, so there the page is as tall as the window gets, and the last of it is
+  // behind the bars while they are there.
+  const probe = document.body.appendChild(Object.assign(document.createElement('div'), { id: 'probe' }))
+  const high = () => touch ? Math.max(innerHeight, probe.offsetHeight) : innerHeight
+  const other = () => width !== document.documentElement.clientWidth || height !== high()
+  // How far the page is moved up from there, to have its foot over the bars at the very end.
+  let lift = 0
+  function lifted(now) {
+    if (now === lift) return
+    lift = now
+    for (const c of [page, el('behind')]) c.style.transform = lift ? `translateY(${-lift}px)` : ''
+  }
   function resize() {
     if (over) return
     document.documentElement.classList.toggle('neon', document.documentElement.clientWidth >= 700)
     // A phone says it is wider than it is while something on the page is too wide for it.
-    width = document.documentElement.clientWidth; height = innerHeight; scale = Math.min(devicePixelRatio || 1, 3)
-    // The liquid is soft, so past some size it is drawn a little coarser and nobody can tell.
-    sharp = Math.min(scale, 2, Math.sqrt(4.2e6 / (width * height)))
-    for (const c of ['back', 'labels', 'overlay', 'overlay-labels'].map(el)) { c.width = Math.round(width * scale); c.height = Math.round(height * scale) }
-    neon.size(Math.round(44 * scale), Math.round(height * scale)); cast.size(300, height)
+    width = document.documentElement.clientWidth; height = high(); scale = Math.min(devicePixelRatio || 1, 3)
+    for (const c of [page, el('behind')]) c.style.height = `${height}px`
+    // By name as well: without WebGPU the first is another than the page came with.
+    for (const c of [el('back'), labels]) { c.width = Math.round(width * scale); c.height = Math.round(height * scale) }
     if (el('bits').width) bits.size(Math.round(300 * scale), Math.round(height * scale))
+    send(EV.resize, 0, Math.round(width * 16), Math.round(height * 16))
+    sharpen()
+    grown()
+    scrolled = -1
+  }
+  // How finely the metal is drawn goes by the size of the window, and by how the graphics card keeps up: see pace.blood.
+  function sharpen() {
+    sharp = e.page_sharp(handle, scale, touch ? 1 : 0)
     // By name: without WebGPU this is no longer the canvas the page came with.
     // Being given even the size it has would empty one, and what shines on the cards is only drawn as it changes.
     const w = Math.round(width * sharp), h = Math.round(height * sharp)
     for (const c of [el('behind'), el('shine')]) if (c.width !== w || c.height !== h) { c.width = w; c.height = h }
-    send(EV.resize, 0, Math.round(width * 16), Math.round(height * 16))
-    grown()
-    scrolled = -1
   }
   let scrolled = -1
   // Its letters are shown as soon as they are here, if that is later.
@@ -192,13 +231,13 @@ async function run() {
   resize()
   // Pinching in changes what some browsers say the window is, but not the page.
   const pinched = () => (globalThis.visualViewport?.scale ?? 1) > 1.01
-  addEventListener('resize', () => { if (!pinched()) resize() })
+  addEventListener('resize', () => { if (!pinched() && (!touch || other())) resize() })
   // A window that is moved to another screen can stay as large as it was, and only have finer pixels.
   const finer = () => matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener('change', () => { resize(); finer() }, { once: true })
   finer()
-  globalThis.visualViewport?.addEventListener('resize', () => { if (!pinched() && (width !== document.documentElement.clientWidth || height !== innerHeight)) resize() })
+  globalThis.visualViewport?.addEventListener('resize', () => { if (!pinched() && other()) resize() })
 
-  const at = ev => [Math.round(ev.clientX * 16), Math.round(ev.clientY * 16)]
+  const at = ev => [Math.round(ev.clientX * 16), Math.round((ev.clientY + lift) * 16)]
   // The scrollbar is Blood's too: it says where a press on it, or a drag, takes the page.
   const tube = (what, ev) => {
     const to = ev.pointerType !== 'touch' ? e.page_tube(handle, what, ev.clientX, ev.clientY) : -1
@@ -231,7 +270,7 @@ async function run() {
     }
   })
 
-  let drawn = 0
+  let drawn = 0, paces = false
   function frame(t) {
     if (over) return
     try { shows(t) } catch (err) { return fail(err) }
@@ -240,10 +279,14 @@ async function run() {
   function shows(t) {
     if (document.hidden) return
     // Safari goes on past either end, and springs back.
-    const now = Math.max(0, Math.min(scrollY, Math.max(0, tall - innerHeight)))
+    const end = Math.max(0, tall - height), now = Math.max(0, Math.min(scrollY, end))
+    lifted(Math.max(0, Math.min(scrollY - end, height - innerHeight)))
     // A screen that shows more than 60 pictures a second has them all while the page moves, and every other
     // one while it is only the lights and the metal that do.
     if (now === scrolled && !due && t - drawn < 12) return
+    // Where the metal lies still there is nothing to judge.
+    if (paces && e.page_paced(handle, t - drawn, metal?.took ?? 0, sharp, scale)) sharpen()
+    paces = false
     drawn = t
     if (metal?.lost) { metal = null; repour().catch(fail) }
     // With less motion asked for, the metal is as it was until the page moves.
@@ -252,11 +295,12 @@ async function run() {
     else if (due) send()
     if (!asleep && metal && e.page_look(handle, performance.now() / 1000, sharp, told, TOLD)) {
       const look = new Float32Array(e.memory.buffer, told, TOLD)
-      if (apart) apart(look, { e, handle, blood, from, drew }); else metal.draw(look)
+      if (apart) apart(look, { e, handle, blood, from, drew }); else { metal.draw(look); paces = true }
       drew = false
     }
     light(performance.now() / 1000)
-    neon.draw(); cast.draw(); bits.draw()
+    slide(); bits.draw()
+    if (apart || metal?.kind === 'flat') { cast.size(300, height); cast.draw() }
   }
   if (over) return
   requestAnimationFrame(frame)

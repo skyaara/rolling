@@ -1,0 +1,10 @@
+[package]
+name = "webgl"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+naga = { version = "=31.0.1", features = ["wgsl-in", "glsl-out"] }
+
+[workspace]

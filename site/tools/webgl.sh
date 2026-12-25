@@ -1,0 +1,9 @@
+#!/bin/sh
+# Writes the shader out for browsers without WebGPU, from the one the site was last built with, into web/webgl/. It
+# needs Rust, for naga, and is only run when the shader has changed: build.sh says when that is.
+set -eu
+cd "$(dirname "$0")/.."
+node tools/shader.mjs site/surface.wasm > ../.build/shader.wgsl
+mkdir -p web/webgl
+CARGO_TARGET_DIR="$PWD/../.build/webgl" cargo run --quiet --release --manifest-path tools/webgl/Cargo.toml -- ../.build/shader.wgsl web/webgl
+shasum < ../.build/shader.wgsl | cut -c1-10 > web/webgl/of

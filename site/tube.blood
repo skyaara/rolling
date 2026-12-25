@@ -9,7 +9,8 @@ namespace site
 @derive(Copy)
 pub struct Tube { power: f32 = 0.0, held: f32 = -1.0, near: bool = false, was: f32 = 0.0, top: f32 = 0.0, long: f32 = 0.0, lit: f32 = 0.0, jag: f32 = 0.0, wire: f32 = 0.0 }
 
-/// How it, and its light on the cards, were when they were last painted.
+/// How it, and its light on the cards, were when they were last painted. The shader sees to that light, and it is only
+/// painted where there is no metal, and for the site taken apart.
 @derive(Copy)
 pub struct Painted { tube: [f32; 6] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0], cast: [f32; 6] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0] }
 
@@ -156,11 +157,15 @@ fn in_glass(t: Tube, lit: f32, x: f32, y: f32, sharp: f32) -> (f32, f32, f32, f3
 
 fn byte_of(x: f32) -> u8 { (std.f32.clamp(x, 0.0, 1.0) * 255.0 + 0.5).to_u8() }
 
-/// Paints it, `w` by `h` pixels, four bytes to each. Says whether there was anything new to paint.
+/// How much there is above it and below it of the strip that it is painted in, for its glow.
+const TUBE_ROUND: f32 = 34.0
+
+/// Paints it, `w` by `h` pixels, four bytes to each. Says whether there was anything new to paint. Where it is in the
+/// window makes no difference, as the strip goes down the page with it.
 pub fn paint_tube(mut s: Page, w: u64, h: u64, sharp: f32, mut out: [u8]) -> bool {
-    let t = s.tube
-    let now: [f32; 6] = [t.top, t.long, t.lit, h.to_f32(), t.jag, t.wire]
-    let same = now[0] == s.painted.tube[0] && now[1] == s.painted.tube[1] && std.f32.abs(now[2] - s.painted.tube[2]) < 0.004 && now[3] == s.painted.tube[3] && now[4] == s.painted.tube[4] && std.f32.abs(now[5] - s.painted.tube[5]) < 0.004
+    let t = Tube { top: TUBE_ROUND, ..s.tube }
+    let now: [f32; 6] = [sharp, t.long, t.lit, h.to_f32(), t.jag, t.wire]
+    let same = now[0] == s.painted.tube[0] && now[1] == s.painted.tube[1] && std.f32.abs(now[2] - s.painted.tube[2]) < 0.012 && now[3] == s.painted.tube[3] && now[4] == s.painted.tube[4] && std.f32.abs(now[5] - s.painted.tube[5]) < 0.012
     if out.len() < w * h * 4 || same { return false }
     s.painted.tube = now
     std.slice.fill(mut out, 0)
@@ -171,7 +176,6 @@ pub fn paint_tube(mut s: Page, w: u64, h: u64, sharp: f32, mut out: [u8]) -> boo
     for j in 0..h {
         let y = (j.to_f32() + 0.5) / sharp
         let to = j * wide
-        if y < t.top - 34.0 || y > t.top + t.long + 34.0 { continue }
         let inside = t.jag == 0.0 && y > t.top + 14.0 && y < t.top + t.long - 14.0
         if inside && like is .Some(row) { std.slice.copy_within(mut out, to, row, wide); continue }
         let at = to

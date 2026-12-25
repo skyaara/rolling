@@ -214,11 +214,11 @@ struct Rough { @location(0) pool: vec4f, @location(1) light: vec4f, @location(2)
 @fragment fn field(@builtin(position) at: vec4f) -> Rough {
   // There is a place more all round, for the outermost pixels to be between two.
   let px = (at.xy - 1.0) * LESS; let g = px / u[1].z;
-  // Well under a card there is nothing that is ever read.
+  // Well under a card there is nothing of the metal that is ever read, and so there is room for the light on the card.
   let deep = 4.0 + 2.0 * LESS / u[1].z;
   for (var i = 0; i < CARDS; i++) {
     let c = card_at(i);
-    if (all(g > c.xy + deep) && all(g < c.xy + c.zw - deep)) { return Rough(vec4f(9.0, 0.0, 0.0, 0.0), vec4f(0.0, 0.0, 0.0, 900.0), vec4f(0.0, 0.0, 0.0, 900.0), vec4f(0.0)); }
+    if (all(g > c.xy + deep) && all(g < c.xy + c.zw - deep)) { return Rough(vec4f(9.0, 0.0, 0.0, 0.0), vec4f(0.0, 0.0, 0.0, 900.0), vec4f(0.0, 0.0, 0.0, 900.0), vec4f(over_face(px, c), 0.0)); }
   }
   let pool = pools(in_pools(px)) - vec3f(1.0, 0.0, 0.0);
   lit(g);

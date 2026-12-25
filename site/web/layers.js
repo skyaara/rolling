@@ -7,7 +7,7 @@ import { openWindow } from './ui/window.js'
 import { load, renderer } from './ui/render.js'
 import { semantics, ensureOverlayCanvases, ensureHostStyle } from './ui/host.js'
 
-const WIDE = 1280, TALL = 800, SKIN = 1.5, TOLD = 1048, VIEWED = 76, CARDS = 44, MORE = 1036, LOOSE = 1272, ALL = VIEWED + TOLD * 2
+const WIDE = 1280, TALL = 800, SKIN = 1.5, TOLD = 1052, VIEWED = 76, CARDS = 44, MORE = 1036, LOOSE = 1272, ALL = VIEWED + TOLD * 2
 // The keys that move a slider, as Blood numbers them.
 const KEYS = { ArrowUp: 0xF700, ArrowDown: 0xF701, ArrowLeft: 0xF702, ArrowRight: 0xF703, Home: 0xF729, End: 0xF72B }
 const make = (kind, id, inside) => { const made = Object.assign(document.createElement(kind), { id }); inside.append(made); return made }
@@ -17,28 +17,32 @@ view.ariaLabel = 'The site as a 3D model. Drag to turn it and scroll to move dow
 
 // What is round the model, which Blood draws as it does the site's own cards and buttons.
 const { overlayBack, overlayLabels, accessOverlay } = ensureOverlayCanvases(page, access)
+// Nothing here lies over the rest, as on the site: see main.js.
+overlayBack.remove(); overlayLabels.remove()
 ensureHostStyle()
 let broken = false
 const wrong = err => { console.error(err); if (broken) return; broken = true; e.layers_open(handle, 1); send() }
 const [made, [, draw]] = await Promise.all([
   load('surface.wasm').then(async r => WebAssembly.instantiate(await r.arrayBuffer(), {})),
-  renderer(back, err => wrong(err), overlayBack), Promise.race([document.fonts.load('13px OpenMono').catch(() => {}), new Promise(done => setTimeout(done, 2500))]),
+  renderer(back, err => wrong(err)), Promise.race([document.fonts.load('13px OpenMono').catch(() => {}), new Promise(done => setTimeout(done, 2500))]),
 ])
 const ui = await openWindow(made, innerWidth, innerHeight, false), { exports: e, handle } = ui
-const ink = labels.getContext('2d'), overlayInk = overlayLabels.getContext('2d')
+const ink = labels.getContext('2d')
+// A tablet has as many pixels as a desktop and less to draw them with.
+const MOST = matchMedia('(hover: none) and (pointer: coarse)').matches ? 1.8e6 : 3.6e6
 let scale = 1, due = false, byPointer = false
 const sync = semantics(access, accessOverlay, send, () => false, () => byPointer)
 function send(kind = 0, mods = 0, a = 0, b = 0) {
   const drawn = ui.step(performance.now(), kind, mods, a, b)
   drawn.pointerFocus = byPointer
-  draw(drawn, innerWidth, innerHeight, scale, { baseInk: ink, overlayInk, showShapes: true, showLabels: true })
+  draw(drawn, innerWidth, innerHeight, scale, { baseInk: ink, showShapes: true, showLabels: true })
   sync(drawn, kind === EV.down)
   due = drawn.wakeup.kind === 'now'
   return drawn
 }
 function resize() {
   scale = Math.min(devicePixelRatio || 1, 3)
-  for (const c of [back, labels, overlayBack, overlayLabels]) { c.width = Math.round(innerWidth * scale); c.height = Math.round(innerHeight * scale) }
+  for (const c of [document.getElementById('back'), labels]) { c.width = Math.round(innerWidth * scale); c.height = Math.round(innerHeight * scale) }
   send(EV.resize, 0, Math.round(innerWidth * 16), Math.round(innerHeight * 16))
 }
 e.layers_open(handle, 0)
@@ -150,7 +154,7 @@ async function take({ blood }) {
   device.lost.then(() => { model = null; starting = false })
 
   return (look, { e: its, handle: page, from, drew }) => {
-    const sharp = Math.min(devicePixelRatio || 1, 2, Math.sqrt(3.6e6 / (innerWidth * innerHeight)))
+    const sharp = Math.min(devicePixelRatio || 1, 2, Math.sqrt(MOST / (innerWidth * innerHeight)))
     const vw = Math.round(innerWidth * sharp), vh = Math.round(innerHeight * sharp)
     if (view.width !== vw || view.height !== vh) { view.width = vw; view.height = vh }
     its.page_switches(page, e.layers_switches(handle))

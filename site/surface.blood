@@ -162,6 +162,24 @@ pub fn page_look(at: u64, now: f64, sharp: f32, mut out: [f32]) -> u32 {
     n
 }
 
+/// How many pixels to a point the metal is drawn with. See pace.blood.
+@export("page_sharp")
+pub fn page_sharp(at: u64, dense: f32, touch: u32) -> f32 {
+    let o = std.hot.box_take<Open>(at)
+    let sharp = sharp_of(mut o.page, dense, touch != 0)
+    std.hot.box_put(at, move o)
+    sharp
+}
+
+/// Takes note of how long a picture took, and says whether `page_sharp` has another answer now.
+@export("page_paced")
+pub fn page_paced(at: u64, gap: f32, took: f32, sharp: f32, dense: f32) -> u32 {
+    let o = std.hot.box_take<Open>(at)
+    let other = paced(mut o.page, gap, took, sharp, dense)
+    std.hot.box_put(at, move o)
+    if other { 1 } else { 0 }
+}
+
 /// How much there is to see of the page while the streetlight starts, from 0 to 1. See lights.blood.
 @export("page_seen")
 pub fn page_seen(at: u64, now: f64) -> f32 {

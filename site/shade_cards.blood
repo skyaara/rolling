@@ -1,12 +1,13 @@
 /// The cards, for the GPU: they are the nearest of all to the eye, so the lights shine up on them from under,
-/// and they throw a shadow on what lies there. The green tube's light on them is its own: see tube.blood.
+/// and they throw a shadow on what lies there. The green tube hangs beside them, and lights them from the side.
 namespace site
 
 const PANES: str = r#"
 // How far in a place is from the edge of a card, and which way that edge faces.
-fn in_card(p: vec2f, c: vec4f) -> vec3f {
-  let half = c.zw * 0.5; let v = p - c.xy - half; let q = abs(v) - half + 10.0;
-  let in_ = 10.0 - length(max(q, vec2f(0.0))) - min(max(q.x, q.y), 0.0);
+fn in_card(p: vec2f, c: vec4f) -> vec3f { return in_box(p, c, 10.0); }
+fn in_box(p: vec2f, c: vec4f, r: f32) -> vec3f {
+  let half = c.zw * 0.5; let v = p - c.xy - half; let q = abs(v) - half + r;
+  let in_ = r - length(max(q, vec2f(0.0))) - min(max(q.x, q.y), 0.0);
   var n = select(vec2f(0.0, 1.0), vec2f(1.0, 0.0), q.x > q.y);
   if (min(q.x, q.y) > 0.0) { n = q / max(length(q), 0.001); }
   return vec3f(n * select(vec2f(-1.0), vec2f(1.0), v > vec2f(0.0)), in_);
@@ -25,35 +26,95 @@ struct Pane { @builtin(position) at: vec4f, @location(0) @interpolate(flat) card
 @vertex fn pane(@builtin(vertex_index) i: u32, @builtin(instance_index) card: u32) -> Pane {
   return Pane(vec4f(f32(i32(i & 1u) * 4 - 1), f32(i32(i >> 1u) * 4 - 1), 0.0, 1.0), i32(card));
 }
-// What a card gives back of each light: most along the edges that face it, less in from there, the light itself
-// drawn out down its smooth face, and a little over the whole of it.
-@fragment fn shines(pane_: Pane) -> @location(0) vec4f {
-  let p = pane_.at.xy / u[1].z; let box = card_at(pane_.card); let edge = in_card(p, box);
-  if (edge.z <= 0.0) { return vec4f(0.0); }
-  let line = clamp(1.7 - edge.z, 0.0, 1.0);
+// How much of a lamp gets to a place on a card that lies so far from it.
+fn gets_to(i: i32, v: vec2f, far: f32, k: f32) -> f32 {
+  let a = lamp(i);
+  if (a.z <= 0.0 || k > 1000.0) { return 0.0; }
+  // The film light has a housing, and shines only ahead.
+  return a.z * smoothstep(1000.0, 600.0, k) * select(1.0, mix(0.10, 1.25, smoothstep(-0.1, 0.8, -dot(v, own(FILM).xy) / far)), i == FILM);
+}
+// The streetlight is the largest of them, and the furthest off.
+fn halved(i: i32) -> f32 { return select(230.0, 430.0, i == STREET); }
+// What a card gives back of each light over its face: more in from the edges that face it, the light itself drawn out
+// down its smooth face, and a little over the whole of it.
+fn over_face(px: vec2f, box: vec4f) -> vec3f {
+  let p = px / u[1].z;
   // Each side goes on past the corners by itself, so that where two of them meet there is no crease.
   let before = exp((box.xy - p) / 8.0); let after = exp((p - box.xy - box.zw) / 8.0);
-  var c = far_light(pane_.at.xy) * 0.6;
+  var c = far_light(px) * 0.6;
   for (var i = 0; i < 4; i++) {
-    let a = lamp(i);
-    if (a.z <= 0.0) { continue; }
-    let v = a.xy - p; let far = max(length(v), 1.0); let k = far / max(a.w, 0.9);
-    if (k > 1000.0) { continue; }
-    var much = a.z * smoothstep(1000.0, 600.0, k);
-    // The film light has a housing, and shines only ahead.
-    if (i == FILM) { much *= mix(0.10, 1.25, smoothstep(-0.1, 0.8, -dot(v, own(FILM).xy) / far)); }
-    let long = sqrt(far * far + 900.0);
-    let faces = max(dot(edge.xy, v) / long, 0.0);
-    let round_ = (dot(max(-v, vec2f(0.0)), before) + dot(max(v, vec2f(0.0)), after)) / long;
-    // The streetlight is the largest of them, and the furthest off.
-    let half = select(230.0, 430.0, i == STREET);
+    let a = lamp(i); let v = a.xy - p; let far = max(length(v), 1.0); let k = far / max(a.w, 0.9); let much = gets_to(i, v, far, k);
+    if (much <= 0.0) { continue; }
+    let round_ = (dot(max(-v, vec2f(0.0)), before) + dot(max(v, vec2f(0.0)), after)) / sqrt(far * far + 900.0);
     let drawn = exp(-v.x * v.x / (2300.0 * a.w * a.w)) * fall(v.y, 170.0 * a.w);
-    c += hue(i) * much * ((1.7 * faces * line + 0.34 * round_) * fall(k, half) + 0.13 * drawn + 0.10 * fall(k, 170.0));
+    c += hue(i) * much * (0.34 * round_ * fall(k, halved(i)) + 0.13 * drawn + 0.10 * fall(k, 170.0));
   }
-  c = min(c, vec3f(0.95));
+  return c;
+}
+// And what there is in the line along its very edge, which is where most of it is.
+fn on_line(p: vec2f, edge: vec3f) -> vec3f {
+  let line = clamp(1.7 - edge.z, 0.0, 1.0);
+  var c = vec3f(0.0);
+  if (line <= 0.0) { return c; }
+  for (var i = 0; i < 4; i++) {
+    let a = lamp(i); let v = a.xy - p; let far = max(length(v), 1.0); let k = far / max(a.w, 0.9);
+    c += hue(i) * gets_to(i, v, far, k) * 1.7 * max(dot(edge.xy, v) / sqrt(far * far + 900.0), 0.0) * line * fall(k, halved(i));
+  }
+  return c;
+}
+// The same as what is laid over the page: a colour, and how solid it is.
+fn laid(px: vec2f, light: vec3f) -> vec4f {
+  var c = min(light, vec3f(0.95));
   let a = max(c.r, max(c.g, c.b));
   if (a < 0.002) { return vec4f(0.0); }
-  c = max(c + (hash12(pane_.at.xy) - 0.5) / 255.0, vec3f(0.0));
+  c = max(c + (hash12(px) - 0.5) / 255.0, vec3f(0.0));
   return vec4f(c, max(a, max(c.r, max(c.g, c.b))));
+}
+// All of it, for the site taken apart, where the tube is in the round.
+@fragment fn shines(pane_: Pane) -> @location(0) vec4f {
+  let px = pane_.at.xy; let p = px / u[1].z; let box = card_at(pane_.card); let edge = in_card(p, box);
+  if (edge.z <= 0.0) { return vec4f(0.0); }
+  return laid(px, over_face(px, box) + on_line(p, edge));
+}
+// The green tube's light: along the edge of a card, most where that faces the tube, in from there, and a little over the
+// whole of its face.
+fn by_neon(p: vec2f, edge: vec3f) -> f32 {
+  let t = u[3]; let dx = t.x - p.x; let far = length(vec2f(dx, max(max(t.y - p.y, p.y - t.z), 0.0)));
+  if (t.x <= 0.0 || far >= 285.0) { return 0.0; }
+  var much = 0.25 * fall(far, 76.0);
+  if (edge.z < 26.0) {
+    // The tube is long, so an edge is lit from all along it.
+    var turned = 0.0;
+    for (var n = 0; n < 5; n++) {
+      let ty = mix(t.y, t.z, (f32(n) + 0.5) / 5.0) - p.y; let d = length(vec2f(dx, ty));
+      turned += max((edge.x * dx + edge.y * ty) / d, 0.0) * fall(d, 110.0) / 5.0;
+    }
+    much += turned * (2.8 * clamp(1.6 - edge.z, 0.0, 1.0) + 0.75 * exp(-edge.z / 7.0));
+  }
+  return min(much * (1.0 - smoothstep(180.0, 285.0, far)) * t.w, 0.95);
+}
+// All of the light on one box, tube and all. The last of them is no card but a button, for the tube alone: the rest of the
+// lights leave those as they are. `face` is what is over the face of a card here.
+fn all_on(card: i32, px: vec2f, edge: vec3f, face: vec3f) -> vec4f {
+  let p = px / u[1].z;
+  var c = vec4f(0.0);
+  if (card < CARDS) { c = laid(px, face + on_line(p, edge)); }
+  let green = by_neon(p, edge);
+  return vec4f(GAS * green, green) + c * (1.0 - green);
+}
+fn edge_of(card: i32, px: vec2f) -> vec3f { return in_box(px / u[1].z, card_at(card), select(8.0, 10.0, card < CARDS)); }
+// For the site itself, whose cards move with the page and so are lit anew at each step of that. What is over their faces
+// is as smooth as the light is, so well in from the edges it is read off the first pass: see field.
+@fragment fn gleams(pane_: Pane) -> @location(0) vec4f {
+  let px = pane_.at.xy; let edge = edge_of(pane_.card, px);
+  if (edge.z <= 0.0) { return vec4f(0.0); }
+  if (edge.z > 4.0 + 3.1 * LESS / u[1].z) { return all_on(pane_.card, px, edge, roughly(px, 3).rgb); }
+  return all_on(pane_.card, px, edge, over_face(px, card_at(pane_.card)));
+}
+// And with WebGL, which draws this where the first pass can't be read.
+@fragment fn gleams_alone(pane_: Pane) -> @location(0) vec4f {
+  let px = pane_.at.xy; let edge = edge_of(pane_.card, px);
+  if (edge.z <= 0.0) { return vec4f(0.0); }
+  return all_on(pane_.card, px, edge, over_face(px, card_at(pane_.card)));
 }
 "#

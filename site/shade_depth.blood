@@ -12,17 +12,19 @@ const POLE_HIGH = 42.0;
 
 // How high a round edge has risen some way in from it, from 0 to 1.
 fn rises(in_: f32, round_: f32) -> f32 { let k = 1.0 - clamp(in_ / round_, 0.0, 1.0); return sqrt(1.0 - k * k); }
-// How high the pools are at a place.
-fn pool_high(p: vec2f) -> f32 {
+// How far a place is from the edge of the pools, in points, and how high they are there.
+fn pool_off(p: vec2f) -> f32 {
   let at = roughly(p * u[1].z, 0);
-  let off = at.x * inverseSqrt(dot(at.yz, at.yz) + 11.0) * min(u[0].x, u[0].y) / u[1].z * u[1].y;
-  return POOL_HIGH * rises(-off, 30.0);
+  return at.x * inverseSqrt(dot(at.yz, at.yz) + 11.0) * min(u[0].x, u[0].y) / u[1].z * u[1].y;
 }
+fn pool_high(p: vec2f) -> f32 { return POOL_HIGH * rises(-pool_off(p), 30.0); }
 // Whether the pools keep a light from a place on the wall. The way to the light is followed up until it is over
 // the top of them, `to` being how far across it goes for each point out.
 fn blocked(p: vec2f, to: vec2f, soft_: f32) -> f32 {
   // Softer the slower that is, or each step of the way would leave a line of its own.
-  let wide = soft_ + 1.5 * max(length(to) - 1.0, 0.0);
+  let far = length(to); let wide = soft_ + 1.5 * max(far - 1.0, 0.0);
+  // Most of the wall is further from any pool than all of that way, and there every step of it comes to the same.
+  if (pool_off(p) * 0.8 > far * POOL_HIGH) { return smoothstep(-wide, wide, -POOL_HIGH / 8.5); }
   var a = 0.0;
   for (var i = 1; i <= 8; i++) {
     let z = POOL_HIGH * f32(i) / 8.5;
