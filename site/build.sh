@@ -18,14 +18,15 @@ node tools/words.mjs site
 # The browser half of ui.web, as it comes, but for the two things the page needs of it: OpenMono, and
 # the page's own calls beside the window's.
 mkdir -p site/ui
-from=$(dirname "$(ls ../.blood/pkgs/*/js/window.js | head -1)")
+from=$(tools/package.sh ui.web)/js
+shapes=$(tools/package.sh ui)/linux/shaders.wgsl.inc
 for f in abi editor host render trap window; do cp -f "$from/$f.js" site/ui/; chmod u+w site/ui/$f.js; done
 perl -0pi -e "s/const FACES = \{\n/const FACES = {\n  16: '400 {s}px OpenMono,ui-monospace,monospace',\n/ or die 'faces'" site/ui/render.js
 # The page has the WebAssembly compiled while it is still on its way, and hands over what comes of that.
 perl -0pi -e 's/await WebAssembly\.instantiate\(bytes, \{\}\)/await bytes/ or die "compiled"' site/ui/window.js
 perl -0pi -e 's/get dead\(\) \{ return dead \},/get dead() { return dead }, exports: e, handle,/ or die "exports"' site/ui/window.js
 # The shader the shapes are drawn with is ui's own, kept there as a C string.
-sed -e '/^R"/d' -e '/^)[A-Za-z]*"/d' ../.blood/pkgs/*/linux/shaders.wgsl.inc > site/ui/ui.wgsl
+sed -e '/^R"/d' -e '/^)[A-Za-z]*"/d' "$shapes" > site/ui/ui.wgsl
 # The Studio, for its own page.
 tools/studio.sh
 # The clips and the font by their own, so that a new build alone does not have them fetched again.
