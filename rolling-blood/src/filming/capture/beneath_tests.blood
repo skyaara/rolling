@@ -13,10 +13,10 @@ test "links get a hand, text a bar, and edges between two sides arrows" {
     assert shape_for([], false) == .Arrow
 }
 
-test "a pointer is asked about twenty times a second at most, and far less while it rests" {
+test "a pointer is asked about ten times a second at most, and far less while it rests" {
     let last: Vec<Put> = [Put { lane: 0, t: 1.0, x: 10.0, y: 10.0 }]
-    assert !is_due(last, 0, 50.0, 10.0, 1.04) && is_due(last, 0, 50.0, 10.0, 1.06)
-    assert !is_due(last, 0, 10.0, 10.0, 1.3) && is_due(last, 0, 10.0, 10.0, 1.5)
+    assert !is_due(last, 0, 50.0, 10.0, 1.08) && is_due(last, 0, 50.0, 10.0, 1.12)
+    assert !is_due(last, 0, 10.0, 10.0, 1.4) && is_due(last, 0, 10.0, 10.0, 1.6)
     assert is_due(last, 1, 10.0, 10.0, 1.0)
 }
 
@@ -42,14 +42,15 @@ test "filming goes on while an app doesn't answer, and leaves a slow one alone f
         assert a.last.is_empty()
         rolling.mac.poke<u64>(a.at + ANSWER, rolling.track.Shape.Text.number())
         let _ = rolling.mac.C.sem_signal(rolling.mac.peek<rolling.mac.Obj>(a.at + FLAG))
-        assert a.answer(2.5) == .Some((1, 2.0, .Text))
+        assert a.answer(2.5) == .Some(Answer { lane: 1, t: 2.0, shape: .Text, place: NOWHERE })
         assert a.open.is_none() && a.quiet_until == 4.5
         // One that didn't say is an arrow, and one in good time isn't slow.
         a.open = .Some(Put { lane: 0, t: 5.0, x: 5.0, y: 5.0 })
         a.quiet_until = 0.0
         rolling.mac.poke<u64>(a.at + ANSWER, NOTHING)
         let _ = rolling.mac.C.sem_signal(rolling.mac.peek<rolling.mac.Obj>(a.at + FLAG))
-        assert a.answer(5.02) == .Some((0, 5.0, .Arrow)) && a.quiet_until == 0.0
+        assert a.answer(5.02) == .Some(Answer { lane: 0, t: 5.0, shape: .Arrow, place: NOWHERE })
+            && a.quiet_until == 0.0
     }
 }
 
@@ -61,18 +62,40 @@ test "a question goes out on its own queue and its answer comes back" {
         assert a.apps.len() == 1
         for round in 0..3u64 {
             let t = round.to_f64()
+            // It rests there.
+            let _ = a.moved(0, 10.0 * t, 5.0, t)
+            let _ = a.moved(0, 10.0 * t, 5.0, t + 0.05)
             a.ask(0, nobody, 10.0 * t, 5.0, t)
             assert a.open.is_some()
-            let got: Option<(u64, f64, rolling.track.Shape)> = .None
+            let got: Option<Answer> = .None
             let until = rolling.mac.C.now() + 20.0
             while got.is_none() && rolling.mac.C.now() < until {
                 got = a.answer(t)
                 let _ = rolling.mac.C.usleep(1000)
             }
-            assert got == .Some((0, t, .Arrow))
+            assert got == .Some(Answer { lane: 0, t, shape: .Arrow, place: NOWHERE })
         }
         // An app that isn't filmed isn't asked.
         a.ask(0, 1, 500.0, 5.0, 9.0)
         assert a.open.is_none()
     }
+}
+
+test "only a pointer that has slowed down is asked about, and one that leaves a thing is an arrow again" {
+    let a = silent()
+    assert !a.moved(0, 0.0, 0.0, 1.0) && !a.is_slow(0)
+    // Ten points in three hundredths of a second is passing, and one in twenty hundredths is not.
+    assert !a.moved(0, 0.0, 0.0, 1.01) && !a.is_slow(0)
+    assert !a.moved(0, 10.0, 0.0, 1.04) && !a.is_slow(0)
+    assert !a.moved(0, 11.0, 0.0, 1.21) && a.is_slow(0) && !a.is_slow(1)
+    assert a.over(Answer {
+        lane: 0, t: 1.21, shape: .Text, place: rolling.mac.Rect { x: 0.0, y: 0.0, w: 40.0, h: 20.0 }
+    })
+    assert !a.moved(0, 39.0, 5.0, 1.3) && a.moved(0, 41.0, 5.0, 1.31)
+    // It has only just left once.
+    assert !a.moved(0, 45.0, 5.0, 1.32)
+    // What was asked before it left comes too late.
+    assert !a.over(Answer { lane: 0, t: 1.3, shape: .Text, place: NOWHERE })
+    assert a.over(Answer { lane: 0, t: 1.4, shape: .Arrow, place: NOWHERE })
+    assert !a.moved(0, 400.0, 5.0, 1.41)
 }

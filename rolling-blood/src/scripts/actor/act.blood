@@ -126,6 +126,7 @@ fn Act.turn(
             a.presses = 0
             for f in a.found { f.close() }
             a.found = []
+            a.on = rolling.ax.Named { role: "", label: "" }
             if !a.step.app.is_empty() { a.who = who(s, a.step.app)? }
             continue
         }

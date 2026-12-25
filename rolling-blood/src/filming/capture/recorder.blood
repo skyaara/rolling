@@ -113,13 +113,17 @@ pub fn Recorder.wonder(
 ) needs { rolling.mac.C, std.Unsafe } {
     let t = r.clock()
     if r.asker.answer(t) is .Some(got) {
-        if got.0 == 0 {
-            rolling.track.note_over(mut r.track.over, got.1, got.2)
-        } else if got.0 <= r.track.others.len() {
-            rolling.track.note_over(mut r.track.others[got.0 - 1].over, got.1, got.2)
-        }
+        if r.asker.over(got) { r.is_over(got.lane, got.t, got.shape) }
     }
-    if !down { r.asker.ask(lane, pid, x, y, t) }
+    if down { return }
+    if r.asker.moved(lane, x, y, t) { r.is_over(lane, t, .Arrow) }
+    r.asker.ask(lane, pid, x, y, t)
+}
+
+fn Recorder.is_over(mut r: Recorder, lane: u64, t: f64, shape: rolling.track.Shape) {
+    if lane == 0 {
+        rolling.track.note_over(mut r.track.over, t, shape)
+    } else if lane <= r.track.others.len() { rolling.track.note_over(mut r.track.others[lane - 1].over, t, shape) }
 }
 
 /// Notes where the pointer is, and any shortcut being pressed. Of typing only the moment is

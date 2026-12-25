@@ -2,7 +2,9 @@
 /// a bar over text.
 ///
 /// An app may take its time to answer, and filming must not wait for it. So the question is put on a queue of its own,
-/// one at a time, and what filming does is only to look whether the answer has come.
+/// one at a time, and what filming does is only to look whether the answer has come. Even so a busy Mac films less
+/// smoothly while questions go out, so only a pointer that has slowed down is asked about. The answer comes with the
+/// place of the thing, and once the pointer leaves that it is an arrow again, without another question.
 namespace rolling.asking
 
 /// What filming and the queue tell each other: the app, the place, the answer, and the flag that says whose it is.
@@ -12,12 +14,16 @@ const X: u64 = 8
 const Y: u64 = 16
 const ANSWER: u64 = 24
 const FLAG: u64 = 32
-const BYTES: u64 = 40
+/// Where the thing is on the screen: four numbers.
+const PLACE: u64 = 40
+const BYTES: u64 = 72
 
 /// Seconds between two questions about one pointer, and between two while it stands still, when what is under it
 /// may still change.
-const EVERY: f64 = 0.05
-const RESTING: f64 = 0.4
+const EVERY: f64 = 0.1
+const RESTING: f64 = 0.5
+/// Points a second above which a pointer is only passing.
+const SLOW: f64 = 80.0
 /// How long an app may take to answer one thing, and how long it is left alone when it took longer.
 const PATIENCE: f64 = 0.2
 const SULK: f64 = 2.0
@@ -48,16 +54,21 @@ pub fn on_ask(at: u64) {
         let e = rolling.ax.at(
             rolling.mac.peek<rolling.mac.Obj>(at + APP), rolling.mac.peek<f64>(at + X), rolling.mac.peek<f64>(at + Y)
         )
-        rolling.mac.poke<u64>(at + ANSWER, if e.raw == 0 { NOTHING } else { around(e).number() })
+        let (shape, place) = if e.raw == 0 { (rolling.track.Shape.Arrow, NOWHERE) } else { around(e) }
+        rolling.mac.poke<rolling.mac.Rect>(at + PLACE, place)
+        rolling.mac.poke<u64>(at + ANSWER, if e.raw == 0 { NOTHING } else { shape.number() })
         rolling.mac.C.pool_pop(pool)
         let _ = rolling.mac.C.sem_signal(rolling.mac.peek<rolling.mac.Obj>(at + FLAG))
     }
 }
 
-/// What to draw over something, which it releases.
-fn around(e: rolling.mac.Obj) -> rolling.track.Shape needs { rolling.mac.C, std.Unsafe } {
+const NOWHERE: rolling.mac.Rect = rolling.mac.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+
+/// What to draw over something, which it releases, and where the thing is that asks for it.
+fn around(e: rolling.mac.Obj) -> (rolling.track.Shape, rolling.mac.Rect) needs { rolling.mac.C, std.Unsafe } {
     let roles: Vec<str> = []
     let upright = false
+    let place = NOWHERE
     let now = e
     for i in 0..AROUND {
         let _ = rolling.mac.C.ax_patience(now, PATIENCE.to_f32())
@@ -65,18 +76,30 @@ fn around(e: rolling.mac.Obj) -> rolling.track.Shape needs { rolling.mac.C, std.
         if role.is_empty() || role == "AXWindow" || role == "AXWebArea" { break }
         if role == "AXSplitter" { upright = rolling.ax.words(now, "AXOrientation") == "AXVerticalOrientation" }
         roles.push(role)
+        if shape_for(roles, upright) != .Arrow {
+            place = rolling.ax.frame(now)
+            break
+        }
         let next = rolling.ax.attribute(now, "AXParent")
         rolling.mac.C.cf_release(now)
         now = next
         if now.raw == 0 { break }
     }
     if now.raw != 0 { rolling.mac.C.cf_release(now) }
-    shape_for(roles, upright)
+    (shape_for(roles, upright), place)
 }
 
 /// A question that was put: about which pointer, when, and where it was.
 @derive(Copy)
 struct Put { lane: u64, t: f64, x: f64, y: f64 }
+
+/// Where a pointer was last seen, the thing it is over while it isn't an arrow, and when it last left one.
+@derive(Copy)
+struct Seen { lane: u64, t: f64, x: f64, y: f64, slow: bool, on: Option<rolling.mac.Rect>, left: f64 }
+
+/// What an app answered about a pointer: when that was asked, what to draw, and where the thing is.
+@derive(Copy, Eq, Show)
+pub struct Answer { pub lane: u64, pub t: f64, pub shape: rolling.track.Shape, pub place: rolling.mac.Rect }
 
 pub struct Asker {
     at: u64
@@ -88,6 +111,7 @@ pub struct Asker {
     /// The question there is no answer to yet, and the last one about each pointer.
     open: Option<Put>
     last: Vec<Put>
+    seen: Vec<Seen> = []
     quiet_until: f64
 }
 
@@ -129,10 +153,47 @@ fn is_due(last: Vec<Put>, lane: u64, x: f64, y: f64, t: f64) -> bool {
     true
 }
 
-/// Asks what is under pointer `lane` at a place on the screen, in the app `pid`, unless a question is still open or
-/// it is too soon. Returns at once.
+/// Notes where a pointer is, and answers whether it has just left what it was over.
+pub fn Asker.moved(mut a: Asker, lane: u64, x: f64, y: f64, t: f64) -> bool {
+    for s in mut a.seen {
+        if s.lane != lane { continue }
+        // A mouse tells its place less often than filming looks, so between two looks it may seem to stand still.
+        if t - s.t >= 0.03 {
+            s.slow = std.f64.hypot(x - s.x, y - s.y) / (t - s.t) < SLOW
+            s.t = t
+            s.x = x
+            s.y = y
+        }
+        let .Some(r) = s.on else { return false }
+        if x >= r.x && y >= r.y && x <= r.x + r.w && y <= r.y + r.h { return false }
+        s.on = .None
+        s.left = t
+        return true
+    }
+    a.seen.push(Seen { lane, t, x, y, slow: false, on: .None, left: 0.0 })
+    false
+}
+
+/// Keeps where the thing is that a pointer is over, so that leaving it is seen. `false` when the answer came so late
+/// that the pointer has left it already.
+pub fn Asker.over(mut a: Asker, got: Answer) -> bool {
+    for s in mut a.seen {
+        if s.lane != got.lane { continue }
+        if got.t < s.left { return false }
+        // One that doesn't say how large it is counts as left with the next move.
+        s.on = if got.shape == .Arrow { .None } else { .Some(got.place) }
+    }
+    true
+}
+
+fn Asker.is_slow(a: Asker, lane: u64) -> bool { a.seen.any { s => s.lane == lane && s.slow } }
+
+/// Asks what is under pointer `lane` at a place on the screen, in the app `pid`, unless it is only passing, a question
+/// is still open or it is too soon. Returns at once.
 pub fn Asker.ask(mut a: Asker, lane: u64, pid: i32, x: f64, y: f64, t: f64) needs { rolling.mac.C, std.Unsafe } {
-    if a.at == 0 || a.open.is_some() || t < a.quiet_until || !is_due(a.last, lane, x, y, t) { return }
+    if a.at == 0 || a.open.is_some() || t < a.quiet_until || !a.is_slow(lane) || !is_due(a.last, lane, x, y, t) {
+        return
+    }
     for app in a.apps {
         if app.0 != pid { continue }
         rolling.mac.poke<rolling.mac.Obj>(a.at + APP, app.1)
@@ -147,15 +208,20 @@ pub fn Asker.ask(mut a: Asker, lane: u64, pid: i32, x: f64, y: f64, t: f64) need
     }
 }
 
-/// The answer that has come, if one has: which pointer it is about, when that was asked, and what to draw. It never
-/// waits for one.
+/// The answer that has come, if one has. It never waits for one.
 pub fn Asker.answer(
     mut a: Asker, t: f64
-) -> Option<(u64, f64, rolling.track.Shape)> needs { rolling.mac.C, std.Unsafe } {
+) -> Option<Answer> needs { rolling.mac.C, std.Unsafe } {
     let put = a.open?
     if rolling.mac.C.sem_wait(rolling.mac.peek<rolling.mac.Obj>(a.at + FLAG), 0) != 0 { return .None }
     a.open = .None
     if t - put.t >= PATIENCE { a.quiet_until = t + SULK }
     let n = rolling.mac.peek<u64>(a.at + ANSWER)
-    .Some((put.lane, put.t, if n == NOTHING { .Arrow } else { rolling.track.SHAPES[n] }))
+    .Some(Answer {
+        lane: put.lane, t: put.t, shape: if n == NOTHING {
+            .Arrow
+        } else {
+            rolling.track.SHAPES[n]
+        }, place: rolling.mac.peek<rolling.mac.Rect>(a.at + PLACE)
+    })
 }

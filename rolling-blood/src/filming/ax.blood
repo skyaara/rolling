@@ -222,9 +222,9 @@ pub fn at(app: rolling.mac.Obj, x: f64, y: f64) -> rolling.mac.Obj needs { rolli
 /// Whether words are typed into something of this role.
 pub fn is_typed_in(role: str) -> bool { role == "AXTextField" || role == "AXTextArea" || role == "AXComboBox" }
 
-const PRESSED: [str; 12] = [
+const PRESSED: [str; 13] = [
     "AXButton", "AXLink", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuButton", "AXMenuItem", "AXTab"
-    "AXDisclosureTriangle", "AXSlider", "AXIncrementor", "AXColorWell"
+    "AXDisclosureTriangle", "AXSlider", "AXValueIndicator", "AXIncrementor", "AXColorWell"
 ]
 pub fn is_pressed(role: str) -> bool {
     for r in PRESSED { if r == role { return true } }
@@ -371,7 +371,10 @@ pub fn closest(wanted: str, names: Vec<str>, most: u64) -> Vec<str> {
         all.push((far, name))
     }
     all.sort_by { a, b => rolling.numbers.sooner(a.0, b.0) }
-    [all[i].1.clone() for i in 0..std.num.min(most, all.len())]
+    // One that shares hardly a letter is only told when there is nothing better.
+    let n: u64 = 0
+    for x in all { if n == 0 || x.0 <= 0.9 { n += 1 } }
+    [all[i].1.clone() for i in 0..std.num.min(most, n)]
 }
 
 /// What to say when nothing in a window was what was looked for: what there is that comes closest. It starts with a

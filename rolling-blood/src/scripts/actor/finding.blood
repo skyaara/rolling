@@ -52,6 +52,8 @@ fn seek(s: Stage, mut a: Act, first: bool, t: f64) -> bool needs { rolling.mac.C
     let what = if first { a.step.at.clone() } else { a.step.to.clone() }
     if look_for(s, mut a, what) is .Some(h) {
         if first { a.to = h } else { a.end = h }
+        // By the time it is pressed, what was found is where the drag ends.
+        if first && a.step.does is .Drag && a.found.len() > 0 { a.on = rolling.ax.called(a.found[0].element) }
         return true
     }
     // Apps take time to show things, so it gets a few seconds.

@@ -252,6 +252,9 @@ fn draw_all(
     let total = scene.frames()
     let slot = rolling.mac.C.calloc(1, 8)
     defer rolling.mac.C.free(slot)
+    // Taken once and held. A few pictures in, macOS puts another in its place and lets go of this one, at any moment.
+    let room = rolling.mac.C.retain(rolling.mac.C.get(feed, rolling.mac.C.sel(c"pixelBufferPool")))
+    defer rolling.mac.C.release(room)
     let dt = 1.0 / fps.to_f64()
     for n in 0..total {
         let pool = rolling.mac.C.pool_push()
@@ -262,7 +265,7 @@ fn draw_all(
                 fail Failed { why }
             }
         }
-        let made = rolling.mac.C.pool_buffer(0, rolling.mac.C.get(feed, rolling.mac.C.sel(c"pixelBufferPool")), slot)
+        let made = rolling.mac.C.pool_buffer(0, room, slot)
         if made != 0 {
             rolling.mac.C.pool_pop(pool)
             fail Failed { why: "macOS ran out of video memory (code $made)." }
@@ -280,8 +283,8 @@ fn draw_all(
             fail Failed { why: STOPPED }
         }
         if n % 120 == 0 {
-            let room = rolling.guard.free(folder)
-            if room >= 0.0 && room < SPARE {
+            let left = rolling.guard.free(folder)
+            if left >= 0.0 && left < SPARE {
                 give_up(writer)
                 fail Failed {
                     why: "The disk is nearly full, so the video was stopped. Free some space and make it again."

@@ -348,6 +348,9 @@ test "the names closest to one that isn't there come first" {
     // A letter alone is in nearly everything.
     assert closest("Save", ["a", "Sove"], 1) == ["Sove"]
     assert closest("Save", [], 3).is_empty()
+    // Others that share hardly a letter are left out.
+    assert closest("Shares", ["Rides", "Name", "Share"], 3) == ["Share"]
+    assert closest("Save", ["Wyrm", "Quilt"], 3).len() == 1
     assert closest("Save", [std.text.join(["Save it" for _ in 0..20], " "), "Open"], 3) == ["Open"]
 }
 
@@ -359,14 +362,9 @@ test "what isn't found is answered with what there is" {
     ]
     assert instead(
         Wanted { text: "Sav as" }, all
-    ) == " The closest names there are \"Save as\", \"Saved\" and \"Share\"."
+    ) == " The closest names there are \"Save as\" and \"Saved\"."
     // Of the kind that was asked for, when there are any.
-    assert instead(
-        Wanted { text: "Shar", role: "button" }, all
-    ) == " The closest names there are \"Save as\" and \"Go\"."
-        || instead(
-        Wanted { text: "Shar", role: "button" }, all
-    ) == " The closest names there are \"Go\" and \"Save as\"."
+    assert instead(Wanted { text: "Shar", role: "button" }, all) == " The closest name there is \"Save as\"."
     assert instead(Wanted { text: "Share", role: "button" }, all) == " There is one, but its role is MenuButton."
     assert instead(Wanted { text: "Go", index: 1 }, all) == " There is only one."
     assert instead(Wanted { text: "Go" }, []).is_empty() && instead(Wanted { role: "slider" }, all).is_empty()

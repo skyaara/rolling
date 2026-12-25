@@ -11,7 +11,7 @@ namespace rolling.mac
 @repr(transparent) pub struct Sel { pub raw: u64 }
 
 @derive(Copy, Show) @repr(C) pub struct Point { pub x: f64, pub y: f64 }
-@derive(Copy, Show) @repr(C) pub struct Rect { pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
+@derive(Copy, Eq, Show) @repr(C) pub struct Rect { pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
 @derive(Copy) @repr(C) pub struct Size { pub w: f64, pub h: f64 }
 @derive(Copy) @repr(C) pub struct Range { pub at: u64, pub length: u64 }
 @derive(Copy) @repr(C) pub struct Affine { pub a: f64, pub b: f64, pub c: f64, pub d: f64, pub tx: f64, pub ty: f64 }
