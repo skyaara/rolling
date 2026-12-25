@@ -224,8 +224,12 @@ pub fn Card.dress(
         let all = tuned.filter { s => s.name != "color" }
         all.push(rolling.look.Setting { name: "color", value: kit.hex_text(ink) })
         let made: Option<Vec<u8>> = try { .Some(c.kits[k].pack(all)?) } catch { Broken { .. } => .None }
-        if made is .Some(params) { return Dress { params, beat_at: c.kits[k].beat_at(all) } }
+        if made is .Some(params) {
+            c.bears(k, all)?
+            return Dress { params, beat_at: c.kits[k].beat_at(all) }
+        }
     }
+    c.bears(k, tuned)?
     Dress { params: c.kits[k].pack(tuned)?, beat_at: c.kits[k].beat_at(tuned) }
 }
 
@@ -235,12 +239,14 @@ const TRIED_W: u64 = 480
 const TRIED_H: u64 = 270
 const MOST: f64 = 0.1
 const TRIES: u64 = 12
+/// How many times over the limit there is no use in trying again.
+const HOPELESS: f64 = 20.0
 
 /// Seconds a shader takes for a full HD picture, going by a small one.
 fn Card.takes(
-    mut c: Card, k: u64, settings: Vec<rolling.look.Setting>, most: f64
+    mut c: Card, k: u64, settings: Vec<rolling.look.Setting>, most: f64, w: u64, h: u64
 ) -> f64 needs { rolling.mac.C, std.Unsafe } fails { Broken } {
-    let s = c.fitted(k, settings, TRIED_W, TRIED_H)?
+    let s = c.fitted(k, settings, w, h)?
     defer s.close()
     let pool = rolling.mac.C.pool_push()
     defer rolling.mac.C.pool_pop(pool)
@@ -256,8 +262,8 @@ fn Card.takes(
         if rolling.mac.C.get_u64(work, rolling.mac.C.sel(c"status")) == 5 { return std.f64.INFINITY }
         let long = rolling.mac.C.get_f64(work, rolling.mac.C.sel(c"GPUEndTime"))
             - rolling.mac.C.get_f64(work, rolling.mac.C.sel(c"GPUStartTime"))
-        least = std.f64.min(least, long * 1920.0 * 1080.0 / (TRIED_W * TRIED_H).to_f64())
-        if least < most || least > most * 20.0 { break }
+        least = std.f64.min(least, long * 1920.0 * 1080.0 / (w * h).to_f64())
+        if least < most || least > most * HOPELESS { break }
     }
     least
 }
@@ -275,7 +281,9 @@ fn Card.bears(
     mut c: Card, k: u64, settings: Vec<rolling.look.Setting>, most: f64 = MOST
 ) needs { rolling.mac.C, std.Unsafe } fails { Broken } {
     if !c.kits[k].id.contains("/") { return }
-    let long = c.takes(k, settings, most)?
+    // On a tiny one first: one that is hopeless would hold the screen up on the other as well.
+    let long = c.takes(k, settings, most * HOPELESS, TRIED_W / 5, TRIED_H / 5)?
+    if long < most * HOPELESS { long = c.takes(k, settings, most, TRIED_W, TRIED_H)? }
     if long < most { return }
     let said = if long < 100.0 {
         "about ${std.f64.round(long * 1000.0).to_u64()} ms"

@@ -336,8 +336,9 @@ vec4f`. `shade` then reads field(px), which is worked out on a fine mesh and ble
 
 `frame.time` is the second. A video using a file draws it again as the file changes.
 
-All the loops for one point share 256 rounds, and end there. A shader that never ends, or needs more than 100 ms for
-a full HD picture, is refused, with the reason: by `check`, `look`, `edit` and `render`, and in the Studio, which leaves it out.
+All the loops for one point share 256 rounds, and end there. A shader whose functions
+call each other without end, or that needs more than 100 ms for a full HD picture, isn't used: `check` and
+`render` say why, and the Studio leaves it out and says so.
 
 """
 

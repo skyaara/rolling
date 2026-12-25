@@ -168,7 +168,7 @@ fn sewn(
         try {
             let dress = card.dress(c.join_shader, c.join_tuned, c.join_color)?
             if !(seams.any { q => q.0 == c.join_shader }) {
-                seams.push((c.join_shader.clone(), card.shade(c.join_shader, [], wide, tall)?))
+                seams.push((c.join_shader.clone(), card.shade(c.join_shader, c.join_tuned, wide, tall)?))
             }
             dresses.push((i, dress))
         } catch { rolling.shade.Broken { why } => { trouble = .Some(why) } }

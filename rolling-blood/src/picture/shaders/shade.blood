@@ -121,7 +121,7 @@ fn load(id: str) -> (shader.Shader, shader.Schema, Part) needs { std.sys.Fs } fa
         let whole = shader.assemble(text)
         let before = shader.line_count(whole[0..whole.find(text) ?? 0])
         let schema = shader.derive_schema(text, shader.parse(whole)?, before)?
-        if id.contains("/") { bearable(made, shader.default_values(schema))? }
+        if id.contains("/") { bearable(text)? }
         (made, schema, part)
     } catch {
         Broken { why } => fail Broken { why }
@@ -129,25 +129,71 @@ fn load(id: str) -> (shader.Shader, shader.Schema, Part) needs { std.sys.Fs } fa
     }
 }
 
-/// Works out a few points of a shader without the graphics card, which could hang on it, and the whole screen with
-/// that. A loop ends by itself after 256 rounds, but functions can call each other without end, or so often
-/// that even compiling them would take for ever.
-fn bearable(made: shader.Shader, values: Vec<shader.V>) fails { Broken } {
-    let out: Vec<u8> = []
-    try {
-        for t in [0.0f32, 2.0, 11.0] { made.render_cpu(values, 5, 3, t, mut out)? }
-    } catch {
-        e => {
-            // Anything else it says is about numbers, which the graphics card takes as they come.
-            let why = e.text()
-            for w in ["budget exceeded", "nesting limit", "too deep"] {
-                if why.contains(w) { fail Broken { why: "$ENDLESS (${why.trim()})" } }
-            }
-        }
+/// Makes sure that a shader's functions don't call each other without end, or so often that the graphics card would
+/// hang on it, and the whole screen with that. A loop ends by itself after 256 rounds, and what is only slow is
+/// found by timing it, `Card.bears`. This reads the text, so it also sees what only few points come to.
+fn bearable(text: str) fails { Broken } {
+    let size = written_out(uncommented(text))
+    if size is .None { fail Broken { why: "The shader never ends: its functions call each other in a circle." } }
+    if (size ?? 0) > MOST_TEXT {
+        fail Broken { why: "The shader works out far too much: its functions call each other too many times." }
     }
 }
 
-const ENDLESS: str = "The shader never ends, or works out far too much for one point: look for functions that call each other, and for loops in loops."
+/// How long a shader may be with every call written out. A scene in 3D with light and shadow takes a tenth of it.
+const MOST_TEXT: u64 = 262_144
+
+/// How long the longest function would be with what it calls written out in place of each call, as far as that
+/// matters, or nothing when that has no end.
+fn written_out(code: str) -> Option<u64> {
+    let names = Map.new<str, u64>()
+    let sizes: Vec<u64> = []
+    // Which function calls which, once for each time.
+    let calls: Vec<(u64, u64)> = []
+    // One can be called before it is written, so they are all found first.
+    for finding in [true, false] {
+        let last = ""
+        let owner: Option<u64> = .None
+        let i: u64 = 0
+        while i < code.len() {
+            if !is_word(code.byte(i)) {
+                i += 1
+                continue
+            }
+            let from = i
+            while i < code.len() && is_word(code.byte(i)) { i += 1 }
+            let word = code[from..i].clone()
+            if last == "fn" {
+                if finding {
+                    names.insert(word.clone(), sizes.len())
+                    sizes.push(0)
+                }
+                owner = names.lookup(word)
+            } else if !finding {
+                let next = i
+                while next < code.len() && code.byte(next) <= 32 { next += 1 }
+                if next < code.len() && code.byte(next) == '(' && owner is .Some(o) && names.lookup(word) is .Some(to) {
+                    calls.push((o, to))
+                }
+            }
+            if finding && owner is .Some(o) { sizes[o] += i - from + 1 }
+            last = word
+        }
+    }
+    let own = sizes.clone()
+    // Without a circle, what is at the end of a chain has reached its start after as many rounds as there are.
+    for _ in 0..own.len() + 1 {
+        let next = own.clone()
+        for c in calls { next[c.0] = std.num.min(next[c.0] + sizes[c.1], MOST_TEXT + 1) }
+        if next == sizes {
+            let most: u64 = 0
+            for n in sizes { most = std.num.max(most, n) }
+            return .Some(most)
+        }
+        sizes = next
+    }
+    .None
+}
 
 /// The text of one that comes with Rolling.
 fn written(id: str) -> Option<str> {
@@ -170,12 +216,11 @@ pub fn part(id: str) -> Part needs { std.sys.Fs } { part_of(source(id) ?? "") }
 
 /// Whether a shader can be used with these settings of its own.
 pub fn suits(id: str, tuned: Vec<rolling.look.Setting>) needs { std.sys.Fs } fails { Broken } {
-    let (made, schema, _) = load(id)?
+    let (_, schema, _) = load(id)?
     let given: Vec<shader.Setting> = [shader.Setting { name: s.name.clone(), value: s.value.clone() } for s in tuned]
-    let values = shader.bind_values(schema, given, []) catch {
+    let _ = shader.bind_values(schema, given, []) catch {
         e => fail Broken { why: "The shader can't use a setting: ${e.text()}" }
     }
-    if id.contains("/") { bearable(made, values)? }
 }
 
 /// How bright the lamp over `blood` is after so long, from 0 to 1: it may flicker for its first

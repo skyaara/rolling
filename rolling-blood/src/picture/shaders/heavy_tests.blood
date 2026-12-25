@@ -12,8 +12,17 @@ fn busy(rounds: u64) -> str {
 /// Functions that each call the one before twice.
 fn doubling(deep: u64) -> str {
     let code = "fn f0(x: f32) -> f32 { return sin(x); }\n"
-    for i in 1..deep { code.push("fn f$i(x: f32) -> f32 { return f${i - 1}(x) + f${i - 1}(x + 1.0); }\n") }
-    "$code$FACE { return vec4f(f${deep - 1}(uv.x)); }"
+    for i in 1..deep { code.push("fn f$i(x: f32) -> f32 { return f${i - 1}(sin(x)) + f${i - 1}(cos(x)); }\n") }
+    code
+}
+
+/// A scene of many boxes that a ray goes through step by step, as people write them.
+fn marching() -> str {
+    let code = "fn box(p: vec3f, b: vec3f) -> f32 { let q = abs(p) - b; return length(max(q, vec3f(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0); }\nfn scene(p: vec3f) -> f32 { var d = p.y + 1.0;\n"
+    for i in 0..18u64 {
+        code.push("d = min(d, box(p - vec3f(${i % 6}.0, ${i % 3}.0, ${5 + i % 4}.0), vec3f(0.3, 0.4, 0.3)));\n")
+    }
+    "${code}return d; }\n$FACE { let way = normalize(vec3f(uv - 0.5, 1.0)); var t = 0.0; for (var i = 0; i < 160; i = i + 1) { let d = scene(way * t); if (d < 0.0001) { break; } t = t + d * 0.4; } return vec4f(exp(-t * 0.2)); }"
 }
 
 /// Why a shader isn't taken, or nothing.
@@ -29,20 +38,32 @@ fn refused(dir: str, code: str) -> str needs { rolling.mac.C, std.sys.Fs, std.Un
     } catch { Broken { why } => why.clone() }
 }
 
+test "how long a shader is with its calls written out" {
+    let one = written_out("fn a() { b(); }  fn b() { 1.0; }") ?? 0
+    assert (written_out("fn a() { b(); b (); }  fn b() { 1.0; }") ?? 0) > one && one > 0
+    // One that nobody calls, a name in another, and one of the language's own.
+    assert written_out("") == .Some(0) && written_out("fn ab() { b2(); sin(1.0); let b = 1.0; }  fn b() {}").is_some()
+    assert written_out("fn a() { a(); }") is .None
+        && written_out("fn a() { b(); }  fn b() { c(); }  fn c() { a(); }") is .None
+    assert written_out(doubling(29)) == .Some(MOST_TEXT + 1) && (written_out(doubling(6)) ?? 0) < 4000
+}
+
 test "a shader that never ends or is far too heavy is refused, and says why" {
     provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
         let room = std.r#test.TempDir.with_prefix("heavy")?
         defer room.close_quiet()
         let dir = room.path()
-        // Calling each other in a circle, and so often that compiling it would take for ever.
-        let round = "fn f(x: f32) -> f32 { return g(x); }\nfn g(x: f32) -> f32 { return f(x + 1.0); }\n$FACE { return vec4f(f(uv.x)); }"
-        let a = refused(dir, round)?
-        let b = refused(dir, doubling(30))?
-        assert a.starts_with(ENDLESS) && b.starts_with(ENDLESS)
+        // Where every point comes to it, and where only a few at the edge do.
+        for only in ["", "if (uv.x > 0.97) "] {
+            let end = "$FACE { $only{ return vec4f(LAST(uv.x)); } return vec4f(uv, 0.0, 1.0); }"
+            let round = "fn f(x: f32) -> f32 { return g(x); }\nfn g(x: f32) -> f32 { return f(x + 1.0); }\n"
+            assert refused(dir, "$round${end.replace("LAST", "f")}")?.starts_with("The shader never ends")
+            assert refused(dir, "${doubling(30)}${end.replace("LAST", "f29")}")?.starts_with("The shader works out far")
+        }
         // A loop without an end has one after 256 rounds.
         assert refused(dir, "$FACE { var a = 0.0; loop { a = a + 0.1; } return vec4f(a); }")? == ""
         assert refused(dir, "$FACE { var a = 0.0; while (true) { a = a + sin(a); } return vec4f(a); }")? == ""
-        assert refused(dir, busy(8))? == "" && refused(dir, busy(256))?.starts_with(ENDLESS)
+        assert refused(dir, busy(8))? == "" && refused(dir, marching())? == ""
         // One that ends is timed on the graphics card. Nothing is done in no time at all.
         let path = "$dir/busy.wgsl"
         std.sys.write_text(path, busy(64))?
@@ -52,6 +73,27 @@ test "a shader that never ends or is far too heavy is refused, and says why" {
         c.bears(k, [], 10.0)?
         let said = try {
             c.bears(k, [], 0.000001)?
+            ""
+        } catch { Broken { why } => why.clone() }
+        assert said.starts_with("The shader is too heavy")
+    }
+}
+
+test "a cut is timed with what its clip sets, not with what it has by itself" {
+    provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
+        let room = std.r#test.TempDir.with_prefix("cut")?
+        defer room.close_quiet()
+        let path = "${room.path()}/cut.wgsl"
+        let work = std.text.join(["a = a + sin(a + uv.x * $i.5) * cos(a - uv.y * $i.25);" for i in 1..61u64], " ")
+        std.sys.write_text(
+            path,
+            "struct Params {\n  // @range(1, 250) step(1) default(1)\n  rounds: f32,\n}\n$FACE { var a = 0.0; for (var i = 0; i < i32(params.rounds); i = i + 1) { $work } return mix(before(uv), after(uv), progress()) + vec4f(a * 0.0001); }",
+        )?
+        let c = Card.open()
+        defer c.close()
+        let _ = c.dress(path, [], 0)?
+        let said = try {
+            let _ = c.dress(path, [rolling.look.Setting { name: "rounds", value: "250" }], 0)?
             ""
         } catch { Broken { why } => why.clone() }
         assert said.starts_with("The shader is too heavy")
