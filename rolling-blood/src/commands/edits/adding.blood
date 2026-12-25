@@ -1,10 +1,11 @@
 /// Putting something in the video: a picture, a video, a plain card or another recording.
 namespace rolling.cli
 
-/// Puts a picture, a video, another recording or a plain card in the video, or in place of part of it.
+/// Puts a picture, a video, another recording or a plain card in the video, or in place of part of it. Answers
+/// which clip it is.
 fn add(
     mut o: Open, mut w: Words
-) needs {
+) -> u64 needs {
     std.sys.Process, rolling.mac.C, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
 } fails { Usage, Oops, std.sys.IoError } {
     let whole = o.time.seconds
@@ -49,8 +50,8 @@ fn add(
         at = std.f64.min(x.0, rolling.clock.of(o.track, o.edit, o.look).seconds)
     }
     let i = rolling.clock.put_in(mut o.edit, c, at, o.track, o.look)
-    o.told("It is clip ${i + 1}.")
     o.moved()
+    i
 }
 
 /// `4-7` as two moments of the video.
@@ -114,18 +115,24 @@ fn Open.filmed(
     look.grain = 0.0
     let file = rolling.take.claimed(o.dir, "in", look.ending())
     errdefer std.sys.Fs.remove(std.path.join(o.dir, file)) ?? ()
-    let live = std.sys.Stdio.is_tty(2)
-    let shown: u64 = 101
-    let _ = rolling.export.run(dir, track, rolling.take.edit(dir, track), look, std.path.join(o.dir, file)) { share =>
-        let now = (share * 100.0).to_u64()
-        if live && now != shown {
-            shown = now
-            std.sys.Stdio.write_err_bytes(std.bytes.of_str("\rMaking a clip of it: $now%")) ?? ()
-        }
-        true
-    } catch { rolling.export.Failed { why } => fail Oops { why } }
-    if live { std.sys.Stdio.write_err_bytes(std.bytes.of_str("\r                              \r")) ?? () }
     let name = std.path.file_name(dir) ?? dir.clone()
+    // This video keeps room for its captions, so the window has to leave as much in the clip.
+    let room = if look.captions {
+        rolling.caption.room(o.edit.captions, look, w.to_f64(), h.to_f64())
+    } else { 0.0 }
+    let told = progress("Making a clip of ${name.replace(".take", "")}", false)
+    let _ = rolling.export.run(
+        dir, track, rolling.take.edit(dir, track), look, std.path.join(o.dir, file), .Some(room)
+    ) { share =>
+        let _ = told.at(share)
+        true
+    } catch { rolling.export.Failed { why } =>
+        {
+            told.over(false)
+            fail Oops { why }
+        }
+    }
+    told.over(true)
     rolling.take.Brought {
         kind: .Video, file: file.clone(), name, seconds: rolling.sound.length(std.path.join(o.dir, file))
     }

@@ -6,6 +6,19 @@ namespace rolling.capture
 pub fn Recorder.clock(r: Recorder) -> f64 needs { rolling.mac.C, std.Unsafe } {
     rolling.mac.C.now() - rolling.mac.peek<f64>(r.state + FIRST)
 }
+/// How many pictures a second macOS sent, or 0 when that can't be told. A window that stands still has few new
+/// ones, which isn't the same as missing some, so word that nothing changed counts as well.
+pub fn Recorder.pace(r: Recorder) -> f64 needs { rolling.mac.C, std.Unsafe } {
+    pace(rolling.mac.peek<u64>(r.state + TICKS), rolling.mac.peek<u64>(r.state + STILL), r.clock())
+}
+
+fn pace(ticks: u64, still: u64, seconds: f64) -> f64 {
+    if seconds < 1.0 { return 0.0 }
+    let each = ticks.to_f64() / seconds
+    // Without any such word, few pictures may only mean that little moved.
+    if still == 0 && each < 10.0 { 0.0 } else { each }
+}
+
 /// Why macOS ended the recording early, or empty while it runs.
 pub fn Recorder.cut(r: Recorder) -> str needs { rolling.mac.C, std.Unsafe } {
     if rolling.mac.peek<u64>(r.state + ENDED) == 0 {
@@ -82,6 +95,48 @@ fn in_front(r: Recorder) -> bool needs { rolling.mac.C } {
     false
 }
 
+/// Which of the windows is at a spot on the screen.
+pub fn window_at(windows: Vec<Window>, corners: Vec<rolling.mac.Point>, p: rolling.mac.Point) -> Option<u64> {
+    for i in 0..windows.len() {
+        let c = corners[i]
+        if p.x >= c.x && p.y >= c.y && p.x <= c.x + windows[i].width && p.y <= c.y + windows[i].height {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+/// Finds out what pointer `lane` is over, at a place on the screen, in the app `pid`. It never waits: what was asked
+/// earlier is noted if the answer has come. While the button is down it stays as it was, as on a Mac.
+pub fn Recorder.wonder(
+    mut r: Recorder, lane: u64, pid: i32, x: f64, y: f64, down: bool
+) needs { rolling.mac.C, std.Unsafe } {
+    let t = r.clock()
+    r.hear(t)
+    if down { return }
+    if r.asker.moved(lane, x, y, t) { r.is_over(lane, t, .Arrow) }
+    r.asker.ask(lane, pid, x, y, t)
+}
+
+/// Notes that pointer `lane` is over none of the windows, where it is an arrow.
+fn Recorder.beside(mut r: Recorder, lane: u64, down: bool) needs { rolling.mac.C, std.Unsafe } {
+    let t = r.clock()
+    r.hear(t)
+    if !down && r.asker.left(lane, t) { r.is_over(lane, t, .Arrow) }
+}
+
+/// Takes in the answer that has come, if one has.
+fn Recorder.hear(mut r: Recorder, t: f64) needs { rolling.mac.C, std.Unsafe } {
+    let .Some(got) = r.asker.answer(t) else { return }
+    if r.asker.over(got) { r.is_over(got.lane, got.t, got.shape) }
+}
+
+fn Recorder.is_over(mut r: Recorder, lane: u64, t: f64, shape: rolling.track.Shape) {
+    if lane == 0 {
+        rolling.track.note_over(mut r.track.over, t, shape)
+    } else if lane <= r.track.others.len() { rolling.track.note_over(mut r.track.others[lane - 1].over, t, shape) }
+}
+
 /// Notes where the pointer is, and any shortcut being pressed. Of typing only the moment is
 /// kept, never the letter.
 pub fn Recorder.tick(mut r: Recorder) needs { rolling.mac.C, std.Unsafe } {
@@ -91,9 +146,16 @@ pub fn Recorder.tick(mut r: Recorder) needs { rolling.mac.C, std.Unsafe } {
     let e = rolling.mac.C.event_new(0)
     let p = rolling.mac.C.event_at(e)
     rolling.mac.C.cf_release(e)
-    r.track.samples.push(rolling.track.Sample {
-        t, x: p.x - r.origin.x, y: p.y - r.origin.y, down: rolling.mac.C.button_down(0, 0)
-    })
+    let down = rolling.mac.C.button_down(0, 0)
+    let n = r.track.samples.len()
+    if down && (n == 0 || !r.track.samples[n - 1].down) {
+        let app = if window_at(r.windows, r.corners, p) is .Some(i) { r.windows[i].app.clone() } else { "" }
+        r.track.presses.push(rolling.track.Press { t, app })
+    }
+    r.track.samples.push(rolling.track.Sample { t, x: p.x - r.origin.x, y: p.y - r.origin.y, down })
+    if window_at(r.windows, r.corners, p) is .Some(i) {
+        r.wonder(0, r.windows[i].pid, p.x, p.y, down)
+    } else { r.beside(0, down) }
     if r.listens {
         let now: Vec<u16> = []
         for code in 0..127u16 {

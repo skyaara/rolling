@@ -14,7 +14,7 @@ fn saved(name: str) -> rolling.look.Preset needs { std.sys.Env, std.sys.Fs } fai
         why: if all.is_empty() {
             "There's no preset called $name, and none is saved yet. `rolling preset save` makes one."
         } else {
-            "There's no preset called $name. `rolling preset list` shows them."
+            "There's no preset called $name. There ${if all.len() == 1 { "is" } else { "are" }} ${std.text.join([p.name.clone() for p in all], ", ")}."
         }
     }
 }
@@ -93,7 +93,7 @@ pub fn presets(
         if json {
             out(as_json(preset(name)?))
         } else {
-            for p in preset(name)?.pairs() { if p.0 != "preset" { out("--${p.0} ${p.1}") } }
+            for p in preset(name)?.settings() { if p.0 != "preset" { out("--${p.0} ${p.1}") } }
         }
         return
     }
@@ -143,17 +143,9 @@ pub fn presets(
     keep_preset(mut w, name, what == "set")?
 }
 
-/// A preset's look as JSON, by the names its options have.
+/// A look as JSON, by the names its options have.
 fn as_json(l: rolling.look.Look) -> str {
-    let out: Vec<str> = []
-    let all = l.pairs()
-    for i in 0..all.len() {
-        // Some are written twice, and the last is the one that counts.
-        let again = all[i].0 == "preset"
-        for k in i + 1..all.len() { if all[k].0 == all[i].0 { again = true } }
-        if !again { out.push("${std.json.encode(all[i].0)}:${std.json.encode(all[i].1)}") }
-    }
-    "{${std.text.join(out, ",")}}"
+    "{${std.text.join(["${std.json.encode(p.0)}:${std.json.encode(p.1)}" for p in l.settings() if p.0 != "preset"], ",")}}"
 }
 
 fn list_shaders(
@@ -180,6 +172,47 @@ fn list_shaders(
         )
     }
     if json { out("[${std.text.join(parts, ",")}]") }
+}
+
+/// How much of a picture is something else than in another, from 0 to 1.
+fn unlike(
+    card: rolling.shade.Card, a: rolling.mac.Obj, b: rolling.mac.Obj, w: f64, h: f64
+) -> f64 needs { rolling.mac.C, std.Unsafe } {
+    let n = w.to_u64() * h.to_u64()
+    let one = Vec.zeroed_u8(n * 4)
+    let two = Vec.zeroed_u8(n * 4)
+    rolling.scene.bytes(card.context, rolling.image.space(), a, w, h, mut one)
+    rolling.scene.bytes(card.context, rolling.image.space(), b, w, h, mut two)
+    let off: u64 = 0
+    for i in 0..n {
+        for k in i * 4..i * 4 + 4 {
+            if one[k] > two[k].saturating_add(12) || two[k] > one[k].saturating_add(12) {
+                off += 1
+                break
+            }
+        }
+    }
+    off.to_f64() / n.to_f64()
+}
+
+/// What is wrong with how a cut begins and ends, or nothing. A hundredth of the picture may be off.
+fn ends_off(first: f64, last: f64) -> str {
+    let wrong: Vec<str> = []
+    if first > 0.01 { wrong.push("at the start ${percent(first)}% of the picture isn't the old one") }
+    if last > 0.01 { wrong.push("at the end ${percent(last)}% of it isn't the new one") }
+    if wrong.is_empty() { "" } else { "${std.text.join(wrong, ", and ")}, so a video would jump there" }
+}
+
+fn percent(share: f64) -> u64 { std.num.max(1u64, std.f64.floor(share * 100.0).to_u64()) }
+
+/// How a cut that can be drawn begins and ends, against what it has to look like then.
+fn at_ends(
+    card: rolling.shade.Card, mut shade: rolling.shade.Shade, was: rolling.mac.Obj, now: rolling.mac.Obj, w: f64, h: f64
+) -> str needs { rolling.mac.C, std.Unsafe } {
+    let space = rolling.image.space()
+    let first = unlike(card, shade.between(card.context, space, was, now, 1, 1, 0.0, 0.0), was, w, h)
+    let last = unlike(card, shade.between(card.context, space, was, now, 1, 2, 1.0, 1.0), now, w, h)
+    ends_off(first, last)
 }
 
 /// Draws a shader once, which is how to tell that it works, and saves the picture where `--png` says.
@@ -236,6 +269,14 @@ fn try_shader(
             fail Oops { why: "Couldn't save the picture at $png." }
         }
         out(png)
+    }
+    if part is .Cut {
+        let wrong = at_ends(card, mut shade, under, rolling.shade.after(size.0, size.1), size.0, size.1)
+        if !wrong.is_empty() {
+            fail Oops {
+                why: "$name can be drawn, but $wrong. When progress() is 0 it has to give back before(uv), and when it is 1, after(uv)."
+            }
+        }
     }
     say("$name works.")
 }
@@ -302,6 +343,20 @@ fn show_dials(id: str) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { 
 /// The option that uses a shader.
 fn way_of(id: str) -> str needs { std.sys.Fs } {
     match rolling.shade.part(id) { .Ground => "shader", .Over => "effect", .Cut => "join" }
+}
+
+/// The shaders that go with an option, those that come with Rolling and your own, by their names.
+fn shaders_for(option: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    let over = option == "effect"
+    let all: Vec<str> = [n.1.clone() for n in if over { rolling.shade.over_names() } else { rolling.shade.names() }]
+    for s in rolling.library.shaders(home()) {
+        if (rolling.shade.part(s) is .Over) != over || rolling.shade.part(s) is .Cut { continue }
+        let name = rolling.library.file_name(s)
+        all.push(name[0..name.len() - 5].clone())
+    }
+    // An effect can be left out again.
+    if over { all.push("none") }
+    "${std.text.join(all.slice(0, all.len() - 1), ", ")} and ${all[all.len() - 1]}"
 }
 
 /// A shader by its name, by a file's path, or by the name of one of your own.

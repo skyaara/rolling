@@ -2,13 +2,13 @@
 namespace rolling.export
 
 /// The recording's sound, copied across a little ahead of the picture. All nil when it has none.
-@derive(Copy)
 struct Sound {
     reader: rolling.mac.Obj
     output: rolling.mac.Obj
     input: rolling.mac.Obj
     next: rolling.mac.Obj
     writer: rolling.mac.Obj
+    level: rolling.sound.Level
     /// Whether reading it stopped before its end.
     broke: bool = false
 }
@@ -20,46 +20,50 @@ fn has_failed(reader: rolling.mac.Obj) -> bool needs { rolling.mac.C } {
     rolling.mac.C.get_i64(reader, rolling.mac.C.sel(c"status")) == 3
 }
 
-fn listen(m: rolling.sound.Mix, writer: rolling.mac.Obj) -> Sound needs { rolling.mac.C } fails { Failed } {
-    let none = Sound {
-        reader: rolling.mac.NIL, output: rolling.mac.NIL, input: rolling.mac.NIL, next: rolling.mac.NIL, writer
-    }
-    if !m.heard { return none }
-    let tracks = rolling.mac.C.with(m.whole, rolling.mac.C.sel(c"tracksWithMediaType:"), rolling.mac.string("soun"))
-    if rolling.mac.count(tracks) == 0 { return none }
+fn listen(
+    m: rolling.sound.Mix, move level: rolling.sound.Level, writer: rolling.mac.Obj
+) -> Sound needs { rolling.mac.C } fails { Failed } {
+    let nil = rolling.mac.NIL
+    if !m.heard { return Sound { reader: nil, output: nil, input: nil, next: nil, writer, level } }
+    let output = m.output(rolling.sound.plainly(rolling.sound.FINE, 2))
+    if output.raw == 0 { return Sound { reader: nil, output: nil, input: nil, next: nil, writer, level } }
     let reader = rolling.mac.C.with_err1(
         rolling.mac.alloc(c"AVAssetReader"), rolling.mac.C.sel(c"initWithAsset:error:"), m.whole, 0
     )
     if reader.raw == 0 { fail Failed { why: SILENT } }
-    let plain = rolling.mac.dict()
-    // 'lpcm'
-    rolling.mac.put(plain, "AVFormatIDKey", rolling.mac.int(1819304813))
-    rolling.mac.put(plain, "AVSampleRateKey", rolling.mac.int(48000))
-    rolling.mac.put(plain, "AVNumberOfChannelsKey", rolling.mac.int(2))
-    let output = rolling.mac.C.with2(
-        rolling.mac.alloc(c"AVAssetReaderAudioMixOutput"),
-        rolling.mac.C.sel(c"initWithAudioTracks:audioSettings:"),
-        tracks,
-        plain,
-    )
-    let _ = rolling.mac.C.with(output, rolling.mac.C.sel(c"setAudioMix:"), m.mix)
     let _ = rolling.mac.C.with(reader, rolling.mac.C.sel(c"addOutput:"), output)
     if !rolling.mac.C.get_bool(reader, rolling.mac.C.sel(c"startReading")) { fail Failed { why: SILENT } }
     let first = rolling.mac.C.get(output, rolling.mac.C.sel(c"copyNextSampleBuffer"))
     if first.raw == 0 {
         if has_failed(reader) { fail Failed { why: SILENT } }
-        return none
+        return Sound { reader: nil, output: nil, input: nil, next: nil, writer, level }
     }
     let input = rolling.video.sound_input()
     let _ = rolling.mac.C.with(writer, rolling.mac.C.sel(c"addInput:"), input)
-    Sound { reader, output, input, next: first, writer }
+    Sound { reader, output, input, next: first, writer, level }
+}
+
+/// Brings the next stretch of it to where every video is. Only its numbers change, never when they are heard.
+fn Sound.levelled(s: Sound) needs { rolling.mac.C, std.Unsafe } {
+    if s.level.is_plain() { return }
+    let b = rolling.mac.C.sample_bytes(s.next)
+    if b.raw == 0 { return }
+    let n = rolling.mac.C.bytes_length(b)
+    let room = rolling.mac.C.calloc(1, n + 8)
+    defer rolling.mac.C.free(room)
+    let at = rolling.mac.C.time_seconds(rolling.mac.C.sample_pts(s.next)) * rolling.sound.FINE.to_f64()
+    if rolling.mac.C.bytes_copy(b, 0, n, room) == 0 {
+        s.level.put(room, n, std.f64.max(0.0, std.f64.round(at)).to_u64())
+        let _ = rolling.mac.C.bytes_put(room, b, 0, n)
+    }
 }
 
 /// Hands over sound up to `until`, as far as the encoder will take it.
-fn Sound.pass(mut s: Sound, until: f64) needs { rolling.mac.C } {
+fn Sound.pass(mut s: Sound, until: f64) needs { rolling.mac.C, std.Unsafe } {
     while s.next.raw != 0 && is_writing(s.writer)
         && rolling.mac.C.time_seconds(rolling.mac.C.sample_pts(s.next)) < until
         && rolling.mac.C.get_bool(s.input, rolling.mac.C.sel(c"isReadyForMoreMediaData")) {
+        s.levelled()
         let _ = rolling.mac.C.with_bool(s.input, rolling.mac.C.sel(c"appendSampleBuffer:"), s.next)
         rolling.mac.C.cf_release(s.next)
         s.next = rolling.mac.C.get(s.output, rolling.mac.C.sel(c"copyNextSampleBuffer"))

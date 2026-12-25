@@ -1,0 +1,72 @@
+/// Tests of how loud a sound is, and of bringing it to where every video is.
+namespace rolling.sound
+
+/// A tone that swings `high` either way, for so many seconds.
+fn Meter.tone(mut m: Meter, hz: f64, high: f64, seconds: f64, both: bool = true) {
+    for i in 0..(seconds * 48000.0).to_u64() {
+        let x = high * std.f64.sin(2.0 * std.f64.PI * hz * i.to_f64() / 48000.0)
+        m.hear(x, if both { x } else { 0.0 })
+    }
+}
+
+fn near(a: f64, b: f64, by: f64) -> bool { std.f64.abs(a - b) <= by }
+
+test "loudness is what the standard says it is" {
+    // Its own check: a full tone of 997 Hz in one ear is 3.01 below nothing.
+    let one = Meter {}
+    one.tone(997.0, 1.0, 5.0, false)
+    assert near(loudness(tenths(one.powers, Level {})) ?? 0.0, -3.01, 0.05)
+    // Ten seconds at 23 below in both ears, with silence round them that doesn't count.
+    let two = Meter {}
+    two.tone(997.0, 0.0, 5.0)
+    two.tone(997.0, std.f64.pow(10.0, -23.0 / 20.0), 10.0)
+    two.tone(997.0, 0.0, 5.0)
+    assert near(loudness(tenths(two.powers, Level {})) ?? 0.0, -23.0, 0.15)
+}
+
+test "every sound comes to one loudness, and nothing gets past the ceiling" {
+    let quiet = Meter {}
+    quiet.tone(440.0, 0.08, 6.0)
+    let l = quiet.level()
+    assert near(l.after ?? 0.0, -16.0, 0.1) && l.times > 1.5 && l.held.is_empty()
+    let loud = Meter {}
+    loud.tone(440.0, 0.9, 6.0)
+    assert loud.level().times < 0.3 && near(loud.level().after ?? 0.0, -16.0, 0.1)
+    // A quiet voice with a knock in it every second: the knocks are held back, and the rest comes up.
+    let knocks = Meter {}
+    let said: Vec<f64> = []
+    for i in 0..48000 * 6u64 {
+        let x = 0.08 * std.f64.sin(2.0 * std.f64.PI * 440.0 * i.to_f64() / 48000.0)
+        if i % 48000 >= 24000 && i % 48000 < 24090 { x = if i % 2 == 0 { 0.95 } else { -0.95 } }
+        said.push(x)
+        knocks.hear(x, x)
+    }
+    let k = knocks.level()
+    let after = Meter {}
+    let highest: f64 = 0.0
+    for i in 0..said.len() {
+        let x = said[i] * k.at(i)
+        highest = std.f64.max(highest, std.f64.abs(x))
+        after.hear(x, x)
+    }
+    assert highest <= CEILING + 0.0001 && highest > 0.6
+    assert near(loudness(tenths(after.powers, Level {})) ?? 0.0, -16.0, 0.5)
+    // Away from them it is only made louder.
+    assert near(k.at(48000), k.times, 0.0001)
+}
+
+test "silence, a click by itself and what is hardly there stay as they are or nearly" {
+    let nothing = Meter {}
+    nothing.tone(440.0, 0.0, 10.0)
+    assert nothing.level().is_plain() && Meter {}.level().is_plain()
+    let click = Meter {}
+    click.tone(440.0, 0.0, 5.0)
+    click.tone(440.0, 0.3, 0.2)
+    click.tone(440.0, 0.0, 5.0)
+    assert click.level().is_plain()
+    // Never raised by more than 12 dB.
+    let faint = Meter {}
+    faint.tone(440.0, 0.005, 6.0)
+    let l = faint.level()
+    assert near(l.times, 3.981, 0.001) && (l.after ?? 0.0) < -30.0
+}

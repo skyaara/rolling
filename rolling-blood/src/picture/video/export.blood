@@ -67,6 +67,46 @@ pub fn is_making(folder: str) -> bool needs { std.sys.Fs } {
     } catch { std.sys.IoError { .. } => false }
 }
 
+/// The hidden file that says a video is being made at `to`, and how many hundredths of it are done.
+fn sign_of(to: str) -> str { std.path.join(folder_of(to), "${draft_start(to)}making") }
+
+/// Whoever makes a video holds its sign, which macOS lets go of however they end.
+linear struct Claim { fd: std.os.Fd }
+
+/// Takes the making of a video upon us, or says how far whoever is at it has got.
+fn claim(to: str) -> Claim needs { std.sys.Fs } fails { Failed } {
+    let fd = std.sys.Fs.open(sign_of(to), .ReadWriteCreate) catch {
+        std.sys.IoError { .. } => fail Failed { why: "Couldn't write in ${folder_of(to)}." }
+    }
+    let taken = try {
+        std.sys.Fs.lock(fd, .ExclusiveNonBlocking)?
+        false
+    } catch {
+        std.sys.IoError { kind, .. } => kind is .WouldBlock
+    }
+    if taken {
+        std.sys.Fs.close(move fd) ?? ()
+        let done = std.num.parse_u64((std.sys.Fs.read_text(sign_of(to)) ?? "").trim()) ?? 0
+        fail Failed { why: "${std.path.file_name(to) ?? to} is being made already, $done% done." }
+    }
+    let ours = Claim { fd: move fd }
+    ours.reached(0)
+    ours
+}
+
+/// Writes down how many hundredths are done. In the very file that is held: writing it anew would put another
+/// in its place, which nobody holds.
+fn Claim.reached(c: Claim, done: u64) needs { std.sys.Fs } {
+    let said = "$done  "
+    let _ = std.sys.Fs.write_at(c.fd, 0, std.bytes.of_str(said[0..3])) ?? 0
+}
+
+fn give_back(move c: Claim, to: str) needs { std.sys.Fs } {
+    std.sys.Fs.remove(sign_of(to)) ?? ()
+    let Claim { fd } = move c
+    std.sys.Fs.close(move fd) ?? ()
+}
+
 /// Removes what a crash left of earlier tries at this video.
 fn sweep(to: str) needs { rolling.mac.C, std.sys.Fs } {
     for e in std.sys.Fs.list(folder_of(to)) ?? [] {
@@ -92,13 +132,17 @@ fn weight(wide: u64, tall: u64, look: rolling.look.Look, seconds: f64) -> f64 {
 
 /// Exports the take. `progress` hears a share from 0 to 1 and answers `false` to stop early.
 ///
-/// Says what is soft about it, or nothing. A video already at `to` stays as it is until the new one is whole, whatever goes wrong.
+/// `room` is for one that goes in another video: how much of the height that one keeps for captions, so that the
+/// window is as large in both.
+///
+/// Says what is soft or quiet about it, or nothing. A video already at `to` stays as it is until the new one is whole, whatever goes wrong.
 pub fn run(
     folder: str,
     track: rolling.track.Track,
     edit: rolling.edit.Edit,
     look: rolling.look.Look,
     to: str,
+    room: Option<f64>,
     progress: f64 -> bool,
 ) -> str needs { rolling.mac.C, std.sys.Fs, std.Unsafe } fails { Failed } {
     if look.ending() == "mov" && !to.ends_with(".mov") {
@@ -113,11 +157,21 @@ pub fn run(
     }
     defer std.sys.Fs.close(move film) ?? ()
     std.sys.Fs.lock(film, .Shared) ?? ()
+    let ours = claim(to)?
+    defer give_back(move ours, to)
     sweep(to)
     let part = draft(to, rolling.mac.C.my_pid().to_i64())
     // Gone already when all went well.
     defer std.sys.Fs.remove(part) ?? ()
-    let soft = make(folder, track, edit, look, part, to.ends_with(".mov"), progress)?
+    let done: u64 = 0
+    let soft = make(folder, track, edit, look, part, to.ends_with(".mov"), room) { share =>
+        let now = (share * 100.0).to_u64()
+        if now != done {
+            done = now
+            ours.reached(now)
+        }
+        progress(share)
+    }?
     std.sys.Fs.rename(part, to) catch {
         std.sys.IoError { .. } => fail Failed { why: "The video was made but couldn't be put at $to." }
     }
@@ -198,6 +252,9 @@ fn draw_all(
     let total = scene.frames()
     let slot = rolling.mac.C.calloc(1, 8)
     defer rolling.mac.C.free(slot)
+    // Taken once and held. A few pictures in, macOS puts another in its place and lets go of this one, at any moment.
+    let room = rolling.mac.C.retain(rolling.mac.C.get(feed, rolling.mac.C.sel(c"pixelBufferPool")))
+    defer rolling.mac.C.release(room)
     let dt = 1.0 / fps.to_f64()
     for n in 0..total {
         let pool = rolling.mac.C.pool_push()
@@ -208,7 +265,7 @@ fn draw_all(
                 fail Failed { why }
             }
         }
-        let made = rolling.mac.C.pool_buffer(0, rolling.mac.C.get(feed, rolling.mac.C.sel(c"pixelBufferPool")), slot)
+        let made = rolling.mac.C.pool_buffer(0, room, slot)
         if made != 0 {
             rolling.mac.C.pool_pop(pool)
             fail Failed { why: "macOS ran out of video memory (code $made)." }
@@ -226,8 +283,8 @@ fn draw_all(
             fail Failed { why: STOPPED }
         }
         if n % 120 == 0 {
-            let room = rolling.guard.free(folder)
-            if room >= 0.0 && room < SPARE {
+            let left = rolling.guard.free(folder)
+            if left >= 0.0 && left < SPARE {
                 give_up(writer)
                 fail Failed {
                     why: "The disk is nearly full, so the video was stopped. Free some space and make it again."
@@ -307,6 +364,7 @@ fn make(
     look: rolling.look.Look,
     to: str,
     quicktime: bool,
+    room: Option<f64>,
     progress: f64 -> bool,
 ) -> str needs { rolling.mac.C, std.sys.Fs, std.Unsafe } fails { Failed } {
     let outer = rolling.mac.C.pool_push()
@@ -318,7 +376,7 @@ fn make(
     defer card.close()
     let clean = rolling.scene.clean_of(folder, track)
     defer if clean.raw != 0 { rolling.mac.C.release(clean) }
-    let scene = rolling.scene.open(mut card, clean, track, edit, look, wide, tall)
+    let scene = rolling.scene.open(mut card, clean, track, edit, look, wide, tall, room)
     defer scene.close()
     if !scene.trouble.is_empty() { fail Failed { why: scene.trouble.clone() } }
 
@@ -339,7 +397,10 @@ fn make(
     let _ = rolling.mac.C.with(writer, rolling.mac.C.sel(c"addInput:"), input)
     let mix = rolling.sound.arrange(folder, rolling.clock.of(track, edit, look), edit, look)
     defer rolling.mac.C.release(mix.whole)
-    let sound = listen(mix, writer)?
+    // A clip is heard in another video, which is brought there as a whole.
+    let level = if room.is_none() { mix.level() } else { rolling.sound.Level {} }
+    let quiet = faint(level)
+    let sound = listen(mix, move level, writer)?
     if !rolling.mac.C.get_bool(writer, rolling.mac.C.sel(c"startWriting")) {
         fail Failed {
             why: rolling.mac.why(rolling.mac.C.get(writer, rolling.mac.C.sel(c"error")), "Couldn't start the video.")
@@ -362,5 +423,13 @@ fn make(
     if !wrong.is_empty() { fail Failed { why: wrong } }
     finish(writer, input, mut sound, total, look.fps)?
     let _ = progress(1.0)
-    rolling.scene.soft(scene.stretched, track.dense)
+    let soft = rolling.scene.soft(scene.stretched, track.dense)
+    if soft.is_empty() || quiet.is_empty() { "$soft$quiet" } else { "$soft $quiet" }
+}
+
+/// What to say of sound too quiet to be brought to where other videos are, or nothing.
+fn faint(l: rolling.sound.Level) -> str {
+    let .Some(after) = l.after else { return "" }
+    if after > -18.0 { return "" }
+    "Its sound is still quiet: ${rolling.look.said(std.f64.round(after))} LUFS, where online video is near -16. --voice-level, --sound-level and a music's --volume make it louder."
 }

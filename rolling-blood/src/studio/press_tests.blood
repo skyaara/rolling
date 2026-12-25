@@ -161,3 +161,10 @@ test "a preset is saved with its note, which can be changed by itself, and taken
         }
     }
 }
+
+test "a stuck script's note has no paths in it" {
+    let why = "Line 3: No. A picture of that moment is at /r/A.take/stuck.png. What was filmed is in /r/A.take."
+    assert without_paths(why) == "Line 3: No."
+    assert without_paths("Line 3: No. What was filmed is in /r/A.take.") == "Line 3: No."
+    assert without_paths("No voice.") == "No voice."
+}

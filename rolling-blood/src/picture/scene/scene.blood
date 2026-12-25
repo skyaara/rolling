@@ -346,7 +346,7 @@ pub fn Scene.close(mut s: Scene) needs { rolling.mac.C } {
     for q in s.inks { q.2.close() }
     for q in s.seams { q.1.close() }
     for g in s.glow { g.close() }
-    for a in s.hands { a.arrow.close() }
+    for a in s.hands { for d in a.drawn { d.1.close() } }
     for c in s.set { c.close() }
     for k in s.caps { k.sprite.close() }
     for m in s.shade { m.close() }

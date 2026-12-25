@@ -54,6 +54,22 @@ pub fn made(dir: str) -> str needs { std.sys.Fs } {
     out
 }
 
+/// Where the last video made of a take is written down, when that isn't beside it.
+fn elsewhere(dir: str) -> str { std.path.join(dir, "video.txt") }
+
+/// Notes where a take's last video went: a whole path, or nothing when it went beside the take, which can be renamed.
+pub fn went(dir: str, video: str) needs { std.sys.Fs } {
+    if video.is_empty() {
+        std.sys.Fs.remove(elsewhere(dir)) ?? ()
+    } else { std.sys.write_text(elsewhere(dir), video) ?? () }
+}
+
+/// The last video made of a take, wherever it went, or empty when there is none any more.
+pub fn last_made(dir: str) -> str needs { std.sys.Fs } {
+    let there = std.sys.Fs.read_text(elsewhere(dir)) ?? ""
+    if !there.is_empty() && (std.sys.Fs.exists(there) ?? false) { there } else { made(dir) }
+}
+
 /// How many bytes a take and its video take up.
 pub fn weight(dir: str) -> u64 needs { std.sys.Fs } {
     let sum: u64 = 0

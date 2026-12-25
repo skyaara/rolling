@@ -68,7 +68,8 @@ pub fn edit(
     }
     // What a script calls things means nothing to the next command.
     o.ids = []
-    if json { tell_all(o, true) } else { o.tell_length() }
+    // Once, at the end: each change may have given what is there other numbers.
+    tell_all(o, json)
     // What is asked for as JSON is only that.
     for m in made { if json { say(m) } else { out(m) } }
     if only { say("Nothing was saved.") }
@@ -273,9 +274,7 @@ fn programmed(
             }
         } catch {
             Spoiled { why } => fail Spoiled { why }
-            rolling.script.Bad { line, why } => fail Spoiled {
-                why: if line > 0 { "Line $line: $why." } else { "$why." }
-            }
+            rolling.script.Bad { line, why } => fail Spoiled { why: rolling.script.sentence(line, why) }
         }
     }
 }

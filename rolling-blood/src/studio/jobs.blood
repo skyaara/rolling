@@ -197,6 +197,15 @@ fn hear_job(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
     }
 }
 
+/// Why a script got stuck, without where its picture and its film are: the film is about to be on screen.
+fn without_paths(why: str) -> str {
+    let cut = why.len()
+    for from in [" A picture of that moment is at ", " What was filmed is in "] {
+        cut = std.num.min(cut, why.find(from) ?? why.len())
+    }
+    why[0..cut].clone()
+}
+
 /// Opens what a script has filmed. `word` is the last it said, and `good` whether it got to its end.
 fn script_ended(mut s: State, word: str, good: bool) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
     s.scripted = false
@@ -210,7 +219,6 @@ fn script_ended(mut s: State, word: str, good: bool) needs { rolling.mac.C, std.
     open_take(mut s, s.work.clone())
     if word.starts_with("~") { warn(mut s, word[1..word.len()].clone()) }
     if !good {
-        let cut: u64 = why.text.find(" What was filmed is in") ?? why.text.len()
-        warn(mut s, "${why.text[0..cut]} What was filmed up to there is saved.")
+        warn(mut s, "${without_paths(why.text)} What was filmed up to there is saved.")
     } else if !word.starts_with("~") { tell(mut s, "Filmed ${s.app}", "") }
 }

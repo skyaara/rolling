@@ -176,6 +176,11 @@ pub struct Script { pub setup: Setup, pub steps: Vec<Step> }
 @derive(Show)
 pub struct Bad { pub line: u64, pub why: str }
 
+/// The problem as a sentence, with its line.
+pub fn sentence(line: u64, why: str) -> str {
+    "${if line > 0 { "Line $line: " } else { "" }}$why${if why.ends_with("?") { "" } else { "." }}"
+}
+
 /// A problem with one step, before its line is known.
 @derive(Show)
 struct Wrong { why: str }

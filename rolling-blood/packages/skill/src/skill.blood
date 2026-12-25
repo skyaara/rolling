@@ -28,7 +28,8 @@ video you haven't looked at.
 
 # Film
 
-Open the app, then `rolling elements APP` lists what a script can click. Write a Psychoscript, `film.js`:
+Open the app, then `rolling elements APP --png map.png` lists what a script can click and saves a picture of the
+window with the same numbers on it. Read both. Write a Psychoscript, `film.js`:
 
     app('Calculator', { size: [460, 820] })
     render({ background: 'sunset' })
@@ -39,8 +40,9 @@ Open the app, then `rolling elements APP` lists what a script can click. Write a
     wait('408')
     pause(1.5)
 
-`rolling check film.js` rehearses it without filming, and `rolling run film.js` films it and prints the recording
-and its video.
+`rolling check film.js` rehearses it without filming, with the app open. It fails on a label that isn't there, and lists
+those that only filming can tell, so check their spelling. `rolling run film.js` films it and prints the recording and
+its video.
 
 - Wait for what the app shows, never for a guessed time: `wait('Results')`, `waitGone('Loading')`,
   `wait('Status', { value: 'Done' })`. Keep `pause` for giving people time to read.
@@ -50,12 +52,16 @@ and its video.
   `if (has('Error')) click('OK')`, `read('Total')`.
 - To do the clicking yourself: `rolling record APP`, act, then `rolling stop`. `--capture display` films
   everything on the screen, so tell the user first.
+- When a step can't be done, it says which line, what in the app comes closest, and where a picture of that moment
+  is. Read that picture before you film again.
+- It says how sharp and how smooth the film came out. When it warns you, do what it says and film again.
 - One recording is made at a time. `rolling status --json` says whether one is.
 
 # Look
 
-- `rolling render TAKE --sheet all.png` lays frames from all through it on one picture. Read that picture. To find
-  a moment, look closer at one part: `--from 4 --to 7`.
+- `rolling render TAKE --sheet all.png` puts its titles, joins, captions and clicks on one picture, then frames
+  evenly between, each with its time. Read that picture. With more than it has room for, ask for more with
+  `--frames 24`, or look closer at one part: `--from 4 --to 7`.
 - `rolling render TAKE --frame 3 --output f.png` is one moment in full. Check small text and every title this way.
 
 Look for words cut off or covered, a zoom that misses what matters, a dead stretch, and anything private. If
@@ -74,6 +80,7 @@ the app itself did the wrong thing, change the script and film again. Anything e
        title('Orders in a minute', { at: 0.2, for: 2, size: 0.12, enter: 'melt', metal: 1 })
        change('clip', 2, { join: 'liquid', joinTime: 0.9 })
        zoom({ clicks: 'off' })
+       // each click also has the app, label and role of what was clicked, when that is known
        for (const c of video().clicks) zoom({ from: c.at - 0.3, to: c.at + 1, x: c.x, y: c.y, scale: 2 })
        camera('left', { from: 9, to: 12, drift: 6 })
        look({ background: 'aura', vignette: 0.3 })
@@ -91,7 +98,7 @@ the app itself did the wrong thing, change the script and film again. Anything e
    stays for whatever is left of it, so move or remove it if that looks wrong. Draw the timeline again after.
 5. Music: `rolling music TAKE song.wav`, then `rolling beat TAKE` lists its beats, and any time can be one: `b8` is
    beat 8, counted from 0.
-6. `rolling undo TAKE` takes back the last command, or a whole file of changes.
+6. `rolling undo TAKE` takes back the last command, or a whole file of changes, and says what that was.
 7. `rolling render TAKE film.mp4` makes the video, with its subtitles beside it as .srt and .vtt.
 
 If one part came out badly, film only that: `rolling run part.js --into TAKE --over 4-7.5`. To make one video
@@ -136,8 +143,7 @@ it settings.
 With music, let its middle fall on the beat by starting half its length before:
 `split('b16-0.2').change({ join: 'whip', joinTime: 0.4 })`.
 
-Then look at the middle of each, which is the clip's `at` and half its `join_time`:
-`rolling render TAKE --frame 6.65 --output middle.png`. More: `rolling help cuts`.
+Then look at them: `rolling render TAKE --sheet all.png` shows each one half way. More: `rolling help cuts`.
 
 # What makes it good
 

@@ -1,5 +1,5 @@
 /// Everything heard in the finished video, laid out in the video's own time. The studio plays
-/// this and the export writes it, so both sound the same.
+/// this and the export writes it, brought to one loudness as `loudness.blood` says.
 namespace rolling.sound
 
 /// `whole` is an AVMutableComposition and `mix` how loud each part is over time.

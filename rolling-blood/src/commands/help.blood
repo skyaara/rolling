@@ -48,7 +48,7 @@ rolling record APP [APP...]        film an app by name, or a window by its numbe
   --size WxH                       size the window first
   --layout row|column|grid|free    how several windows are placed; --gap N between them
   --for 30s                        stop after this long
-  --no-render                      only film; otherwise the video is made once you stop
+  --no-video                       only film; otherwise the video is made once you stop
   --video FILE, --force            where the video goes, and to replace one there
   --sound off, --sound-from A,B    leave the sound out, or hear other apps instead
   --fps N, --codec hevc|prores     how it is recorded
@@ -84,7 +84,7 @@ A script is a Psychoscript program, which is written as JavaScript or TypeScript
 file. Rolling runs it itself, so nothing else has to be installed.
 
 rolling run demo.js [--set NAME=VALUE] [--no-video] [--video FILE] [--force] [--name NAME] [look options]
-rolling check demo.js                       run it without filming, and say what is wrong
+rolling check demo.js                       run it without filming, look for what it names, and say what is wrong
 rolling edit TAKE changes.js                change a recording
 rolling run -                               read it from another program
 
@@ -107,7 +107,7 @@ Steps, with what they can take last:
   press('cmd+s')
   hold('right', 1.5)                        keeps a key down; also 'shift+right', or 'option' alone
   scroll(400, { at: 'Notes list' })         down; dx goes across
-  drag('First', 'Second')
+  drag('First', 'Second')                   or so far: drag('Position', { dx: 330 })
   zoom(2, { at: 'Total', duration: 3 })     also follow, track, time, curve
   zoomOut()
   camera('left')                            the 3D camera: an angle, or { turn: 20, tilt: 10 }; also
@@ -144,8 +144,15 @@ It can look at the app while it is filmed, and decide by what is there:
   find(target)      { text, value, role, id, x, y, width, height } or null; click takes it too
   findAll(target)   all that fit, as a list
 
-`check` can only go as far as the first of these. What `say` is given after one may not be known before
-filming, so it is spoken then, with a short wait. A line written out in full never waits.
+What `say` is given after one of these may not be known before filming, so it is spoken then, with a short
+wait. A line written out in full never waits.
+
+`check` looks for what steps name in the app as it is now, so have it open; nothing in it is touched. It
+fails on a name that isn't there, and lists those a step before may still bring up. It can't go past the
+first `read`, `has` or `find`.
+
+A step that can't be done ends the script. It says which line, what in the app comes closest to what wasn't found,
+and where there is a picture of that moment. What was filmed until then is kept.
 
 Changing a recording: every change in `rolling help edit` is a function with the same name and options,
 options last: cut split merge add zoom track camera title caption say music beat look change move copy
@@ -161,6 +168,7 @@ video() is what `rolling edit TAKE --json` tells, as the changes so far have lef
 cameras, titles, captions, lines, music, clicks and more. What is on its lists can be changed the same way:
 
     for (const c of video().clicks) zoom({ from: c.at - 0.3, to: c.at + 1, x: c.x, y: c.y, scale: 2 })
+    const save = video().clicks.find(c => c.label === 'Save')     // each has its app, label and role too
     for (const t of video().titles) if (t.to - t.from < 1) t.change({ for: 1 })
 
 print(...) shows something in the terminal. A program can open only the scripts and .json files it
@@ -178,7 +186,10 @@ What a step points at:
   'cursor'                                   wherever the pointer is
   { text: 'Save', dx: 10, dy: -4 }           a nudge from what was found
 
-`rolling elements APP` lists the labels, roles and places.
+`rolling elements APP` lists the labels, roles and places. A place is the middle of a thing, counted from the
+window's top left. For a script that sets `zoomed: 2`, halve them; `find` in a script gives them right already.
+`rolling elements APP --png map.png` also saves a picture of the window with a number on each thing in view, and
+puts the same numbers first in the list. Where several have the same role and label, `index` tells them apart.
 
 """
 
@@ -226,13 +237,15 @@ How the video looks. Use these with render, run, record and preset save:
                        --caption-font a family or a font file --caption-weight --caption-color --caption-lit
                        --caption-ahead --caption-plate --caption-solid (0 is none, only a soft shade)
   --sound on|off --sound-level --voice on|off --voice-level --under
+                       how loud they are beside each other: a video as a whole is made as loud as
+                       others online, about -16 LUFS
   --codec hevc h264 prores    --quality 1 to 3
   --preset NAME        put on a preset whole; what else is given goes over it (rolling help preset)
 
 rolling render [TAKE] [VIDEO] [--force]               the newest recording when none is named
 rolling render TAKE --frame 3 --output frame.png     one moment as a picture
-rolling render TAKE --sheet all.png [--frames 12] [--from 4 --to 7]     frames from all through it, or
-                                                     from one part, on one picture
+rolling render TAKE --sheet all.png [--frames 12] [--from 4 --to 7]     its titles, joins, captions and
+                                                     clicks, or one part's, on one picture
 
 """
 
@@ -252,7 +265,8 @@ rolling caption TAKE FILE --from-sound --with elevenlabs [--at 0]    or in anoth
 ElevenLabs is a paid service. Rolling sends it only the sound, or the words, of a command that names
 it or a voice of its (`eleven:...`), or that speaks when the voice you chose in Settings is one of its.
 
-rolling sync TAKE                       listens to the video, and checks each line and the subtitles
+rolling sync TAKE [VIDEO]               listens to the last video made of it, and checks each line and the
+                                        subtitles
 rolling sync TAKE --preview             the same for what the Studio plays, word by word
 rolling sync TAKE --preview --stills FOLDER   also saves a picture of each caption
 
@@ -364,7 +378,8 @@ TAKE is a name from the list, a folder, or `last`. `rolling help edit` is about 
 """
 
 const EDIT: str = """
-rolling timeline TAKE                   its timeline, drawn: a row for each kind of thing, more where they overlap
+rolling timeline TAKE                   its timeline, drawn: a row for each kind of thing, more where they
+                                        overlap, and what was clicked, typed and pressed while filming
 rolling edit TAKE [--json]              all that is in it, with numbers, and what was clicked and typed when
 rolling edit TAKE CHANGES.js            many changes at once: all, or none when one can't be made
 rolling edit TAKE --do "title('Hi', { at: 1 })"     the same, typed here; - reads them from another program
@@ -427,8 +442,9 @@ Every time is in seconds into the video as it plays now, so cuts and speed count
 points from the window's top left, as `clicks` in `rolling edit --json` gives them; --place is shares
 of the picture.
 
-To see it as it is: `rolling render TAKE --sheet all.png` lays frames from all through it on one picture, with
-their times; --frames 12 is how many, and --from 4 --to 7 looks closer at one part.
+To see it as it is: `rolling render TAKE --sheet all.png` puts every title, join, caption and click it has room
+for on one picture, then frames evenly between, each with its time. --frames 12 is how many, and --from 4 --to 7
+looks closer at one part.
 `--frame 3 --output f.png` is one moment in full.
 
 Filming part of it again: `rolling run part.js --into TAKE --over 4-7.5` films a script and puts it in
@@ -513,8 +529,7 @@ With music, let the middle fall on the beat, by starting half its length before:
 
     split('b16-0.2').change({ join: 'whip', joinTime: 0.4 })
 
-To look at one, take its middle: the clip's `at` and half its `join_time`, from `rolling edit TAKE --json`.
-rolling render TAKE --frame 6.65 --output middle.png
+`rolling render TAKE --sheet all.png` shows each one half way, with its time and the clip that comes in.
 
 """
 
@@ -599,10 +614,54 @@ pub fn knows(name: str) -> bool {
     false
 }
 
-/// The page on a topic or a command. One nobody has heard of gets the first page.
+/// Whether any page has a word such as `--size`, and not only a longer one that begins like it.
+pub fn mentions(word: str) -> bool {
+    for p in PAGES {
+        let from: u64 = 0
+        loop {
+            from = p.1.find_from(word, from) catch { NotFound => break }
+            from += word.len()
+            if from >= p.1.len() { return true }
+            let next = p.1.byte(from)
+            if next != '-' && !(next >= 'a' && next <= 'z') { return true }
+        }
+    }
+    false
+}
+
+/// What the page on editing says of one command, as it is written there: the lines it begins, and the ones under them.
+fn one_edit(command: str) -> str {
+    let out = ""
+    let on = false
+    for line in EDIT.lines() {
+        if !line.starts_with(" ") { on = line.starts_with("rolling ") && line.contains("rolling $command") }
+        if on { out.push("$line\n") }
+    }
+    if out.is_empty() { return out }
+    // These two take neither a time nor a number.
+    if command.starts_with("undo") || command.starts_with("redo") {
+        out.push("\n`rolling help edit` has the rest.\n\n")
+        return out
+    }
+    out.push("\nTimes are seconds into the video as it plays now. ")
+    if out.contains("--y Y") || out.contains("--y 200") {
+        out.push("--x and --y are points from the window's top left. ")
+    }
+    out.push("Numbers are as `rolling timeline TAKE` shows them.\n`rolling help edit` has the rest.\n\n")
+    out
+}
+
+/// The page on a topic. A command that changes a video gets only its own part of the page on editing. One nobody has heard of gets the first page.
 pub fn topic(name: str) -> str {
     let page = "main"
-    for t in TOPICS { if t.0 == rolling.script.plain(name) { page = t.1.clone() } }
+    let want = rolling.script.plain(name)
+    for t in TOPICS { if t.0 == want { page = t.1.clone() } }
+    if page == "edit" && want != "edit" && want != "editing" {
+        let own = one_edit(
+            if want == "path" { "camera TAKE" } else if want == "clip" { "change TAKE clip" } else { "$want TAKE" }
+        )
+        if !own.is_empty() { return own }
+    }
     let out = ""
     for p in PAGES { if p.0 == page || page == "all" { out.push(p.1) } }
     out

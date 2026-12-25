@@ -29,15 +29,10 @@ pub fn still(
     if !rolling.image.save(card.context, drawn, to) { fail Failed { why: "Couldn't save the picture at $to." } }
 }
 
-/// When frame `n` is, as a sheet says it, where they are `apart` frames from each other. Ones that are close
-/// are told to a hundredth, never early, so that asking for that moment gives that very frame.
-pub fn stamp(n: u64, fps: f64, apart: f64) -> str {
-    let t = n.to_f64() / fps
-    if apart >= fps {
-        let tenths = std.f64.round(t * 10.0).to_u64()
-        return "${tenths / 10}.${tenths % 10}"
-    }
-    let all = std.f64.ceil(t * 100.0 - 0.0001).to_u64()
+/// When frame `n` is, as a sheet says it: to a hundredth and never early, so that asking for that moment gives
+/// that very frame.
+pub fn stamp(n: u64, fps: f64) -> str {
+    let all = std.f64.ceil(n.to_f64() / fps * 100.0 - 0.0001).to_u64()
     "${all / 100}.${all / 10 % 10}${all % 10}"
 }
 
@@ -56,7 +51,8 @@ fn tag(label: rolling.image.Sprite, size: f64, x: f64, top: f64) -> rolling.mac.
     )
 }
 
-/// Lays frames from all through the video out in rows, each with its time, as one PNG.
+/// Lays frames from all through the video, or a part of it, out in rows as one PNG: what happens in it first, as
+/// far as `count` goes. Each says its time, and what it is there for.
 pub fn sheet(
     folder: str,
     track: rolling.track.Track,
@@ -85,7 +81,8 @@ pub fn sheet(
     let all = scene.frames()
     let last: u64 = std.num.min((std.f64.min(part.1, 86400.0) * look.fps.to_f64()).to_u64(), all - 1)
     let first: u64 = std.num.min((part.0 * look.fps.to_f64()).to_u64(), last)
-    let rows = (count + across - 1) / across
+    let some = picked(moments(track, edit, look, rolling.clock.of(track, edit, look)), count, first, last, look.fps)
+    let rows = (some.len() + across - 1) / across
     let size = 15.0f64
     let sheet = rolling.image.plain(0x111113, 1.0, (wide * across).to_f64(), (tall * rows).to_f64())
     let photos: Vec<rolling.mac.Obj> = []
@@ -95,9 +92,8 @@ pub fn sheet(
     shelf.hop(true)
     let face = rolling.caption.font("", 3, size)
     let labels: Vec<rolling.image.Sprite> = []
-    for i in 0..count {
-        // From the first frame of that part to its last, evenly.
-        let n = if count < 2 { first } else { first + i * (last - first) / (count - 1) }
+    for i in 0..some.len() {
+        let n = some[i].n
         let (photo, job) = scene.photo(n, mut shelf) catch { rolling.reel.Unreadable { why } => fail Failed { why } }
         photos.push(photo)
         line.push(job)
@@ -109,7 +105,7 @@ pub fn sheet(
         let y = ((rows - 1 - i / across) * tall).to_f64()
         sheet = rolling.image.over(rolling.image.place(rolling.image.from_buffer(photo), 1.0, x, y), sheet)
         let label = rolling.caption.title(
-            "${stamp(n, look.fps.to_f64(), (last - first).to_f64() / count.to_f64())}s",
+            "${stamp(n, look.fps.to_f64())}s ${some[i].what}",
             face,
             0xFFFFFF,
             size,

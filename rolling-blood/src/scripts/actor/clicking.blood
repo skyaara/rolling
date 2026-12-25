@@ -69,7 +69,29 @@ fn give_back(mut s: Stage, lane: u64) needs { rolling.mac.C } {
     if s.moved && s.setup.mouse != "real" { let _ = rolling.mac.C.warp(s.mine) }
 }
 
-/// Puts the button down on what a step points at.
+/// Puts the button down on what a step points at, and notes what that was.
+fn press_noted(mut s: Stage, mut a: Act, fresh: bool) -> bool needs { rolling.mac.C, std.Unsafe } fails { Stuck } {
+    // Asked before it is pressed: it may be gone afterwards.
+    if fresh && a.presses == 0 { a.on = under_hand(s, a) }
+    let at = s.r.clock()
+    if !press_down(mut s, mut a, fresh)? { return false }
+    let note = rolling.track.Press {
+        t: at, app: s.r.windows[a.who].app.clone(), label: a.on.label.clone(), role: a.on.role.replace("AX", "")
+    }
+    if a.lane == 0 { s.r.track.presses.push(note) } else { s.r.track.others[a.lane - 1].presses.push(note) }
+    true
+}
+
+/// What a list is about to press: what it found by name, or whatever is at that spot.
+fn under_hand(s: Stage, a: Act) -> rolling.ax.Named needs { rolling.mac.C, std.Unsafe } {
+    if a.step.does is .Drag && !a.on.role.is_empty() { return a.on.clone() }
+    if a.found.len() > 0 && !(a.step.does is .Drag) { return rolling.ax.called(a.found[0].element) }
+    let e = rolling.ax.at(s.cast[a.who].app, a.hand.x + s.r.origin.x, a.hand.y + s.r.origin.y)
+    if e.raw == 0 { return rolling.ax.Named { role: "", label: "" } }
+    defer rolling.mac.C.cf_release(e)
+    rolling.ax.called(e)
+}
+
 fn press_down(mut s: Stage, mut a: Act, fresh: bool) -> bool needs { rolling.mac.C, std.Unsafe } fails { Stuck } {
     a.presses += 1
     let once = !a.step.right && !a.step.twice && a.step.does is .Click
@@ -185,21 +207,13 @@ fn scroll(
 }
 
 fn is_field(e: rolling.mac.Obj) -> bool needs { rolling.mac.C, std.Unsafe } {
-    let role = rolling.ax.words(e, "AXRole")
-    role == "AXTextField" || role == "AXTextArea" || role == "AXComboBox"
+    rolling.ax.is_typed_in(rolling.ax.words(e, "AXRole"))
 }
 
 /// Presses whatever an app has at the spot a list points at. `false` when nothing there can be, or
 /// when only a click will do.
 fn press_at(s: Stage, a: Act) -> bool needs { rolling.mac.C, std.Unsafe } {
-    let slot = rolling.mac.C.calloc(1, 8)
-    defer rolling.mac.C.free(slot)
-    if rolling.mac.C.ax_at(
-        s.cast[a.who].app, (a.hand.x + s.r.origin.x).to_f32(), (a.hand.y + s.r.origin.y).to_f32(), slot
-    ) != 0 {
-        return false
-    }
-    let e = rolling.mac.peek<rolling.mac.Obj>(slot)
+    let e = rolling.ax.at(s.cast[a.who].app, a.hand.x + s.r.origin.x, a.hand.y + s.r.origin.y)
     if e.raw == 0 { return false }
     defer rolling.mac.C.cf_release(e)
     if rolling.ax.in_chrome(e) { return false }

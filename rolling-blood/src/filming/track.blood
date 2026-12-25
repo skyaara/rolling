@@ -73,9 +73,46 @@ pub struct Pane { pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
 @derive(std.Json)
 pub struct Path { pub samples: Vec<Sample> }
 
+/// What a pointer looks like, by what it is over: a link, text, or an edge that is pulled across or along.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Shape { Arrow, Hand, Text, Across, Along }
+
+pub const SHAPES: [Shape; 5] = [.Arrow, .Hand, .Text, .Across, .Along]
+
+pub fn Shape.number(s: Shape) -> u64 {
+    match s {
+        .Arrow => 0
+        .Hand => 1
+        .Text => 2
+        .Across => 3
+        .Along => 4
+    }
+}
+
+/// From a moment on, a pointer looks like this. Before the first it is an arrow.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Over { pub t: f64, pub shape: Shape }
+
+/// Notes what a pointer is over, when that is something else than before.
+pub fn note_over(mut all: Vec<Over>, t: f64, shape: Shape) {
+    let n = all.len()
+    let was = if n > 0 { all[n - 1].shape } else { Shape.Arrow }
+    if was != shape { all.push(Over { t, shape }) }
+}
+
+/// What the button was pressed on: the app, and what the thing is called there when that is known. Never what
+/// somebody typed.
+@derive(Eq, Show, std.Json)
+pub struct Press { pub t: f64, pub app: str, pub label: str = "", pub role: str = "" }
+
 /// Another pointer, when several things were done at once.
 @derive(std.Json)
-pub struct Hand { pub samples: Vec<Sample> }
+pub struct Hand {
+    pub samples: Vec<Sample>
+    pub presses: Vec<Press> = []
+    /// What it is over.
+    pub over: Vec<Over> = []
+}
 
 @derive(std.Json)
 pub struct Track {
@@ -84,6 +121,10 @@ pub struct Track {
     pub height: f64
     pub seconds: f64
     pub samples: Vec<Sample>
+    /// What the first pointer pressed, in order.
+    pub presses: Vec<Press> = []
+    /// What it is over.
+    pub over: Vec<Over> = []
     pub captions: Vec<Caption>
     pub keys: Vec<Key> = []
     /// When something was typed, though never what.
@@ -194,6 +235,41 @@ pub fn presses(t: Track, samples: Vec<Sample>) -> Vec<Click> {
             last = 0
         }
         was = s.down
+    }
+    out
+}
+
+/// A click, and what it was on.
+pub struct Clicked { pub click: Click, pub on: Press }
+
+/// Each click of every pointer there was, in order.
+pub fn every_click(t: Track) -> Vec<Clicked> {
+    let out = clicked(t, t.samples, t.presses)
+    for h in t.others { for c in clicked(t, h.samples, h.presses) { out.push(c.clone()) } }
+    out.sort_by { a, b =>
+        if a.click.t < b.click.t { .Less } else if a.click.t > b.click.t { .Greater } else { .Equal }
+    }
+    out
+}
+
+/// How long pressing something may take, from when it is noted to when the button counts as down.
+const PRESSING: f64 = 2.0
+
+fn clicked(t: Track, samples: Vec<Sample>, notes: Vec<Press>) -> Vec<Clicked> {
+    let out: Vec<Clicked> = []
+    // What was pressed before the last click belongs to that one.
+    let since = 0.0 - PRESSING
+    for c in presses(t, samples) {
+        // The app is known anyway when there is only one.
+        let on = Press { t: c.t, app: if t.whole || t.app.contains(", ") { "" } else { t.app.clone() } }
+        for n in notes {
+            if n.t > c.t || n.t <= std.f64.max(since, c.t - PRESSING) { continue }
+            let app = if n.app.is_empty() { on.app.clone() } else { n.app.clone() }
+            on = n.clone()
+            on.app = app
+        }
+        since = c.t
+        out.push(Clicked { click: c, on })
     }
     out
 }

@@ -1,0 +1,222 @@
+/// `rolling check` of a script: whether its apps are on this Mac, and what it names is in them. It only looks.
+/// Nothing is opened, moved or brought to the front, so what a step makes appear can't be known yet, and is said to be.
+namespace rolling.cli
+
+/// Something a script names, and where.
+struct Sought {
+    line: u64
+    /// Which of the script's apps it is in.
+    app: u64
+    what: rolling.ax.Wanted
+    /// What a `wait` wants it to say, or empty.
+    value: str = ""
+    /// Whether it has to be there already, as nothing before it could make it appear.
+    now: bool
+}
+
+/// All that steps name, in order. Something is still to come once a step before it, in any app, could have changed what
+/// shows. What a `wait` is for may come by itself.
+fn all_sought(script: rolling.script.Script) -> Vec<Sought> {
+    let out: Vec<Sought> = []
+    let _ = seek_in(script.steps, script.setup.apps, 0, true, mut out)
+    out
+}
+
+/// The app the steps end in, and whether nothing can have changed yet.
+fn seek_in(
+    steps: Vec<rolling.script.Step>, apps: Vec<rolling.script.App>, from: u64, still: bool, mut out: Vec<Sought>
+) -> (u64, bool) {
+    let app = from
+    let now = still
+    for s in steps {
+        if !s.app.is_empty() {
+            for i in 0..apps.len() {
+                if has([apps[i].called(), apps[i].app.clone()], s.app) {
+                    app = i
+                    break
+                }
+            }
+        }
+        if s.does is .Together {
+            let first = app
+            for i in 0..s.lists.len() {
+                let (end, calm) = seek_in(s.lists[i], apps, first, now, mut out)
+                if i == 0 { app = end }
+                now = calm
+            }
+            continue
+        }
+        let waits = s.does is .Wait
+        if !s.gone {
+            for t in [s.at.clone(), s.to.clone()] {
+                if t.spot || t.pointer || t.is_empty() { continue }
+                out.push(Sought {
+                    line: s.line, app, what: t.what.clone(), value: s.value.clone(), now: now && !waits
+                })
+            }
+        }
+        match s.does {
+            .Click | .Move | .Type | .Key | .Scroll | .Drag | .Wait => now = false
+            _ => {}
+        }
+    }
+    (app, now)
+}
+
+/// How something sought is told.
+fn Sought.name(s: Sought) -> str {
+    let which = if s.what.index > 0 { " and the index ${s.what.index}" } else { "" }
+    let says = if s.value.is_empty() { "" } else { " saying \"${s.value}\"" }
+    "${rolling.script.Target { what: s.what.clone() }.name()}$which$says"
+}
+
+/// What is wrong, and what only filming can tell, of what wasn't there. `near` is what to say of what comes closest to
+/// each, and `resized` are the apps the script gives another size, where other things may show.
+fn judged(
+    all: Vec<Sought>, there: Vec<bool>, near: Vec<str>, apps: Vec<str>, resized: Vec<bool>
+) -> (Vec<str>, Vec<str>) {
+    let wrong: Vec<str> = []
+    let later: Vec<str> = []
+    for i in 0..all.len() {
+        if there[i] { continue }
+        let s = all[i].clone()
+        let app = apps[s.app].clone()
+        let (list, said) = if s.now && !resized[s.app] {
+            (true, "${rolling.script.sentence(s.line, "there's nothing ${s.name()} in $app")}${near[i]}")
+        } else {
+            let why = if s.now { ", as the script gives $app another size" } else { "" }
+            (false, "  ${rolling.script.sentence(s.line, "something ${s.name()} in $app$why")}")
+        }
+        if list { if !wrong.contains(said) { wrong.push(said) } } else if !later.contains(said) { later.push(said) }
+    }
+    (wrong, later)
+}
+
+/// An app's window as it is, or why there is none to look at.
+fn glanced(
+    a: rolling.script.App
+) -> (Option<rolling.capture.Window>, str) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } fails {
+    rolling.direct.Lost, rolling.capture.Failed
+} {
+    let id = std.num.parse_u64(a.app) ?? 0
+    let (pid, own) = rolling.direct.running(a.app)
+    let may = rolling.mac.C.may_record()
+    let all = if may { rolling.capture.windows()? } else { [] }
+    if id > 0 { for w in all { if w.id.to_u64() == id { return (.Some(w.clone()), "") } } }
+    let found = rolling.direct.pick(all, a, own)
+    if found.is_none() && may && pid > 0 { found = rolling.direct.pick(rolling.capture.panels()?, a, own) }
+    if found.is_some() {
+        return if rolling.mac.C.ax_trusted() { (found, "") } else { (.None, "Accessibility is off") }
+    }
+    if pid <= 0 && id == 0 {
+        let path = rolling.direct.bundle(a.app)
+        if path.is_empty() || !(std.sys.Fs.exists(path) ?? false) {
+            fail rolling.direct.Lost { why: "There's no app called ${a.app} on this Mac, and no window of that name." }
+        }
+        return (.None, "it isn't open")
+    }
+    if !may { return (.None, "Screen Recording is off") }
+    (
+        .None,
+        if a.window.is_empty() {
+            "none of its windows can be seen"
+        } else {
+            "no window called ${a.window} can be seen"
+        },
+    )
+}
+
+/// Whether the script will give a window another size than it has.
+fn is_resized(setup: rolling.script.Setup, i: u64, w: rolling.capture.Window) -> bool {
+    let a = setup.apps[i]
+    let (wide, high) = if a.w > 0.0 { (a.w, a.h) } else { (setup.w, setup.h) }
+    if wide <= 0.0 { return false }
+    // Several windows share the size asked for all of them.
+    a.w <= 0.0 && setup.apps.len() > 1 || std.f64.abs(wide - w.width) > 1.0 || std.f64.abs(high - w.height) > 1.0
+}
+
+/// Whether something is in a window, or in anything else its app has open.
+fn is_there(app: rolling.mac.Obj, window: rolling.mac.Obj, s: Sought) -> bool needs { rolling.mac.C, std.Unsafe } {
+    let f = rolling.ax.search(window, s.what)
+    if f.is_none() { f = rolling.ax.search(app, s.what) }
+    let .Some(got) = f else { return false }
+    let yes = s.value.is_empty() || rolling.ax.holds(got.element, s.value)
+    got.close()
+    yes
+}
+
+/// Looks for all a script names, and says how it reads. `reads` is whether it goes on by what it finds in the app.
+fn rehearsed(
+    script: rolling.script.Script, setup: rolling.script.Setup, reads: bool
+) -> str needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } fails {
+    Oops, rolling.direct.Lost, rolling.capture.Failed
+} {
+    let all = all_sought(script)
+    let there: Vec<bool> = [false for _ in 0..all.len()]
+    let resized: Vec<bool> = []
+    let notes: Vec<str> = []
+    let hands: Vec<(rolling.mac.Obj, rolling.mac.Obj)> = []
+    for i in 0..setup.apps.len() {
+        let (seen, why) = glanced(setup.apps[i])?
+        let app = rolling.mac.NIL
+        let window = rolling.mac.NIL
+        if seen is .Some(w) {
+            app = rolling.mac.C.ax_app(w.pid)
+            let _ = rolling.mac.C.ax_patience(app, 2.0)
+            // The first answer can be empty, as when filming.
+            let until = rolling.mac.C.now() + 4.0
+            window = rolling.ax.window(app, w.id)
+            while window.raw == 0 && rolling.mac.C.now() < until {
+                let _ = rolling.mac.C.usleep(100_000)
+                window = rolling.ax.window(app, w.id)
+            }
+            if window.raw == 0 { why = "it doesn't describe its window to Accessibility" }
+            resized.push(is_resized(setup, i, w))
+        } else { resized.push(false) }
+        hands.push((app, window))
+        if !why.is_empty() {
+            let named = false
+            for k in 0..all.len() {
+                if all[k].app == i {
+                    there[k] = true
+                    named = true
+                }
+            }
+            if named { notes.push("What it names in ${setup.apps[i].called()} wasn't looked for, because $why.") }
+        }
+    }
+    // Some apps only describe themselves once something asks, so what has to be there gets as long as when filming.
+    let until = rolling.mac.C.now() + 3.0
+    loop {
+        let missing = false
+        for i in 0..all.len() {
+            if there[i] { continue }
+            there[i] = is_there(hands[all[i].app].0, hands[all[i].app].1, all[i])
+            if !there[i] && all[i].now && !resized[all[i].app] { missing = true }
+        }
+        if !missing || rolling.mac.C.now() > until { break }
+        let _ = rolling.mac.C.usleep(300_000)
+    }
+    // What there is, once for each app that lacks something.
+    let have: Vec<Option<Vec<rolling.ax.Thing>>> = [.None for _ in 0..hands.len()]
+    let near: Vec<str> = []
+    for i in 0..all.len() {
+        let s = all[i].clone()
+        if there[i] || !s.now || resized[s.app] || !s.value.is_empty() {
+            near.push("")
+            continue
+        }
+        if have[s.app].is_none() { have[s.app] = .Some(rolling.ax.list(hands[s.app].1, 2.0)) }
+        near.push(rolling.ax.instead(s.what, have[s.app].clone() ?? []))
+    }
+    let (wrong, later) = judged(all, there, near, [a.called() for a in setup.apps], resized)
+    if !wrong.is_empty() {
+        fail Oops { why: "${std.text.join(wrong, "\n")}\n`rolling elements APP` lists what a script can name." }
+    }
+    if !later.is_empty() {
+        notes.push("Not there now, so only filming can tell whether these will be:\n${std.text.join(later, "\n")}")
+    }
+    if reads { notes.push("It then reads the app, so what comes after can only be checked by filming.") }
+    if notes.is_empty() { return "${described(script)} Nothing wrong found." }
+    "${described(script)} Nothing wrong found in what could be checked.\n${std.text.join(notes, "\n")}"
+}

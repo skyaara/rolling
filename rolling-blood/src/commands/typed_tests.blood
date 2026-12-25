@@ -4,9 +4,9 @@ namespace rolling.engine_tests
 fn words(line: str) -> rolling.cli.Words fails { rolling.cli.Usage } { rolling.cli.read(line.split(" "))? }
 
 test "options are read with and without values" {
-    let w = words("record Notes --no-render --sound --for 30s --name=Demo --keys off --revoice --voice Ava")?
+    let w = words("record Notes --no-video --sound --for 30s --name=Demo --keys off --revoice --voice Ava")?
     assert w.values == ["record", "Notes"]
-    assert (w.take("no-render") ?? "") == "on" && (w.take("sound") ?? "") == "on" && (w.take("for") ?? "") == "30s"
+    assert (w.take("no-video") ?? "") == "on" && (w.take("sound") ?? "") == "on" && (w.take("for") ?? "") == "30s"
     assert (w.take("name") ?? "") == "Demo" && (w.take("keys") ?? "") == "off"
     assert (w.take("revoice") ?? "") == "on" && (w.take("voice") ?? "") == "Ava" && w.options.is_empty()
     let named = words("say x --revoice Daniel")?
@@ -38,6 +38,20 @@ test "a missing value and an unknown option are mistakes" {
         rolling.cli.Usage { why } => why
     }
     assert why == "--for needs a value."
+    // One no command has isn't said to need something.
+    for x in [
+        ("dry-run", "There's no option called --dry-run here."), ("cap", "There's no option called --cap here.")
+        ("clea", "There's no option called --clea here. Did you mean --clear?")
+        ("join.soft", "--join.soft needs a value."), ("app", "--app needs a value.")
+    ] {
+        let said = try {
+            let _ = rolling.cli.read(["Lisbon", "--${x.0}"])?
+            ""
+        } catch {
+            rolling.cli.Usage { why } => why
+        }
+        assert said == x.1
+    }
     let left = words("list --nonsense 3")?
     let said = try {
         left.done()?
@@ -166,6 +180,29 @@ test "help knows every command, and says when it doesn't know a word" {
     for p in (rolling.look.Look {}).pairs() { assert page.contains(p.0) }
 }
 
+test "help for one edit is about that one" {
+    for c in [
+        "cut", "split", "merge", "add", "zoom", "track", "camera", "caption", "music", "change", "move", "copy", "remove", "clip"
+        "undo", "redo", "timeline", "path"
+    ] {
+        let page = rolling.help.topic(c)
+        let lines = page.lines()
+        assert lines.len() < 20 && lines[0].starts_with("rolling ") && page.contains("`rolling help edit`")
+        let named = if c == "path" { "camera" } else { c }
+        assert lines[0].contains(named) || c == "clip" && page.contains("TAKE clip")
+        for other in ["cut", "zoom", "music"] {
+            if other != named { assert !page.contains("rolling $other TAKE") }
+        }
+    }
+    // Undoing takes no time and no number.
+    assert !rolling.help.topic("undo").contains("Times are") && rolling.help.topic("cut").contains("Times are")
+    // Lines under a command go with it.
+    assert rolling.help.topic("cut").contains("--clear starts over")
+        && rolling.help.topic("add").contains("--over 4-7.5")
+    assert rolling.help.topic("edit").contains("rolling cut TAKE")
+        && rolling.help.topic("edit").contains("rolling music TAKE")
+}
+
 test "limits are said the way people write numbers" {
     assert rolling.look.said(30.0) == "30"
         && rolling.look.said(0.08) == "0.08"
@@ -186,5 +223,29 @@ test "a window's top can't be cut off, and there is one name for each option" {
         let refused = false
         rolling.cli.dress(mut l, name, "off") catch { rolling.cli.Usage { .. } => refused = true }
         assert refused
+    }
+}
+
+test "each setting is told once, as it is in use" {
+    for given in [
+        ("sea", "sea"), ("#112233,#445566", "#112233,#445566"), ("#112233,#445566,#778899", "#112233,#445566,#778899")
+        ("/w/wall.png", "/w/wall.png"), ("aura", "shader"), ("desktop", "desktop"), ("none", "none")
+    ] {
+        for place in ["below", "0.25,0.75"] {
+            let l = rolling.look.Look {}
+            // What was chosen before is still kept, and not told.
+            for v in ["ember", "#000000,#ffffff", "/w/old.png", given.0.clone()] { l.set("background", v)? }
+            l.set("caption-place", "0.1,0.2")?
+            l.set("caption-place", place)?
+            let all = l.settings()
+            let again = rolling.look.Look {}
+            for i in 0..all.len() {
+                for k in i + 1..all.len() { assert all[i].0 != all[k].0 }
+                if all[i].0 == "background" { assert all[i].1 == given.1 }
+                if all[i].0 == "caption-place" { assert all[i].1 == place }
+                again.set(all[i].0, all[i].1)?
+            }
+            assert again.settings() == all && again.ground == l.ground && again.caption_place == l.caption_place
+        }
     }
 }

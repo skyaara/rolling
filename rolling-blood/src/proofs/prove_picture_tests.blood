@@ -156,7 +156,7 @@ test "the pointer and the 3D camera are somewhere on every frame of any video" {
         let look = a_look(mut t)
         let time = rolling.clock.of(k, e, look)
         let n = frames(time, look)
-        let tips = pointer(k.samples, rolling.track.clicks(k), time, look)
+        let tips = pointer(k.samples, rolling.track.clicks(k), [], time, look)
         if tips.len() != (if k.samples.is_empty() { 0 } else { n }) { return false }
         for p in tips {
             if !is(p.x) || !is(p.y) || !(p.shown >= 0.0 && p.shown <= 1.0) || !(p.press > 0.4 && p.press < 1.4) {
@@ -310,7 +310,7 @@ test "a pointer comes, goes, and is pressed as fast as it should be, on every fr
         let look = rolling.look.Look { pauses: .Keep, resting: t.bool(), fps: [24u64, 30, 60][t.pick(3)] }
         let dt = 1.0 / look.fps.to_f64()
         let clicks = rolling.track.clicks(k)
-        let tips = pointer(k.samples, clicks, rolling.clock.of(k, rolling.edit.Edit {}, look), look)
+        let tips = pointer(k.samples, clicks, [], rolling.clock.of(k, rolling.edit.Edit {}, look), look)
         let first = k.samples[0].t
         let last = k.samples[k.samples.len() - 1].t
         let shown: (f64, f64) = (1.0, 0.0)

@@ -18,8 +18,8 @@ pub struct Words {
 }
 
 /// Options that mean something just by being there.
-const SWITCHES: [str; 18] = [
-    "try", "add-to-path", "keep", "from-sound", "refresh", "auto", "preview", "no-render", "no-video", "json", "check"
+const SWITCHES: [str; 17] = [
+    "try", "add-to-path", "keep", "from-sound", "refresh", "auto", "preview", "no-video", "json", "check"
     "force", "clear", "open", "track", "claude", "agents", "help"
 ]
 
@@ -27,6 +27,15 @@ const SWITCHES: [str; 18] = [
 const FLAGS: [str; 11] = [
     "space", "behind", "fill", "fade", "2x", "window-buttons", "sound", "clicks", "keys", "captions", "resting"
 ]
+
+/// Options that take a value and aren't written with their dashes in the help.
+const UNTOLD: [str; 5] = ["app", "apps", "role", "language", "change"]
+
+/// Whether any command has an option by this name. A shader's own, such as `join.soft`, go by what is before the dot.
+fn is_option(name: str) -> bool {
+    let whole = name.split(".")[0].clone()
+    one_of(UNTOLD, whole) || rolling.help.mentions("--$whole")
+}
 
 fn one_of(all: [str], word: str) -> bool {
     for a in all { if a == word { return true } }
@@ -66,7 +75,8 @@ pub fn read(args: Vec<str>) -> Words fails { Usage } {
             continue
         }
         if i >= args.len() {
-            fail Usage { why: "--$name needs a value.${nearly(name, [s.clone() for s in SWITCHES], "--")}" }
+            let what = if is_option(name) { "--$name needs a value." } else { "There's no option called --$name here." }
+            fail Usage { why: "$what${nearly(name, [s.clone() for s in SWITCHES], "--")}" }
         }
         out.options.push((name, next))
         i += 1
@@ -75,7 +85,7 @@ pub fn read(args: Vec<str>) -> Words fails { Usage } {
 }
 
 /// How many letters have to change to make one word the other.
-fn apart(a: str, b: str) -> u64 {
+pub fn apart(a: str, b: str) -> u64 {
     let row: Vec<u64> = [i for i in 0..b.len() + 1]
     for i in 0..a.len() {
         let last = row[0]
@@ -137,6 +147,13 @@ fn ranged(s: str, name: str, low: f64, high: f64) -> f64 fails { Usage } {
     std.f64.clamp(v, low, high)
 }
 
+/// A moment of a video `most` long that was typed without an option. `what` says which one it is.
+fn moment(s: str, what: str, most: f64) -> f64 fails { Usage } {
+    ranged(s, what, 0.0, most) catch {
+        Usage { .. } => fail Usage { why: "$what has to be between 0 and ${in_seconds(most)}." }
+    }
+}
+
 fn need(w: Words, n: u64, how: str) fails { Usage } {
     if w.values.len() < n { fail Usage { why: "Use it like this: rolling $how" } }
 }
@@ -192,13 +209,27 @@ fn meaning(
         return rolling.fonts.known(home(), full(v), trial) catch { rolling.fonts.Bad { why } => fail Usage { why } }
     }
     if (name == "effect" || name == "shader") && v != "none" && v != "off" {
-        return shader_named(if v.ends_with(".wgsl") { from_here(full(v)) } else { v.clone() })?
+        if v.ends_with(".wgsl") { return shader_named(from_here(full(v)))? }
+        return shader_named(v) catch {
+            Oops { .. } => fail Usage { why: "There's no $name called $v. There are ${shaders_for(name)}." }
+        }
     }
     if name == "join" && v.ends_with(".wgsl") { return from_here(full(v)) }
     // What a look keeps is used from anywhere, so a file is written down whole.
     if name == "background" {
+        // A name is a name, whatever else is called that in this folder.
+        let usual = rolling.look.Look {}
+        if !v.contains("/") && (try usual.set("background", v)).is_ok() { return v.clone() }
         let file = from_here(full(v))
-        return if std.sys.Fs.exists(file) ?? false { file } else { full(v) }
+        if !(std.sys.Fs.exists(file) ?? false) {
+            // One that isn't a path is a name nobody knows, which the look answers with those there are.
+            if !v.contains("/") { return v.clone() }
+            fail Usage { why: "There's no picture at $v." }
+        }
+        if !rolling.take.is_picture(file) {
+            fail Usage { why: "$v isn't a picture, so it can't be the background. `rolling help look` says what can." }
+        }
+        return file
     }
     v.clone()
 }
@@ -255,7 +286,17 @@ pub fn dress(mut look: rolling.look.Look, name: str, value: str) fails { Usage }
     if name == "quality" {
         v = if v == "1" { "small" } else if v == "2" { "normal" } else if v == "3" { "best" } else { v }
     }
-    look.set(name, v) catch { rolling.look.Bad { why } => fail Usage { why } }
+    look.set(name, v) catch {
+        rolling.look.Bad { why } => {
+            // A setting nobody knows may be one with a slip in it.
+            let near = if why.starts_with("There's no setting") {
+                nearly(name, [p.0.clone() for p in look.pairs()], "")
+            } else {
+                ""
+            }
+            fail Usage { why: "$why$near" }
+        }
+    }
 }
 
 fn out(s: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$s\n") ?? () }

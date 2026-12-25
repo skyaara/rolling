@@ -1,0 +1,120 @@
+/// What a change came to, in words: the numbers of what it made, and what undoing took back.
+namespace rolling.cli
+
+/// What one of each kind is called when it is told of. Narration is made with `say`, but is a line.
+fn called_as(kind: u64) -> str {
+    if rolling.arrange.NAMES[kind].1 is .Line { "line" } else { rolling.arrange.NAMES[kind].0.clone() }
+}
+
+/// A time to a hundredth, as people write it: 20, not 20.0.
+fn in_seconds(t: f64) -> str { rolling.look.said(std.f64.round(t * 100.0) / 100.0) }
+
+/// Where one is: `title 5, from 20 to 23`.
+fn Open.whereabouts(o: Open, kind: u64, i: u64) -> str {
+    let what = rolling.arrange.NAMES[kind].1
+    let at = if rolling.arrange.place(o.edit, o.time, what, o.real(what, i)) is .Some(s) {
+        "from ${in_seconds(s.from)} to ${in_seconds(s.to)}"
+    } else {
+        "not in the video"
+    }
+    "${called_as(kind)} ${i + 1}, $at"
+}
+
+/// The names of what a command is about to change or move, by their kind.
+fn Open.touched(o: Open, verb: str, w: Words) -> Vec<(u64, u64)> {
+    if verb != "change" && verb != "move" || w.values.len() < 3 { return [] }
+    // What is wrong with it is said when it is made.
+    let what = kind_of(w.values[1]) catch { Usage { .. } => return [] }
+    let picks = o.picks(what, w.values[2]) catch { Usage { .. } => return [] }
+    [(seat(what), o.ids[seat(what)][i]) for i in picks]
+}
+
+/// The clip that was put in is the new one, and not what is left of the clip it was put in or took the place of.
+fn Open.is_new(mut o: Open, i: u64, id: u64) {
+    if o.ids.is_empty() { return }
+    for k in 0..o.ids[0].len() {
+        if o.ids[0][k] == id {
+            o.ids[0][k] = o.ids[0][i]
+            o.ids[0][i] = id
+            return
+        }
+    }
+    o.ids[0][i] = id
+    if o.next <= id { o.next = id + 1 }
+}
+
+/// Says what a command made, or where what it changed is now. Everything named `first` or later is new.
+fn Open.made(o: Open, verb: str, first: u64, touched: Vec<(u64, u64)>) -> str {
+    let all = touched.clone()
+    if !one_of(["cut", "merge", "remove", "look", "beat", "change", "move"], verb) {
+        for k in 0..o.ids.len() { for id in o.ids[k] { if id >= first { all.push((k, id)) } } }
+    }
+    // Only what was put in: the clip it went into may have been parted, and the rest of that is new as well.
+    if verb == "add" { all = all.filter { x => x.1 == first } }
+    let some: Vec<str> = []
+    for x in all {
+        for i in 0..o.ids[x.0].len() { if o.ids[x.0][i] == x.1 { some.push(o.whereabouts(x.0, i)) } }
+    }
+    if some.is_empty() {
+        ""
+    } else {
+        "${if some.len() == 1 { "It is" } else { "They are" }} ${std.text.join(some, "; ")}."
+    }
+}
+
+/// Everything of each kind there is, written out, to see which of it is other than it was.
+fn Open.written_out(o: Open) -> Vec<Vec<str>> {
+    let e = o.edit
+    [
+        [std.json.encode(x) for x in e.laid(o.track.seconds)], [std.json.encode(x) for x in e.zooms]
+        [std.json.encode(x) for x in e.cams], [std.json.encode(x) for x in e.titles]
+        [std.json.encode(x) for x in spoken_for(e)], [std.json.encode(x) for x in e.lines]
+        [std.json.encode(x) for x in e.music]
+    ]
+}
+
+/// `title 5 is gone`, `titles 1 and 3 are gone`, or `12 titles are gone`.
+fn counted(kind: u64, all: Vec<u64>, one: str, more: str) -> str {
+    let name = called_as(kind)
+    if all.len() == 1 { return "$name ${all[0]} $one" }
+    // There is no word for more than one music.
+    let names = if name == "music" { name.clone() } else { "${name}s" }
+    if all.len() > 4 { return "${all.len()} $names $more" }
+    let some: Vec<str> = ["$n" for n in all]
+    "$names ${std.text.join(some.slice(0, some.len() - 1), ", ")} and ${some[some.len() - 1]} $more"
+}
+
+/// How a take is other than it was, in a few words, or nothing when that can't be told.
+fn differs(was: Open, mut now: Open) -> str {
+    now.ids = was.ids.clone()
+    now.next = was.next
+    now.recount(was.edit)
+    let before = was.written_out()
+    let after = now.written_out()
+    let parts: Vec<str> = []
+    for k in 0..now.ids.len() {
+        let gone: Vec<u64> = [i + 1 for i in 0..was.ids[k].len() if !now.ids[k].contains(was.ids[k][i])]
+        let back: Vec<u64> = [i + 1 for i in 0..now.ids[k].len() if now.ids[k][i] >= was.next]
+        let other: Vec<u64> = []
+        for i in 0..now.ids[k].len() {
+            for j in 0..was.ids[k].len() {
+                if was.ids[k][j] == now.ids[k][i] && before[k][j] != after[k][i] { other.push(i + 1) }
+            }
+        }
+        // With this many it can't be told which of them became which.
+        let many = gone.len() + back.len() + other.len() > 2 && gone.len() + back.len() > 0 && !other.is_empty()
+        if many {
+            let name = called_as(k)
+            parts.push(if name == "music" { "the music is as it was" } else { "the ${name}s are as they were" })
+            continue
+        }
+        if !gone.is_empty() { parts.push(counted(k, gone, "is gone", "are gone")) }
+        if !back.is_empty() { parts.push(counted(k, back, "is there again", "are there again")) }
+        if !other.is_empty() { parts.push(counted(k, other, "is as it was", "are as they were")) }
+    }
+    if was.edit.auto != now.edit.auto {
+        parts.push("zooming in on clicks by itself is ${if now.edit.auto { "on" } else { "off" }}")
+    }
+    if was.look != now.look { parts.push("the look is as it was") }
+    std.text.join(parts, ", ")
+}

@@ -65,21 +65,35 @@ pub fn timeline(mut w: Words) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } f
         out(all_json(o))
         return
     }
-    out("${std.path.file_name(o.dir) ?? o.dir}, ${round2(o.time.seconds)} seconds")
+    for line in o.drawn() { out(line) }
+}
+
+/// The timeline, line by line.
+fn Open.drawn(o: Open) -> Vec<str> {
+    let lines: Vec<str> = []
+    lines.push("${std.path.file_name(o.dir) ?? o.dir}, ${round2(o.time.seconds)} seconds")
     let step: f64 = 600.0
     for x in [300.0f64, 120.0, 60.0, 30.0, 15.0, 10.0, 5.0, 2.0, 1.0, 0.5] { if o.time.seconds / x <= 8.0 { step = x } }
     let marks: Vec<str> = [" " for _ in 0..WIDE + 8]
     for i in 0..(o.time.seconds / step + 0.001).to_u64() + 1 {
         written(mut marks, o.across(i.to_f64() * step), rolling.look.short(i.to_f64() * step), 8)
     }
-    out("${padded("")}${std.text.join(marks, "")}")
+    lines.push("${padded("")}${std.text.join(marks, "")}")
     for k in 0..LANES.len() {
         let all = o.lane(k)
+        // Zooms nobody placed have no numbers and can't be moved, so they are told of and not drawn.
+        let own = if LANES[k].1[0] is .Zoom { o.zoomed_clicks() } else { 0 }
+        let by_itself = "on $own ${if own == 1 { "click" } else { "clicks" }}, by itself"
+        if own > 0 && o.edit.zooms.is_empty() {
+            lines.push("${padded(LANES[k].0)}$by_itself")
+            continue
+        }
         if all.is_empty() {
             let kept = k > 0 && LANES[k].1.any { w => o.count(w) > 0 }
-            out(
+            lines.push(
                 "${padded(LANES[k].0)}${if kept { "none in the video: what they were on was cut. `rolling edit TAKE` lists them" } else { "nothing yet: rolling ${LANES[k].2}" }}",
             )
+            if own > 0 { lines.push("${padded("")}$by_itself") }
             continue
         }
         let high: u64 = 0
@@ -104,9 +118,43 @@ pub fn timeline(mut w: Words) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } f
                     written(mut cells, a + 1, "${x.1 + 1}", 1)
                 }
             }
-            out("${if r == 0 { padded(LANES[k].0) } else { padded("") }}${std.text.join(cells, "")}".trim_end())
+            lines.push("${if r == 0 { padded(LANES[k].0) } else { padded("") }}${std.text.join(cells, "")}".trim_end())
         }
+        if own > 0 { lines.push("${padded("")}$by_itself") }
     }
+    let did = o.done_row()
+    if !did.is_empty() { lines.push(did) }
+    lines
+}
+
+/// How many of the clicks in the video the camera goes in on without being asked. It goes by the first pointer alone.
+fn Open.zoomed_clicks(o: Open) -> u64 {
+    let own = o.edit.shots(o.track, o.look).filter { z => !o.edit.zooms.contains(z) }
+    let n: u64 = 0
+    for c in rolling.track.clicks(o.track) {
+        if o.time.shows(c.t) && (own.any { z => c.t >= z.start && c.t <= z.end }) { n += 1 }
+    }
+    n
+}
+
+/// A row for what was done while filming: a letter where each click, shortcut and stretch of typing is, and what the
+/// letters stand for. Nothing when nothing was done.
+fn Open.done_row(o: Open) -> str {
+    let clicks: Vec<f64> = [
+        o.time.video(c.click.t)
+        for c in rolling.track.every_click(o.track)
+        if o.time.shows(c.click.t)
+    ]
+    let keys: Vec<f64> = [o.time.video(k.t) for k in o.track.keys if o.time.shows(k.t)]
+    let cells: Vec<str> = [" " for _ in 0..WIDE]
+    let means: Vec<str> = []
+    // Where two fall on one letter the later kind is kept, and clicks are what a zoom goes by.
+    for x in [("t", "typing", o.typed()), ("s", "shortcut", keys), ("c", "click", clicks)] {
+        for t in x.2 { cells[std.num.min(o.across(t), WIDE - 1)] = x.0.clone() }
+        if !x.2.is_empty() { means.push("${x.0} ${x.1}") }
+    }
+    if means.is_empty() { return "" }
+    "${padded("done")}${std.text.join(cells, "").trim_end()}   (${std.text.join(means, ", ")})"
 }
 
 fn padded(name: str) -> str {

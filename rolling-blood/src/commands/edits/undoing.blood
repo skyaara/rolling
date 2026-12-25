@@ -98,7 +98,12 @@ pub fn undo(
     let .Some(to) = all.go(step_of(dir), again) else {
         fail Oops { why: if again { "There's nothing to put back." } else { "There's nothing to undo." } }
     }
+    let was = opened(dir)?
+    was.name_all()
     go_to(dir, to)?
     leave(dir, mut all)
-    opened(dir)?.tell_length()
+    let now = opened(dir)?
+    let what = differs(was, mut now)
+    out("${if again { "Put back" } else { "Took back" }}: ${if what.is_empty() { "the last change" } else { what }}.")
+    now.tell_length()
 }

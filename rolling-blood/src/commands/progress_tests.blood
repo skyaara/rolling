@@ -1,0 +1,19 @@
+/// Tests of what is said while a video is made.
+namespace rolling.cli
+
+test "a long export says how far it is every ten seconds, and about how long is left" {
+    let p = Progress { what: "Making film.mp4", live: false, quiet: false, began: 100.0, told: 100.0 }
+    assert p.line(0.05, 105.0) == ""
+    assert p.line(0.01, 110.5) == "Making film.mp4: 1%."
+    assert p.line(0.1, 115.0) == ""
+    assert p.line(0.4, 130.0) == "Making film.mp4: 40%, about 45 seconds left."
+    assert p.line(0.1, 160.0) == "Making film.mp4: 10%, about 9 minutes left."
+    assert p.line(0.95, 190.0) == "Making film.mp4: 95%, a few seconds left."
+    // The end is told by what comes out of it.
+    assert p.line(1.0, 300.0) == ""
+    // The Studio and a terminal have their own way of showing it.
+    for x in [(true, false), (false, true)] {
+        let other = Progress { what: "Making film.mp4", live: x.0, quiet: x.1, began: 0.0, told: 0.0 }
+        assert other.line(0.5, 60.0) == ""
+    }
+}

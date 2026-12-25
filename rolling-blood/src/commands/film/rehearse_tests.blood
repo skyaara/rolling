@@ -1,0 +1,73 @@
+//! What `rolling check` makes of what a script names, and whether each is there.
+namespace rolling.rehearse_tests
+
+fn read(text: str) -> rolling.script.Script fails { rolling.script.Bad } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        rolling.program.script(rolling.program.run(rolling.program.Given { text: text.clone(), path: "/s/demo.js" })?)?
+    }
+}
+
+/// What it says when only some names are there: what is wrong, and what only filming can tell.
+fn told(text: str, there: Vec<str>, resized: bool) -> (Vec<str>, Vec<str>) fails { rolling.script.Bad } {
+    let s = read(text)?
+    let all = rolling.cli.all_sought(s)
+    rolling.cli.judged(
+        all, [there.contains(x.what.text) for x in all], ["" for _ in 0..all.len()], [
+            a.called()
+            for a in s.setup.apps
+        ], [
+            resized for _ in 0..s.setup.apps.len()
+        ]
+    )
+}
+
+test "a label that isn't there is wrong before anything has changed, and may still come after" {
+    let (wrong, later) = told(
+        "app('Notes')\npause(1)\nzoom(2, { at: 'Total' })\nclick('Nope')\nclick('Saved')\nwait('Done')", [], false
+    )?
+    assert wrong == [
+        "Line 3: there's nothing called \"Total\" in Notes.", "Line 4: there's nothing called \"Nope\" in Notes."
+    ]
+    assert later == ["  Line 5: something called \"Saved\" in Notes.", "  Line 6: something called \"Done\" in Notes."]
+    assert told("app('Notes')\nclick('New')\nclick('Old')", ["New", "Old"], false)? == ([], [])
+}
+
+test "a missing label is told with what comes closest to it" {
+    let all = rolling.cli.all_sought(read("app('Notes')\nclick('Sav')")?)
+    let (wrong, _) = rolling.cli.judged(all, [false], [" The closest name there is \"Save\"."], ["Notes"], [false])
+    assert wrong == ["Line 2: there's nothing called \"Sav\" in Notes. The closest name there is \"Save\"."]
+}
+
+test "what a step waits for may come by itself, and what it waits to see gone may be gone" {
+    let (wrong, later) = told(
+        "app('A')\nwaitGone('Loading')\nclick('Go')", [], false
+    )?
+    assert wrong.is_empty() && later.len() == 1 && later[0].contains("\"Go\"")
+    let (none, value) = told("app('A')\nwait('Status', { value: 'Done' })", [], false)?
+    assert none.is_empty() && value == ["  Line 2: something called \"Status\" saying \"Done\" in A."]
+}
+
+test "with another size to come, a missing label can't be told yet" {
+    let (wrong, later) = told("app('A', { size: [900, 600] })\nclick('Nope')", [], true)?
+    assert wrong.is_empty()
+    assert later == ["  Line 2: something called \"Nope\" in A, as the script gives A another size."]
+    let small = rolling.capture.Window { id: 1, pid: 1, app: "A", title: "", width: 900.0, height: 500.0 }
+    let same = rolling.capture.Window { id: 1, pid: 1, app: "A", title: "", width: 900.0, height: 600.0 }
+    let sized = read("app('A', { size: [900, 600] })")?.setup
+    assert rolling.cli.is_resized(sized, 0, small) && !rolling.cli.is_resized(sized, 0, same)
+    let all = read("app('A')\nset({ size: '900x600' })")?.setup
+    assert rolling.cli.is_resized(all, 0, small) && !rolling.cli.is_resized(all, 0, same)
+    assert !rolling.cli.is_resized(read("app('A')")?.setup, 0, small)
+}
+
+test "each label is looked for in its own app, and places aren't looked for" {
+    let all = rolling.cli.all_sought(
+        read(
+            "apps('Terminal', 'Safari')\nmarker('x')\ninApp('Safari', () => zoom(2, { at: 'Reload' }))\nzoom(2, { at: { role: 'button', index: 2 } })\ntogether(() => click('One'), () => inApp('Safari', () => click('Two')))\nclick([10, 20])\nclick('cursor')\ndrag('Three', { dx: 9 })\ndrag('Three', 'Four')",
+        )?,
+    )
+    assert [x.app for x in all] == [1, 0, 0, 1, 0, 0, 0, 0]
+    assert [x.now for x in all] == [true, true, true, false, false, false, false, false]
+    assert all[1].name() == "with the role button and the index 2"
+    assert all[7].what.text == "Four"
+}

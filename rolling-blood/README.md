@@ -121,8 +121,8 @@ t.change({ size: 0.12, metal: 1 })
 for (const c of video().clicks) zoom({ from: c.at - 0.3, to: c.at + 1, x: c.x, y: c.y })
 ```
 
-`--sheet` puts frames from the whole video on one picture, so an agent can look at its work. `edit` takes it
-too, so one command makes the changes and shows them, and with `--try` nothing is saved.
+`--sheet` puts the titles, joins, captions and clicks of a video on one picture, so an agent can look at its work.
+`edit` takes it too, so one command makes the changes and shows them, and with `--try` nothing is saved.
 `./rolling help edit` has the rest.
 
 ### Filming part of it again

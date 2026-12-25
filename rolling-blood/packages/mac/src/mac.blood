@@ -11,7 +11,7 @@ namespace rolling.mac
 @repr(transparent) pub struct Sel { pub raw: u64 }
 
 @derive(Copy, Show) @repr(C) pub struct Point { pub x: f64, pub y: f64 }
-@derive(Copy, Show) @repr(C) pub struct Rect { pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
+@derive(Copy, Eq, Show) @repr(C) pub struct Rect { pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
 @derive(Copy) @repr(C) pub struct Size { pub w: f64, pub h: f64 }
 @derive(Copy) @repr(C) pub struct Range { pub at: u64, pub length: u64 }
 @derive(Copy) @repr(C) pub struct Affine { pub a: f64, pub b: f64, pub c: f64, pub d: f64, pub tx: f64, pub ty: f64 }
@@ -135,6 +135,7 @@ pub extern service C {
     fn sem_wait(s: Obj, until: u64) -> i64 = "dispatch_semaphore_wait"
     fn sem_signal(s: Obj) -> i64 = "dispatch_semaphore_signal"
     fn after(from: u64, ns: i64) -> u64 = "dispatch_time"
+    fn async(queue: Obj, context: u64, work: u64) = "dispatch_async_f"
     fn queue_new(name: std.ffi.CStr, attr: u64) -> Obj = "dispatch_queue_create"
 
     fn cf_data(alloc: u64, bytes: [u8], n: i64) -> Obj = "CFDataCreate"
@@ -153,6 +154,7 @@ pub extern service C {
     fn sample_bytes(s: Obj) -> Obj = "CMSampleBufferGetDataBuffer"
     fn bytes_length(b: Obj) -> u64 = "CMBlockBufferGetDataLength"
     fn bytes_copy(b: Obj, from: u64, n: u64, to: u64) -> i32 = "CMBlockBufferCopyDataBytes"
+    fn bytes_put(from: u64, b: Obj, at: u64, n: u64) -> i32 = "CMBlockBufferReplaceDataBytes"
     fn buffer_new(alloc: u64, w: u64, h: u64, format: u32, attrs: Obj, out: u64) -> i32 = "CVPixelBufferCreate"
     fn buffer_width(b: Obj) -> u64 = "CVPixelBufferGetWidth"
     fn buffer_height(b: Obj) -> u64 = "CVPixelBufferGetHeight"
@@ -173,6 +175,7 @@ pub extern service C {
     fn ask_record() -> bool = "CGRequestScreenCaptureAccess"
 
     fn bitmap(data: u64, w: u64, h: u64, bits: u64, row: u64, space: Obj, info: u32) -> Obj = "CGBitmapContextCreate"
+    fn draw_image(ctx: Obj, move into: Rect, image: Obj) = "CGContextDrawImage"
     fn bitmap_image(ctx: Obj) -> Obj = "CGBitmapContextCreateImage"
     fn fill_color(ctx: Obj, r: f64, g: f64, b: f64, a: f64) = "CGContextSetRGBFillColor"
     fn stroke_color(ctx: Obj, r: f64, g: f64, b: f64, a: f64) = "CGContextSetRGBStrokeColor"

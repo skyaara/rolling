@@ -28,8 +28,100 @@ pub fn finish(ctx: rolling.mac.Obj, w: u64, h: u64, ax: f64, ay: f64) -> Sprite 
 /// Colours for more pointers than one, so they can be told apart. The first is the usual black.
 const HANDS: [u64; 5] = [0x0D0D0F, 0x2E7AF5, 0xE8573C, 0x17A378, 0xD9991F]
 
+/// One part of a drawn pointer, in twentieths of its height from the top left: corners to go round, or with
+/// `round` the two ends of a rounded box.
+struct Part { at: Vec<(f64, f64)>, round: f64 = 0.0 }
+
+fn slab(x: f64, y: f64, to_x: f64, to_y: f64, round: f64) -> Part { Part { at: [(x, y), (to_x, to_y)], round } }
+
+/// A pointer over something: its parts, how wide it is, and its anchor.
+fn parts(shape: rolling.track.Shape) -> (Vec<Part>, f64, (f64, f64)) {
+    match shape {
+        .Hand => (
+            [
+                slab(4.8, 0.8, 6.9, 13.0, 1.05), slab(7.7, 6.4, 9.7, 13.0, 1.0), slab(10.5, 7.0, 12.4, 13.0, 0.95)
+                slab(13.2, 7.8, 15.0, 13.0, 0.9), slab(4.8, 10.4, 15.0, 19.2, 2.8)
+                Part { at: [(0.9, 10.9), (1.0, 10.2), (1.6, 9.7), (2.3, 9.8), (5.4, 12.6), (7.0, 18.4), (5.6, 17.6)] }
+            ],
+            16.0,
+            (5.8, 0.8),
+        )
+        .Text => (
+            [slab(3.4, 1.4, 4.6, 18.6, 0.2), slab(1.2, 0.8, 6.8, 2.0, 0.4), slab(1.2, 18.0, 6.8, 19.2, 0.4)],
+            8.0,
+            (4.0, 10.0),
+        )
+        .Along => (
+            [
+                Part {
+                    at: [
+                        (10.0, 0.6), (14.4, 5.6), (11.1, 5.6), (11.1, 14.4), (14.4, 14.4), (10.0, 19.4), (5.6, 14.4), (
+                            8.9, 14.4
+                        ), (8.9, 5.6), (5.6, 5.6)
+                    ]
+                }
+            ],
+            20.0,
+            (10.0, 10.0),
+        )
+        _ => (
+            [
+                Part {
+                    at: [
+                        (0.6, 10.0), (5.6, 14.4), (5.6, 11.1), (14.4, 11.1), (14.4, 14.4), (19.4, 10.0), (14.4, 5.6), (
+                            14.4, 8.9
+                        ), (5.6, 8.9), (5.6, 5.6)
+                    ]
+                }
+            ],
+            20.0,
+            (10.0, 10.0),
+        )
+    }
+}
+
+/// A pointer, `size` pixels tall, as it looks over a kind of thing. Its anchor is the spot it points at.
+pub fn pointer(shape: rolling.track.Shape, size: f64, hand: u64) -> Sprite needs { rolling.mac.C } {
+    if shape == .Arrow { return arrow(size, hand) }
+    let (all, wide, spot) = parts(shape)
+    let k = size / 20.0
+    let pad = 3.0 * k
+    let w = std.f64.ceil(wide * k + pad * 2.0).to_u64()
+    let h = std.f64.ceil(20.0 * k + pad * 2.0).to_u64()
+    let c = canvas(w, h)
+    let top = h.to_f64() - pad
+    let ink = kit.rgb(HANDS[hand % HANDS.len()])
+    rolling.mac.C.fill_color(c, ink.r, ink.g, ink.b, 1.0)
+    rolling.mac.C.stroke_color(c, 1.0, 1.0, 1.0, 1.0)
+    rolling.mac.C.line_width(c, 3.4 * k)
+    rolling.mac.C.line_join(c, 1)
+    // The white edge of every part first, so that none lies over the ink of another. 2 draws the line, 0 fills.
+    for mode in [2i32, 0] {
+        for p in all {
+            if p.round > 0.0 {
+                let (from, to) = (p.at[0], p.at[1])
+                let box = rolling.mac.Rect {
+                    x: pad + from.0 * k, y: top - to.1 * k, w: (to.0 - from.0) * k, h: (to.1 - from.1) * k
+                }
+                let path = rolling.mac.C.round_rect(box, p.round * k, p.round * k, 0)
+                rolling.mac.C.add_path(c, path)
+                rolling.mac.C.cf_release(path)
+            } else {
+                for i in 0..p.at.len() {
+                    let x = pad + p.at[i].0 * k
+                    let y = top - p.at[i].1 * k
+                    if i == 0 { rolling.mac.C.move_to(c, x, y) } else { rolling.mac.C.line_to(c, x, y) }
+                }
+                rolling.mac.C.close_path(c)
+            }
+            rolling.mac.C.draw_path(c, mode)
+        }
+    }
+    finish(c, w, h, pad + spot.0 * k, top - spot.1 * k)
+}
+
 /// The arrow pointer, `size` pixels tall. Its anchor is the tip.
-pub fn arrow(size: f64, hand: u64) -> Sprite needs { rolling.mac.C } {
+fn arrow(size: f64, hand: u64) -> Sprite needs { rolling.mac.C } {
     let k = size / 20.0
     let pad = 3.0 * k
     let w = std.f64.ceil(14.0 * k + pad * 2.0).to_u64()

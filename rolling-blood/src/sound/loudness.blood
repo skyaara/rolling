@@ -1,0 +1,198 @@
+/// How loud a video sounds, and what brings it to where other videos are. Loudness is measured as broadcasters and
+/// video sites do (ITU-R BS.1770, in LUFS): the sound goes through a filter that hears as an ear does, its power is
+/// taken over stretches of 400 thousandths of a second, and quiet ones don't count.
+namespace rolling.sound
+
+/// Where every video is brought, in LUFS, and how many dB of raising that may take at most: past that, what
+/// is brought up is mostly noise.
+const WANTED: f64 = -16.0
+const MOST: f64 = 12.0
+/// No sample gets past this, 1.5 dB below full. What is played lies a little higher between two of them.
+const CEILING: f64 = 0.8414
+/// Tenths of a second that have to be heard before there is anything to go by.
+const ENOUGH: u64 = 10
+/// Samples a second, and in a thousandth of one.
+pub const FINE: u64 = 48000
+const STEP: u64 = 48
+
+/// One ear's filter, as the standard gives it for 48000 samples a second, and what it remembers.
+struct Ear { a: f64 = 0.0, b: f64 = 0.0, c: f64 = 0.0, d: f64 = 0.0 }
+
+fn Ear.hear(mut e: Ear, x: f64) -> f64 {
+    // The head, which makes high sounds louder.
+    let y = 1.53512485958697 * x + e.a
+    e.a = -2.69169618940638 * x + 1.69065929318241 * y + e.b
+    e.b = 1.19839281085285 * x - 0.73248077421585 * y
+    // Deep ones count for less.
+    let z = y + e.c
+    e.c = -2.0 * y + 1.99004745483398 * z + e.d
+    e.d = y - 0.99007225036621 * z
+    z
+}
+
+/// Listens to a sound from its start, a pair of samples at a time.
+pub struct Meter {
+    left: Ear = Ear {}
+    right: Ear = Ear {}
+    n: u64 = 0
+    sum: f64 = 0.0
+    peak: f64 = 0.0
+    /// The power of each thousandth of a second, and its highest sample.
+    powers: Vec<f32> = []
+    peaks: Vec<f32> = []
+}
+
+pub fn Meter.hear(mut m: Meter, left: f64, right: f64) {
+    let a = m.left.hear(left)
+    let b = m.right.hear(right)
+    m.sum += a * a + b * b
+    m.peak = std.f64.max(m.peak, std.f64.max(std.f64.abs(left), std.f64.abs(right)))
+    m.n += 1
+    if m.n % STEP == 0 {
+        m.peaks.push(m.peak.to_f32())
+        m.powers.push((m.sum / STEP.to_f64()).to_f32())
+        m.peak = 0.0
+        m.sum = 0.0
+    }
+}
+
+fn lufs(power: f64) -> f64 { if power > 0.0 { 10.0 * std.f64.log10(power) - 0.691 } else { -200.0 } }
+
+/// How loud sound with this power in each tenth of a second is, or nothing when hardly any of it is heard.
+fn loudness(tenths: Vec<f64>) -> Option<f64> {
+    let blocks: Vec<f64> = []
+    for i in 3..std.num.max(tenths.len(), 3) {
+        let power = (tenths[i] + tenths[i - 1] + tenths[i - 2] + tenths[i - 3]) / 4.0
+        if lufs(power) > -70.0 { blocks.push(power) }
+    }
+    if blocks.is_empty() { return .None }
+    let floor = lufs(average(blocks)) - 10.0
+    let heard: u64 = 0
+    for t in tenths { if lufs(t) > std.f64.max(floor, -70.0) { heard += 1 } }
+    if heard < ENOUGH { return .None }
+    .Some(lufs(average(blocks.filter { p => lufs(p) > floor })))
+}
+
+fn average(all: Vec<f64>) -> f64 {
+    let sum: f64 = 0.0
+    for x in all { sum += x }
+    sum / std.num.max(all.len(), 1).to_f64()
+}
+
+/// What is done to a video's sound: made this many times louder, and held back where that would be too much. `after`
+/// is how loud it is then, in LUFS, when that is known.
+pub struct Level {
+    pub times: f64 = 1.0
+    /// How much is left of each thousandth of a second. Empty when nothing is held back.
+    held: Vec<f32> = []
+    pub after: Option<f64> = .None
+}
+
+/// Whether there is anything to do.
+pub fn Level.is_plain(l: Level) -> bool { l.times == 1.0 && l.held.is_empty() }
+
+/// How many times louder sample `n` gets.
+fn Level.at(l: Level, n: u64) -> f64 {
+    if l.held.is_empty() { return l.times }
+    // From the middle of one thousandth to that of the next, evenly.
+    let x = std.f64.max(0.0, (n.to_f64() + 0.5) / STEP.to_f64() - 0.5)
+    let i = std.num.min(x.to_u64(), l.held.len() - 1)
+    let k = std.num.min(i + 1, l.held.len() - 1)
+    let share = x - std.f64.floor(x)
+    l.times * (l.held[i].to_f64() * (1.0 - share) + l.held[k].to_f64() * share)
+}
+
+/// Thousandths of a second it takes to be held back, and to be let go again.
+const SOFTLY: u64 = 10
+
+/// How much is left of each thousandth so that none gets past the ceiling when all is `times` louder.
+fn holding(peaks: Vec<f32>, times: f64) -> Vec<f32> {
+    let n = peaks.len()
+    let least: Vec<f32> = []
+    for i in 0..n {
+        let p = peaks[i].to_f64() * times
+        if p <= CEILING { continue }
+        if least.is_empty() { least = [1.0f32 for _ in 0..n] }
+        let left = (CEILING / p).to_f32()
+        for k in i - std.num.min(i, SOFTLY)..std.num.min(n, i + SOFTLY + 1) {
+            if left < least[k] { least[k] = left }
+        }
+    }
+    if least.is_empty() { return least }
+    // Evened out over a stretch one shorter, which keeps every peak under and the change too slow to hear.
+    let out: Vec<f32> = []
+    let wide = SOFTLY - 1
+    let sum: f64 = 0.0
+    for i in 0..std.num.min(n, wide) { sum += least[i].to_f64() }
+    for i in 0..n {
+        // The window now goes from `wide` before to `wide` after, as far as there is sound.
+        if i + wide < n { sum += least[i + wide].to_f64() }
+        if i > wide { sum -= least[i - wide - 1].to_f64() }
+        let from = i - std.num.min(i, wide)
+        let to = std.num.min(n, i + wide + 1)
+        out.push(std.f64.min(1.0, sum / (to - from).to_f64()).to_f32())
+    }
+    out
+}
+
+/// What to do to the sound that was heard. Silence, and a sound or two too short to judge, stay as they are.
+pub fn Meter.level(m: Meter) -> Level {
+    let .Some(was) = loudness(tenths(m.powers, Level {})) else { return Level {} }
+    let most = std.f64.pow(10.0, MOST / 20.0)
+    let out = Level { times: std.f64.min(most, std.f64.pow(10.0, (WANTED - was) / 20.0)) }
+    // Holding peaks back makes it a little quieter, which is made up for.
+    for _ in 0..4u64 {
+        out.held = holding(m.peaks, out.times)
+        let after = loudness(tenths(m.powers, out)) ?? was
+        out.after = .Some(after)
+        if after > WANTED - 0.1 || out.times >= most { break }
+        out.times = std.f64.min(most, out.times * std.f64.pow(10.0, (WANTED - after) / 20.0))
+        out.held = []
+    }
+    if out.held.is_empty() { out.held = holding(m.peaks, out.times) }
+    out
+}
+
+/// The power of each tenth of a second once that is done to it.
+fn tenths(powers: Vec<f32>, l: Level) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for i in 0..powers.len() / 100 {
+        let sum: f64 = 0.0
+        for k in i * 100..i * 100 + 100 {
+            let left = if l.held.is_empty() { l.times } else { l.times * l.held[k].to_f64() }
+            sum += powers[k].to_f64() * left * left
+        }
+        out.push(sum / 100.0)
+    }
+    out
+}
+
+/// Does it to two ears' samples at `room`, `bytes` long, which start at sample `first` of the video.
+pub fn Level.put(l: Level, room: u64, bytes: u64, first: u64) needs { std.Unsafe } {
+    for i in 0..bytes / 8 {
+        let k = l.at(first + i)
+        for at in [room + i * 8, room + i * 8 + 4] {
+            rolling.mac.poke<f32>(at, (rolling.mac.peek<f32>(at).to_f64() * k).to_f32())
+        }
+    }
+}
+
+/// Listens to a whole mix, and answers what brings it to where every video is.
+pub fn Mix.level(m: Mix) -> Level needs { rolling.mac.C, std.Unsafe } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    if !m.heard { return Level {} }
+    let output = m.output(plainly(FINE, 2))
+    if output.raw == 0 { return Level {} }
+    let meter = Meter {}
+    poured(m.whole, output) { at, room, bytes =>
+        let first = std.f64.round(at * FINE.to_f64())
+        while meter.n.to_f64() < first { meter.hear(0.0, 0.0) }
+        for i in 0..bytes / 8 {
+            meter.hear(
+                rolling.mac.peek<f32>(room + i * 8).to_f64(), rolling.mac.peek<f32>(room + i * 8 + 4).to_f64()
+            )
+        }
+    }
+    meter.level()
+}
