@@ -70,7 +70,25 @@ const whole = path => got(path).catch(() => path)
 const reelful = whole('studio/film.mp4'), words = whole('studio/say.m4a'), music = whole('studio/music.m4a')
 
 /** The recording, played twice over so that a cut from one part of it to another has both at hand. */
-const reels = [0, 1].map(k => ({ k, video: null, came: -1, at: -1 }))
+const reels = [0, 1].map(k => ({ k, video: null, came: -1, at: -1, still: -1 }))
+let arrived = false
+reelful.then(url => { arrived = url.startsWith('blob:') })
+/** Until the film is there, a still of about the same moment stands in for it. There is one for every two seconds. */
+function still(r, to) {
+  const n = Math.max(0, Math.min(26, Math.floor(to / 2)))
+  if (arrived || r.came >= 0 || r.still === n) return
+  r.still = n
+  fetch(`studio/stills/${n}.jpg`).then(a => a.ok ? a.blob() : Promise.reject()).then(createImageBitmap).then(picture => {
+    // The film may have come meanwhile, or the still of another moment have been asked for.
+    if (!shut && film && r.came < 0 && r.still === n) { film.still(r.k, picture); again() }
+    picture.close()
+  }).catch(() => {})
+}
+/** Has what stands still drawn again. While it plays the next frame is on its way anyway. */
+function again() {
+  const { e, handle } = module_of()
+  if (!e.studio_plays(handle)) { e.studio_again(handle, 0); wake() }
+}
 function reel(r) {
   if (r.video) return r.video
   const v = r.video = document.createElement('video')
@@ -80,9 +98,7 @@ function reel(r) {
     if (shut) return
     r.came = m.mediaTime
     if (film) film.put(r.k, v)
-    // One that is stood still is drawn again now. While it plays the next frame is on its way anyway.
-    const { e, handle } = module_of()
-    if (!e.studio_plays(handle)) { e.studio_again(handle, 0); wake() }
+    again()
     v.requestVideoFrameCallback(next)
   }
   v.requestVideoFrameCallback(next)
@@ -104,6 +120,7 @@ export function followed() {
     if (!turns[r.k]) continue
     const v = reel(r), to = Math.min(e.studio_film(handle, r.k), (v.duration || 99) - 0.02), used = turns[r.k] === now
     const off = to - v.currentTime
+    if (used) still(r, to)
     v.volume = Math.min(1, loud * loud)
     if (plays && used) {
       if (v.paused && v.readyState > 1) { v.muted = !touched; if (Math.abs(off) > 0.05) v.currentTime = to; v.play().catch(() => {}) }
