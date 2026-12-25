@@ -537,7 +537,16 @@ export async function renderer(back, fail) {
     Promise.all(['400 16px OpenMono', '400 16px "Chainsaw Carnage"'].map(f => document.fonts.load(f))),
   ])
   const carry = executor(device, textures), measure = measurer()
-  film = { put(k, video) { device.queue.copyExternalImageToTexture({ source: video }, { texture: textures.get(k).texture }, [Math.min(FILM[0], video.videoWidth), Math.min(FILM[1], video.videoHeight)]) } }
+  film = {
+    put(k, video) { device.queue.copyExternalImageToTexture({ source: video }, { texture: textures.get(k).texture }, [Math.min(FILM[0], video.videoWidth), Math.min(FILM[1], video.videoHeight)]) },
+    /** A still in its place, drawn as large as the film is. */
+    still(k, picture) {
+      const sheet = Object.assign(document.createElement('canvas'), { width: FILM[0], height: FILM[1] }), pen = sheet.getContext('2d')
+      pen.imageSmoothingQuality = 'high'
+      pen.drawImage(picture, 0, 0, ...FILM)
+      device.queue.copyExternalImageToTexture({ source: sheet }, { texture: textures.get(k).texture }, FILM)
+    },
+  }
   let metal = false
   function draw(frame, w, h, scale) {
     if (ended) return false
