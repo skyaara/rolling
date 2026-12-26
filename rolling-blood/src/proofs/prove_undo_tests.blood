@@ -12,6 +12,7 @@ const NONE: u8 = 255
 @derive(Copy, Eq, Show)
 enum Turn { Command { to: u8 }, Studio { to: u8 }, Undo, Redo }
 
+@derive(Copy)
 struct Story { kinds: u8, most: u64 }
 
 fn Past.now(p: Past) -> u8 { if p.loose == NONE { p.line[p.at.to_u64()] } else { p.loose } }

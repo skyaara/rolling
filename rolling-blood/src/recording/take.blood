@@ -22,19 +22,6 @@ pub fn sample(dir: str) -> str { std.path.join(dir, "sample") }
 pub fn finished(dir: str) needs { std.sys.Fs } { std.sys.Fs.remove(unfinished(dir)) ?? () }
 pub fn is_unfinished(dir: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(unfinished(dir)) ?? false }
 
-/// Puts right a take that was cut off, as far as it got. Answers how many seconds there are.
-pub fn recover(dir: str) -> f64 needs { rolling.mac.C, std.sys.Fs, std.Unsafe } fails { Unreadable, std.sys.IoError } {
-    let t = load(dir)?
-    t.denser(t.drawn)
-    let long = rolling.sound.length(movie(dir))
-    if long < 0.1 { fail Unreadable { why: "Nothing was saved of the picture in $dir before it was cut off." } }
-    mend(mut t, long)
-    t.heard = rolling.sound.audible(rolling.sound.wave(movie(dir), 0))
-    save(dir, t)?
-    finished(dir)
-    long
-}
-
 /// Makes what was noted agree with a movie `long` seconds long.
 pub fn mend(mut t: rolling.track.Track, long: f64) {
     t.seconds = long
@@ -168,11 +155,6 @@ pub fn load(dir: str) -> rolling.track.Track needs { std.sys.Fs } fails { Unread
     t
 }
 
-/// Something put in a take from elsewhere: what it is called there, its name in the folder, and
-/// how long it lasts.
-pub enum Stuff { Picture, Video, Sound }
-pub struct Brought { pub kind: Stuff, pub file: str, pub name: str, pub seconds: f64 }
-
 /// Whether a file's name is one of a picture.
 pub fn is_picture(path: str) -> bool {
     let end = ending(path)
@@ -182,52 +164,10 @@ pub fn is_picture(path: str) -> bool {
     false
 }
 
-fn ending(path: str) -> str {
+/// What a file's name ends with, without the dot.
+pub fn ending(path: str) -> str {
     let dot = path.len()
     for i in 0..path.len() { if path.byte(i) == '.' { dot = i + 1 } else if path.byte(i) == '/' { dot = path.len() } }
     path[dot..path.len()].clone()
 }
 
-/// Copies a picture, video or sound file into a take, so the take has all it needs with it.
-pub fn bring(dir: str, path: str) -> Brought needs { rolling.mac.C, std.sys.Fs, std.Unsafe } fails { Unreadable } {
-    let pool = rolling.mac.C.pool_push()
-    defer rolling.mac.C.pool_pop(pool)
-    let name = std.path.file_name(path) ?? path.clone()
-    let size = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => fail Unreadable { why: "Couldn't open $name." } }
-    let kind: Stuff = .Picture
-    let seconds: f64 = 0.0
-    if is_picture(path) {
-        if rolling.image.upright(path).raw == 0 { fail Unreadable { why: "$name isn't a picture that can be opened." } }
-    } else {
-        let (seen, heard) = rolling.sound.holds(path)
-        seconds = rolling.sound.length(path)
-        if !seen && !heard || seconds < 0.05 {
-            fail Unreadable { why: "Rolling can't use $name. Choose a picture, a video or a sound file." }
-        }
-        kind = if seen { .Video } else { .Sound }
-    }
-    let room = rolling.mac.free(dir)
-    if room >= 0.0 && room < size.len.to_f64() + 300_000_000.0 {
-        fail Unreadable { why: "There isn't room on the disk for $name." }
-    }
-    // On the same disk this takes no more room.
-    let files = rolling.mac.C.get(rolling.mac.C.class(c"NSFileManager"), rolling.mac.C.sel(c"defaultManager"))
-    let file = ""
-    for _ in 0..50 {
-        let name = fresh(dir, ending(path))
-        if rolling.mac.C.copied(
-            files,
-            rolling.mac.C.sel(c"copyItemAtPath:toPath:error:"),
-            rolling.mac.string(path),
-            rolling.mac.string(std.path.join(dir, name)),
-            0,
-        ) {
-            file = name
-            break
-        }
-        // Something else may have put a file there in between, and then the next name is tried.
-        if !(std.sys.Fs.exists(std.path.join(dir, name)) ?? false) { break }
-    }
-    if file.is_empty() { fail Unreadable { why: "Couldn't copy $name into the recording." } }
-    Brought { kind: move kind, file, name, seconds }
-}

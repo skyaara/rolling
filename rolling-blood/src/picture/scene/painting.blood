@@ -98,23 +98,6 @@ pub fn Scene.start(
     }
 }
 
-/// Paints an image into plain red, green, blue, alpha bytes, top row first.
-pub fn bytes(
-    context: rolling.mac.Obj, space: rolling.mac.Obj, image: rolling.mac.Obj, w: f64, h: f64, mut into: Vec<u8>
-) needs { rolling.mac.C, std.Unsafe } {
-    let n = into.len()
-    rolling.mac.C.render_bytes(
-        context,
-        rolling.mac.C.sel(c"render:toBitmap:rowBytes:bounds:format:colorSpace:"),
-        image,
-        mut into.items.slice_mut(0, n),
-        (w * 4.0).to_i64(),
-        rolling.mac.Rect { x: 0.0, y: 0.0, w, h },
-        rolling.image.rgba8(),
-        space,
-    )
-}
-
 pub fn Scene.paint_bytes(s: Scene, image: rolling.mac.Obj, mut into: Vec<u8>) needs { rolling.mac.C, std.Unsafe } {
-    bytes(s.context, s.space, image, s.w, s.h, mut into)
+    rolling.image.bytes(s.context, s.space, image, s.w, s.h, mut into)
 }

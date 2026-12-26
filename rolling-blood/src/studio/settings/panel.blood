@@ -98,9 +98,11 @@ fn preset(s: State, mut v: ui.View<Msg>) {
         kit.opener(
             mut v,
             "which",
-            "Preset",
-            if from is .Some((i, _)) { s.presets[i].name.clone() } else { "None" },
-            if edited && from.is_some() { "Edited" } else { "" },
+            kit.Told {
+                name: "Preset"
+                shown: if from is .Some((i, _)) { s.presets[i].name.clone() } else { "None" }
+                note: if edited && from.is_some() { "Edited" } else { "" }
+            },
             whole(s),
             hangs(s, "presets"),
         ) { at =>

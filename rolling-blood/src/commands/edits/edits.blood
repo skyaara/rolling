@@ -110,7 +110,7 @@ fn change(
     std.sys.Fs
     std.sys.Stdio
     std.Unsafe
-} fails { Usage, Oops, rolling.voice.Mute, std.sys.IoError } {
+} fails { Usage, Oops, rolling.voice.Mute } {
     enough(verb, w)?
     meant(mut w, o.trial)?
     timed(o, mut w)?

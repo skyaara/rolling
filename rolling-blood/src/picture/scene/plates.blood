@@ -5,7 +5,6 @@ namespace rolling.scene
 /// Where something sits in the frame, and what goes round it: all that is behind it with its shadow
 /// on, the same without, the shadow alone with room round the frame, and its shape. The shadow alone
 /// is there only when the 3D camera needs it.
-@derive(Copy)
 struct Plate {
     stage: rolling.camera.Stage
     behind: rolling.mac.Obj
@@ -145,7 +144,7 @@ fn Scene.guest(
             s.h,
         ),
     )
-    s.guests.push((name, p))
+    s.guests.push((name, p.clone()))
     s.guest_stage = spread(e, stage)
     (put(s, i, e, stage), p)
 }

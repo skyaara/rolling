@@ -1,0 +1,49 @@
+/// The shaders that come with Rolling, by the names a look gives them. What each draws is in `picture/shaders/`.
+namespace rolling.look
+
+/// Moving backgrounds.
+pub const SHADERS: [str; 10] = [
+    "blood", "murk", "aura", "silk", "dunes", "aurora", "fluted_glass", "contours", "horizon", "beams"
+]
+
+/// Those that go over the whole picture.
+pub const EFFECTS: [str; 8] = ["lens", "crt", "halftone", "duotone", "pixels", "water", "rush", "glitch"]
+
+/// Cuts from one clip to the next.
+pub const CUTS: [str; 1] = ["burn"]
+
+fn labelled(ids: [str]) -> Vec<(str, str)> { [(capital(id.replace("_", " ")), id.clone()) for id in ids] }
+
+/// The one of `ids` that `word` is, in either form of its name.
+fn among(ids: [str], word: str) -> Option<str> {
+    for id in ids { if std.text.eq_ignore_ascii_case(id, word.replace(" ", "_")) { return .Some(id.clone()) } }
+    .None
+}
+
+/// The backgrounds that come with Rolling: what to call each, and its written name.
+pub fn shaders() -> Vec<(str, str)> {
+    labelled(SHADERS)
+}
+
+/// The same for the ones that go over the whole picture.
+pub fn effects() -> Vec<(str, str)> { labelled(EFFECTS) }
+
+/// The same for the cuts between clips.
+pub fn cuts() -> Vec<(str, str)> { labelled(CUTS) }
+
+/// The written name for `word`, which is a shader's name in either form or a file's path.
+pub fn known_shader(word: str) -> Option<str> {
+    if word.contains("/") { return .Some(word.clone()) }
+    among(SHADERS, word)
+}
+
+/// The written name for `word` among the ones that go over the whole picture.
+pub fn known_effect(word: str) -> Option<str> {
+    if word.contains("/") { return .Some(word.clone()) }
+    among(EFFECTS, word)
+}
+
+/// The written name for `word` among the cuts.
+pub fn known_cut(word: str) -> Option<str> {
+    among(CUTS, word)
+}

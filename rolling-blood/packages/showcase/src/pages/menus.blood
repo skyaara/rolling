@@ -45,9 +45,11 @@ fn menus<M: Says + std.Clone>(s: Show, mut v: ui.View<M>, w: f32) {
             kit.opener(
                 mut v,
                 "presets",
-                "Preset",
-                PRESETS[preset_of(s)],
-                if tried(s, "preset", -1.0) < 0.0 { "Edited" } else { "" },
+                kit.Told {
+                    name: "Preset"
+                    shown: PRESETS[preset_of(s)]
+                    note: if tried(s, "preset", -1.0) < 0.0 { "Edited" } else { "" }
+                },
                 field,
                 s.open == "presets",
             ) { at =>
@@ -56,7 +58,11 @@ fn menus<M: Says + std.Clone>(s: Show, mut v: ui.View<M>, w: f32) {
         }
         kit.setting(mut v, "Font") { mut v =>
             kit.opener(
-                mut v, "many", "Font", "Font ${tried(s, "font", 6.0).to_u64() + 1}", "", field, s.open == "fonts"
+                mut v,
+                "many",
+                kit.Told { name: "Font", shown: "Font ${tried(s, "font", 6.0).to_u64() + 1}" },
+                field,
+                s.open == "fonts",
             ) { at => Says.said(.Hang("fonts", at)) }
         }
         for t in [

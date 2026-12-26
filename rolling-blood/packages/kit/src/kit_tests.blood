@@ -137,17 +137,17 @@ fn everything(mut v: ui.View<Did>) {
         beside(mut v, "buttons") { mut v =>
             button(mut v, "a", "Render video", .Main(ACCENT), .Hug, false, .Pressed)
             slim_button(mut v, "b", "Add title", .Soft, .Hug, false, .Pressed)
-            button_with(mut v, "c", "record.circle", "New recording", .Bare, .Hug, false, false, .Pressed)
+            button_with(mut v, "c", "record.circle", "New recording", .Bare, .Hug, .Ready, .Pressed)
         }
         beside(mut v, "work") { mut v =>
-            button_with(mut v, "d", "waveform", "Speaking", .Soft, .Hug, false, true, .Pressed)
+            button_with(mut v, "d", "waveform", "Speaking", .Soft, .Hug, .Busy, .Pressed)
             making(mut v, "e", "Rendering", "Stop rendering", 0.4, 160.0, ACCENT, .Pressed)
         }
         beside(mut v, "icons") { mut v =>
             icon(mut v, "f", "Rename", "pencil", .Bare, false, .Pressed)
             icon(mut v, "g", "Undo", "arrow.uturn.backward", .Bare, true, .Pressed)
             small_icon(mut v, "h", "Close", "xmark", .Bare, false, .Pressed)
-            choice_icon(mut v, "i", "Sound", "speaker.wave.2", .Bare, false, true, .Pressed)
+            choice_icon(mut v, "i", "Sound", "speaker.wave.2", .Bare, true, .Pressed)
             link(mut v, "j", "example.org", ui.ImageId.none(), .Pressed)
         }
         knob(mut v, "Glow", "40%", Slide { value: 0.4 }) { x => .Set(x) }
@@ -155,7 +155,7 @@ fn everything(mut v: ui.View<Did>) {
         segments(mut v, "shape", "Shape", ["Window", "16:9"], 1, 200.0) { i => .Chose(i) }
         pages(mut v, "pages", [("Scene", "photo"), ("Camera", "rotate.3d")], 0, 200.0) { i => .Chose(i) }
         pages_down(mut v, "down", [("Files", "folder"), ("Folder", "folder")], 0) { i => .Chose(i) }
-        opener(mut v, "font", "Font", "Plain", "Edited", 200.0, false) { _at => .Hung }
+        opener(mut v, "font", Told { name: "Font", shown: "Plain", note: "Edited" }, 200.0, false) { _at => .Hung }
         choice(mut v, "join", "Join", ["None", "Fade", "Slide", "Zoom", "Spin", "Wipe"], 1, Room { w: 300.0 }, { i =>
             .Chose(i)
         }, { move _menu => .Hung })
@@ -169,7 +169,7 @@ fn everything(mut v: ui.View<Did>) {
         }
         own_thumb(mut v, "Yours", ui.ImageId.none(), false, 96.0, 60.0, .Pressed, .Back)
         tile(mut v, "Left", true, 72.0, .Pressed) { mut _v, _w, _h => }
-        layer(mut v, "layer", "Zoom", "2×", ZOOMS, true, true, false, true, 90.0, SLIM, .Pressed)
+        layer(mut v, "layer", "Zoom", "2×", ZOOMS, Layer { on: true, mine: true }, 90.0, SLIM, .Pressed)
         v.stack("edge", ui.Box { w: .Fixed(5.0), h: .Fixed(40.0) }) { mut v =>
             grip(
                 mut v, "grip", "Resize the list", "240 points", .Upright, false, .Some((.Less, .More)), .None, .Back
@@ -431,11 +431,10 @@ fn switched(off: bool, mut v: ui.View<Did>) {
         v.row_ix(i, ui.Box { h: .Fixed(HIGH), gap: NEAR }) { mut v =>
             button(mut v, "a", "Button $i", WEIGHTS[i], .Hug, off, .Pressed)
             slim_button(mut v, "b", "Slim $i", WEIGHTS[i], .Hug, off, .Pressed)
-            button_with(mut v, "c", "plus", "With $i", WEIGHTS[i], .Hug, off, false, .Pressed)
-            button_with(mut v, "d", "plus", "Busy $i", WEIGHTS[i], .Hug, false, off, .Pressed)
+            button_with(mut v, "c", "plus", "With $i", WEIGHTS[i], .Hug, if off { .Off } else { .Ready }, .Pressed)
+            button_with(mut v, "d", "plus", "Busy $i", WEIGHTS[i], .Hug, if off { .Busy } else { .Ready }, .Pressed)
             icon(mut v, "e", "Icon $i", "plus", WEIGHTS[i], off, .Pressed)
             small_icon(mut v, "f", "Small $i", "plus", WEIGHTS[i], off, .Pressed)
-            choice_icon(mut v, "g", "Choice $i", "plus", WEIGHTS[i], off, false, .Pressed)
         }
     }
 }
@@ -445,7 +444,7 @@ test "what is switched off sends nothing, by the pointer or the keys, and what i
         let on = Part.Switched(off)
         let w = drawn(on)
         for i in 0..WEIGHTS.len() {
-            for kind in ["Button", "Slim", "With", "Busy", "Icon", "Small", "Choice"] {
+            for kind in ["Button", "Slim", "With", "Busy", "Icon", "Small"] {
                 let name = "$kind $i"
                 let id = id_said(w, name)
                 assert !id.is_none() && spoken(w, name).contains("dimmed") == off

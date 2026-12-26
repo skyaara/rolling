@@ -4,6 +4,10 @@ namespace rolling.keys
 @derive(Copy, Eq, Show)
 pub struct Chord { pub code: u16, pub flags: u64 }
 
+/// One character, and the key and modifiers that make it.
+@derive(Copy, Eq, Show)
+pub struct Key { pub character: u32, pub code: u16, pub flags: u64 }
+
 const NAMES: [(str, u16); 73] = [
     ("a", 0), ("s", 1), ("d", 2), ("f", 3), ("h", 4), ("g", 5), ("z", 6), ("x", 7), ("c", 8), ("v", 9)
     ("b", 11), ("q", 12), ("w", 13), ("e", 14), ("r", 15), ("y", 16), ("t", 17), ("1", 18), ("2", 19), ("3", 20)
@@ -127,11 +131,11 @@ const LOUD: [str; 13] = [
     "forwarddelete"
 ]
 
-fn letter(c: u32) -> str { std.text.from_utf8([c.to_u8()]) catch { std.Malformed { .. } => "" } }
+fn letter(c: u32) -> str { std.text.from_utf8([c.to_u8()]) ?? "" }
 
 /// Writes a key press as a chord worth showing, or nothing when it is only typing. `board` is the
 /// keyboard as it is set up here, or empty to name keys as on an American one.
-pub fn worth(code: u16, flags: u64, board: Vec<rolling.board.Key>) -> str {
+pub fn worth(code: u16, flags: u64, board: Vec<Key>) -> str {
     let name = name_of(code)
     if name.is_empty() { return name }
     // The digits keep their names: on a French keyboard they take shift, and menus still say 1.

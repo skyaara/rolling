@@ -171,7 +171,7 @@ fn each(
     std.sys.Fs
     std.sys.Stdio
     std.Unsafe
-} fails { Usage, Oops, rolling.voice.Mute, std.sys.IoError } {
+} fails { Usage, Oops, rolling.voice.Mute } {
     let what = kind_of(w.values[1])?
     let picks = o.picks(what, w.values[2])?
     if verb != "change" && w.values.len() > 3 {
@@ -207,7 +207,7 @@ fn act(
     std.sys.Fs
     std.sys.Stdio
     std.Unsafe
-} fails { Usage, Oops, rolling.voice.Mute, std.sys.IoError } {
+} fails { Usage, Oops, rolling.voice.Mute } {
     let was = if o.ids.is_empty() { rolling.edit.Edit {} } else { o.edit.clone() }
     let w = Words { values: given.values.clone(), options: given.options.clone() }
     if verb == "change" {
@@ -338,16 +338,19 @@ fn place_any(
         if !there { rolling.arrange.move_to(mut o.edit, o.time, what, k, t) }
         if what is .Note { o.reattach(k) }
     } else {
+        if !(what is .Line) && rolling.arrange.place(o.edit, o.time, what, k).is_none() {
+            fail Usage { why: "It isn't in the video now, so there is nothing to copy." }
+        }
         if t < 0.0 { t = rolling.arrange.after(o.edit, o.time, what, k) }
         // Each line has a sound of its own, so that either can change without the other.
         if what is .Line {
             let l = o.edit.lines[k].clone()
-            rolling.words.add(
+            rolling.lines.add(
                 o.dir, mut o.edit, l.text, o.time.source(t), l.voice, rolling.settings.load().pace, ""
             )?
         } else {
-            let _ = rolling.arrange.copy(mut o.edit, o.time, what, k, t)
-            if what is .Note { o.reattach(o.edit.notes.len() - 1) }
+            let new = rolling.arrange.copy(mut o.edit, o.time, what, k, t)
+            if what is .Note { o.reattach(new) }
         }
     }
     rolling.arrange.sort(mut o.edit)

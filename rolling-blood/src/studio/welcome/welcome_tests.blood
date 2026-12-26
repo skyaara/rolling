@@ -199,7 +199,7 @@ test "what is said of a clip fits at its foot, however large the window" {
                     if (i < ABLE_FIRST) != (step == AT_HELLO) { continue }
                     let room = ABLE[i].w.to_f32() * scale - side * 2.0
                     let high = ABLE_WORDS.to_f32() * scale
-                    if scale >= 0.4 { assert ABLE[i].name.len().to_f32() * wide * name <= room }
+                    assert scale < 0.4 || ABLE[i].name.len().to_f32() * wide * name <= room
                     if scale >= ABLE_ALL {
                         assert lines(ABLE[i].what, std.f32.floor(room / (wide * what)).to_u64()).len() <= 2
                         assert halved(22.0 * scale) + name * 0.72 + halved(6.0 * scale) + led(what) * 2.0 + 8.0 <= high

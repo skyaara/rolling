@@ -45,6 +45,7 @@ enum Move {
 
 /// `named` is whether orders say who they are for, and whether what the last one left is wiped
 /// before anything else. Without it this is how it used to be.
+@derive(Copy)
 struct Set { named: bool }
 
 fn World.of(w: World, p: u8) -> Phase { if p == 1 { w.first } else { w.second } }

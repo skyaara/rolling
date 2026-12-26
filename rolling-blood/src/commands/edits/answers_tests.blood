@@ -137,7 +137,6 @@ fn told_of(
         Usage { why } => why
         Oops { why } => why
         rolling.voice.Mute { why } => why
-        std.sys.IoError { .. } => "Couldn't write."
     }
 }
 

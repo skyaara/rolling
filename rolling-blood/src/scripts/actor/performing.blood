@@ -97,7 +97,7 @@ fn together(
             many.push(act(lists[i], 0, own, from.at.x, from.at.y))
             continue
         }
-        while s.r.track.others.len() < i { s.r.track.others.push(rolling.track.Hand { samples: [] }) }
+        if s.r.track.others.len() < i { s.r.track.others.push(rolling.track.Hand { samples: [] }) }
         let at = corner(s, own)
         many.push(
             act(lists[i], i, own, at.x + s.r.windows[own].width * 0.5, at.y + s.r.windows[own].height * 0.6),

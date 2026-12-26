@@ -165,7 +165,7 @@ test "a flag stays one letter, and letters that join stay together" {
 
 /// The captions that a line comes to when each of its words takes a third of a second.
 fn lines_of(text: str) -> Vec<str> {
-    let words = rolling.voice.words_of(text)
+    let words = rolling.words.of(text)
     let spoken = rolling.voice.Spoken {
         seconds: words.len().to_f64() / 3.0, beats: [i.to_f64() / 3.0 for i in 0..words.len()]
     }

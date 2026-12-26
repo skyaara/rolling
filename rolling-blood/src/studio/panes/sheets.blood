@@ -226,7 +226,7 @@ fn access_says(h: Hello, again: bool) -> str {
 }
 
 /// One of them: what doesn't work while it is off, and the way to turn it on.
-fn lacked(s: State, mut v: ui.View<Msg>, which: u64, name: str, symbol: str, what: str, on: bool, asked: bool) {
+priv fn lacked(s: State, mut v: ui.View<Msg>, which: u64, name: str, symbol: str, what: str, on: bool, asked: bool) {
     v.row(name, ui.Box { h: .Fixed(kit.TALL), align: .Center, gap: kit.CLEAR }) { mut v =>
         kit.mark(
             mut v,

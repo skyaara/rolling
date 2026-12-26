@@ -17,7 +17,6 @@ const GAP: f64 = 1.0
 const ROUND: f64 = 16.0
 
 /// The line around one window, or around a whole screen when `id` is 0.
-@derive(Copy)
 pub struct Ring {
     pub id: u32, panel: rolling.mac.Obj, line: rolling.mac.Obj, at: rolling.mac.Rect, seen: bool, hue: u64, round: f64
 }
@@ -88,10 +87,15 @@ pub fn around(id: u32, whole: rolling.mac.Rect) -> Ring needs { rolling.mac.C, N
     Ring { id, panel, line, at: rolling.mac.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, seen: false, hue: 0, round: -2.0 }
 }
 
+/// How the line is to be: its colour, how round its window is, whether to make sure that it is right above that
+/// window, and whether it comes and goes at once.
+@derive(Copy)
+pub struct Drawn { pub hue: u64, pub round: f64, pub above: bool, pub still: bool }
+
 /// Moves the line to where its window is now, and says whether it moved. `tall` is the main
-/// display's height. With `look` it also makes sure that it is right above its window.
+/// display's height.
 pub fn Ring.follow(
-    mut g: Ring, screen: rolling.mac.Rect, tall: f64, hue: u64, round: f64, look: bool, still: bool
+    mut g: Ring, screen: rolling.mac.Rect, tall: f64, to: Drawn
 ) -> bool needs { rolling.mac.C, Native, std.Unsafe } {
     let box = screen
     let there = true
@@ -103,9 +107,9 @@ pub fn Ring.follow(
         }
     }
     let moved = there && (box.x != g.at.x || box.y != g.at.y || box.w != g.at.w || box.h != g.at.h)
-    if there && (moved || round != g.round) {
+    if there && (moved || to.round != g.round) {
         g.at = box
-        g.round = round
+        g.round = to.round
         let (at, inside) = if g.id == 0 { (box, true) } else { outside(box, screen) }
         Native.frame(g.panel, rolling.mac.C.sel(c"setFrame:display:"), at, false)
         at_once(true)
@@ -113,15 +117,15 @@ pub fn Ring.follow(
             x: 0.0, y: 0.0, w: at.w, h: at.h
         })
         let _ = rolling.mac.C.set_f64(
-            g.line, rolling.mac.C.sel(c"setCornerRadius:"), if g.id == 0 { 0.0 } else { bend(round, inside) }
+            g.line, rolling.mac.C.sel(c"setCornerRadius:"), if g.id == 0 { 0.0 } else { bend(to.round, inside) }
         )
         at_once(false)
     }
-    if hue != g.hue {
-        g.hue = hue
-        let _ = rolling.mac.C.with(g.line, rolling.mac.C.sel(c"setBorderColor:"), rolling.pill.ink(hue, 1.0))
+    if to.hue != g.hue {
+        g.hue = to.hue
+        let _ = rolling.mac.C.with(g.line, rolling.mac.C.sel(c"setBorderColor:"), rolling.pill.ink(to.hue, 1.0))
     }
-    if there && (look || !g.seen) {
+    if there && (to.above || !g.seen) {
         // 1 is above.
         if g.id == 0 || !g.seen || rolling.capture.just_above(g.id) != rolling.mac.C.get_i64(
             g.panel, rolling.mac.C.sel(c"windowNumber")
@@ -132,9 +136,9 @@ pub fn Ring.follow(
     if there != g.seen {
         g.seen = there
         // By itself macOS eases how clear the line is.
-        if still { at_once(true) }
+        if to.still { at_once(true) }
         Native.clear(g.line, rolling.mac.C.sel(c"setOpacity:"), if there { 1.0 } else { 0.0 })
-        if still { at_once(false) }
+        if to.still { at_once(false) }
     }
     moved
 }

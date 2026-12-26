@@ -20,6 +20,10 @@ fn crowded() -> State {
             pick: .Title(i), lane: .Titles, from: t + 1.0, to: t + 8.0, text: "A weekend in Lisbon $i", mine: true
         })
         all.push(Block {
+            pick: .Note(i), lane: .Titles, from: t + 2.0, to: t + 6.0, text: "Every place on one map $i", mine: true
+        })
+        all.push(Block { pick: .Overlay(i), lane: .Tops, from: t, to: t + 12.0, text: "in-$i.png", mine: true })
+        all.push(Block {
             pick: .Line(i), lane: .Words, from: t, to: t + 9.0, text: "$i $long$long$long$long", mine: true
         })
     }

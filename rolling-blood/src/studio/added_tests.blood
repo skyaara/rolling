@@ -95,7 +95,7 @@ test "a cut of your own is on its own list, and leaves the clips that use it whe
             s.folder = "/r"
             s.chosen = "/r/One.take"
             add_own(mut s, "/p/tear.wgsl")
-            assert cuts(s, "").len() == rolling.shade.cut_names().len() + 1
+            assert cuts(s, "").len() == rolling.look.cuts().len() + 1
             for over in [true, false] { for x in shaders(s, over) { assert x.1 != "/p/tear.wgsl" } }
             // One in use is there to see wherever it is.
             assert cuts(s, "/q/other.wgsl").len() == cuts(s, "").len() + 1

@@ -84,37 +84,34 @@ fn beat(
         }
     }
     let all = picks.contains("all")
-    rolling.cli.snap(
-        mut o.edit,
-        o.track,
-        o.look,
-        some,
-        all || picks.contains("cuts"),
-        all || picks.contains("titles"),
-        all || picks.contains("cameras"),
-        all || picks.contains("zooms"),
-    )
+    rolling.cli.snap(mut o.edit, o.track, o.look, some, Snaps {
+        cuts: all || picks.contains("cuts")
+        titles: all || picks.contains("titles")
+        cams: all || picks.contains("cameras")
+        zooms: all || picks.contains("zooms")
+    })
     o.moved()
 }
 
-/// Moves starts and ends to the nearest of `beats`, keeping each thing on the clip it is on.
+/// What goes onto the beat.
+@derive(Copy)
+pub struct Snaps { pub cuts: bool = true, pub titles: bool = true, pub cams: bool = true, pub zooms: bool = true }
+
+/// Moves the starts and ends of `what` to the nearest of `beats`, keeping each thing on the clip it is on.
 pub fn snap(
     mut e: rolling.edit.Edit,
     track: rolling.track.Track,
     look: rolling.look.Look,
     beats: Vec<f64>,
-    cuts: bool,
-    titles: bool,
-    cams: bool,
-    zooms: bool,
+    what: Snaps,
 ) {
     let time = rolling.clock.of(track, e, look)
     // Where each thing is in the video, before the cuts move.
     let a = [time.shown(x.start, x.end) for x in e.titles]
     let b = [time.shown(x.start, x.end) for x in e.cams]
     let c = [time.shown(x.start, x.end) for x in e.zooms]
-    if cuts { time = snap_cuts(mut e, track, look, beats) }
-    if titles {
+    if what.cuts { time = snap_cuts(mut e, track, look, beats) }
+    if what.titles {
         for i in 0..a.len() {
             if on_beat(time, beats, a[i]) is .Some(m) {
                 e.titles[i].start = m.0
@@ -122,7 +119,7 @@ pub fn snap(
             }
         }
     }
-    if cams {
+    if what.cams {
         for i in 0..b.len() {
             if on_beat(time, beats, b[i]) is .Some(m) {
                 e.cams[i].start = m.0
@@ -130,7 +127,7 @@ pub fn snap(
             }
         }
     }
-    if zooms {
+    if what.zooms {
         for i in 0..c.len() {
             if on_beat(time, beats, c[i]) is .Some(m) {
                 e.zooms[i].start = m.0

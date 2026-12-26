@@ -3,25 +3,25 @@ namespace rolling.logic_tests
 
 test "the pill says what matters now" {
     let n = rolling.control.Now { pid: 1, app: "Orders", folder: "", began: 1000, limit: 300.0 }
-    let w = rolling.pill.words(n, 1072, false, false)
+    let w = rolling.pill.words(n, 1072, .Hand, false)
     assert w.main == "1:12"
     assert w.about == "Orders"
     assert w.live && w.can_stop && !w.urgent
-    assert rolling.pill.words(n, 1072, true, false).about == "Script in Orders"
-    let step = rolling.pill.words(n, 1072, true, false, "Clicking Save")
+    assert rolling.pill.words(n, 1072, .Script(""), false).about == "Script in Orders"
+    let step = rolling.pill.words(n, 1072, .Script("Clicking Save"), false)
     assert step.main == "1:12" && step.about == "Clicking Save" && step.urgent
-    let near = rolling.pill.words(n, 1255, false, false)
+    let near = rolling.pill.words(n, 1255, .Hand, false)
     assert near.about == "Stops in 0:45"
     assert near.urgent
     // One asked to be short isn't warned about.
     n.limit = 20.0
-    assert rolling.pill.words(n, 1015, false, false).about == "Orders"
-    assert !rolling.pill.words(n, 1015, false, true).can_stop
+    assert rolling.pill.words(n, 1015, .Hand, false).about == "Orders"
+    assert !rolling.pill.words(n, 1015, .Hand, true).can_stop
     n.phase = "saving"
-    assert rolling.pill.words(n, 1015, false, false).main == "Saving"
+    assert rolling.pill.words(n, 1015, .Hand, false).main == "Saving"
     n.phase = "rendering"
     n.percent = 42
-    let making = rolling.pill.words(n, 1015, false, false)
+    let making = rolling.pill.words(n, 1015, .Hand, false)
     assert making.main == "42%" && making.about == "Making the video" && !making.can_stop
 }
 

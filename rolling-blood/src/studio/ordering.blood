@@ -5,6 +5,9 @@ fn number(text: str) -> f32 {
     (std.num.parse_i64(text) catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }).to_f32()
 }
 
+/// A place in the window as macOS tells it, in points, as one in an interface that may be larger or smaller.
+fn point(s: State, text: str) -> f32 { number(text) / s.settings.zoom.to_f32() }
+
 /// A right click at (`x`, `y`): on a recording, or on part of the timeline.
 fn ask_at(mut s: State, x: f32, y: f32) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
     if s.left && x < s.left_w {
@@ -87,7 +90,7 @@ fn bring(
     mut s: State, what: str, busy: bool
 ) -> bool needs { rolling.mac.C, rolling.bar.Native, std.sys.Fs, std.sys.Env, std.sys.Process, std.Unsafe } {
     if what.starts_with("dropped ") {
-        s.drop_y = number(what[8..what.len()])
+        s.drop_y = point(s, what[8..what.len()])
         return true
     }
     if what.starts_with("open ") || what.starts_with("drop ") {
@@ -104,7 +107,7 @@ fn bring(
     if what.starts_with("right ") {
         let place = what[6..what.len()].clone()
         let at = place.split(" ")
-        if at.len() == 2 && !busy && s.sheet is .Nothing { ask_at(mut s, number(at[0]), number(at[1])) }
+        if at.len() == 2 && !busy && s.sheet is .Nothing { ask_at(mut s, point(s, at[0]), point(s, at[1])) }
         return true
     }
     if what == "drag on" {

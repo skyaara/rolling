@@ -168,15 +168,17 @@ fn recording_page(s: State, mut v: ui.View<Msg>) {
 }
 
 /// Something that was added: what it looks like, its name, where it is, and a button that takes it away.
-fn own_file(s: State, mut v: ui.View<Msg>, key: str, name: str, place: str, symbol: str, move away: Msg) {
-    v.row(key, ui.Box { h: .Fixed(kit.HIGH), align: .Center, gap: kit.CLEAR }) { mut v =>
+struct OwnFile { key: str, name: str, place: str, symbol: str }
+
+fn own_file(s: State, mut v: ui.View<Msg>, f: OwnFile, move away: Msg) {
+    v.row(f.key, ui.Box { h: .Fixed(kit.HIGH), align: .Center, gap: kit.CLEAR }) { mut v =>
         let picture = ui.ImageId.none()
-        for x in s.samples { if x.0 == key { picture = x.1 } }
-        kit.frame(mut v, "look", 42.0, 28.0, picture, symbol)
-        if place.is_empty() {
-            kit.cut(mut v, "name", name, kit.TEXT, ui.FACE_MEDIUM, kit.INK)
+        for x in s.samples { if x.0 == f.key { picture = x.1 } }
+        kit.frame(mut v, "look", 42.0, 28.0, picture, f.symbol)
+        if f.place.is_empty() {
+            kit.cut(mut v, "name", f.name, kit.TEXT, ui.FACE_MEDIUM, kit.INK)
         } else {
-            kit.about(mut v, name, place)
+            kit.about(mut v, f.name, f.place)
         }
         kit.button(mut v, "away", "Remove", .Bare, .Hug, false, move away)
     }
@@ -199,20 +201,46 @@ fn within(f: str) -> str { rolling.library.file_name(std.path.parent(f) ?? "") }
 fn files_page(s: State, mut v: ui.View<Msg>) {
     files_of(mut v, "Pictures", s.pictures.len()) { mut v =>
         for f in s.pictures {
-            own_file(s, mut v, f, rolling.library.file_name(f), within(f), "photo", .Forget(f.clone()))
+            own_file(
+                s,
+                mut v,
+                OwnFile { key: f.clone(), name: rolling.library.file_name(f), place: within(f), symbol: "photo" },
+                .Forget(f.clone()),
+            )
         }
     }
     files_of(mut v, "Shaders", s.own.len()) { mut v =>
         for o in s.own {
-            own_file(s, mut v, o.0, rolling.library.file_name(o.0), within(o.0), "sparkles", .Forget(o.0.clone()))
+            own_file(
+                s,
+                mut v,
+                OwnFile {
+                    key: o.0.clone(), name: rolling.library.file_name(o.0), place: within(o.0), symbol: "sparkles"
+                },
+                .Forget(o.0.clone()),
+            )
         }
     }
     files_of(mut v, "Fonts", s.own_fonts.len()) { mut v =>
-        for f in s.own_fonts { own_file(s, mut v, "font $f", f, "", "textformat", .DropFont(f.clone())) }
+        for f in s.own_fonts {
+            own_file(
+                s,
+                mut v,
+                OwnFile { key: "font $f", name: f.clone(), place: "", symbol: "textformat" },
+                .DropFont(f.clone()),
+            )
+        }
     }
     files_of(mut v, "Presets", s.presets.len()) { mut v =>
         for p in s.presets {
-            own_file(s, mut v, "preset ${p.name}", p.name, p.note, "slider.horizontal.3", .DropSaved(p.name.clone()))
+            own_file(
+                s,
+                mut v,
+                OwnFile {
+                    key: "preset ${p.name}", name: p.name.clone(), place: p.note.clone(), symbol: "slider.horizontal.3"
+                },
+                .DropSaved(p.name.clone()),
+            )
         }
     }
 }

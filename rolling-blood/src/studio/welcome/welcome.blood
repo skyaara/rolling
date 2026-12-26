@@ -105,9 +105,11 @@ const ABLE_FIRST: u64 = 2
 const ABLE_REST: f64 = 808.0
 
 /// Something done in the welcome.
+@derive(Copy)
 enum Hi { Go(u64), Roll(f32, bool), Ask(u64), Reopen, Teach, Hand(u64), Sample, Done, Skip, Never }
 
 /// Something being set up by the program itself, in the background.
+@derive(Copy)
 enum Setup { Not, Busy(rolling.helper.Job), Done, Failed }
 
 struct Hello {
@@ -218,21 +220,25 @@ fn hello_open(mut s: State, step: u64) needs { rolling.mac.C, std.sys.Env, std.s
     if rolling.agents.is_taught() { s.hello.agent = .Done }
     s.under = ui.ImageId { raw: 0 }
     s.picture = ui.ImageId { raw: 0 }
-    try {
-        let p = rolling.player.open(supplied("bento.take"))?
-        p.read_behind(s.reads)
-        p.mute(true)
-        p.lay(kit.SEAM)
-        s.length = p.track.seconds
-        s.player.push(move p)
-    } catch {
-        // Without it there are only the words, and everything still works.
-        rolling.take.Unreadable { .. } => ()
-        rolling.reel.Unreadable { .. } => ()
-    }
+    // Without it there are only the words, and everything still works.
+    play_example(mut s) ?? ()
     hello_go(mut s, step)
     s.hello.way = s.hello.step.to_f64()
     s.hello.at = hello_stand(s, s.hello.step)
+}
+
+/// Has the recording that comes with Rolling ready to play.
+fn play_example(
+    mut s: State
+) needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.Unsafe } fails {
+    rolling.take.Unreadable, rolling.reel.Unreadable
+} {
+    let p = rolling.player.open(supplied("bento.take"))?
+    p.read_behind(s.reads)
+    p.mute(true)
+    p.lay(kit.SEAM)
+    s.length = p.track.seconds
+    s.player.push(move p)
 }
 
 fn hello_go(mut s: State, step: u64) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {

@@ -156,3 +156,25 @@ test "a label leaves with its thing when most of that is cut off, and not when a
     assert clear(5.0, 5.0, 5.0, 5.0, 1920.0, 1080.0) == 1.0 && clear(-1.0, 5.0, -1.0, 5.0, 1920.0, 1080.0) == 0.0
     assert clear(-900.0, -200.0, 1800.0, 1300.0, 1920.0, 1080.0) == 1.0
 }
+
+test "a label knows which sides have words in its way" {
+    let thing: (f64, f64, f64, f64) = (380.0, 390.0, 420.0, 410.0)
+    // A word right above it, which the line to a label up there would run through.
+    let above: Vec<(f64, f64, f64, f64)> = [(390.0, 420.0, 450.0, 440.0)]
+    let ups: u64 = 9
+    for side in 0..SIDES.len() {
+        let (x, y) = (400.0 + SIDES[side].0 * 120.0, 400.0 + SIDES[side].1 * 80.0)
+        assert in_the_way([], thing, side, (x, y, 100.0, 40.0), 3.0) == 0.0
+        let c = in_the_way(above, thing, side, (x, y, 100.0, 40.0), 3.0)
+        if SIDES[side].0 == 0.0 && SIDES[side].1 > 0.0 {
+            ups = side
+            assert c >= 0.5
+        }
+        if SIDES[side].1 < 0.0 { assert c == 0.0 }
+    }
+    assert ups != 9
+    // One the label would lie on, but not the line.
+    let far: Vec<(f64, f64, f64, f64)> = [(400.0, 470.0, 420.0, 490.0)]
+    let c = in_the_way(far, thing, ups, (400.0, 480.0, 100.0, 40.0), 3.0)
+    assert c > 0.3 && c < 0.5
+}

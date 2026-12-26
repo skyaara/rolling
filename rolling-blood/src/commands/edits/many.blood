@@ -138,7 +138,6 @@ fn one(
         Usage { why } => why
         Oops { why } => why
         rolling.voice.Mute { why } => why
-        std.sys.IoError { .. } => "Couldn't write beside the recording."
     }
     if !wrong.is_empty() { fail Spoiled { why: "$place: $wrong" } }
 }

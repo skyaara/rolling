@@ -63,11 +63,8 @@ fn note(
     // At another time what it is on may be somewhere else, and may move later on.
     let moved = std.f64.abs(n.start - was.0) > 0.02 || n.end > was.1 + 0.02
     if on is .Some(what) {
-        o.attach(mut n, what)?
-    } else if at.is_some() && moved {
-        let same = whereabouts(n)
-        o.attach(mut n, same)?
-    }
+        o.attach(mut n, .Some(what))?
+    } else if at.is_some() && moved { o.attach(mut n, .None)? }
     // A place alone gets a dot, unless something is to go round it.
     if n.w <= 0.0 && n.h <= 0.0 && (marked && !(n.mark is .None) || n.dim > 0.0) {
         n.w = ICON
@@ -91,9 +88,13 @@ fn note(
 /// What is showing at a moment, to look for something in.
 struct View { clip: rolling.edit.Clip, image: rolling.mac.Obj, scale: f64, w: f64, h: f64, turned: bool }
 
-/// Finds what a note is on where it starts, and follows it for as long as the note is up.
+/// What some words looked like where they were last read.
+struct Sight { context: rolling.mac.Obj, words: str, w: f64, h: f64, x: f64 = 0.0, y: f64 = 0.0, looks: Vec<u8> = [] }
+
+/// Finds what a note is on where it starts, and follows it for as long as the note is up. Without `what`, it is on
+/// what it was on before.
 fn Open.attach(
-    mut o: Open, mut n: rolling.edit.Note, what: str
+    mut o: Open, mut n: rolling.edit.Note, what: Option<str>
 ) needs { rolling.mac.C, rolling.follow.Pixels, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Usage, Oops } {
     let pool = rolling.mac.C.pool_push()
     defer rolling.mac.C.pool_pop(pool)
@@ -105,55 +106,35 @@ fn Open.attach(
     }
     let v = o.showing(mut shelf, n.start)?
     let context = rolling.mac.C.get(rolling.mac.C.class(c"CIContext"), rolling.mac.C.sel(c"context"))
-    let found = o.meant_by(v, context, n, what)?
+    let page = rolling.reading.read(v.image)
+    let found = if what is .Some(x) {
+        o.meant_by(v, page, context, n, x)?
+    } else if !n.on.is_empty() {
+        o.called(v, page, context, n, n.on)?
+    } else if n.w > 0.0 {
+        rolling.reading.Seen { text: "", x: n.x - n.w / 2.0, y: n.y - n.h / 2.0, w: n.w, h: n.h }
+    } else { put_at(v, page, context, n.x, n.y) }
     n.x = found.x + found.w / 2.0
     n.y = found.y + found.h / 2.0
     n.w = found.w
     n.h = found.h
     n.on = found.text.clone()
     n.path = 0
-    n.crowd = if n.text.is_empty() { [] } else { crowd(n, rolling.reading.words(v.image), v.scale, v.h) }
-    if !(v.clip.kind is .Picture) && !v.turned { o.pursue(mut n, v, mut shelf)? }
+    n.beside = others(n, [in_points(s, v.scale) for s in page.words()], v.w, v.h)
+    if !(v.clip.kind is .Picture) && !v.turned { o.pursue(mut n, v, context, mut shelf)? }
 }
 
-/// How much is written on each side of a thing, where a label with its line would go. A word the line would run through
-/// counts for more than one the label would hide. `h` is how tall the window is.
-fn crowd(n: rolling.edit.Note, words: Vec<rolling.reading.Seen>, k: f64, h: f64) -> Vec<f64> {
-    // As large as they come out when all of the window is in the picture.
-    let gap = h * 0.07
-    let tall = h * (n.size + 0.03)
-    let long: u64 = 0
-    for l in n.text.lines() { long = std.num.max(long, l.len()) }
-    let wide = h * (n.size * 0.62 * long.to_f64() + 0.035)
-    let line = h * 0.006
-    let (left, right) = (n.x - n.w / 2.0, n.x + n.w / 2.0)
-    let (top, low) = (n.y - n.h / 2.0, n.y + n.h / 2.0)
-    // Each side's line, then its label: left, top, right and bottom.
-    let sides: [((f64, f64, f64, f64), (f64, f64, f64, f64)); 4] = [
-        (
-            (right, n.y - line, right + gap, n.y + line),
-            (right + gap, n.y - tall / 2.0, right + gap + wide, n.y + tall / 2.0),
-        )
-        (
-            (left - gap, n.y - line, left, n.y + line),
-            (left - gap - wide, n.y - tall / 2.0, left - gap, n.y + tall / 2.0),
-        )
-        ((n.x - line, top - gap, n.x + line, top), (n.x - wide / 2.0, top - gap - tall, n.x + wide / 2.0, top - gap))
-        ((n.x - line, low, n.x + line, low + gap), (n.x - wide / 2.0, low + gap, n.x + wide / 2.0, low + gap + tall))
-    ]
+/// The words round a thing that its label could come to lie on, as a note keeps them. `w` and `h` are how large the
+/// window is.
+fn others(n: rolling.edit.Note, words: Vec<rolling.reading.Seen>, w: f64, h: f64) -> Vec<f64> {
+    let box = (n.x - n.w / 2.0, n.y - n.h / 2.0, n.x + n.w / 2.0, n.y + n.h / 2.0)
     let out: Vec<f64> = []
-    for (run, tag) in sides {
-        let struck: f64 = 0.0
-        let hidden: f64 = 0.0
-        for s in words {
-            let w = in_points(s, k)
-            // Its own words are what the line comes to.
-            let mine = common(w, (left, top, right, low))
-            if mine > w.w * w.h * 0.3 { continue }
-            if common(w, run) > 0.0 { struck = 1.0 }
-            hidden += common(w, tag) / std.f64.max(1.0, w.w * w.h)
-        }
-        out.push(std.f64.min(1.0, 0.5 * struck + 0.35 * hidden))
+    for s in words {
+        let (dx, dy) = (s.x + s.w / 2.0 - n.x, s.y + s.h / 2.0 - n.y)
+        // Its own words are what the line comes to.
+        if common(s, box) > s.w * s.h * 0.3 { continue }
+        if std.f64.abs(dx) > (n.w + s.w) / 2.0 + w * 0.5 || std.f64.abs(dy) > (n.h + s.h) / 2.0 + h * 0.3 { continue }
+        for x in [dx, dy, s.w, s.h] { out.push(std.f64.round(x * 10.0) / 10.0) }
     }
     out
 }
@@ -188,12 +169,18 @@ fn in_points(s: rolling.reading.Seen, k: f64) -> rolling.reading.Seen {
 
 /// What `--on` means: a place, a box, or the thing that says that.
 fn Open.meant_by(
-    o: Open, v: View, context: rolling.mac.Obj, n: rolling.edit.Note, what: str
+    o: Open, v: View, page: rolling.reading.Page, context: rolling.mac.Obj, n: rolling.edit.Note, what: str
 ) -> rolling.reading.Seen needs { rolling.mac.C, std.Unsafe } fails { Usage, Oops } {
     let given = [rolling.numbers.parse(p.trim()) ?? std.f64.NAN for p in what.split(",")]
     let all_numbers = !(given.any { x => std.f64.is_nan(x) })
     if all_numbers && given.len() == 4 {
-        if given[0] < 0.0 || given[1] < 0.0 || given[2] <= 0.0 || given[3] <= 0.0 || given[0] > v.w || given[1] > v.h {
+        // Round something at the edge it can go a little beyond.
+        if given[2] <= 0.0
+                || given[3] <= 0.0
+                || given[0] + given[2] <= 0.0
+                || given[1] + given[3] <= 0.0
+                || given[0] > v.w
+                || given[1] > v.h {
             fail Usage { why: "A box is x,y,width,height, in points from the top left of a window ${sizes(v)}." }
         }
         return rolling.reading.Seen { text: "", x: given[0], y: given[1], w: given[2], h: given[3] }
@@ -203,14 +190,27 @@ fn Open.meant_by(
         if x < 0.0 || y < 0.0 || x > v.w || y > v.h {
             fail Usage { why: "$what is outside the window, which is ${sizes(v)} points." }
         }
-        // The words there, with the button they are on, or only the place.
-        let words = [in_points(s, v.scale) for s in rolling.reading.words(v.image)]
-        if rolling.reading.at(words, x, y, 5.0) is .Some(s) {
-            return in_points(rolling.reading.button(context, v.image, by(s, v.scale)), v.scale)
-        }
-        return rolling.reading.Seen { text: "", x, y, w: 0.0, h: 0.0 }
+        return put_at(v, page, context, x, y)
     }
-    let read = rolling.reading.find(v.image, what)
+    o.called(v, page, context, n, what)?
+}
+
+/// The words at a place, with the button they are on, or only the place.
+fn put_at(
+    v: View, page: rolling.reading.Page, context: rolling.mac.Obj, x: f64, y: f64
+) -> rolling.reading.Seen needs { rolling.mac.C, std.Unsafe } {
+    let words = [in_points(s, v.scale) for s in page.words()]
+    if rolling.reading.at(words, x, y, 5.0) is .Some(s) {
+        return in_points(rolling.reading.button(context, v.image, by(s, v.scale)), v.scale)
+    }
+    rolling.reading.Seen { text: "", x, y, w: 0.0, h: 0.0 }
+}
+
+/// The thing that says `what`, or that was called that when it was clicked.
+fn Open.called(
+    o: Open, v: View, page: rolling.reading.Page, context: rolling.mac.Obj, n: rolling.edit.Note, what: str
+) -> rolling.reading.Seen needs { rolling.mac.C, std.Unsafe } fails { Oops } {
+    let read = page.find(what)
     let found = [rolling.reading.Seen { text: what.trim(), ..in_points(s, v.scale) } for s in read]
     if found.len() == 1 {
         return in_points(rolling.reading.button(context, v.image, by(found[0], v.scale)), v.scale)
@@ -245,7 +245,7 @@ fn Open.meant_by(
         if best is .Some(s) { return s }
     }
     let said: Vec<str> = []
-    for s in rolling.reading.words(v.image) { if s.text.len() < 40 && said.len() < 14 { said.push("\"${s.text}\"") } }
+    for s in page.words() { if s.text.len() < 40 && said.len() < 14 { said.push("\"${s.text}\"") } }
     fail Oops {
         why: "Nothing says \"$what\" at ${round2(o.time.video(n.start))} seconds. ${if said.is_empty() { "There are no words there." } else { "What does: ${std.text.join(said, ", ")}." }} A place works too: --on X,Y."
     }
@@ -257,11 +257,11 @@ fn by(s: rolling.reading.Seen, k: f64) -> rolling.reading.Seen { in_points(s, 1.
 
 /// Goes along with what a note is on while that moves. Where it goes out of sight the note ends.
 fn Open.pursue(
-    mut o: Open, mut n: rolling.edit.Note, v: View, mut shelf: rolling.reel.Shelf
+    mut o: Open, mut n: rolling.edit.Note, v: View, context: rolling.mac.Obj, mut shelf: rolling.reel.Shelf
 ) needs { rolling.mac.C, rolling.follow.Pixels, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Oops } {
     let film = v.clip.kind is .Film
     let unit = if film { 1.0 } else { v.w / 1000.0 }
-    let path = if n.on.is_empty() { o.by_looks(n, v, unit)? } else { o.by_words(n, mut shelf, unit)? }
+    let path = if n.on.is_empty() { o.by_looks(n, v, unit)? } else { o.by_words(n, context, mut shelf, unit)? }
     if path.len() < 2 { return }
     // Found a little off its middle, it still moves as the thing does.
     let (dx, dy) = (n.x - path[0].x, n.y - path[0].y)
@@ -305,12 +305,13 @@ const CLOSER: f64 = 0.06
 
 /// Where the words a note is on go, by reading them again and again, and more often where they move.
 fn Open.by_words(
-    o: Open, n: rolling.edit.Note, mut shelf: rolling.reel.Shelf, unit: f64
+    o: Open, n: rolling.edit.Note, context: rolling.mac.Obj, mut shelf: rolling.reel.Shelf, unit: f64
 ) -> Vec<rolling.track.Sample> needs { rolling.mac.C, std.Unsafe } fails { Oops } {
     shelf.hop(true)
     let end = n.end - 0.02
     let out: Vec<rolling.track.Sample> = []
-    let first = o.reads(n.on, n.start, (n.x, n.y), mut shelf)?
+    let sight = Sight { context, words: n.on.clone(), w: n.w, h: n.h }
+    let first = o.reads(mut sight, n.start, (n.x, n.y), mut shelf)?
     if first is .Some(p) { out.push(p) } else { return out }
     // What is there again a moment later was only covered, as by the pointer.
     let missed: Vec<f64> = []
@@ -318,10 +319,10 @@ fn Open.by_words(
     while t < end - 0.001 {
         t = std.f64.min(end, t + GLANCE)
         let was = out[out.len() - 1]
-        let now = o.reads(n.on, t, (was.x, was.y), mut shelf)?
+        let now = o.reads(mut sight, t, (was.x, was.y), mut shelf)?
         if now is .Some(p) {
             missed = []
-            o.between(n.on, was, p, unit, mut shelf, mut out)?
+            o.between(mut sight, was, p, unit, mut shelf, mut out)?
             out.push(p)
         } else { missed.push(t) }
     }
@@ -330,8 +331,8 @@ fn Open.by_words(
     let (low, high) = (out[out.len() - 1], missed[0])
     while high - low.t > CLOSER {
         let mid = (low.t + high) / 2.0
-        if o.reads(n.on, mid, (low.x, low.y), mut shelf)? is .Some(p) {
-            o.between(n.on, low, p, unit, mut shelf, mut out)?
+        if o.reads(mut sight, mid, (low.x, low.y), mut shelf)? is .Some(p) {
+            o.between(mut sight, low, p, unit, mut shelf, mut out)?
             out.push(p)
             low = p
         } else { high = mid }
@@ -343,7 +344,7 @@ fn Open.by_words(
 /// Adds where it was between two moments, when it moved from one to the other.
 fn Open.between(
     o: Open
-    words: str
+    mut sight: Sight
     a: rolling.track.Sample
     b: rolling.track.Sample
     unit: f64
@@ -352,15 +353,15 @@ fn Open.between(
 ) needs { rolling.mac.C, std.Unsafe } fails { Oops } {
     if b.t - a.t <= CLOSER * 1.5 || std.f64.hypot(b.x - a.x, b.y - a.y) < 2.0 * unit { return }
     let at = ((a.x + b.x) / 2.0, (a.y + b.y) / 2.0)
-    let .Some(mid) = o.reads(words, (a.t + b.t) / 2.0, at, mut shelf)? else { return }
-    o.between(words, a, mid, unit, mut shelf, mut out)?
+    let .Some(mid) = o.reads(mut sight, (a.t + b.t) / 2.0, at, mut shelf)? else { return }
+    o.between(mut sight, a, mid, unit, mut shelf, mut out)?
     out.push(mid)
-    o.between(words, mid, b, unit, mut shelf, mut out)?
+    o.between(mut sight, mid, b, unit, mut shelf, mut out)?
 }
 
 /// Where some words are at a moment, the nearest to a place when they are there more than once.
 fn Open.reads(
-    o: Open, words: str, t: f64, near: (f64, f64), mut shelf: rolling.reel.Shelf
+    o: Open, mut sight: Sight, t: f64, near: (f64, f64), mut shelf: rolling.reel.Shelf
 ) -> Option<rolling.track.Sample> needs { rolling.mac.C, std.Unsafe } fails { Oops } {
     let pool = rolling.mac.C.pool_push()
     defer {
@@ -369,24 +370,29 @@ fn Open.reads(
         rolling.mac.C.pool_pop(pool)
     }
     let v = o.showing(mut shelf, t)?
+    let k = v.scale
+    if near.0 == sight.x && near.1 == sight.y {
+        let now = rolling.reading.around(sight.context, v.image, near.0 * k, near.1 * k, sight.w * k, sight.h * k)
+        if rolling.reading.is_same(sight.looks, now) {
+            return .Some(rolling.track.Sample { t, x: near.0, y: near.1, down: false })
+        }
+    }
     let out: Option<rolling.track.Sample> = .None
     let least = std.f64.INFINITY
-    for s in rolling.reading.find(v.image, words) {
-        let p = in_points(s, v.scale)
+    for s in rolling.reading.read(v.image).find(sight.words) {
+        let p = in_points(s, k)
         let (x, y) = (p.x + p.w / 2.0, p.y + p.h / 2.0)
         let far = std.f64.hypot(x - near.0, y - near.1)
         if far >= least { continue }
         least = far
         out = .Some(rolling.track.Sample { t, x, y, down: false })
     }
+    if out is .Some(p) {
+        sight.x = p.x
+        sight.y = p.y
+        sight.looks = rolling.reading.around(sight.context, v.image, p.x * k, p.y * k, sight.w * k, sight.h * k)
+    }
     out
-}
-
-/// What a label is on, as `--on` takes it.
-fn whereabouts(n: rolling.edit.Note) -> str {
-    if !n.on.is_empty() { n.on.clone() } else if n.w > 0.0 {
-        "${n.x - n.w / 2.0},${n.y - n.h / 2.0},${n.w},${n.h}"
-    } else { "${n.x},${n.y}" }
 }
 
 /// Has a label that was put at another time find its thing again, where that is still there.
@@ -394,10 +400,9 @@ fn Open.reattach(
     mut o: Open, i: u64
 ) needs { rolling.mac.C, rolling.follow.Pixels, std.sys.Fs, std.sys.Stdio, std.Unsafe } {
     let n = o.edit.notes[i].clone()
-    let what = whereabouts(n)
     let said = ""
     try {
-        o.attach(mut n, what)?
+        o.attach(mut n, .None)?
         o.edit.notes[i] = n
         return
     } catch {

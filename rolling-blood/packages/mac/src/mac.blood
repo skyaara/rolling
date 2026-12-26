@@ -512,7 +512,7 @@ pub fn program_of(pid: i32) -> str needs { C } {
     let b: Vec<u8> = Vec.zeroed_u8(4096)
     let n = C.path_of(pid, mut b.items.slice_mut(0, 4096), 4096)
     if n <= 0 { return "" }
-    std.text.from_utf8_slice(b[0..n.to_u64()]) catch { std.Malformed { .. } => "" }
+    std.text.from_utf8_slice(b[0..n.to_u64()]) ?? ""
 }
 
 /// Bytes free where `folder` is.

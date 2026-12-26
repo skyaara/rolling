@@ -39,7 +39,6 @@ fn choosing(s: State, mut v: ui.View<Msg>, left: f32) {
             if s.hearing { "speaker.wave.2" } else { "speaker.slash" },
             .Bare,
             false,
-            false,
             .Hearing,
         )
         kit.button(mut v, "script", "Use a script", .Bare, .Hug, false, .BrowseScript)

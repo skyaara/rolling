@@ -443,12 +443,10 @@ pub fn Reel.expect(mut r: Reel, t: f64) needs { rolling.mac.C, std.Unsafe } {
         return
     }
     // What can't be read now is said when it is needed.
-    try {
-        let (reader, output) = pictures(r, want)?
-        r.spare = reader
-        r.spare_output = output
-        r.spare_at = want
-    } catch { Unreadable { .. } => () }
+    let (reader, output) = pictures(r, want) catch { Unreadable { .. } => return }
+    r.spare = reader
+    r.spare_output = output
+    r.spare_at = want
 }
 
 fn Reel.drop_spare(mut r: Reel) needs { rolling.mac.C } {
@@ -628,7 +626,7 @@ pub fn Shelf.welcome(mut s: Shelf, clips: Vec<rolling.edit.Clip>) needs { rollin
         if !(c.kind is .Video) || s.welcomed.contains(c.file) { continue }
         s.welcomed.push(c.file.clone())
         // What can't be opened is said when it is to be shown.
-        try { let _ = s.movie(c.file)? } catch { Unreadable { .. } => () }
+        let _ = s.movie(c.file) ?? 0
         return
     }
 }
@@ -639,7 +637,7 @@ pub fn Shelf.welcome_over(mut s: Shelf, all: Vec<rolling.edit.Overlay>) needs { 
     for k in 0..all.len() {
         if !(all[k].kind is .Video) || s.welcomed.contains(names[k]) { continue }
         s.welcomed.push(names[k].clone())
-        try { let _ = s.movie(names[k])? } catch { Unreadable { .. } => () }
+        let _ = s.movie(names[k]) ?? 0
         return
     }
 }

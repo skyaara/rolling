@@ -422,7 +422,12 @@ test "the pill always says something, and only offers to stop what can be stoppe
             percent: t.pick(101)
         }
         let stopping = t.bool()
-        let w = rolling.pill.words(n, t.int_span(0, 20000), t.bool(), stopping, if t.bool() { "" } else { "click" })
+        let w = rolling.pill.words(
+            n,
+            t.int_span(0, 20000),
+            if t.bool() { .Hand } else if t.bool() { .Script("") } else { .Script("click") },
+            stopping,
+        )
         !w.main.is_empty()
             && !w.about.is_empty()
             && w.can_stop == (!stopping && (phase == "filming" || phase == "starting"))

@@ -14,6 +14,7 @@ pub struct Player { pub name: str, pub pid: i32, pub app: rolling.mac.Obj, pub w
 /// A line of narration, spoken before filming starts.
 pub struct Ready { pub text: str, pub voice: str, pub file: str, pub spoken: rolling.voice.Spoken }
 
+@derive(Copy)
 struct Following { path: u64, element: rolling.mac.Obj, until: f64, looked: f64 }
 
 pub struct Stage {
@@ -33,7 +34,7 @@ pub struct Stage {
     /// Whether the mouse was lent too, and not only the keyboard.
     moved: bool
     /// What each key makes, read when it is first needed.
-    board: Vec<rolling.board.Key>
+    board: Vec<rolling.keys.Key>
     following: Vec<Following>
     checked: f64
     folder: str

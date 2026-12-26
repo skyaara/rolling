@@ -16,6 +16,7 @@ struct Reel { bits: Vec<Bit> }
 enum Deed { Cut { from: u8, to: u8 }, Split { i: u8, at: u8 }, Drop { i: u8 }, Shift { i: u8, to: u8 }, Card { i: u8 } }
 
 /// `long` seconds of recording, and at most `most` clips, one of them a card.
+@derive(Copy)
 struct Bench { long: u8, most: u64 }
 
 fn has_card(r: Reel) -> bool {

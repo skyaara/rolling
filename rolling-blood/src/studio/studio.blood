@@ -201,6 +201,7 @@ fn wake(
 
 /// What has been done to the window so far: how large its interface is, whether its title bar is right,
 /// and whether it is in its place and has its metal.
+@derive(Copy)
 struct Fitted { sized: f64 = 1.0, dressed: bool = false, placed: bool = false, metal: bool = false }
 
 /// Keeps the window to the size of the interface, and its title bar to that and to filling the screen.

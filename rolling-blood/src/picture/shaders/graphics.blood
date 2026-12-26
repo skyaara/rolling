@@ -345,8 +345,9 @@ pub fn prepare() needs { rolling.mac.C, std.Unsafe } {
     if device.raw == 0 { return }
     defer rolling.mac.C.release(device)
     // One that can't be made says why when it is needed.
-    try { rolling.mac.C.release(rolling.cross.pipeline(device)?) } catch { Broken { .. } => () }
-    try { rolling.mac.C.release(rolling.smear.pipeline(device)?) } catch { Broken { .. } => () }
-    try { rolling.mac.C.release(rolling.letters.pipeline(device)?) } catch { Broken { .. } => () }
-    try { rolling.finish.pipes(device)?.close() } catch { Broken { .. } => () }
+    rolling.mac.C.release(rolling.cross.pipeline(device) ?? rolling.mac.NIL)
+    rolling.mac.C.release(rolling.smear.pipeline(device) ?? rolling.mac.NIL)
+    rolling.mac.C.release(rolling.letters.pipeline(device) ?? rolling.mac.NIL)
+    let p = rolling.finish.pipes(device) catch { Broken { .. } => return }
+    p.close()
 }

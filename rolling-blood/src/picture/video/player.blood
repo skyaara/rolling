@@ -484,7 +484,7 @@ pub fn Player.draw(
 }
 
 /// What the Studio would say when a word is spoken: how a caption is lit just before and just after.
-@derive(Eq, Show)
+@derive(Copy, Eq, Show)
 pub enum Lit { Right, Dark, Early, Late }
 
 /// Checks that word `k` of caption `c` lights with the sound, by the frames either side of it.

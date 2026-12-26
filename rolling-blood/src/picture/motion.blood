@@ -118,6 +118,7 @@ pub fn pointer(
 }
 
 /// Something the camera moves: where it looks, or how close it is.
+@derive(Copy)
 struct Mover { v: motion.Value, from: f64, since: f64, to: f64 }
 
 fn Mover.at(x: f64) -> Mover { Mover { v: motion.rest(x.to_f32()), from: x, since: 99.0, to: x } }

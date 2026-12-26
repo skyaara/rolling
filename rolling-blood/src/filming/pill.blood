@@ -49,8 +49,11 @@ pub struct Words {
     pub room: f64 = 0.0
 }
 
+/// Who is filming: somebody by hand, or a script that is at this step.
+pub enum By { Hand, Script(str) }
+
 /// Reads how the recording is going. `at` is the time now, in seconds since 1970.
-pub fn words(n: rolling.control.Now, at: i64, driven: bool, stopping: bool, step: str = "") -> Words {
+pub fn words(n: rolling.control.Now, at: i64, by: By, stopping: bool) -> Words {
     if n.phase == "starting" {
         return Words { main: "Getting ready", about: n.app.clone(), urgent: true, can_stop: !stopping }
     }
@@ -68,7 +71,7 @@ pub fn words(n: rolling.control.Now, at: i64, driven: bool, stopping: bool, step
             main: time, about: "Stops in ${rolling.numbers.clock(std.f64.max(0.0, left))}", live: true, urgent: true
         }
     }
-    if driven {
+    if by is .Script(step) {
         return Words {
             main: time
             about: if step.is_empty() { "Script in ${n.app}" } else { step.clone() }
@@ -159,6 +162,7 @@ fn plate(ctx: rolling.mac.Obj, at: rolling.mac.Rect, scale: f64) -> rolling.mac.
 }
 
 /// How the pill is drawn just now. `open` runs from 0, a dot and the time, to 1.
+@derive(Copy)
 struct Pose { open: f64, over_stop: bool, pressed: bool, scale: f64 }
 
 /// Draws the pill in the middle of its window. Returns the picture and how wide the pill came out.

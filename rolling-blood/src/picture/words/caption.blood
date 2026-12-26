@@ -52,12 +52,12 @@ fn parted(
     (words, beats, first)
 }
 
-/// How large the words are set, `size` or what there is room for, then their font at that size and how wide a
+/// How large the words are set, `wanted` or what there is room for, then their font at that size and how wide a
 /// space is in it.
 fn fitting(
-    words: Vec<str>, first: Vec<bool>, look: rolling.look.Look, size: f64, most: f64, h: f64
+    words: Vec<str>, first: Vec<bool>, look: rolling.look.Look, wanted: f64, most: f64, h: f64
 ) -> (f64, rolling.mac.Obj, f64) needs { rolling.mac.C } {
-    let size = size
+    let size = wanted
     // A word too long for a row on its own, like an address, brings the whole caption down in size.
     let face = font(look.caption_font, look.caption_weight, size)
     let clear = ink(0xFFFFFF, 1.0)
@@ -438,6 +438,7 @@ fn rows_of(
 
 /// A label: words on a plate of one colour, light on dark or dark on light. Its anchor is its middle, and the plate
 /// is `margin` in from the edges of the picture. None is past `most` wide or `tall` high: the rest isn't drawn.
+@derive(Copy)
 pub struct Tag { pub sprite: rolling.image.Sprite, pub w: f64, pub h: f64 }
 
 pub fn tag(text: str, rgb: u64, size: f64, most: f64, tall: f64) -> Tag needs { rolling.mac.C } {

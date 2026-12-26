@@ -240,7 +240,7 @@ pub fn recover(
     let failed = ""
     for d in dirs {
         try {
-            let long = rolling.take.recover(d)?
+            let long = rolling.rescue.recover(d)?
             out("$d\t${rolling.numbers.clock(long)}")
         } catch {
             rolling.take.Unreadable { why } => {

@@ -157,6 +157,7 @@ const FADE: f64 = 1.0
 const EASE: f64 = 0.25
 
 /// A mix while it is put together: its tracks, how loud each of them is, and whether there are any to hear.
+@derive(Copy)
 struct Desk { whole: rolling.mac.Obj, parts: rolling.mac.Obj, heard: bool }
 
 /// Sets a track that is heard to these levels.

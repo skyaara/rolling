@@ -62,8 +62,10 @@ pub fn move_to(mut e: rolling.edit.Edit, time: rolling.clock.Clock, what: What, 
     let long = if place(e, time, what, i) is .Some(s) {
         s.to - s.from
     } else {
+        // One that went on over other clips starts and ends in different ones, which are nowhere near each other.
         let (a, b) = moments(e, what, i)
-        std.f64.max(rolling.edit.LEAST, b - a)
+        let lasts = if what is .Overlay { e.overlays[i].lasts } else { 0.0 }
+        std.f64.max(rolling.edit.LEAST, if lasts > 0.0 { lasts } else { b - a })
     }
     if what is .Overlay {
         time.lay_over(mut e.overlays[i], t, long)

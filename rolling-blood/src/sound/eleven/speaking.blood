@@ -28,7 +28,7 @@ pub fn voices_in(raw: str) -> (Vec<rolling.voice.Voice>, str) fails { rolling.vo
         let kind = match v.labels { .Some(l) => (l.language.clone() ?? (l.accent.clone() ?? "")), .None => "" }
         out.push(rolling.voice.Voice {
             id: "$MARK${v.voice_id}"
-            name: std.text.join(rolling.voice.words_of(v.name), " ")
+            name: std.text.join(rolling.words.of(v.name), " ")
             language: kind
             quality: 5
         })

@@ -68,8 +68,8 @@ fn stretch_of(v: str, whole: f64) -> (f64, f64) fails { Usage } {
 
 fn Open.bring(
     o: Open, path: str
-) -> rolling.take.Brought needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } fails { Oops } {
-    rolling.take.bring(o.dir, full(path)) catch { rolling.take.Unreadable { why } => fail Oops { why } }
+) -> rolling.brought.Brought needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } fails { Oops } {
+    rolling.brought.into(o.dir, full(path)) catch { rolling.brought.Unusable { why } => fail Oops { why } }
 }
 
 /// A recording by what was typed, when that isn't a file: its name, its folder or `last`.
@@ -92,7 +92,7 @@ fn recording(name: str) -> str needs { std.sys.Env, std.sys.Fs } fails { Oops } 
 /// filmed: small as it is there, a background and words of its own would be in the way.
 fn Open.filmed(
     o: Open, dir: str, on_top: bool
-) -> rolling.take.Brought needs {
+) -> rolling.brought.Brought needs {
     std.sys.Process, rolling.mac.C, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
 } fails { Oops } {
     if same_place(dir, o.dir) {
@@ -145,7 +145,7 @@ fn Open.filmed(
         }
     }
     told.over(true)
-    rolling.take.Brought {
+    rolling.brought.Brought {
         kind: .Video, file: file.clone(), name, seconds: rolling.sound.length(std.path.join(o.dir, file))
     }
 }

@@ -95,7 +95,6 @@ struct Put { lane: u64, t: f64, x: f64, y: f64, again: bool = false }
 
 /// Where a pointer was last seen, the thing it is over while it isn't an arrow, when it last left one, and whether the
 /// last answer said that it is over nothing after all.
-@derive(Copy)
 struct Seen {
     lane: u64
     t: f64
@@ -109,7 +108,7 @@ struct Seen {
 
 /// What an app answered about a pointer: when that was asked, what to draw, where the thing is, and where the pointer
 /// was.
-@derive(Copy, Eq, Show)
+@derive(Eq, Show)
 pub struct Answer {
     pub lane: u64
     pub t: f64

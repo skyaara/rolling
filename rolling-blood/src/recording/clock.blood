@@ -290,6 +290,9 @@ fn Clock.found(c: Clock, s: f64) -> Option<f64> {
     .None
 }
 
+/// Less than any frame lasts.
+const HAIR: f64 = 0.001
+
 /// Where in the video something laid on top shows. One that goes on over other clips is there from its start to its
 /// end whatever comes between, and as long as it was meant to be when a clip it starts or ends on was taken out.
 pub fn Clock.over(c: Clock, o: rolling.edit.Overlay) -> Vec<rolling.track.Span> {
@@ -300,7 +303,7 @@ pub fn Clock.over(c: Clock, o: rolling.edit.Overlay) -> Vec<rolling.track.Span> 
     let to = b ?? from + o.lasts
     // The clips may have changed places.
     if to <= from { to = from + o.lasts }
-    to = std.f64.min(to, c.seconds)
+    if to > c.seconds - HAIR * 2.0 { to = c.seconds }
     if to - from < 0.001 { [] } else { [rolling.track.Span { from, to }] }
 }
 
@@ -312,7 +315,8 @@ pub fn Clock.lay_over(c: Clock, mut o: rolling.edit.Overlay, t: f64, long: f64) 
         o.end = c.until(t, long)
         o.lasts = 0.0
     } else {
-        o.end = c.source(end)
+        // The last moment of the last clip can be the first of one that plays before it, so this is just within it.
+        o.end = c.source(std.f64.min(end, c.seconds - HAIR))
         o.lasts = end - t
     }
 }

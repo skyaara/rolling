@@ -141,7 +141,9 @@ fn show_cam(mut s: State, i: u64) needs { rolling.mac.C } {
 
 /// Follows a drag, given as shares of what is dragged on. `on_video` is on the window itself, which
 /// turns the way it is pulled; otherwise it is the camera that goes that way.
-fn orbit(mut s: State, x: f64, y: f64, on_video: bool, done: bool) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+priv fn orbit(mut s: State, x: f64, y: f64, on_video: bool, done: bool) needs {
+    rolling.mac.C, std.sys.Fs, std.Unsafe
+} {
     // How a drag ends says nothing about where.
     if done {
         s.orbit = .None

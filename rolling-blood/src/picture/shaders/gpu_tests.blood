@@ -7,7 +7,7 @@ test "every background draws something, in the colours it is given" {
     provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
         let c = Card.open()
         let bad = ""
-        for n in names() {
+        for n in rolling.look.shaders() {
             let px = c.sample(n.1, 96, 54) catch {
                 Broken { why } => {
                     bad = "${n.0}: $why"
@@ -72,7 +72,7 @@ test "the blood never leaps: for a minute, no moment changes much more than thos
         for i in 0..900u64 {
             let pool = rolling.mac.C.pool_push()
             let now = Vec.zeroed_u8(w * h * 4)
-            rolling.scene.bytes(
+            rolling.image.bytes(
                 c.context, rolling.image.space(), s.image(i, i.to_f64() / 15.0), w.to_f64(), h.to_f64(), mut now
             )
             rolling.mac.C.pool_pop(pool)
@@ -97,26 +97,26 @@ test "every shader that comes with Rolling is taken by the graphics card, the wa
     provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
         let card = Card.open()
         defer card.close()
-        if card.device.raw != 0 {
-            let bad: Vec<str> = []
-            for all in [names(), over_names(), cut_names()] {
-                for n in all {
-                    let _ = card.shade(n.1, [], 64, 36) catch {
-                        Broken { why } => {
-                            bad.push("${n.1}: $why")
-                            continue
-                        }
+        // Nothing to try on a Mac without graphics.
+        if card.device.raw == 0 { return }
+        let bad: Vec<str> = []
+        for all in [rolling.look.shaders(), rolling.look.effects(), rolling.look.cuts()] {
+            for n in all {
+                let _ = card.shade(n.1, [], 64, 36) catch {
+                    Broken { why } => {
+                        bad.push("${n.1}: $why")
+                        continue
                     }
                 }
             }
-            assert std.text.join(bad, "\n") == ""
         }
+        assert std.text.join(bad, "\n") == ""
     }
 }
 
 fn seen(card: Card, i: rolling.mac.Obj) -> Vec<u8> needs { rolling.mac.C, std.Unsafe } {
     let b = Vec.zeroed_u8(160 * 90 * 4)
-    rolling.scene.bytes(card.context, rolling.image.space(), i, 160.0, 90.0, mut b)
+    rolling.image.bytes(card.context, rolling.image.space(), i, 160.0, 90.0, mut b)
     b
 }
 /// How far apart two pictures are at most, in steps of 255.
@@ -141,59 +141,65 @@ test "a cut is the picture before when it begins and the one after when it is ov
     provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
         let card = Card.open()
         defer card.close()
-        if card.device.raw != 0 {
-            let pool = rolling.mac.C.pool_push()
-            defer rolling.mac.C.pool_pop(pool)
-            let (was, now) = (subject(160.0, 90.0), after(160.0, 90.0))
-            let bad: Vec<str> = []
-            for n in cut_names() {
-                for wide in ["0", "0.45", "1"] {
-                    let s = dressed(
-                        mut card, n.1, [rolling.look.Setting { name: "middle", value: wide.clone() }], 0x3080FF
-                    )?
-                    let space = rolling.image.space()
-                    let first = seen(card, s.between(card.context, space, was, now, 1, 0, 0.0, 0.0))
-                    let half = seen(card, s.between(card.context, space, was, now, 1, 1, 0.5, 0.5))
-                    let last = seen(card, s.between(card.context, space, was, now, 1, 2, 1.0, 1.0))
-                    if apart(first, seen(card, was)) > 2 {
-                        bad.push("${n.1} at $wide begins ${apart(first, seen(card, was))} off")
-                    }
-                    if apart(last, seen(card, now)) > 2 {
-                        bad.push("${n.1} at $wide ends ${apart(last, seen(card, now))} off")
-                    }
-                    if apart(half, first) < 60 || apart(half, last) < 60 {
-                        bad.push("${n.1} at $wide does nothing half way")
-                    }
-                    s.close()
+        // Nothing to try on a Mac without graphics.
+        if card.device.raw == 0 { return }
+        let pool = rolling.mac.C.pool_push()
+        defer rolling.mac.C.pool_pop(pool)
+        let (was, now) = (subject(160.0, 90.0), after(160.0, 90.0))
+        let bad: Vec<str> = []
+        for n in rolling.look.cuts() {
+            for wide in ["0", "0.45", "1"] {
+                let s = dressed(
+                    mut card, n.1, [rolling.look.Setting { name: "middle", value: wide.clone() }], 0x3080FF
+                )?
+                let space = rolling.image.space()
+                let first = seen(card, s.between(card.context, space, was, now, 1, 0, 0.0, 0.0))
+                let half = seen(card, s.between(card.context, space, was, now, 1, 1, 0.5, 0.5))
+                let last = seen(card, s.between(card.context, space, was, now, 1, 2, 1.0, 1.0))
+                if apart(first, seen(card, was)) > 2 {
+                    bad.push("${n.1} at $wide begins ${apart(first, seen(card, was))} off")
                 }
+                if apart(last, seen(card, now)) > 2 {
+                    bad.push("${n.1} at $wide ends ${apart(last, seen(card, now))} off")
+                }
+                if apart(half, first) < 60 || apart(half, last) < 60 {
+                    bad.push("${n.1} at $wide does nothing half way")
+                }
+                s.close()
             }
-            assert std.text.join(bad, "\n") == ""
-            // Its colour is the clip's, whatever else is said, and one shader draws cuts that look different.
-            let s = dressed(mut card, "burn", [rolling.look.Setting { name: "color", value: "#0000FF" }], 0x3080FF)?
-            let space = rolling.image.space()
-            let blue = seen(card, s.between(card.context, space, was, now, 1, 0, 0.5, 0.5))
-            s.wear(card.dress("burn", [], 0x3080FF)?)
-            assert seen(card, s.between(card.context, space, was, now, 1, 1, 0.5, 0.5)) == blue
-            s.wear(card.dress("burn", [], 0xFF2010)?)
-            assert apart(seen(card, s.between(card.context, space, was, now, 1, 2, 0.5, 0.5)), blue) > 60
-            s.close()
-            // What isn't a cut is refused, and so is a cut anywhere else.
-            assert (
-                try {
-                    let _ = card.dress("aura", [], 0)?
-                    ""
-                } catch {
-                    Broken { why } => why
-                }
-            ).contains("a background")
-            assert (
-                try {
-                    card.wants("burn", .Ground)?
-                    ""
-                } catch {
-                    Broken { why } => why
-                }
-            ).contains("a cut")
         }
+        assert std.text.join(bad, "\n") == ""
+        // Its colour is the clip's, whatever else is said, and one shader draws cuts that look different.
+        let s = dressed(mut card, "burn", [rolling.look.Setting { name: "color", value: "#0000FF" }], 0x3080FF)?
+        let space = rolling.image.space()
+        let blue = seen(card, s.between(card.context, space, was, now, 1, 0, 0.5, 0.5))
+        s.wear(card.dress("burn", [], 0x3080FF)?)
+        assert seen(card, s.between(card.context, space, was, now, 1, 1, 0.5, 0.5)) == blue
+        s.wear(card.dress("burn", [], 0xFF2010)?)
+        assert apart(seen(card, s.between(card.context, space, was, now, 1, 2, 0.5, 0.5)), blue) > 60
+        s.close()
+        // What isn't a cut is refused, and so is a cut anywhere else.
+        assert (
+            try {
+                let _ = card.dress("aura", [], 0)?
+                ""
+            } catch {
+                Broken { why } => why
+            }
+        ).contains("a background")
+        assert (
+            try {
+                card.wants("burn", .Ground)?
+                ""
+            } catch {
+                Broken { why } => why
+            }
+        ).contains("a cut")
     }
+}
+
+test "the names that commands and the Studio offer are those that the graphics card is given" {
+    assert [x.0.clone() for x in rolling.shades.ALL] == [x.clone() for x in rolling.look.SHADERS]
+    assert [x.0.clone() for x in rolling.veils.ALL] == [x.clone() for x in rolling.look.EFFECTS]
+    assert [x.0.clone() for x in rolling.seams.ALL] == [x.clone() for x in rolling.look.CUTS]
 }

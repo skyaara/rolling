@@ -145,7 +145,7 @@ fn title_settings(s: State, mut v: ui.View<Msg>, i: u64) {
         dial(s, mut v, "Size", kit.share(t.size / 0.085), t.size, 0.085, 0.02, 0.6, 0.005, "size")
         kit.setting(mut v, "Font") { mut v =>
             kit.opener(
-                mut v, "font", "Font", font_called(t.font), "", field(s), hangs(s, "title fonts")
+                mut v, "font", kit.Told { name: "Font", shown: font_called(t.font) }, field(s), hangs(s, "title fonts")
             ) { at => .Unroll(.TitleFonts, at) }
         }
         choose(s, mut v, "weight", "Weight", [f.clone() for f in FACES], t.weight) { k => .Tune("weight", k.to_f64()) }
@@ -228,7 +228,7 @@ fn title_letters(s: State, mut v: ui.View<Msg>, t: rolling.edit.Title) {
         dial(s, mut v, "Torn edges", kit.share(t.rough), t.rough, 0.0, 0.0, 1.0, 0.01, "rough")
         dial(s, mut v, "Strewn", kit.share(t.scatter), t.scatter, 0.0, 0.0, 1.0, 0.01, "scatter")
         dial(s, mut v, "Shadow", kit.share(t.shadow), t.shadow, 0.32, 0.0, 1.0, 0.01, "shadow")
-        let all = rolling.shade.names()
+        let all = rolling.look.shaders()
         let fills: Vec<str> = ["Colour"]
         let at: u64 = 0
         for k in 0..all.len() {

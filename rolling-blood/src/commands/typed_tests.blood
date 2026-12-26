@@ -169,7 +169,7 @@ test "help knows every command, and says when it doesn't know a word" {
         assert rolling.help.topic("shader-cuts").contains("  ${std.text.ascii_lower_str(j.0)} ")
         assert skill.PAGE.contains("`${std.text.ascii_lower_str(j.0)}`")
     }
-    for n in rolling.shade.cut_names() {
+    for n in rolling.look.cuts() {
         assert rolling.help.topic("cuts").contains("  ${n.1} ") && skill.PAGE.contains("`${n.1}`")
     }
     // Every page the skill sends an agent to is there.

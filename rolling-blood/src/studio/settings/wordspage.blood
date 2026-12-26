@@ -40,7 +40,7 @@ fn narration_settings(s: State, mut v: ui.View<Msg>) {
         for x in s.voices { if x.id == s.settings.voice { voice = x.name.clone() } }
         kit.setting(mut v, "Voice") { mut v =>
             kit.opener(
-                mut v, "voice", "Voice", voice, "", field(s), hangs(s, "voices")
+                mut v, "voice", kit.Told { name: "Voice", shown: voice }, field(s), hangs(s, "voices")
             ) { at => .Unroll(.Voices, at) }
         }
         if rolling.eleven.is_theirs(s.settings.voice) { hint(mut v, "Your words are sent to ElevenLabs") }
@@ -145,9 +145,7 @@ fn caption_style(s: State, mut v: ui.View<Msg>) {
             kit.opener(
                 mut v,
                 "font",
-                "Font",
-                font_called(s.look.caption_font),
-                "",
+                kit.Told { name: "Font", shown: font_called(s.look.caption_font) },
                 field(s),
                 hangs(s, "caption fonts"),
             ) { at =>

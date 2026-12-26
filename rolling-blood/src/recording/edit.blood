@@ -52,7 +52,7 @@ fn Note.at_place_of(a: Note, b: Note) -> Note {
         w: b.w
         h: b.h
         on: b.on.clone()
-        crowd: b.crowd.clone()
+        beside: b.beside.clone()
         path: b.path
         ..a.clone()
     }
@@ -327,9 +327,9 @@ pub struct Note {
     pub h: f64 = 0.0
     /// What that says, when it was found by its words.
     pub on: str = ""
-    /// How much is written to the right of it, to its left, above and below, where a label and its line would go: from
-    /// 0 to 1 each, or empty when nobody looked.
-    pub crowd: Vec<f64> = []
+    /// The other words round it, which its label should leave alone. Four numbers for each: how far its middle is from
+    /// that of the thing, right and down, and its size.
+    pub beside: Vec<f64> = []
     /// Which of the recording's paths it goes along with, counted from 1, or 0 when it keeps still.
     pub path: u64 = 0
     pub mark: Mark = .Box
@@ -454,12 +454,12 @@ pub fn from(t: rolling.track.Track) -> Edit {
 pub fn Edit.shots(e: Edit, t: rolling.track.Track, look: rolling.look.Look) -> Vec<rolling.track.Zoom> {
     let out = e.zooms.clone()
     if e.auto && look.zoom > 1.0 {
-        for s in rolling.camera.shots(rolling.track.clicks(t), t.seconds, look.move_time / 2.0, look.stay) {
+        for s in rolling.track.shots(rolling.track.clicks(t), t.seconds, look.move_time / 2.0, look.stay) {
             // While others are at work too, going in on one would leave them out of the picture.
             let alone = true
             for h in t.others {
                 for p in h.samples {
-                    if p.t >= s.start && p.t <= s.end {
+                    if p.t >= s.from && p.t <= s.to {
                         alone = false
                         break
                     }
@@ -467,7 +467,7 @@ pub fn Edit.shots(e: Edit, t: rolling.track.Track, look: rolling.look.Look) -> V
             }
             if !alone { continue }
             // Whatever is left of it between the zooms that were asked for, if that's worth going in for.
-            let parts: Vec<rolling.track.Span> = [rolling.track.Span { from: s.start, to: s.end }]
+            let parts: Vec<rolling.track.Span> = [s]
             for z in e.zooms {
                 let left: Vec<rolling.track.Span> = []
                 for p in parts {
@@ -483,7 +483,7 @@ pub fn Edit.shots(e: Edit, t: rolling.track.Track, look: rolling.look.Look) -> V
             for p in parts {
                 let clicked = false
                 for c in rolling.track.clicks(t) { if c.t >= p.from && c.t <= p.to { clicked = true } }
-                if clicked && (p.to - p.from >= 1.5 || p.to - p.from >= s.end - s.start) {
+                if clicked && (p.to - p.from >= 1.5 || p.to - p.from >= s.to - s.from) {
                     out.push(rolling.track.Zoom { start: p.from, end: p.to })
                 }
             }
@@ -543,6 +543,7 @@ fn Edit.sound_minded(mut e: Edit) {
         n.size = within(n.size, 0.005, 0.5)
         n.at_x = within(n.at_x, -1.0, 1.0)
         n.at_y = within(n.at_y, -1.0, 1.0)
+        for x in mut n.beside { x = within(x, 0.0 - SPACE, SPACE) }
     }
     for o in mut e.overlays {
         o.x = within(o.x, -1.0, 2.0)

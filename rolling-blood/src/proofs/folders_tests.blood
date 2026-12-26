@@ -4,12 +4,6 @@ namespace rolling
 /// From the bottom up. `main.blood` is over them all.
 const FOLDERS: [str; 8] = ["recording", "system", "sound", "picture", "filming", "scripts", "commands", "studio"]
 
-/// What a recording still asks of the folders over it. This list may get shorter, never longer.
-const KNOWN: [str; 6] = [
-    "arrange.blood rolling.words", "edit.blood rolling.words", "edit.blood rolling.camera"
-    "written.blood rolling.shade", "take.blood rolling.sound", "take.blood rolling.image"
-]
-
 struct File { at: u64, name: str, space: str, text: str }
 
 /// Reads what is in a folder and in those within it, tests left out.
@@ -61,16 +55,12 @@ test "no folder uses one that is over it" {
             assert (homes.lookup(f.space) ?? f.at) == f.at
             homes.insert(f.space.clone(), f.at)
         }
-        let known: u64 = 0
         for f in files {
             for space in homes.keys_view() {
-                if (homes.lookup(space) ?? 0) <= f.at || !uses(f.text, space) { continue }
-                let said = "${f.name} $space"
-                if has(KNOWN, said) { known += 1 } else { let _ = dbg("$said, which is over it") }
-                assert has(KNOWN, said)
+                let is_over = (homes.lookup(space) ?? 0) > f.at && uses(f.text, space)
+                if is_over { let _ = dbg("${f.name} uses $space, which is over it") }
+                assert !is_over
             }
         }
-        // One that is gone is taken off the list.
-        assert known == KNOWN.len()
     }
 }

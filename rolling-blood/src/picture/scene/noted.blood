@@ -67,6 +67,9 @@ fn Scene.held(s: Scene, i: u64, n: rolling.edit.Note, at: f64) -> Option<Held> {
         flat: pose.is_flat(), left: mx - half_w, low: my - half_h, right: mx + half_w, high: my + half_h
     }
     if out.flat { return .Some(out) }
+    // Seen from behind it would come out on the wrong side of the frame.
+    let corners = [(out.x0, out.y0), (out.x1, out.y0), (out.x0, out.y1), (out.x1, out.y1)]
+    if corners.any({ c => !out.plane.faces(c.0, c.1) }) { return .None }
     let (px, py) = out.plane.at(out.x0, out.y0)
     out.left = px
     out.right = px
@@ -173,12 +176,17 @@ fn Held.edge(q: Held, x: f64, y: f64, circle: bool) -> (f64, f64) {
 /// where a label as large would leave no room for anything else.
 fn Scene.scale(s: Scene) -> f64 { std.f64.min(s.h, s.w * 1.25) }
 
+/// How large the type of a note is, in pixels.
+fn Scene.type_of(s: Scene, n: rolling.edit.Note) -> f64 { std.f64.max(6.0, s.scale() * n.size) }
+
+fn Tagged.is_of(t: Tagged, n: rolling.edit.Note, size: f64) -> bool {
+    t.size == size && t.color == n.color && t.text == n.text
+}
+
 /// The words of a note as a label, drawn the first time.
 fn Scene.tag(mut s: Scene, n: rolling.edit.Note) -> u64 needs { rolling.mac.C } {
-    let size = std.f64.max(6.0, s.scale() * n.size)
-    for k in 0..s.tags.len() {
-        if s.tags[k].text == n.text && s.tags[k].color == n.color && s.tags[k].size == size { return k }
-    }
+    let size = s.type_of(n)
+    for k in 0..s.tags.len() { if s.tags[k].is_of(n, size) { return k } }
     s.tags.push(Tagged {
         text: n.text.clone(), color: n.color, size, tag: rolling.caption.tag(
             n.text, n.color, size, s.w * 0.36, s.h * 0.7
@@ -212,8 +220,6 @@ fn shared(x: f64, y: f64, w: f64, h: f64, left: f64, low: f64, right: f64, high:
 /// Which side of its thing a label goes on. It is settled once, half way through, so that it never jumps.
 fn Scene.side(mut s: Scene, k: u64) -> u64 needs { rolling.mac.C } {
     for x in s.sides { if x.0 == k { return x.1 } }
-    // Those before it have theirs first, so that it is the same whichever frame is drawn first.
-    for j in s.sides.len()..k { let _ = s.side(j) }
     let best = s.best_side(k)
     s.sides.push((k, best))
     best
@@ -229,21 +235,19 @@ fn Scene.best_side(mut s: Scene, k: u64) -> u64 needs { rolling.mac.C } {
     let .Some(q) = s.held(i, n, at) else { return 0 }
     let t = s.tag(n)
     let (w, h) = (s.tags[t].tag.w, s.tags[t].tag.h)
-    // Everything else that is pointed at then, and the labels that have their place already.
+    // Everything else that is pointed at then, and the labels before it, which are settled first. So it is the same
+    // whichever frame is drawn first. What is up at one moment is all on one clip.
     let taken: Vec<(f64, f64, f64, f64)> = []
     for j in 0..s.notes.len() {
+        if j == k || at < s.notes[j].start || at >= s.notes[j].end { continue }
         let m = s.notes[j].clone()
-        if j == k || at < m.start || at >= m.end { continue }
         let .Some(p) = s.held(i, m, at) else { continue }
         taken.push((p.left, p.low, p.right, p.high))
-        for x in s.sides.clone() {
-            if x.0 != j || m.text.is_empty() { continue }
-            let u = s.tag(m)
-            let (tw, th) = (s.tags[u].tag.w, s.tags[u].tag.h)
-            let (tx, ty) = if m.is_placed() { (m.at_x * s.w, (1.0 - m.at_y) * s.h) } else { s.beside(p, x.1, tw, th) }
-            taken.push((tx - tw / 2.0, ty - th / 2.0, tx + tw / 2.0, ty + th / 2.0))
-        }
+        if m.text.is_empty() || !(j < k || m.is_placed()) { continue }
+        let (tx, ty, tw, th) = s.label_at(j, p)
+        taken.push((tx - tw / 2.0, ty - th / 2.0, tx + tw / 2.0, ty + th / 2.0))
     }
+    let words = s.words_by(i, n, at)
     let best: u64 = 0
     let least = std.f64.INFINITY
     for side in 0..SIDES.len() {
@@ -256,7 +260,7 @@ fn Scene.best_side(mut s: Scene, k: u64) -> u64 needs { rolling.mac.C } {
             (s.h - q.high) / s.h
         } else { q.low / s.h }
         // Nor should its line strike out a word, or the label hide one.
-        if side < n.crowd.len() { cost += 1.6 * n.crowd[side] }
+        cost += 1.6 * in_the_way(words, (q.left, q.low, q.right, q.high), side, (x, y, w, h), s.scale() * 0.006)
         cost += 0.6 * (1.0 - room) + 0.04 * side.to_f64()
         if cost < least {
             least = cost
@@ -264,6 +268,43 @@ fn Scene.best_side(mut s: Scene, k: u64) -> u64 needs { rolling.mac.C } {
         }
     }
     best
+}
+
+/// Where the other words round a note's thing are on a frame: left, low, right and high.
+fn Scene.words_by(s: Scene, i: u64, n: rolling.edit.Note, at: f64) -> Vec<(f64, f64, f64, f64)> {
+    let out: Vec<(f64, f64, f64, f64)> = []
+    let (x, y) = note_at(n, s.paths, at)
+    for k in 0..n.beside.len() / 4 {
+        let b = n.beside.slice(k * 4, k * 4 + 4)
+        let word = rolling.edit.Note { start: n.start, end: n.end, x: x + b[0], y: y + b[1], w: b[2], h: b[3] }
+        if s.held(i, word, at) is .Some(q) { out.push((q.left, q.low, q.right, q.high)) }
+    }
+    out
+}
+
+/// How much is written where a label on one side of its thing goes, from 0 to 1. A word the line would run through
+/// counts for more than one the label would hide. `line` is how far from its middle the line needs to be free.
+fn in_the_way(
+    words: Vec<(f64, f64, f64, f64)>, thing: (f64, f64, f64, f64), side: u64, label: (f64, f64, f64, f64), line: f64
+) -> f64 {
+    let (x, y, w, h) = label
+    let (sx, sy) = SIDES[side]
+    let (mx, my) = ((thing.0 + thing.2) / 2.0, (thing.1 + thing.3) / 2.0)
+    // From the edge of the thing to that of the label.
+    let from = (if sx < 0.0 { x + w / 2.0 } else if sx > 0.0 { thing.2 } else { mx - line }, if sy < 0.0 {
+        y + h / 2.0
+    } else if sy > 0.0 { thing.3 } else { my - line })
+    let to = (if sx < 0.0 { thing.0 } else if sx > 0.0 { x - w / 2.0 } else { mx + line }, if sy < 0.0 {
+        thing.1
+    } else if sy > 0.0 { y - h / 2.0 } else { my + line })
+    let struck: f64 = 0.0
+    let hidden: f64 = 0.0
+    for b in words {
+        let (bx, by, bw, bh) = ((b.0 + b.2) / 2.0, (b.1 + b.3) / 2.0, b.2 - b.0, b.3 - b.1)
+        if shared(bx, by, bw, bh, from.0, from.1, to.0, to.1) > 0.0 { struck = 1.0 }
+        hidden += shared(bx, by, bw, bh, x - w / 2.0, y - h / 2.0, x + w / 2.0, y + h / 2.0)
+    }
+    std.f64.min(1.0, 0.5 * struck + 0.35 * hidden)
 }
 
 fn Scene.frame_of(s: Scene, t: f64) -> u64 {
@@ -292,8 +333,8 @@ fn Scene.pointed(s: Scene, i: u64, at: f64) -> Vec<(u64, f64, f64, Held)> {
     let t = i.to_f64() / s.look.fps.to_f64()
     let all: Vec<(u64, f64, f64, Held)> = []
     for k in 0..s.notes.len() {
+        if at < s.notes[k].start || at >= s.notes[k].end { continue }
         let n = s.notes[k].clone()
-        if at < n.start || at >= n.end { continue }
         let .Some((age, left)) = up(s.time, n.start, n.end, t) else { continue }
         let .Some(q) = s.held(i, n, at) else { continue }
         let there = std.f64.smoothstep(0.0, NOTE_OUT, left) * s.in_sight(i, n, at, q)
@@ -308,10 +349,10 @@ fn darkness(n: rolling.edit.Note, age: f64, there: f64) -> f64 {
     n.dim * there * std.f64.smoothstep(0.0, 0.3, age)
 }
 
-/// Darkens frame `i` but for what the labels on it are on. What is laid on top comes after, and stays as it is.
-fn Scene.darkened(s: Scene, i: u64, at: f64, under: rolling.mac.Obj) -> rolling.mac.Obj needs { rolling.mac.C } {
-    if !(s.notes.any { n => n.dim > 0.0 }) { return under }
-    let all = s.pointed(i, at)
+/// Darkens a frame but for what the labels on it are on. What is laid on top comes after, and stays as it is.
+fn Scene.darkened(
+    s: Scene, all: Vec<(u64, f64, f64, Held)>, under: rolling.mac.Obj
+) -> rolling.mac.Obj needs { rolling.mac.C } {
     let dark: f64 = 0.0
     for (k, age, there, _) in all { dark = std.f64.max(dark, darkness(s.notes[k], age, there)) }
     if dark <= 0.003 { return under }
@@ -327,12 +368,10 @@ fn Scene.darkened(s: Scene, i: u64, at: f64, under: rolling.mac.Obj) -> rolling.
     rolling.image.over(rolling.image.outside(rolling.image.plain(0x050507, dark, s.w, s.h), holes), under)
 }
 
-/// Lays the labels showing on frame `i` over it.
+/// Lays the labels showing on a frame over it.
 fn Scene.labelled(
-    mut s: Scene, i: u64, at: f64, under: rolling.mac.Obj
+    mut s: Scene, all: Vec<(u64, f64, f64, Held)>, under: rolling.mac.Obj
 ) -> rolling.mac.Obj needs { rolling.mac.C } {
-    if s.notes.is_empty() { return under }
-    let all = s.pointed(i, at)
     if all.is_empty() { return under }
     let drawn = under
     let white = kit.rgb(0xFFFFFF)
@@ -442,8 +481,11 @@ fn Scene.renote(
     s.paths = paths.clone()
     // What no note says any more goes, once there is a good deal of it.
     if s.tags.len() > 24 {
-        for t in s.tags { t.tag.sprite.close() }
-        s.tags = []
+        let kept: Vec<Tagged> = []
+        for t in s.tags {
+            if s.notes.any({ n => t.is_of(n, s.type_of(n)) }) { kept.push(t.clone()) } else { t.tag.sprite.close() }
+        }
+        s.tags = kept
     }
 }
 

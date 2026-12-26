@@ -218,3 +218,19 @@ test "a picture is laid on top, chosen, dragged along its lane and about the vid
         close_take(mut s)
     }
 }
+
+test "a file dropped on the lane of what lies on top goes there, however large the interface is" {
+    provide { std.sys.Host, rolling.mac.C, rolling.bar.Native, std.Unsafe } {
+        for zoom in [0.8f64, 1.0, 1.5] {
+            let s = busy(1410.0, 860.0)
+            s.settings.zoom = zoom
+            for l in LANES {
+                let y = deep(s) - s.low + lane_y(s, l) + row_h(s, l) / 2.0
+                assert bring(mut s, "dropped ${std.f64.round(y.to_f64() * zoom).to_i64()}", true)
+                assert lands_on_top(s, "/p/logo.png") == (l is .Tops) && !lands_on_top(s, "/p/hum.wav")
+            }
+            // On the video, far above the lanes.
+            assert bring(mut s, "dropped 90", true) && !lands_on_top(s, "/p/logo.png")
+        }
+    }
+}

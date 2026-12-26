@@ -117,7 +117,7 @@ test "a button is found in a picture by what it says" {
         defer rolling.mac.C.pool_pop(pool)
         let (page, drawn) = a_page("Share", 480.0, 270.0, 120.0, 60.0)
         let context = rolling.mac.C.get(rolling.mac.C.class(c"CIContext"), rolling.mac.C.sel(c"context"))
-        let all = find(page, "share")
+        let all = read(page).find("share")
         assert all.len() == 1 && all[0].text == "Share"
         let s = all[0].clone()
         // The words are on the button.
@@ -126,7 +126,7 @@ test "a button is found in a picture by what it says" {
         let b = button(context, page, s)
         assert std.f64.abs(b.x - drawn.x) <= 3.0 && std.f64.abs(b.y - drawn.y) <= 3.0
         assert std.f64.abs(b.w - drawn.w) <= 6.0 && std.f64.abs(b.h - drawn.h) <= 6.0
-        assert find(page, "Delete").is_empty() && find(page, "").is_empty()
+        assert read(page).find("Delete").is_empty() && read(page).find("").is_empty()
     }
 }
 
@@ -158,13 +158,13 @@ test "only the places that say it best are told" {
         let (two, _) = a_page("Export", 480.0, 270.0, 200.0, 150.0)
         // The lower half is of the second page.
         let both = rolling.image.over(rolling.image.crop(two, 0.0, 0.0, 480.0, 135.0), one)
-        assert words(both).len() == 2
-        let whole = find(both, "Export")
+        assert read(both).words().len() == 2
+        let whole = read(both).find("Export")
         assert whole.len() == 1 && whole[0].text == "Export" && whole[0].y > 135.0
         // Part of a line is only where those words are.
-        let film = find(both, "film")
+        let film = read(both).find("film")
         assert film.len() == 1
-        let line = find(both, "Export film")
+        let line = read(both).find("Export film")
         assert line.len() == 1 && film[0].x > line[0].x + line[0].w * 0.4 && film[0].w < line[0].w * 0.6
     }
 }
@@ -174,15 +174,26 @@ test "words on nothing of their own are a box by themselves, and an empty pictur
         let pool = rolling.mac.C.pool_push()
         defer rolling.mac.C.pool_pop(pool)
         let blank = rolling.image.plain(0xF4F4F4, 1.0, 480.0, 270.0)
-        assert words(blank).is_empty() && find(blank, "Share").is_empty()
+        assert read(blank).words().is_empty() && read(blank).find("Share").is_empty()
         let face = rolling.caption.font("", 2, 24.0)
         let t = rolling.caption.title("Chapter", face, 0x101010, 24.0, 400.0)
         let page = rolling.image.crop(
             rolling.image.over(rolling.image.place(t.image, 1.0, 150.0, 100.0), blank), 0.0, 0.0, 480.0, 270.0
         )
-        let all = find(page, "chapter")
+        let all = read(page).find("chapter")
         assert all.len() == 1
         let context = rolling.mac.C.get(rolling.mac.C.class(c"CIContext"), rolling.mac.C.sel(c"context"))
         assert button(context, page, all[0]) == all[0]
     }
+}
+
+test "words that didn't change aren't read again, and any that did are" {
+    let a: Vec<u8> = [240 for _ in 0..4000u64]
+    let film = a.clone()
+    for i in 0..4000u64 { film[i] = if i % 3 == 0 { 250 } else { 234 } }
+    assert is_same(a, a) && is_same(a, film)
+    // Twenty of a thousand pixels, as a letter would be.
+    let one = film.clone()
+    for i in 0..80u64 { one[i] = 40 }
+    assert !is_same(a, one) && !is_same(a, a.slice(0, 3996)) && !is_same([], [])
 }

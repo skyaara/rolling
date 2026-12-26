@@ -232,17 +232,17 @@ fn take_faces(
     mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>
 ) needs { ui.WindowHost, rolling.mac.C, std.sys.Fs, std.Unsafe } {
     let .Some(job) = s.cutter else { return }
-    for _ in 0..4u64 {
-        if s.awaited.is_empty() { break }
+    let taken: u64 = 0
+    while taken < std.num.min(s.awaited.len(), 4) {
         // Asked first: what it made last is there by the time it has ended.
         let over = !job.is_running()
-        let (name, w, h, to) = s.awaited[0].clone()
+        let (name, w, h, to) = s.awaited[taken].clone()
         let file = std.path.join(s.peeks, name)
-        if !(std.sys.Fs.exists(file) ?? false) && !over { return }
+        if !(std.sys.Fs.exists(file) ?? false) && !over { break }
         let pixels = std.sys.Fs.read(file) ?? []
         if !pixels.is_empty() && pixels.len() != w * h * 4 { pixels = [] }
         std.sys.Fs.remove(file) ?? ()
-        let _ = s.awaited.remove(0) catch { NotFound { .. } => return }
+        taken += 1
         match move to {
             .Film => {
                 let i = s.strip_done
@@ -254,6 +254,7 @@ fn take_faces(
             .Poster(dir) => s.posters.push((move dir, picture_of(mut r, ui.ImageId.none(), pixels, w, h)))
         }
     }
+    if taken > 0 { s.awaited = s.awaited.slice(taken, s.awaited.len()) }
     if s.awaited.is_empty() { s.cutter = .None }
 }
 

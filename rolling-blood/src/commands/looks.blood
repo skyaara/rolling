@@ -151,9 +151,9 @@ fn as_json(l: rolling.look.Look) -> str {
 fn list_shaders(
     json: bool
 ) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { rolling.shade.Broken } {
-    let all = [n.1.clone() for n in rolling.shade.names()]
-    for n in rolling.shade.over_names() { all.push(n.1.clone()) }
-    for n in rolling.shade.cut_names() { all.push(n.1.clone()) }
+    let all = [n.1.clone() for n in rolling.look.shaders()]
+    for n in rolling.look.effects() { all.push(n.1.clone()) }
+    for n in rolling.look.cuts() { all.push(n.1.clone()) }
     for n in rolling.library.shaders(home()) { all.push(n.clone()) }
     let parts: Vec<str> = []
     for n in all {
@@ -181,8 +181,8 @@ fn unlike(
     let n = w.to_u64() * h.to_u64()
     let one = Vec.zeroed_u8(n * 4)
     let two = Vec.zeroed_u8(n * 4)
-    rolling.scene.bytes(card.context, rolling.image.space(), a, w, h, mut one)
-    rolling.scene.bytes(card.context, rolling.image.space(), b, w, h, mut two)
+    rolling.image.bytes(card.context, rolling.image.space(), a, w, h, mut one)
+    rolling.image.bytes(card.context, rolling.image.space(), b, w, h, mut two)
     let off: u64 = 0
     for i in 0..n {
         for k in i * 4..i * 4 + 4 {
@@ -334,7 +334,7 @@ fn filling(path: str, w: f64, h: f64) -> rolling.mac.Obj needs { rolling.mac.C }
 }
 
 fn show_dials(id: str) needs { std.sys.Fs, std.sys.Stdio } fails { rolling.shade.Broken } {
-    let name = rolling.shade.known(id) ?? rolling.shade.known_over(id) ?? rolling.shade.known_cut(id) ?? id.clone()
+    let name = rolling.look.known_shader(id) ?? rolling.look.known_effect(id) ?? rolling.look.known_cut(id) ?? id.clone()
     let way = way_of(name)
     out("$id\t--$way")
     for d in rolling.shade.dials(name)? { if d.part == 0 { out("  --$way.${d.name} ${d.range()}") } }
@@ -348,7 +348,7 @@ fn way_of(id: str) -> str needs { std.sys.Fs } {
 /// The shaders that go with an option, those that come with Rolling and your own, by their names.
 fn shaders_for(option: str) -> str needs { std.sys.Env, std.sys.Fs } {
     let over = option == "effect"
-    let all: Vec<str> = [n.1.clone() for n in if over { rolling.shade.over_names() } else { rolling.shade.names() }]
+    let all: Vec<str> = [n.1.clone() for n in if over { rolling.look.effects() } else { rolling.look.shaders() }]
     for s in rolling.library.shaders(home()) {
         if (rolling.shade.part(s) is .Over) != over || rolling.shade.part(s) is .Cut { continue }
         let name = rolling.library.file_name(s)
@@ -361,9 +361,9 @@ fn shaders_for(option: str) -> str needs { std.sys.Env, std.sys.Fs } {
 
 /// A shader by its name, by a file's path, or by the name of one of your own.
 fn shader_named(name: str) -> str needs { std.sys.Env, std.sys.Fs } fails { Oops } {
-    if rolling.shade.known_over(name) is .Some(id) { if !id.contains("/") { return id } }
-    if rolling.shade.known_cut(name) is .Some(id) { return id }
-    if rolling.shade.known(name) is .Some(id) {
+    if rolling.look.known_effect(name) is .Some(id) { if !id.contains("/") { return id } }
+    if rolling.look.known_cut(name) is .Some(id) { return id }
+    if rolling.look.known_shader(name) is .Some(id) {
         if !id.ends_with(".wgsl") || (std.sys.Fs.exists(id) ?? false) { return id }
     }
     let file = full(name)

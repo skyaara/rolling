@@ -1,0 +1,41 @@
+/// Lines of narration being spoken: put in, said again in another voice, or changed.
+namespace rolling.lines
+
+/// Speaks a line and puts it in at `t`.
+pub fn add(
+    dir: str, mut e: rolling.edit.Edit, text: str, t: f64, voice: str, pace: f64, place: str = ""
+) needs { std.sys.Env, rolling.mac.C, std.sys.Fs, std.Unsafe } fails { rolling.voice.Mute } {
+    let v = rolling.voice.find(voice)?
+    let file = rolling.voice.fresh(dir)
+    errdefer std.sys.Fs.remove(std.path.join(dir, file)) ?? ()
+    let s = rolling.voice.speak(text, v, pace, std.path.join(dir, file))?
+    e.lines.push(rolling.track.Line { t, text: text.clone(), voice: v.id.clone(), file, seconds: s.seconds })
+    for c in rolling.voice.captions(text, s, t, place) { e.captions.push(c.clone()) }
+    rolling.words.resettle(mut e)
+}
+
+/// Says every line again in another voice. Each keeps its place unless the one before now runs into it.
+pub fn revoice(
+    dir: str, mut e: rolling.edit.Edit, voice: str, pace: f64
+) needs { std.sys.Env, rolling.mac.C, std.sys.Fs, std.Unsafe } fails { rolling.voice.Mute } {
+    let lines = e.lines.clone()
+    let captions = e.captions.clone()
+    for l in lines { captions = rolling.words.without(captions, l) }
+    let fresh = e.clone()
+    fresh.lines = []
+    fresh.captions = captions
+    for l in lines { add(dir, mut fresh, l.text, l.t, voice, pace, rolling.words.place_of(e.captions, l))? }
+    e = fresh
+}
+
+/// Changes what one line says, or takes it out when nothing is left of it.
+pub fn reword(
+    dir: str, mut e: rolling.edit.Edit, i: u64, text: str, pace: f64, voice: str = "", put: str = ""
+) needs { std.sys.Env, rolling.mac.C, std.sys.Fs, std.Unsafe } fails { rolling.voice.Mute } {
+    let l = e.lines[i].clone()
+    let place = if put.is_empty() { rolling.words.place_of(e.captions, l) } else { put }
+    rolling.words.drop(mut e, i)
+    if !text.trim().is_empty() {
+        add(dir, mut e, text.trim(), l.t, if voice.is_empty() { l.voice } else { voice }, pace, place)?
+    }
+}

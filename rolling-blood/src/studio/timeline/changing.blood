@@ -137,8 +137,8 @@ fn add_card(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
 /// Puts a picture, a video or a sound file in the video, at the needle.
 fn add_file(mut s: State, path: str) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
     if s.player.is_empty() { return }
-    let b = rolling.take.bring(s.chosen, path) catch {
-        rolling.take.Unreadable { why } => {
+    let b = rolling.brought.into(s.chosen, path) catch {
+        rolling.brought.Unusable { why } => {
             warn(mut s, why)
             return
         }

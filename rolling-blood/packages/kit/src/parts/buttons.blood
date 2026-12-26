@@ -61,7 +61,6 @@ fn off_press<Msg>(mut v: ui.View<Msg>, label: str, style: ui.StyleId, move msg: 
 pub enum Weight { Main(u64), Soft, Bare, Dried }
 
 /// How a button is drawn: its ground, the same pressed, its edge, and its words.
-@derive(Copy)
 struct Face { bg: ui.Color, down: ui.Color, edge: ui.Color, words: ui.Color, raised: bool, much: f32 = 1.0 }
 
 const FLAT: Depth = Depth { blur: 0.0, drop: 0.0, dark: 0.0 }
@@ -214,8 +213,11 @@ fn button_face<Msg>(
     }
 }
 
-/// A button with a symbol before its words. While `busy` it can't be pressed, and the symbol is a
-/// ring that goes round.
+/// Whether a button can be pressed. One that is busy can't be either, and says so with a ring that goes round.
+@derive(Copy)
+pub enum Able { Ready, Off, Busy }
+
+/// A button with a symbol before its words, or a ring in its place while it is busy.
 pub fn button_with<Msg>(
     mut v: ui.View<Msg>,
     key: str,
@@ -223,20 +225,20 @@ pub fn button_with<Msg>(
     label: str,
     weight: Weight,
     w: ui.Sizing,
-    off: bool,
-    busy: bool,
+    able: Able,
     move msg: Msg,
 ) {
+    let off = !(able is .Ready)
     let lead = BOX + TIGHT
     let own = v.measure_text(label, ui.Font.sized(TEXT, ui.FACE_MEDIUM))
     let width: ui.Sizing = if w is .Hug { .Fixed(std.f32.ceil(own) + lead + side_of(ROW) * 2.0) } else { w }
-    let f = face_of(weight, 0.0, off || busy)
+    let f = face_of(weight, 0.0, off)
     v.stack(key, ui.Box { w: width, h: .Fixed(ROW) }) { mut v =>
-        button_face(mut v, "press", label, weight, .Fill, ROW, ui.FACE_MEDIUM, lead, off || busy, move msg)
+        button_face(mut v, "press", label, weight, .Fill, ROW, ui.FACE_MEDIUM, lead, off, move msg)
         v.row("symbol", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
             v.decorative()
             v.col("slot", ui.Box { w: .Fixed(BOX), h: .Fixed(BOX), align: .Center, justify: .Center }) { mut v =>
-                if busy {
+                if able is .Busy {
                     ui.kit.spinner(mut v, "ring", SMALL, f.words)
                 } else {
                     mark(mut v, "mark", symbol, SMALL, f.words)
@@ -289,14 +291,14 @@ pub fn small_icon<Msg>(
     icon_of(mut v, key, label, symbol, weight, off, false, SLIM, SMALL, move msg)
 }
 
-/// The same, for something that can be on: `on` keeps it lit.
+/// A square one for something that can be on, which keeps it lit.
 pub fn choice_icon<Msg>(
-    mut v: ui.View<Msg>, key: str, label: str, symbol: str, weight: Weight, off: bool, on: bool, move msg: Msg
+    mut v: ui.View<Msg>, key: str, label: str, symbol: str, weight: Weight, on: bool, move msg: Msg
 ) {
-    icon_of(mut v, key, label, symbol, weight, off, on, ROW, SYMBOL, move msg)
+    icon_of(mut v, key, label, symbol, weight, false, on, ROW, SYMBOL, move msg)
 }
 
-fn icon_of<Msg>(
+priv fn icon_of<Msg>(
     mut v: ui.View<Msg>,
     key: str,
     label: str,

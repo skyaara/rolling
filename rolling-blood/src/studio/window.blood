@@ -50,7 +50,7 @@ const WELCOMING: (f32, f32) = (1056.0, 688.0)
 const GROWS: f64 = 0.38
 
 /// The window on its way from the welcome's size to the Studio's.
-@derive(Copy) struct Growth { from: rolling.mac.Rect, to: rolling.mac.Rect, since: f64 }
+struct Growth { from: rolling.mac.Rect, to: rolling.mac.Rect, since: f64 }
 
 fn arrange(mut s: State) {
     let roomy = s.w >= BOTH

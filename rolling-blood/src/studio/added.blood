@@ -95,6 +95,12 @@ fn forget(mut s: State, path: str) needs { rolling.mac.C, std.sys.Env, std.sys.F
     }
 }
 
+/// Whether a file was dropped on the lane of what lies on top, and can lie there.
+fn lands_on_top(s: State, path: str) -> bool {
+    let from = deep(s) - s.low
+    s.drop_y > from && lane_at(s, s.drop_y - from) is .Tops && goes_on_top(path)
+}
+
 fn use_file(mut s: State, path: str) needs { std.sys.Process, std.sys.Env, rolling.mac.C, std.sys.Fs, std.Unsafe } {
     if path.ends_with(".take") {
         s.screen = .Studio
@@ -116,12 +122,12 @@ fn use_file(mut s: State, path: str) needs { std.sys.Process, std.sys.Env, rolli
         use_font(mut s, path)
         return
     }
-    // A picture on the timeline goes into the video. Anywhere else it is the background.
-    let low = s.drop_y > deep(s) - s.low - BAR
-    if low && lane_at(s, s.drop_y - (deep(s) - s.low)) is .Tops && goes_on_top(path) {
+    if lands_on_top(s, path) {
         add_overlay(mut s, path)
         return
     }
+    // A picture on the timeline goes into the video. Anywhere else it is the background.
+    let low = s.drop_y > deep(s) - s.low - BAR
     if !path.ends_with(".wgsl") && (low || !rolling.take.is_picture(path)) {
         add_file(mut s, path)
         return

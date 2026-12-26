@@ -108,7 +108,7 @@ fn back_title(mut t: rolling.edit.Title, mut w: Words) needs { std.sys.Env } fai
     }
     if w.take("shader") is .Some(name) {
         t.tuned = []
-        t.shader = if !is_on(name) || name == "none" { "" } else { rolling.shade.known(full(name)) ?? "" }
+        t.shader = if !is_on(name) || name == "none" { "" } else { rolling.look.known_shader(full(name)) ?? "" }
         if t.shader.is_empty() && is_on(name) && name != "none" {
             fail Usage {
                 why: "There's no background called $name: rolling shaders lists them, and a .wgsl file's path works too."

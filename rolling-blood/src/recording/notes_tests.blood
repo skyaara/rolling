@@ -271,3 +271,45 @@ test "a logo goes on over cards and clips, and stays right as those come, go and
     let none = rolling.edit.Overlay { start: 90.0 * rolling.edit.SPACE, end: 91.0 * rolling.edit.SPACE, lasts: 3.0 }
     assert g.over(none).is_empty()
 }
+
+test "a picture on top lasts to the end when the clips are in another order" {
+    let track = wide_track(10.0)
+    let look = rolling.look.Look {}
+    let e = Edit {
+        clips: [
+            Clip { from: 0.0, to: 5.0 }
+            Clip { from: 8.0, to: 10.0 }
+            Clip { from: 5.0, to: 8.0 }
+        ]
+    }
+    let c = rolling.clock.of(track, e, look)
+    let o = Overlay { start: 0.0, end: 0.0, file: "in-1.png" }
+    c.lay_over(mut o, 1.0, 99.0)
+    let all = c.over(o)
+    assert is_near(all[0].from, 1.0) && is_near(all[all.len() - 1].to, 10.0)
+}
+
+test "a picture on top that lost its clips keeps its length when it is moved" {
+    let track = wide_track(20.0)
+    let look = rolling.look.Look {}
+    let e = Edit {}
+    let at = e.fresh()
+    let _ = rolling.clock.put_in(mut e, Clip { from: at, to: at + 4.0, kind: .Card }, 0.0, track, look)
+    let time = rolling.clock.of(track, e, look)
+    let o = Overlay { start: 0.0, end: 0.0, file: "in-1.png" }
+    time.lay_over(mut o, 2.0, 4.0)
+    e.overlays = [o]
+    assert rolling.clock.cut_out(mut e, 0.0, 8.0, track, look)
+    let less = rolling.clock.of(track, e, look)
+    rolling.arrange.move_to(mut e, less, .Overlay, 0, 2.0)
+    let s = rolling.arrange.place(e, less, .Overlay, 0) ?? rolling.track.Span { from: -1.0, to: -1.0 }
+    assert is_near(s.from, 2.0) && is_near(s.to, 6.0)
+}
+
+test "what is behind the camera isn't in front of it" {
+    let flat = rolling.space.Pose {}.plane(1920.0, 1080.0, 0.0)
+    assert flat.faces(0.0, 0.0) && flat.faces(1920.0, 1080.0)
+    let steep = rolling.space.Pose { turn: 65.0, lens: 16.0, size: 1.5 }.plane(1920.0, 1080.0, 0.0)
+    assert steep.faces(960.0, 540.0)
+    assert !steep.faces(0.0, 540.0) || !steep.faces(1920.0, 540.0)
+}

@@ -13,6 +13,9 @@ const MOST: f64 = 8192.0
 @derive(Copy)
 struct Laid { still: rolling.mac.Obj, mask: rolling.mac.Obj, shadow: rolling.mac.Obj, room: f64, w: f64, h: f64 }
 
+/// What tells overlays apart that are made of the same.
+fn rolling.edit.Overlay.made_as(o: rolling.edit.Overlay) -> str { "${o.file} ${o.size}" }
+
 fn Laid.close(p: Laid) needs { rolling.mac.C } {
     for o in [p.still, p.mask, p.shadow] { if o.raw != 0 { rolling.mac.C.release(o) } }
 }
@@ -42,7 +45,7 @@ fn Scene.laying(
     mut s: Scene, k: u64, i: rolling.mac.Obj, e: rolling.mac.Rect
 ) -> Laid needs { rolling.mac.C, std.Unsafe } {
     let o = s.overlays[k].clone()
-    let name = "${o.file} ${o.size}"
+    let name = o.made_as()
     for l in s.laid { if l.0 == name { return l.1 } }
     let w = std.f64.max(2.0, std.f64.round(o.size * s.w))
     let h = std.f64.max(2.0, std.f64.round(w * e.h / std.f64.max(1.0, e.w)))
@@ -76,10 +79,13 @@ fn Scene.laying(
         w
         h
     }
-    // Being dragged larger or smaller leaves many behind.
+    // Being dragged larger or smaller leaves many behind that nothing uses any more.
     if s.laid.len() > 12 {
-        for l in s.laid { l.1.close() }
-        s.laid = []
+        let kept: Vec<(str, Laid)> = []
+        for l in s.laid {
+            if s.overlays.any({ x => x.made_as() == l.0 }) { kept.push(l.clone()) } else { l.1.close() }
+        }
+        s.laid = kept
     }
     s.laid.push((name, out))
     out
@@ -154,7 +160,7 @@ pub fn Scene.overlay_at(s: Scene, n: u64, x: f64, y: f64) -> Option<u64> {
         let o = s.overlays[k].clone()
         if over_at(s.time, o, t).is_none() { continue }
         for l in s.laid {
-            if l.0 == "${o.file} ${o.size}"
+            if l.0 == o.made_as()
                     && std.f64.abs(x - o.x) * s.w < l.1.w / 2.0
                     && std.f64.abs(y - o.y) * s.h < l.1.h / 2.0 {
                 return .Some(k)
