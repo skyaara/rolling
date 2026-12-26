@@ -24,14 +24,6 @@ pub fn is_said(lines: Vec<rolling.track.Line>, c: rolling.track.Caption) -> bool
     false
 }
 
-/// Puts in captions for what was heard between two moments, in place of any heard there before.
-pub fn hear(mut e: rolling.edit.Edit, heard: Vec<rolling.track.Caption>, from: f64, to: f64) {
-    let lines = e.lines.clone()
-    e.captions = e.captions.filter { c => c.beats.is_empty() || c.start < from || c.start >= to || is_said(lines, c) }
-    for c in heard { e.captions.push(c.clone()) }
-    order(mut e)
-}
-
 pub fn without(captions: Vec<rolling.track.Caption>, l: rolling.track.Line) -> Vec<rolling.track.Caption> {
     captions.filter { c => !is_of(c, l) }
 }

@@ -223,13 +223,6 @@ fn on(
             s.settings.pace = std.f64.round(x * 20.0) / 20.0
             s.changed = s.now
         }
-        .Hear => if s.eleven {
-            let _ = speak(mut s, "sound", ["heard"])
-        } else if ask_key(mut s) {
-            tell(mut s, "The key is in your Keychain. Press the button again to send the sound.", "")
-        }
-        .TheirVoices => { let _ = speak(mut s, "voices", ["voices"]) }
-        .Key(on) => use_key(mut s, on)
         .Revoice => {
             keep_settings(mut s)
             let _ = speak(mut s, "all", ["again", s.settings.voice.clone(), "${s.settings.pace}"])

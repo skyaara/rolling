@@ -157,7 +157,7 @@ test "help knows every command, and says when it doesn't know a word" {
     for c in [
         "record", "run", "check", "stop", "status", "mark", "render", "sync", "cut", "zoom", "track", "clip", "split"
         "merge", "timeline", "change", "move", "copy", "remove", "clean", "add", "title", "caption", "music", "camera"
-        "look", "edit", "undo", "redo", "say", "voices", "voice", "key", "list", "recover", "rename", "delete", "folder"
+        "look", "edit", "undo", "redo", "say", "voices", "voice", "list", "recover", "rename", "delete", "folder"
         "preset", "shader", "font", "settings", "install-cli", "uninstall-cli", "skill", "update", "windows", "displays"
         "elements", "all"
     ] {

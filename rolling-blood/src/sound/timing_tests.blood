@@ -1,0 +1,112 @@
+/// Finding the words in a voice made elsewhere. The Mac's other voices stand in for one, since they say when they
+/// said each.
+namespace rolling.voice
+
+const TEXT: str = "The camera moves in when you click, and out again when you're done. It takes no setup, so anyone can do it."
+
+/// The longest any word is off, in seconds.
+fn off(a: Vec<f64>, b: Vec<f64>) -> f64 {
+    let most: f64 = 0.0
+    for i in 0..std.num.min(a.len(), b.len()) { most = std.f64.max(most, std.f64.abs(a[i] - b[i])) }
+    most
+}
+
+test "each word is found in a voice made elsewhere" {
+    provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
+        let room = std.r#test.TempDir.with_prefix("found")?
+        defer room.close_quiet()
+        let file = std.path.join(room.path(), "voice.caf")
+        for name in ["Daniel", "Moira"] {
+            let said = speak(TEXT, find(name)?, 1.1, file)?
+            let (s, about) = found(TEXT, file)?
+            assert about.is_empty()
+            assert s.beats.len() == rolling.words.of(TEXT).len() && off(said.beats, s.beats) < 0.25
+            assert std.f64.abs(s.seconds - said.seconds) < 0.05
+            for i in 1..s.beats.len() { assert s.beats[i] >= s.beats[i - 1] }
+        }
+        // Other words are taken for what they are.
+        let (_, about) = found(
+            "Nobody minded that the trams ran late, because the coffee was good and the sea was near the old town.", file
+        )?
+        assert about.contains("may not say these words")
+    }
+}
+
+test "pauses, gasps and drawn-out words don't put the others off" {
+    provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
+        let room = std.r#test.TempDir.with_prefix("drawn")?
+        defer room.close_quiet()
+        let (one, two) = (std.path.join(room.path(), "guide.caf"), std.path.join(room.path(), "voice.caf"))
+        let own = speak(TEXT, find("Samantha")?, 1.0, one)?
+        let said = speak(TEXT, find("Daniel")?, 1.0, two)?
+        let plain = rolling.sound.wave(two, 0, rolling.timing.HZ)?
+        let words = rolling.words.of(TEXT)
+        let hz = rolling.timing.HZ.to_f64()
+        let sound: Vec<f32> = []
+        let due: Vec<f64> = []
+        let hiss: u64 = 7
+        for i in 0..words.len() {
+            due.push(sound.len().to_f64() / hz)
+            let from = (said.beats[i] * hz).to_u64()
+            let to = if i + 1 < words.len() { (said.beats[i + 1] * hz).to_u64() } else { plain.len() }
+            for k in from..to {
+                sound.push(plain[k])
+                // "moves" is held for a second and a half, going round the same bit of its vowel.
+                if words[i] == "moves" && k == (from + to) / 2 {
+                    for r in 0..24_000u64 { sound.push(plain[k - 800 + r % 800]) }
+                }
+            }
+            // Two seconds of nothing where there is no comma, and a gasp.
+            if words[i] == "again" { for _ in 0..32_000u64 { sound.push(0.0f32) } }
+            if words[i] == "no" {
+                for _ in 0..12_800u64 {
+                    hiss = (hiss * 75 + 74) % 65537
+                    sound.push(((hiss.to_f64() / 65537.0 - 0.5) * 0.1).to_f32())
+                }
+            }
+        }
+        let (beats, apart) = rolling.timing.along(rolling.sound.wave(one, 0, rolling.timing.HZ)?, own.beats, sound)
+        assert off(due, beats) < 0.3
+        assert apart < APART
+    }
+}
+
+test "a file with nothing said in it is refused" {
+    provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
+        let room = std.r#test.TempDir.with_prefix("mute")?
+        defer room.close_quiet()
+        let file = std.path.join(room.path(), "quiet.caf")
+        rolling.kokoro.save([0.0f32 for _ in 0..48_000u64], file)?
+        let why = try {
+            let _ = found("Hello there.", file)?
+            ""
+        } catch { Mute { why } => why }
+        assert why == "There's nothing to hear in quiet.caf."
+    }
+}
+
+test "a line brought in keeps its voice, whatever is said again" {
+    provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
+        let room = std.r#test.TempDir.with_prefix("brought")?
+        defer room.close_quiet()
+        let dir = room.path()
+        let _ = speak("Now it is saved.", find("Moira")?, 1.0, std.path.join(dir, "in-1.caf"))?
+        let e = rolling.edit.Edit {}
+        let (s, _) = rolling.lines.bring(dir, mut e, "Now it is saved.", 1.0, "in-1.caf", "top")?
+        rolling.lines.add(dir, mut e, "And shared.", 6.0, "Daniel", 1.0)?
+        assert s.beats.len() == 4 && e.lines.len() == 2 && e.captions.len() == 2 && e.captions[0].place == "top"
+        assert rolling.lines.revoice(dir, mut e, "Moira", 1.0)? == 1
+        assert e.lines.len() == 2 && e.captions.len() == 2
+        assert (e.lines.any { l => l.file == "in-1.caf" }) && (e.lines.any { l => l.voice == find("Moira")?.id })
+        let at: u64 = if e.lines[0].file == "in-1.caf" { 0 } else { 1 }
+        // No voice here can say other words as that one did.
+        let why = try {
+            rolling.lines.reword(dir, mut e, at, "Now it is gone.", 1.0)?
+            ""
+        } catch { Mute { why } => why }
+        assert why.contains("came from a file") && e.lines.len() == 2 && e.lines[at].text == "Now it is saved."
+        // One of the voices here can, when it is asked for.
+        rolling.lines.reword(dir, mut e, at, "Now it is gone.", 1.0, "Daniel")?
+        assert e.lines.len() == 2 && !(e.lines.any { l => l.file == "in-1.caf" })
+    }
+}

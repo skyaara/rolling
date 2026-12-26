@@ -178,7 +178,7 @@ Read the page for what you need, when you need it:
 | Titles that move letter by letter, tear, or fill with a shader | `rolling help title` |
 | Backgrounds, effects, shapes, camera, captions | `rolling help look` |
 | Putting a video on its music | `rolling help beat` |
-| Narration, voices, captions from sound | `rolling help narration` |
+| Narration, voices, or a voice file of your own | `rolling help narration` |
 | Several apps, or several things at once | `rolling help together` |
 | Your own backgrounds, effects, cuts and fonts | `rolling help shader`, `rolling help font` |
 """

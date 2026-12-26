@@ -154,7 +154,6 @@ fn command(verb: str, mut w: rolling.cli.Words, status: str) needs {
     std.sys.Fs
     std.sys.Process
     std.sys.Stdio
-    std.sys.Tty
     std.Unsafe
 } fails {
     rolling.cli.Usage
@@ -199,7 +198,6 @@ fn command(verb: str, mut w: rolling.cli.Words, status: str) needs {
         "redo" => rolling.cli.undo(w, true)?
         "voices" => rolling.cli.voices(mut w)?
         "voice" => rolling.cli.voice(mut w)?
-        "key" => rolling.cli.key(mut w)?
         "list" | "ls" => rolling.cli.list(mut w)?
         "clean" => rolling.cli.clean(mut w)?
         "recover" => rolling.cli.recover(w)?
@@ -265,7 +263,7 @@ fn draws(verb: str, w: rolling.cli.Words) -> bool {
     if verb == "edit" && w.values.len() < 2 && !(w.options.any { o => o.0 == "do" }) { return false }
     let plain: Vec<str> = [
         "windows", "displays", "elements", "stop", "status", "mark", "list", "ls", "rename", "mv", "delete", "rm", "folder", "recover", "clean", "settings", "undo", "redo", "timeline"
-        "cut", "split", "merge", "add", "zoom", "track", "camera", "title", "note", "caption", "say", "music", "beat", "look", "change", "clip", "move", "copy", "remove", "voices", "key", "shader", "shaders"
+        "cut", "split", "merge", "add", "zoom", "track", "camera", "title", "note", "caption", "say", "music", "beat", "look", "change", "clip", "move", "copy", "remove", "voices", "shader", "shaders"
         "preset", "presets", "install-cli", "uninstall-cli", "update", "skill"
     ]
     !plain.contains(verb)

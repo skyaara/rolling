@@ -67,7 +67,6 @@ pub fn find(wanted: str) -> Voice needs { rolling.mac.C, std.Unsafe } fails { Mu
     for v in list {
         if std.text.ascii_lower_str(v.name).starts_with(std.text.ascii_lower_str(wanted)) { return v.clone() }
     }
-    if rolling.eleven.is_theirs(wanted) { return rolling.eleven.voice(wanted) }
     if rolling.kokoro.is_ours(wanted) {
         fail Mute {
             why: "${rolling.kokoro.called(wanted).0} is one of Kokoro's voices, and its files aren't in ${rolling.kokoro.folder()}. Choose another: `rolling voices` lists them."
@@ -82,7 +81,7 @@ pub struct Spoken { pub seconds: f64, pub beats: Vec<f64> }
 /// Speaks `text` into a file at `path`. `pace` is 1 for the voice's usual speed.
 pub fn speak(
     text: str, voice: Voice, pace: f64, path: str
-) -> Spoken needs { std.sys.Fs, std.sys.Env, rolling.mac.C, std.Unsafe } fails { Mute } {
+) -> Spoken needs { std.sys.Fs, rolling.mac.C, std.Unsafe } fails { Mute } {
     read_out(text, voice, pace, path) catch {
         Mute { why } => {
             // Half a line is no use to anyone.
@@ -94,8 +93,7 @@ pub fn speak(
 
 fn read_out(
     text: str, voice: Voice, pace: f64, path: str
-) -> Spoken needs { std.sys.Fs, std.sys.Env, rolling.mac.C, std.Unsafe } fails { Mute } {
-    if rolling.eleven.is_theirs(voice.id) { return rolling.eleven.speak(text, voice.id, pace, path)? }
+) -> Spoken needs { rolling.mac.C, std.Unsafe } fails { Mute } {
     if rolling.kokoro.is_ours(voice.id) { return rolling.kokoro.speak(text, voice.id, pace, path)? }
     let pool = rolling.mac.C.pool_push()
     defer rolling.mac.C.pool_pop(pool)
@@ -145,6 +143,73 @@ fn read_out(
     rolling.mac.C.free(at)
     let seconds = frames.to_f64() / hz
     Spoken { seconds, beats: matched(text, heard, seconds) }
+}
+
+/// The language a text is in, such as `en`, or nothing when macOS can't tell.
+fn language(text: str) -> str needs { rolling.mac.C, std.Unsafe } {
+    let code = rolling.mac.text(
+        rolling.mac.C.with(
+            rolling.mac.C.class(c"NLLanguageRecognizer"),
+            rolling.mac.C.sel(c"dominantLanguageForString:"),
+            rolling.mac.string(text),
+        )
+    )
+    // `zh-Hans` is how it is written, which a voice doesn't care about.
+    code[0..code.find("-") ?? code.len()].clone()
+}
+
+/// One of the Mac's own voices for the language of a text, which knows when it says each word.
+fn guide(text: str) -> Option<Voice> needs { rolling.mac.C, std.Unsafe } {
+    let code = language(text)
+    if code.is_empty() { return .None }
+    for v in all() {
+        if !rolling.kokoro.is_ours(v.id) && (v.language == code || v.language.starts_with("$code-")) {
+            return .Some(v.clone())
+        }
+    }
+    .None
+}
+
+/// From how unlike two readings on they are most likely of other words, as `rolling.timing.along` tells it.
+const APART: f64 = 0.95
+
+/// When each word of `text` is said in a file somebody else has made, and what to say about how well that went.
+pub fn found(
+    text: str, path: str
+) -> (Spoken, str) needs { std.sys.Fs, std.sys.Env, rolling.mac.C, std.Unsafe } fails { Mute } {
+    let name = std.path.file_name(path) ?? path.clone()
+    let sound = rolling.sound.wave(path, 0, rolling.timing.HZ) catch {
+        rolling.sound.Unheard { after } => fail Mute { why: rolling.sound.Unheard { after }.why(name) }
+    }
+    let seconds = sound.len().to_f64() / rolling.timing.HZ.to_f64()
+    if seconds > rolling.timing.LONGEST {
+        fail Mute {
+            why: "$name is ${rolling.numbers.clock(seconds)} long, and a line can be ${rolling.numbers.clock(rolling.timing.LONGEST)} at most. Put it in as several, each with its own words."
+        }
+    }
+    let loud = for x in sound { if std.f32.abs(x) > 0.003 { break true } } else { false }
+    if !loud { fail Mute { why: "There's nothing to hear in $name." } }
+    let .Some(v) = guide(text) else {
+        let none = [0.0 - 1.0 for _ in rolling.words.of(text)]
+        return (
+            Spoken { seconds, beats: spread(none, seconds) },
+            "This Mac has no voice for the language of these words, so when each is said is only a guess. More voices are in System Settings, under Accessibility, Read & Speak."
+        )
+    }
+    let read = std.path.join(
+        std.sys.Env.var("TMPDIR") ?? "/tmp",
+        "rolling-read-${rolling.mac.C.my_pid()}-${(rolling.mac.C.now() * 1000000.0).to_u64()}.caf",
+    )
+    defer std.sys.Fs.remove(read) ?? ()
+    let own = speak(text, v, 1.0, read)?
+    let heard = rolling.sound.wave(read, 0, rolling.timing.HZ) catch {
+        rolling.sound.Unheard { .. } => fail Mute { why: "Couldn't compare $name with the words. Try again." }
+    }
+    let (beats, apart) = rolling.timing.along(heard, own.beats, sound)
+    let about = if apart > APART {
+        "$name may not say these words, so check its captions. They should be all the words in it, just as they are said."
+    } else { "" }
+    (Spoken { seconds, beats }, about)
 }
 
 /// How long to wait for more of a line, in seconds. The first time, macOS may have to prepare the voice.

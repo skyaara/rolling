@@ -36,14 +36,12 @@ fn narration_settings(s: State, mut v: ui.View<Msg>) {
             kit.button(mut v, "add", "Say something at ${timer(s.at)}", .Soft, .Fixed(inner(s)), speaking, .AddLine)
         }
         let voice = "Best voice on this Mac"
-        if rolling.eleven.is_theirs(s.settings.voice) { voice = "An ElevenLabs voice" }
         for x in s.voices { if x.id == s.settings.voice { voice = x.name.clone() } }
         kit.setting(mut v, "Voice") { mut v =>
             kit.opener(
                 mut v, "voice", kit.Told { name: "Voice", shown: voice }, field(s), hangs(s, "voices")
             ) { at => .Unroll(.Voices, at) }
         }
-        if rolling.eleven.is_theirs(s.settings.voice) { hint(mut v, "Your words are sent to ElevenLabs") }
         kit.knob(mut v, "Pace", "${tenths(s.settings.pace)}×", kit.Slide {
             value: s.settings.pace, low: 0.6, high: 1.6, step: 0.05, usual: .Some(1.0), width: track(s)
         }) { x => .Pace(x) }
@@ -73,9 +71,8 @@ fn narration_settings(s: State, mut v: ui.View<Msg>) {
     }
 }
 
-/// The captions nobody says, and the way to get them from the sound.
+/// The captions nobody says.
 fn caption_list(s: State, mut v: ui.View<Msg>) {
-    let speaking = s.talk.is_some()
     fold(s, mut v, "Captions", false, if s.look.captions { "Shown" } else { "Hidden" }) { mut v =>
         switch(mut v, "Show captions", s.look.captions, "captions")
         for i in 0..s.edit.captions.len() {
@@ -89,16 +86,6 @@ fn caption_list(s: State, mut v: ui.View<Msg>) {
                 )
             }
         }
-        kit.button(
-            mut v,
-            "from sound",
-            if speaking && s.talking == "sound" { "Listening" } else { "Captions from the sound" },
-            .Soft,
-            .Fixed(inner(s)),
-            speaking,
-            .Hear,
-        )
-        hint(mut v, if s.eleven { "The sound is sent to ElevenLabs" } else { "This needs an ElevenLabs key" })
     }
 }
 

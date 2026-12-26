@@ -199,7 +199,7 @@ fn wrong(s: State) -> Vec<str> {
 }
 
 /// Everything the settings can be showing.
-const SHOWN: u64 = 25
+const SHOWN: u64 = 24
 fn showing(mut s: State, n: u64) {
     if n < 5 {
         s.tab = TABS[n % 4].1
@@ -228,10 +228,10 @@ fn showing(mut s: State, n: u64) {
                 s.tab = .Words
                 s.pick = .Caption(0)
             }
-            21 => s.mixing = true
-            22 => s.pick = .Note(0)
-            23 => s.pick = .Overlay(0)
-            24 => {
+            20 => s.mixing = true
+            21 => s.pick = .Note(0)
+            22 => s.pick = .Overlay(0)
+            23 => {
                 // Where it was put by hand, with its colour being mixed.
                 s.pick = .Note(0)
                 s.edit.notes[0].at_x = 0.2

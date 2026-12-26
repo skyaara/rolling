@@ -22,6 +22,8 @@ struct Open {
     strict: bool = false
     /// Whether the changes are only being tried, so that nothing may be left behind.
     trial: bool = false
+    /// Whether this is the only change that was asked for, so that there is room to say all about it.
+    lone: bool = false
     /// The file the Studio hears from, when it is the one that asked.
     status: str = ""
 }

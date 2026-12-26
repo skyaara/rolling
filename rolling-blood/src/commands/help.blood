@@ -28,7 +28,6 @@ Rolling films an app's window and turns it into a polished video.
                                    nothing; undo, redo
 
   voices, voice say, sync          narration, and whether a video keeps time with it
-  key elevenlabs                   for captions from sound, and its voices
   preset, shader, font, settings   looks, limits, and your own backgrounds, effects, cuts and fonts
   install-cli, skill               a command for the shell, and a page for agents
   update                           put in the newest version; --check only looks
@@ -259,14 +258,13 @@ rolling say TAKE "Text" --at 3.5        add a line; --voice, --pace 0.5 to 2, --
 rolling say TAKE --revoice Daniel       say them all again
 rolling change TAKE say 2 "Other words"     and move, copy, remove; remove TAKE say all
 
-rolling key elevenlabs [--remove]       keep a key in your Keychain; asks for it, or reads what is piped in
-rolling voices --with elevenlabs        the voices that go with it
-rolling say TAKE "Text" --at 3.5 --with elevenlabs --voice NAME
-rolling caption TAKE --from-sound --with elevenlabs    captions for the words in its own sound
-rolling caption TAKE FILE --from-sound --with elevenlabs [--at 0]    or in another file's
+rolling say TAKE "Text" --at 3.5 --file voice.mp3     a voice made elsewhere, such as with ElevenLabs
+rolling change TAKE say 2 --file voice.mp3            and another in its place
 
-ElevenLabs is a paid service. Rolling sends it only the sound, or the words, of a command that names
-it or a voice of its (`eleven:...`), or that speaks when the voice you chose in Settings is one of its.
+For a voice of your own, make it with the tool or service you have for that, give Rolling the file, and say
+which words are in it, just as they are said. Rolling finds when each one is said, so its captions light up
+in time. It does that on this Mac, and sends nothing anywhere. A file for each sentence or two is easiest to
+place, and one can be 5 minutes long.
 
 rolling sync TAKE [VIDEO]               listens to the last video made of it, and checks each line and the
                                         subtitles
@@ -394,7 +392,7 @@ rolling edit TAKE --do "title('Hi', { at: 1 })"     the same, typed here; - read
     --frame 3 [--output f.png]          the same for one moment in full
     --json                              and tell all that is in it then
     --try                               do all that but save nothing, to see it first. Words it says are
-                                        still spoken for it, which ElevenLabs counts
+                                        still spoken for it
 rolling undo TAKE     rolling redo TAKE     what was done in the Studio since counts as one step
 
 Clips
@@ -436,8 +434,8 @@ rolling note TAKE "Text" --on "Share" --at S [--for 3]     a label with a line t
               --place 0.8,0.2   where the label goes, else where there is room      --color --size
               Without a text there is only the outline
 rolling caption TAKE "Text" --at S [--for 3] [--place top]     words nobody says
-rolling caption TAKE --from-sound --with elevenlabs            the words in its sound; `rolling help narration`
-rolling say TAKE "Text" --at S          words said aloud, with their caption; `rolling help narration`
+rolling say TAKE "Text" --at S          words said aloud, with their caption. --file voice.mp3 puts in a
+              voice made elsewhere; `rolling help narration`
 rolling music TAKE FILE [--at 0] [--from 0] [--for S] [--volume 0.5] [--fade off]
 rolling beat TAKE [--json]              when the music beats; `rolling help beat` puts the video on it
 rolling look TAKE --background aura --bloom 0.4     how it looks from now on; `rolling help look`
@@ -569,11 +567,11 @@ take --json. What went wrong is said on the error output. One recording is made 
 
 """
 
-const TOPICS: [(str, str); 97] = [
+const TOPICS: [(str, str); 96] = [
     ("cuts", "cuts"), ("shadercut", "cuts"), ("shadercuts", "cuts"), ("transition", "cuts"), ("transitions", "cuts"), (
         "join", "cuts"
     ), ("joins", "cuts")
-    ("key", "narration"), ("elevenlabs", "narration")
+    ("elevenlabs", "narration")
     ("", "main"), ("record", "record"), ("stop", "record"), ("status", "record"), ("mark", "record"), (
         "windows", "record"
     ), ("displays", "record")
@@ -626,7 +624,7 @@ pub fn commands() -> Vec<str> {
     [
         "studio", "welcome", "record", "run", "render", "check", "windows", "displays", "elements", "stop", "status", "mark", "list", "rename", "delete", "folder", "recover"
         "clean", "edit", "timeline", "undo", "redo", "cut", "split", "merge", "add", "zoom", "track", "camera", "title", "note", "caption", "say", "music", "beat", "look", "change", "move", "copy"
-        "remove", "voices", "voice", "sync", "key", "preset", "shader", "font", "settings", "install-cli", "uninstall-cli", "skill", "update", "version", "help"
+        "remove", "voices", "voice", "sync", "preset", "shader", "font", "settings", "install-cli", "uninstall-cli", "skill", "update", "version", "help"
     ]
 }
 

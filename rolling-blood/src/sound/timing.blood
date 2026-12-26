@@ -1,0 +1,405 @@
+/// When each word is said in a recording of somebody reading a text, which can be a voice made elsewhere. One of the
+/// Mac's own voices reads the same text without a sound, and says when each word starts. Then the two are laid beside
+/// each other, stretched here and pressed there until they sound the most alike, and the words are where they ended up.
+namespace rolling.timing
+
+/// Samples a second, what one look at the sound takes in, and how far the next one is from it.
+pub const HZ: u64 = 16000
+const LOOK: u64 = 400
+const SIZE: u64 = 512
+const BANDS: u64 = 26
+/// How many numbers say what a moment sounds like, and how many with the one that says whether it is a pause.
+const TONES: u64 = 13
+const PARTS: u64 = 14
+/// How much a pause wants to go with a pause.
+const REST: f32 = 4.0
+
+/// The longest recording there is, in seconds. The work grows with the square of it.
+pub const LONGEST: f64 = 300.0
+/// Seconds from one look to the next, and in a long recording.
+const FINE: f64 = 0.01
+const COARSE: f64 = 0.02
+
+/// How much quieter than its loud moments a sound is where nobody speaks, and how many seconds of that are a pause.
+const QUIET: f64 = 0.012
+const PAUSE: f64 = 0.08
+/// How many seconds without a tone are a breath, a gasp or a hiss, and no longer an s, and how much of its edges can
+/// still belong to the words beside it.
+const BREATH: f64 = 0.3
+const EDGE: f64 = 0.1
+/// How many seconds of the word before can seem to belong to the one after a pause.
+const SLIP: f64 = 0.03
+/// How much a moment is like itself a little later when there is a tone in it, from 0 to 1.
+const TONE: f64 = 0.5
+/// How little a sound changes while it is held, and for how many seconds more than that it is drawn out.
+const SAME: f32 = 2.5
+const HELD: f64 = 0.12
+/// The share of a voice that has a tone. With less than this it is whispered, and breath is all there is of it.
+const SPOKEN: f64 = 0.3
+
+/// How far the two may drift apart, in seconds, and as a share of the whole.
+const DRIFT: f64 = 12.0
+const SHARE: f64 = 0.2
+
+fn mel(hz: f64) -> f64 { 1127.0 * std.f64.ln(1.0 + hz / 700.0) }
+
+/// Which band each frequency belongs to: how much of it goes to the band below, by its place between their middles.
+fn bands() -> Vec<(u64, f32)> {
+    let low = mel(80.0)
+    let step = (mel(7600.0) - low) / (BANDS + 1).to_f64()
+    let out: Vec<(u64, f32)> = []
+    for k in 0..SIZE / 2 {
+        let at = (mel(k.to_f64() * HZ.to_f64() / SIZE.to_f64()) - low) / step
+        out.push(if at < 0.0 { (BANDS + 1, 0.0f32) } else { (at.to_u64(), (at - std.f64.floor(at)).to_f32()) })
+    }
+    out
+}
+
+/// The strength of each frequency in one look, by halving it again and again. `turns` are the turns that takes.
+fn strengths(mut re: Vec<f32>, mut im: Vec<f32>, turns: Vec<(f32, f32)>) {
+    let j: u64 = 0
+    for i in 1..SIZE {
+        let bit = SIZE / 2
+        while j & bit != 0 {
+            j = j ^ bit
+            bit = bit / 2
+        }
+        j = j | bit
+        if i < j {
+            let (a, b) = (re[i], im[i])
+            re[i] = re[j]
+            im[i] = im[j]
+            re[j] = a
+            im[j] = b
+        }
+    }
+    let half: u64 = 1
+    while half < SIZE {
+        let step = SIZE / (half * 2)
+        let at: u64 = 0
+        while at < SIZE {
+            for k in 0..half {
+                let (c, s) = turns[k * step]
+                let (x, y) = (re[at + k + half], im[at + k + half])
+                let (p, q) = (x * c - y * s, x * s + y * c)
+                re[at + k + half] = re[at + k] - p
+                im[at + k + half] = im[at + k] - q
+                re[at + k] += p
+                im[at + k] += q
+            }
+            at += half * 2
+        }
+        half = half * 2
+    }
+}
+
+/// Whether there is a tone in the look at `sound` from `at`, as in every vowel: it comes round again 60 to 400 times
+/// a second, which a breath doesn't.
+fn has_tone(sound: Vec<f32>, at: u64) -> bool {
+    // A quarter of the samples is enough to tell.
+    let few: Vec<f64> = []
+    let sum: f64 = 0.0
+    for k in 0..160u64 {
+        let i = at + k * 4
+        if i + 4 > sound.len() { break }
+        let x = (sound[i] + sound[i + 1] + sound[i + 2] + sound[i + 3]).to_f64()
+        few.push(x)
+        sum += x
+    }
+    if few.len() < 100 { return false }
+    let mean = sum / few.len().to_f64()
+    for x in mut few { x -= mean }
+    for late in 10..67u64 {
+        let (both, one, two) = (0.0f64, 0.0f64, 0.0f64)
+        for k in 0..few.len() - late {
+            let (x, y) = (few[k], few[k + late])
+            both += x * y
+            one += x * x
+            two += y * y
+        }
+        if both > TONE * std.f64.sqrt(one * two) && both > 0.0 { return true }
+    }
+    false
+}
+
+/// The moments of a sound that tell its words.
+struct Heard {
+    /// Which they are, counted from the beginning of the sound.
+    at: Vec<u64>
+    /// Whether each is at the edge of a pause or a breath, and whether it is the first one after it.
+    rests: Vec<bool>
+    first: Vec<bool>
+    /// What each sounds like, `PARTS` numbers after each other.
+    parts: Vec<f32>
+}
+
+/// What a moment is to its sound: a part of its words, the edge of a pause, or in the middle of one.
+const WORD: u8 = 0
+const RIM: u8 = 1
+const GONE: u8 = 2
+
+/// Marks the runs of `idle` moments that are longer than `long`: `edge` at each end as that, and the rest as gone.
+fn cut(mut kinds: Vec<u8>, idle: Vec<bool>, long: u64, edge: u64) {
+    let i: u64 = 0
+    while i < idle.len() {
+        let j = i
+        while j < idle.len() && idle[j] { j += 1 }
+        if j - i > long {
+            for k in i..j { kinds[k] = std.num.max(kinds[k], if k < i + edge || k + edge >= j { RIM } else { GONE }) }
+        }
+        i = j + 1
+    }
+}
+
+/// Finds the moments of a sound with words in them. Of a pause or a breath only the edges stay, so that a long one
+/// weighs no more than a short one, whether the text has a comma there or not.
+fn heard(sound: Vec<f32>, hop: f64) -> Heard {
+    let every = (hop * HZ.to_f64()).to_u64()
+    let n = if sound.len() < LOOK { 0u64 } else { (sound.len() - LOOK) / every + 1 }
+    let out = Heard { at: [], rests: [], first: [], parts: [] }
+    if n == 0 { return out }
+    let loud: Vec<f64> = []
+    for f in 0..n {
+        let sum: f64 = 0.0
+        for i in f * every..f * every + LOOK { sum += (sound[i] * sound[i]).to_f64() }
+        loud.push(std.f64.sqrt(sum / LOOK.to_f64()))
+    }
+    let sorted = loud.clone()
+    sorted.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    let least = sorted[n * 19 / 20] * QUIET
+    let quiet = [x < least for x in loud]
+    let flat = [quiet[f] || !has_tone(sound, f * every) for f in 0..n]
+    let kinds: Vec<u8> = [WORD for _ in 0..n]
+    cut(mut kinds, quiet, (PAUSE / hop).to_u64(), (PAUSE / hop / 2.0).to_u64())
+    let (voiced, toned) = (0u64, 0u64)
+    for f in 0..n {
+        if !quiet[f] { voiced += 1 }
+        if !flat[f] { toned += 1 }
+    }
+    if toned.to_f64() >= voiced.to_f64() * SPOKEN {
+        cut(mut kinds, flat, (BREATH / hop).to_u64(), (EDGE / hop).to_u64())
+    }
+    for f in 0..n {
+        if kinds[f] == GONE { continue }
+        out.at.push(f)
+        out.rests.push(kinds[f] == RIM)
+        out.first.push(f > 0 && kinds[f - 1] == GONE)
+    }
+    out.parts = likeness(sound, out.at, hop)
+    for i in 0..out.at.len() { if out.rests[i] { out.parts[i * PARTS + TONES] = REST } }
+    unheld(out, hop)
+}
+
+/// What each of `moments` sounds like, `PARTS` numbers after each other, however loud the whole is and whatever it was
+/// recorded with.
+fn likeness(sound: Vec<f32>, moments: Vec<u64>, hop: f64) -> Vec<f32> {
+    let every = (hop * HZ.to_f64()).to_u64()
+    let n = moments.len()
+    let turn = 2.0 * std.f64.PI
+    let turns = [
+        (
+            std.f64.cos(turn * k.to_f64() / SIZE.to_f64()).to_f32(), (
+                0.0 - std.f64.sin(turn * k.to_f64() / SIZE.to_f64())
+            ).to_f32()
+        ) for k in 0..SIZE / 2
+    ]
+    let edge = [(0.54 - 0.46 * std.f64.cos(turn * i.to_f64() / (LOOK - 1).to_f64())).to_f32() for i in 0..LOOK]
+    let waves: Vec<f32> = []
+    for p in 0..TONES {
+        for b in 0..BANDS {
+            waves.push(
+                std.f64.cos(std.f64.PI * p.to_f64() * (b.to_f64() + 0.5) / BANDS.to_f64()).to_f32()
+            )
+        }
+    }
+    let where_ = bands()
+    let out: Vec<f32> = Vec.with_capacity(n * PARTS)
+    let re: Vec<f32> = [0.0f32 for _ in 0..SIZE]
+    let im: Vec<f32> = [0.0f32 for _ in 0..SIZE]
+    for f in 0..n {
+        let from = moments[f] * every
+        for i in 0..SIZE {
+            im[i] = 0.0
+            re[i] = if i < LOOK {
+                let before = if from + i > 0 { sound[from + i - 1] } else { 0.0f32 }
+                // The hiss of an s is as telling as the hum of an o, and much quieter.
+                (sound[from + i] - 0.97 * before) * edge[i]
+            } else { 0.0f32 }
+        }
+        strengths(mut re, mut im, turns)
+        let all: Vec<f32> = [0.0f32 for _ in 0..BANDS + 2]
+        for k in 1..SIZE / 2 {
+            let (b, share) = where_[k]
+            if b > BANDS { continue }
+            let power = re[k] * re[k] + im[k] * im[k]
+            all[b] += power * (1.0 - share)
+            all[b + 1] += power * share
+        }
+        for b in 1..BANDS + 1 { all[b] = std.f32.ln(all[b] + 0.000001) }
+        for p in 0..TONES {
+            let sum: f32 = 0.0
+            for b in 0..BANDS { sum += all[b + 1] * waves[p * BANDS + b] }
+            out.push(sum)
+        }
+        out.push(0.0f32)
+    }
+    evened(mut out, n)
+    out
+}
+
+/// Takes from each number what it usually is, and by how much it usually differs.
+fn evened(mut all: Vec<f32>, n: u64) {
+    if n == 0 { return }
+    for p in 0..TONES {
+        let sum: f64 = 0.0
+        let more: f64 = 0.0
+        for i in 0..n {
+            let x = all[i * PARTS + p].to_f64()
+            sum += x
+            more += x * x
+        }
+        let mean = sum / n.to_f64()
+        let wide = std.f64.sqrt(std.f64.max(more / n.to_f64() - mean * mean, 0.000001))
+        for i in 0..n { all[i * PARTS + p] = ((all[i * PARTS + p].to_f64() - mean) / wide).to_f32() }
+    }
+}
+
+/// Takes out the middle of each sound that is held, as in a drawn-out "nooo", so that quick words beside it aren't
+/// taken for a part of it.
+fn unheld(all: Heard, hop: f64) -> Heard {
+    let n = all.at.len()
+    let back = (EDGE / hop).to_u64()
+    let same: Vec<bool> = []
+    for f in 0..n {
+        let sum: f32 = 0.0
+        if f >= back {
+            for p in 0..PARTS {
+                let d = all.parts[f * PARTS + p] - all.parts[(f - back) * PARTS + p]
+                sum += d * d
+            }
+        }
+        same.push(f >= back && std.f32.sqrt(sum) < SAME)
+    }
+    let kinds: Vec<u8> = [WORD for _ in 0..n]
+    cut(mut kinds, same, (HELD / hop).to_u64(), (HELD / hop / 2.0).to_u64())
+    let out = Heard { at: [], rests: [], first: [], parts: [] }
+    for f in 0..n {
+        if kinds[f] == GONE { continue }
+        out.at.push(all.at[f])
+        out.rests.push(all.rests[f])
+        out.first.push(all.first[f])
+        for p in 0..PARTS { out.parts.push(all.parts[f * PARTS + p]) }
+    }
+    out
+}
+
+/// Lays two of those beside each other. For each moment of `a`, the last one of `b` that goes with it, and how unlike
+/// the two are all the way through, from 0.
+fn beside(a: Vec<f32>, b: Vec<f32>, hop: f64) -> (Vec<u64>, f64) {
+    let n = a.len() / PARTS
+    let m = b.len() / PARTS
+    if n == 0 || m == 0 { return ([], 1000.0) }
+    let half = std.f64.max(DRIFT / hop, SHARE * m.to_f64()).to_u64() + 2
+    let width = std.num.min(m, half * 2 + 1)
+    // Where the stretch of `b` that is looked at begins for each moment of `a`.
+    let first = [
+        std.num.min(m - width, (i * m / n).saturating_sub(half)) for i in 0..n
+    ]
+    let ways: Vec<u8> = [0u8 for _ in 0..n * width]
+    let far: f32 = 1.0e30
+    let last: Vec<f32> = [far for _ in 0..width]
+    let now: Vec<f32> = [far for _ in 0..width]
+    for i in 0..n {
+        let from = first[i]
+        // How far the stretch moved on since the moment before.
+        let on = if i == 0 { 0u64 } else { from - first[i - 1] }
+        for k in 0..width {
+            let j = from + k
+            let sum: f32 = 0.0
+            for p in 0..PARTS {
+                let d = a[i * PARTS + p] - b[j * PARTS + p]
+                sum += d * d
+            }
+            let both = far
+            let up = far
+            if i > 0 {
+                if k + on < width { up = last[k + on] }
+                if k + on >= 1 && k + on - 1 < width { both = last[k + on - 1] }
+            }
+            let side = if k > 0 { now[k - 1] } else { far }
+            let best = both
+            let way: u8 = 0
+            if up < best {
+                best = up
+                way = 1
+            }
+            if side < best {
+                best = side
+                way = 2
+            }
+            if i == 0 && j == 0 { best = 0.0 }
+            ways[i * width + k] = way
+            now[k] = best + std.f32.sqrt(sum)
+        }
+        let t = std.mem.take(mut last)
+        last = std.mem.take(mut now)
+        now = t
+    }
+    let out: Vec<u64> = [0u64 for _ in 0..n]
+    let seen: Vec<bool> = [false for _ in 0..n]
+    let i = n - 1
+    let j = m - 1
+    let whole = last[width - 1].to_f64()
+    let steps: u64 = 1
+    loop {
+        if !seen[i] {
+            seen[i] = true
+            out[i] = j
+        }
+        if i == 0 && j == 0 { break }
+        let way = ways[i * width + (j - first[i])]
+        if way == 2 || i == 0 { j -= 1 } else if way == 1 || j == 0 { i -= 1 } else {
+            i -= 1
+            j -= 1
+        }
+        steps += 1
+    }
+    (out, whole / steps.to_f64())
+}
+
+/// The same moments, last first. It is speech still, as loud and as quick, but no words anyone says.
+fn backwards(all: Vec<f32>) -> Vec<f32> {
+    let n = all.len() / PARTS
+    [all[(n - 1 - i / PARTS) * PARTS + i % PARTS] for i in 0..n * PARTS]
+}
+
+/// When each word starts in `sound`, given another reading of the same text and when each starts in that. Then how
+/// unlike the two are, where 1 is no more alike than with the reading played backwards.
+pub fn along(read: Vec<f32>, beats: Vec<f64>, sound: Vec<f32>) -> (Vec<f64>, f64) {
+    let long = std.num.max(read.len(), sound.len()).to_f64() / HZ.to_f64()
+    let hop = if long > 120.0 { COARSE } else { FINE }
+    let ours = heard(read, hop)
+    let theirs = heard(sound, hop)
+    let (goes, near) = beside(ours.parts, theirs.parts, hop)
+    let (_, back) = beside(backwards(ours.parts), theirs.parts, hop)
+    let apart = near / std.f64.max(back, 0.001)
+    if goes.is_empty() { return ([0.0 for _ in beats], apart) }
+    let out: Vec<f64> = []
+    let least: f64 = 0.0
+    let i: u64 = 0
+    // Shorter than the shortest word, which can well come right before a pause.
+    let close = (SLIP / hop).to_u64()
+    for t in beats {
+        while i + 1 < goes.len() && ours.at[i].to_f64() * hop < t { i += 1 }
+        let j = if i == 0 { 0u64 } else { std.num.min(goes[i - 1] + 1, goes[i]) }
+        // A word that seems to begin right before a pause or a gasp, or in one, begins after it.
+        let k = j
+        while k + 1 < theirs.at.len() && (k < j + close || theirs.rests[k]) {
+            k += 1
+            if theirs.first[k] { j = k }
+        }
+        least = std.f64.max(least, theirs.at[j].to_f64() * hop)
+        out.push(least)
+    }
+    (out, apart)
+}

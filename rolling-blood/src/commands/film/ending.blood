@@ -124,7 +124,7 @@ fn followed(
 /// Speaks a line and adds it to a track where it was asked for, or once the one before is over.
 fn spoken(
     dir: str, mut track: rolling.track.Track, a: rolling.capture.Asked, voice: str, pace: f64
-) needs { std.sys.Env, rolling.mac.C, std.sys.Fs, std.Unsafe } fails { rolling.voice.Mute } {
+) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } fails { rolling.voice.Mute } {
     let v = rolling.voice.find(voice)?
     let file = rolling.voice.fresh(dir)
     errdefer std.sys.Fs.remove(std.path.join(dir, file)) ?? ()

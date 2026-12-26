@@ -177,7 +177,6 @@ fn wake(
         if x > 0.0 { std.f64.clamp(x, ROWS.0.to_f64(), FILMS.1.to_f64()).to_f32() } else { 0.0 }
         for x in s.settings.rows
     ]
-    see_key(mut s)
     s.folder = s.settings.recordings()
     s.peeks = std.path.join(rolling.settings.home(), "glimpses")
     s.now = rolling.mac.C.now()

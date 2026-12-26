@@ -47,33 +47,6 @@ pub fn choose(kind: str, start: str = "") -> str needs { rolling.mac.C, std.Unsa
     rolling.mac.text(rolling.mac.C.get(rolling.mac.C.get(panel, rolling.mac.C.sel(c"URL")), rolling.mac.C.sel(c"path")))
 }
 
-/// Asks for something nobody should see, such as a key. What is typed shows as dots, and never goes
-/// through the window. Empty when it's called off.
-pub fn secret(title: str, about: str) -> str needs { rolling.mac.C, std.Unsafe } {
-    let pool = rolling.mac.C.pool_push()
-    defer rolling.mac.C.pool_pop(pool)
-    let box = rolling.mac.C.get(rolling.mac.make(c"NSAlert"), rolling.mac.C.sel(c"autorelease"))
-    let _ = rolling.mac.C.with(box, rolling.mac.C.sel(c"setMessageText:"), rolling.mac.string(title))
-    let _ = rolling.mac.C.with(box, rolling.mac.C.sel(c"setInformativeText:"), rolling.mac.string(about))
-    let _ = rolling.mac.C.with(box, rolling.mac.C.sel(c"addButtonWithTitle:"), rolling.mac.string("Save"))
-    let _ = rolling.mac.C.with(box, rolling.mac.C.sel(c"addButtonWithTitle:"), rolling.mac.string("Cancel"))
-    let field = rolling.mac.C.get(
-        rolling.mac.C.set_rect(
-            rolling.mac.alloc(c"NSSecureTextField"),
-            rolling.mac.C.sel(c"initWithFrame:"),
-            rolling.mac.Rect { x: 0.0, y: 0.0, w: 230.0, h: 24.0 },
-        ),
-        rolling.mac.C.sel(c"autorelease"),
-    )
-    let _ = rolling.mac.C.with(box, rolling.mac.C.sel(c"setAccessoryView:"), field)
-    let _ = rolling.mac.C.with(
-        rolling.mac.C.get(box, rolling.mac.C.sel(c"window")), rolling.mac.C.sel(c"setInitialFirstResponder:"), field
-    )
-    // NSAlertFirstButtonReturn
-    if rolling.mac.C.get_i64(box, rolling.mac.C.sel(c"runModal")) != 1000 { return "" }
-    rolling.mac.text(rolling.mac.C.get(field, rolling.mac.C.sel(c"stringValue")))
-}
-
 fn hex(mut out: str, v: f64) {
     let digits = "0123456789ABCDEF"
     let n = std.f64.round(std.f64.max(0.0, std.f64.min(1.0, v)) * 255.0).to_u64()

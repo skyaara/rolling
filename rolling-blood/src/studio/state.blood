@@ -52,8 +52,6 @@ enum Msg {
     Angle(u64), Stand(u64, f64), Orbit(f32, f32, bool), Shifting(bool)
     ZoomBy(f64), ZoomAim(u64), LinePlace(u64)
     Voice(str), Pace(f64), Revoice, Silence
-    /// Captions from the recording's sound, ElevenLabs' voices, and its key: put in, or taken out.
-    Hear, TheirVoices, Key(bool)
     /// Opens a row of choices, or a group of settings, and closes it again.
     Crease(str), Exporting, More
     Fold(bool), Pull(f32, bool), PullTo(f32, bool), Haul(f32, bool), HaulTo(f32, bool)
@@ -215,9 +213,6 @@ struct State {
     due: Due = .Nothing
     /// The chosen label was moved again while its thing was being found, which is done once more after that.
     again: bool = false
-    /// Whether there is an ElevenLabs key, and whether its voices are in the list.
-    eleven: bool = false
-    theirs: bool = false
     /// Something chosen on the timeline whose settings gave way to a page.
     aside: Pick = .Nothing
     /// The settings' edge is being dragged.

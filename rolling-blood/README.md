@@ -155,11 +155,11 @@ one. On a Retina Mac that is 4 pixels to a point. With several
 screens, a window that is given a size goes to the sharpest one with room for it. A hidden display is used
 when none has.
 
-### ElevenLabs
+### A voice made elsewhere
 
-`./rolling key elevenlabs`, or Settings, keeps your key in the Keychain. Then captions can be made from
-the sound of a recording, and its voices can read narration. Only the sound or words you ask for are
-sent. So far this is tested against a stand-in, not the real service.
+`./rolling say "My take" "The words in it." --at 3.5 --file voice.mp3` puts in narration you or your agent made with
+another tool, such as ElevenLabs. Rolling finds when each word is said, on your Mac, so its captions keep
+time. It holds no keys and sends nothing.
 
 ### The whole window as a rectangle
 
@@ -262,7 +262,7 @@ unsigned build can't update itself.
 | `src/filming/` | Films windows: `capture/`, limits, the pill, the border, the hidden 2x display, and saving what a crash cut short |
 | `src/recording/` | A recording on disk: what happened, where the pointer went, what was changed, the words of its narration and captions, the camera's paths, and how it looks, which is `look/` |
 | `src/picture/` | Draws a frame, for the Studio and the finished video alike: `scene/` puts it together, `shaders/`, `words/` for titles and captions, `video/` for playing and exporting |
-| `src/sound/` | Speaks narration, with Kokoro's voices in `kokoro/`, ElevenLabs in `eleven/`, music and its beats |
+| `src/sound/` | Speaks narration, with Kokoro's voices in `kokoro/`, finds the words in a voice made elsewhere, music and its beats |
 | `src/studio/` | The Studio: `panes/` is what is on screen, `settings/` the panel, `timeline/`, and `welcome/` |
 | `src/system/` | The menu bar, windows and panels in `bar/`, the keyboard, orders from one Rolling to another, work in the background, and updates |
 | `src/proofs/` | What is proved or checked at length. `VERIFICATION.md` says what, and how far it goes |

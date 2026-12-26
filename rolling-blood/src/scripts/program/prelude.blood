@@ -223,7 +223,7 @@ const fresh = (verb, kind, values, o) => {
 }
 const flat = v => v === true ? 'on' : v === false ? 'off' : Array.isArray(v) ? v.map(flat).join(',') : num(v)
 // These mean something just by being there.
-const switches = ['refresh', 'auto', 'preview', 'clear', 'from-sound', 'fromSound']
+const switches = ['refresh', 'auto', 'preview', 'clear']
 const emit = (verb, values, o, id) => {
   const options = []
   for (const k in o) {

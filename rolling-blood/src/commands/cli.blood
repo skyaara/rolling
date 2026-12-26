@@ -20,8 +20,8 @@ pub struct Words {
 }
 
 /// Options that mean something just by being there.
-const SWITCHES: [str; 17] = [
-    "try", "add-to-path", "keep", "from-sound", "refresh", "auto", "preview", "no-video", "json", "check"
+const SWITCHES: [str; 16] = [
+    "try", "add-to-path", "keep", "refresh", "auto", "preview", "no-video", "json", "check"
     "force", "clear", "open", "track", "claude", "agents", "help"
 ]
 

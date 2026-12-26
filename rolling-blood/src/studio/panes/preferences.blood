@@ -2,12 +2,11 @@
 namespace rolling.studio
 
 /// The pages of the settings, and a symbol for each.
-const SETS: [(str, str); 5] = [
-    ("General", "gearshape"), ("Recording", "record.circle"), ("Your files", "folder"), ("Voices", "waveform")
-    ("About", "info.circle")
+const SETS: [(str, str); 4] = [
+    ("General", "gearshape"), ("Recording", "record.circle"), ("Your files", "folder"), ("About", "info.circle")
 ]
 const FILES: u64 = 2
-const ABOUT: u64 = 4
+const ABOUT: u64 = 3
 /// How wide the card is in this window, and what is left for a page once the names of the pages are
 /// beside it. A narrow card has them over it.
 const SETS_W: f32 = 156.0
@@ -57,7 +56,6 @@ fn settings(s: State, mut v: ui.View<Msg>) {
                             0 => general_page(s, mut v)
                             1 => recording_page(s, mut v)
                             2 => files_page(s, mut v)
-                            3 => voices_page(s, mut v)
                             _ => about_page(s, mut v)
                         }
                     } }
@@ -254,21 +252,6 @@ fn no_files_page(mut v: ui.View<Msg>) {
         kit.mark(mut v, "mark", "folder", kit.LARGE, kit.ink(kit.FAINT))
         kit.words(mut v, "say", "No files yet", kit.TEXT, ui.FACE_MEDIUM, kit.INK)
         kit.words(mut v, "what", "Pictures, shaders, fonts and presets you add", kit.LABEL, ui.FACE_REGULAR, kit.SOFT)
-    }
-}
-
-fn voices_page(s: State, mut v: ui.View<Msg>) {
-    kit.asked(mut v, "ElevenLabs key", if s.eleven { "In your Keychain" } else { "None" }) { mut v =>
-        if s.eleven { kit.button(mut v, "drop", "Remove", .Bare, .Hug, false, .Key(false)) }
-        kit.button(mut v, "key", if s.eleven { "Change" } else { "Add" }, .Soft, .Hug, false, .Key(true))
-    }
-    v.col("aside", ui.Box { style: v.style(ui.Style { pad: ui.Insets.all(EDGE) }) }) { mut v =>
-        kit.prose(
-            mut v,
-            "say",
-            "For captions from sound, and more voices. Only the sound or words you ask for are sent.",
-            kit.SOFT,
-        )
     }
 }
 

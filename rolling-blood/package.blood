@@ -14,14 +14,14 @@ Package {
         Dep { name: "psychoscript", source: .Path { path: "packages/psychoscript" }, caps: [] }
     ]
     // No `.Net`: voices and updates are fetched by `curl`, started as a program of its own.
-    caps: [.Fs, .Process, .Env, .Stdio, .Tty, .Clock]
+    caps: [.Fs, .Process, .Env, .Stdio, .Clock]
     ffi: Ffi {
         symbols: ["*"]
         macos: Link {
             frameworks: [
                 "Foundation", "AppKit", "ApplicationServices", "CoreGraphics", "CoreText", "QuartzCore"
                 "CoreImage", "CoreMedia", "CoreVideo", "AVFoundation", "ScreenCaptureKit", "UniformTypeIdentifiers"
-                "Metal", "CoreML", "Carbon", "Security", "Vision"
+                "Metal", "CoreML", "Carbon", "NaturalLanguage", "Vision"
             ]
         }
     }

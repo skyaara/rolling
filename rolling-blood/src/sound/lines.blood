@@ -1,31 +1,61 @@
-/// Lines of narration being spoken: put in, said again in another voice, or changed.
+/// Lines of narration being spoken or brought in: put in, said again in another voice, or changed.
 namespace rolling.lines
+
+/// What a line has for a voice when its sound was brought in from elsewhere.
+const BROUGHT: str = "file"
+
+/// Whether a line's sound came from elsewhere, so that no voice here can say it again. In older recordings it can
+/// also be one of ElevenLabs' voices, which Rolling spoke with itself once.
+pub fn is_brought(voice: str) -> bool { voice == BROUGHT || voice.starts_with("eleven:") }
 
 /// Speaks a line and puts it in at `t`.
 pub fn add(
     dir: str, mut e: rolling.edit.Edit, text: str, t: f64, voice: str, pace: f64, place: str = ""
-) needs { std.sys.Env, rolling.mac.C, std.sys.Fs, std.Unsafe } fails { rolling.voice.Mute } {
+) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } fails { rolling.voice.Mute } {
     let v = rolling.voice.find(voice)?
     let file = rolling.voice.fresh(dir)
     errdefer std.sys.Fs.remove(std.path.join(dir, file)) ?? ()
     let s = rolling.voice.speak(text, v, pace, std.path.join(dir, file))?
-    e.lines.push(rolling.track.Line { t, text: text.clone(), voice: v.id.clone(), file, seconds: s.seconds })
+    put(mut e, text, t, v.id, file, s, place)
+}
+
+fn put(
+    mut e: rolling.edit.Edit, text: str, t: f64, voice: str, file: str, s: rolling.voice.Spoken, place: str
+) {
+    e.lines.push(rolling.track.Line {
+        t, text: text.clone(), voice: voice.clone(), file: file.clone(), seconds: s.seconds
+    })
     for c in rolling.voice.captions(text, s, t, place) { e.captions.push(c.clone()) }
     rolling.words.resettle(mut e)
 }
 
-/// Says every line again in another voice. Each keeps its place unless the one before now runs into it.
+/// Puts in a line somebody else has spoken, whose sound is `file` in the take, at `t`. Each word is found in it.
+/// Answers how it is said, and what to tell about finding that, or nothing.
+pub fn bring(
+    dir: str, mut e: rolling.edit.Edit, text: str, t: f64, file: str, place: str = ""
+) -> (rolling.voice.Spoken, str) needs { std.sys.Env, rolling.mac.C, std.sys.Fs, std.Unsafe } fails {
+    rolling.voice.Mute
+} {
+    let (s, about) = rolling.voice.found(text, std.path.join(dir, file))?
+    put(mut e, text, t, BROUGHT, file, s, place)
+    (s, about)
+}
+
+/// Says every line again in another voice, but for those that were brought in, and answers how many those are. Each
+/// keeps its place unless the one before now runs into it.
 pub fn revoice(
     dir: str, mut e: rolling.edit.Edit, voice: str, pace: f64
-) needs { std.sys.Env, rolling.mac.C, std.sys.Fs, std.Unsafe } fails { rolling.voice.Mute } {
-    let lines = e.lines.clone()
+) -> u64 needs { rolling.mac.C, std.sys.Fs, std.Unsafe } fails { rolling.voice.Mute } {
+    let lines = e.lines.filter { l => !is_brought(l.voice) }
     let captions = e.captions.clone()
     for l in lines { captions = rolling.words.without(captions, l) }
     let fresh = e.clone()
-    fresh.lines = []
+    fresh.lines = e.lines.filter { l => is_brought(l.voice) }
     fresh.captions = captions
+    let kept = fresh.lines.len()
     for l in lines { add(dir, mut fresh, l.text, l.t, voice, pace, rolling.words.place_of(e.captions, l))? }
     e = fresh
+    kept
 }
 
 /// Changes what one line says, or takes it out when nothing is left of it.
@@ -34,8 +64,17 @@ pub fn reword(
 ) needs { std.sys.Env, rolling.mac.C, std.sys.Fs, std.Unsafe } fails { rolling.voice.Mute } {
     let l = e.lines[i].clone()
     let place = if put.is_empty() { rolling.words.place_of(e.captions, l) } else { put }
+    let brought = is_brought(l.voice) && voice.is_empty()
+    if brought && !text.trim().is_empty() && text.trim() != l.text {
+        fail rolling.voice.Mute {
+            why: "This line's voice came from a file, so it can't say other words. Put in another file with `rolling change TAKE say ${i + 1} --file VOICE.mp3`, or take the line out and write a new one."
+        }
+    }
     rolling.words.drop(mut e, i)
-    if !text.trim().is_empty() {
+    if text.trim().is_empty() { return }
+    if brought {
+        let _ = bring(dir, mut e, l.text, l.t, l.file, place)?
+    } else {
         add(dir, mut e, text.trim(), l.t, if voice.is_empty() { l.voice } else { voice }, pace, place)?
     }
 }

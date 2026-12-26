@@ -28,14 +28,10 @@ fn unrolled(s: State, m: Menu, at: ui.Rect) -> kit.Hung<Msg> {
         }
         .Voices => {
             let h: kit.Hung<Msg> = kit.menu_at("voices", at)
-            if s.eleven && !s.theirs {
-                h.add("Get ElevenLabs voices", false, .TheirVoices)
-                h.part(.Dismiss)
-            }
             h.add("Best voice on this Mac", s.settings.voice.is_empty(), .Voice(""))
             for x in s.voices {
                 h.add(
-                    if rolling.eleven.is_theirs(x.id) { "${x.name}, ElevenLabs" } else { "${x.name}, ${x.language}" },
+                    "${x.name}, ${x.language}",
                     x.id == s.settings.voice,
                     .Voice(x.id.clone()),
                 )

@@ -270,18 +270,6 @@ pub extern service C {
     fn read(fd: i32, into: u64, n: u64) -> i64 = "read"
     fn try_do(o: Obj, s: Sel, err: u64) -> bool = "objc_msgSend"
 
-    // What is kept in the Keychain. Each name is where the word for it is.
-    fn keep_secret(what: Obj, out: u64) -> i32 = "SecItemAdd"
-    fn find_secret(what: Obj, out: u64) -> i32 = "SecItemCopyMatching"
-    fn drop_secret(what: Obj) -> i32 = "SecItemDelete"
-    fn change_secret(what: Obj, to: Obj) -> i32 = "SecItemUpdate"
-    @c_symbol("kSecClass") fn sec_kind() -> std.ffi.Ptr<u8>
-    @c_symbol("kSecClassGenericPassword") fn sec_password() -> std.ffi.Ptr<u8>
-    @c_symbol("kSecAttrService") fn sec_service() -> std.ffi.Ptr<u8>
-    @c_symbol("kSecAttrAccount") fn sec_account() -> std.ffi.Ptr<u8>
-    @c_symbol("kSecValueData") fn sec_value() -> std.ffi.Ptr<u8>
-    @c_symbol("kSecReturnData") fn sec_give() -> std.ffi.Ptr<u8>
-
     @c_symbol("kCIFormatRGBA8") fn rgba8_at() -> std.ffi.Ptr<u8>
     @c_symbol("_NSConcreteGlobalBlock") fn block_isa() -> std.ffi.Ptr<u8>
     @c_symbol("rolling_on_value") fn on_value_fn() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, Obj, Obj) -> ()>
