@@ -12,8 +12,16 @@ pub fn recover(
         fail rolling.take.Unreadable { why: "Nothing was saved of the picture in $dir before it was cut off." }
     }
     rolling.take.mend(mut t, long)
-    t.heard = rolling.sound.audible(rolling.sound.wave(rolling.take.movie(dir), 0))
+    t.heard = sounds(dir, long).0
     rolling.take.save(dir, t)?
     rolling.take.finished(dir)
     long
+}
+
+/// When there is something to hear in a recording `long` seconds long, and whether its sound broke off. What
+/// couldn't be read may be anything, so it counts as heard: nobody's words are hurried past as silence.
+pub fn sounds(dir: str, long: f64) -> (Vec<rolling.track.Span>, bool) needs { rolling.mac.C, std.Unsafe } {
+    try { (rolling.sound.audible(rolling.sound.wave(rolling.take.movie(dir), 0)?), false) } catch {
+        rolling.sound.Unheard { .. } => ([rolling.track.Span { from: 0.0, to: long }], true)
+    }
 }

@@ -122,6 +122,7 @@ fn hear_back(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
         } else {
             try {
                 let track = rolling.take.load(dir)?
+                rolling.take.readable(dir)?
                 let fd = std.sys.Fs.open(dir, .Read)?
                 defer std.sys.Fs.close(move fd) ?? ()
                 let _ = rolling.take.has_turn(fd, 40)

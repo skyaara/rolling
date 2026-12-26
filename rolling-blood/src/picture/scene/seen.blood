@@ -1,0 +1,180 @@
+/// What can be seen of labels and titles, worked out without drawing anything: whether a camera has left what a label is
+/// on, and whether the window hides a title that goes behind it.
+namespace rolling.scene
+
+/// The camera's shots in a video, as they are when labels have been seen to: it doesn't go in on a click by itself
+/// where that would lose what a label is on. A zoom that was asked for stays. It goes by the size the video is made
+/// at, so that it is the same however large it is shown.
+pub fn shots(
+    track: rolling.track.Track, edit: rolling.edit.Edit, look: rolling.look.Look
+) -> Vec<rolling.track.Zoom> {
+    let all = edit.shots(track, look)
+    if edit.notes.is_empty() || !edit.auto || look.zoom <= 1.0 { return all }
+    let (wide, tall) = look.size(track.width, track.height)
+    let (w, h) = (wide.to_f64(), tall.to_f64())
+    let stage = stage_of(track, edit, look, w, h, .None)
+    let clicks = rolling.track.clicks(track)
+    let back: Vec<rolling.track.Span> = []
+    // With one kept back, others may be framed in another way.
+    for _ in 0..4 {
+        let found = false
+        for z in rolling.motion.views(all, clicks, look, stage, w, h) {
+            if !(z.aim is .Spot) || edit.zooms.any({ q => z.start >= q.start && z.start < q.end }) { continue }
+            let (x, y) = stage.at(z.x, z.y)
+            let (cx, cy) = rolling.camera.filled(x, y, z.scale, stage, w, h)
+            let v = rolling.camera.frame(cx, cy, z.scale, w, h)
+            for n in edit.notes {
+                let (from, to) = (std.f64.max(n.start, z.start), std.f64.min(n.end, z.end))
+                if to <= from { continue }
+                let there = true
+                for t in [from, (from + to) / 2.0, to] {
+                    if sight(n, track.paths, t, stage, v) <= 0.6 { there = false }
+                }
+                if there { continue }
+                // It is all the way out again when the label comes.
+                back.push(rolling.track.Span { from: n.start - look.move_time, to: n.end })
+                found = true
+            }
+        }
+        if !found { break }
+        all = edit.shots(track, look, back)
+    }
+    all
+}
+
+/// How well what a note is on can be seen in a view of the recording, from 0 to 1.
+fn sight(
+    n: rolling.edit.Note, paths: Vec<rolling.track.Path>, at: f64, stage: rolling.camera.Stage, v: rolling.camera.View
+) -> f64 {
+    let (x, y) = note_at(n, paths, at)
+    let (cx, cy) = stage.at(x, y)
+    let (hw, hh) = (n.w / 2.0 * stage.scale, n.h / 2.0 * stage.scale)
+    clear(cx - hw - v.x, cy - hh - v.y, cx + hw - v.x, cy + hh - v.y, v.w, v.h)
+}
+
+/// A video's cameras, for looking at where things are in it.
+struct Course {
+    stage: rolling.camera.Stage
+    time: rolling.clock.Clock
+    views: Vec<rolling.camera.View>
+    w: f64
+    h: f64
+    fps: f64
+}
+
+fn course(track: rolling.track.Track, edit: rolling.edit.Edit, look: rolling.look.Look) -> Course {
+    let (wide, tall) = look.size(track.width, track.height)
+    let (w, h) = (wide.to_f64(), tall.to_f64())
+    let stage = stage_of(track, edit, look, w, h, .None)
+    let time = rolling.clock.of(track, edit, look)
+    let framed = rolling.motion.views(shots(track, edit, look), rolling.track.clicks(track), look, stage, w, h)
+    let views = rolling.motion.plan(track, framed, time, look, stage, w, h)
+    Course { stage, time, views, w, h, fps: look.fps.to_f64() }
+}
+
+/// For each label, the stretch of the video in which the camera has what it is on outside the picture, or nothing when
+/// that can be seen for nearly all the time the label is up.
+pub fn unseen(
+    track: rolling.track.Track, edit: rolling.edit.Edit, look: rolling.look.Look
+) -> Vec<Option<(f64, f64)>> {
+    if edit.notes.is_empty() { return [] }
+    let c = course(track, edit, look)
+    [c.missing(n, track.paths) for n in edit.notes]
+}
+
+fn Course.missing(c: Course, n: rolling.edit.Note, paths: Vec<rolling.track.Path>) -> Option<(f64, f64)> {
+    let first: f64 = -1.0
+    let last: f64 = -1.0
+    let count: f64 = 0.0
+    for x in c.time.shown(n.start, n.end) {
+        let i = std.f64.ceil(x.from * c.fps).to_u64()
+        while i < c.views.len() && i.to_f64() / c.fps < x.to {
+            let t = i.to_f64() / c.fps
+            i += 1
+            // Only the recording is zoomed in on.
+            if !(c.time.clips[c.time.clip_at(t)].kind is .Film) { continue }
+            if sight(n, paths, c.time.source(t), c.stage, c.views[i - 1]) > 0.6 { continue }
+            if first < 0.0 { first = t }
+            last = t
+            count += 1.0
+        }
+    }
+    if count < c.fps * 0.3 { .None } else { .Some((first, last)) }
+}
+
+/// How much of a title behind the window has to stick out for it to be there at all.
+const PEEK: f64 = 0.12
+
+/// For each title, whether it goes behind the window and never shows from there, or never more than `least` of it.
+pub fn hidden(
+    track: rolling.track.Track, edit: rolling.edit.Edit, look: rolling.look.Look, least: f64 = PEEK
+) -> Vec<bool> needs { rolling.mac.C } {
+    if !any_behind(edit.titles) { return [false for _ in edit.titles] }
+    let c = course(track, edit, look)
+    let poses = rolling.motion.poses(edit.cams, c.time, look)
+    let panes: Vec<rolling.track.Pane> = if track.panes.is_empty() {
+        [rolling.track.Pane { x: 0.0, y: 0.0, w: track.width, h: track.height }]
+    } else { track.panes.clone() }
+    [t.behind && c.covers(t, poses, panes, least) for t in edit.titles]
+}
+
+/// Whether no more than `least` of a title shows from behind the window for as long as it is up.
+fn Course.covers(
+    c: Course, t: rolling.edit.Title, poses: Vec<rolling.space.Pose>, panes: Vec<rolling.track.Pane>, least: f64
+) -> bool needs { rolling.mac.C } {
+    let (half_w, half_h) = rolling.letters.extent(t, c.w, c.h)
+    let looked = false
+    for x in c.time.shown(t.start, t.end) {
+        for k in 0..9u64 {
+            let now = x.from + (x.to - x.from) * (k.to_f64() + 0.5) / 9.0
+            // What was put in instead of the recording has a shape of its own.
+            if !(c.time.clips[c.time.clip_at(now)].kind is .Film) { return false }
+            let i = std.num.min((now * c.fps).to_u64(), c.views.len() - 1)
+            let pose = if poses.is_empty() { rolling.space.Pose {} } else { poses[std.num.min(i, poses.len() - 1)] }
+            looked = true
+            if c.out(t, c.time.source(now), half_w, half_h, c.views[i], pose, panes) > least { return false }
+        }
+    }
+    looked
+}
+
+/// How much of a title is in the picture and beside the window at a moment, from 0 to 1.
+fn Course.out(
+    c: Course
+    t: rolling.edit.Title
+    at: f64
+    half_w: f64
+    half_h: f64
+    v: rolling.camera.View
+    pose: rolling.space.Pose
+    panes: Vec<rolling.track.Pane>
+) -> f64 {
+    let window = pose.plane(c.w, c.h, 0.0)
+    let own = pose.plane(c.w, c.h, 0.0 - t.depth * c.h)
+    let near = c.w / v.w
+    let grown = 1.0 + t.creep * std.f64.clamp((at - t.start) / std.f64.max(0.001, t.end - t.start), 0.0, 1.0)
+    let lean = t.turn * std.f64.PI / 180.0
+    let shown: f64 = 0.0
+    let (wide, tall): (u64, u64) = (32, 8)
+    for a in 0..wide {
+        for b in 0..tall {
+            let x = ((a.to_f64() + 0.5) / wide.to_f64() * 2.0 - 1.0) * half_w * grown
+            let y = ((b.to_f64() + 0.5) / tall.to_f64() * 2.0 - 1.0) * half_h * grown
+            // In the frame, down from the top.
+            let px = t.middle(half_w / c.w) * c.w + x * std.f64.cos(lean) - y * std.f64.sin(lean)
+            let py = t.y * c.h + x * std.f64.sin(lean) + y * std.f64.cos(lean)
+            if t.space {
+                let (qx, qy) = own.at((px - v.x) * near, c.h - (py - v.y) * near)
+                px = qx
+                py = c.h - qy
+            }
+            if px < 0.0 || px > c.w || py < 0.0 || py > c.h { continue }
+            // And in points of the window.
+            let (ux, uy) = window.under(px, c.h - py)
+            let wx = (v.x + ux / near - c.stage.x) / c.stage.scale
+            let wy = (v.y + (c.h - uy) / near - c.stage.y) / c.stage.scale
+            if !(panes.any { p => wx >= p.x && wx <= p.x + p.w && wy >= p.y && wy <= p.y + p.h }) { shown += 1.0 }
+        }
+    }
+    shown / (wide * tall).to_f64()
+}

@@ -74,12 +74,6 @@ fn note(
     if n.text.is_empty() && n.mark is .None && n.dim <= 0.0 {
         fail Usage { why: "Without words, an outline or --dim there would be nothing to see." }
     }
-    let hidden = rolling.scene.unseen(o.track, o.edit, o.look, n)
-    if hidden is .Some((from, to)) {
-        o.warned(
-            "The camera is in close from ${round2(from)} to ${round2(to)} seconds, and what the label is on is outside the picture, so it can't be seen then.",
-        )
-    }
     if at is .Some(i) { o.edit.notes[i] = n } else { o.edit.notes.push(n) }
     o.edit.notes.sort_by { a, b => earlier(a.start, b.start) }
     o.moved()

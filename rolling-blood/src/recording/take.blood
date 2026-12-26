@@ -7,6 +7,22 @@ pub fn notes(dir: str) -> str { std.path.join(dir, "track.json") }
 /// The window just before filming, without macOS's sharing badge.
 pub fn still(dir: str) -> str { std.path.join(dir, "before.png") }
 
+/// Whether a file is one that a recording is made of: what was filmed, what was put in it, or what is known of it.
+/// Nothing that is made from a recording may be saved over those.
+pub fn is_part(path: str) -> bool needs { std.sys.Fs } {
+    let dir = std.path.parent(path) catch { NotFound => return false }
+    if !(std.sys.Fs.exists(path) ?? true) || !(std.sys.Fs.exists(notes(dir)) ?? false) { return false }
+    let name = std.path.file_name(path) ?? path.clone()
+    // On a Mac's disk, a change of capitals is the same file.
+    for own in ["recording.mov", "track.json", "before.png", "edit.json", "look.txt", "undo.json"] {
+        if std.text.eq_ignore_ascii_case(name, own) { return true }
+    }
+    for own in ["in-", "say-"] {
+        if name.len() > own.len() && std.text.eq_ignore_ascii_case(name[0..own.len()], own) { return true }
+    }
+    false
+}
+
 /// Here while a take is being made. One that is still here afterwards was cut off by a crash.
 fn unfinished(dir: str) -> str { std.path.join(dir, "filming") }
 
@@ -117,6 +133,38 @@ pub fn has_turn(fd: std.os.Fd, tries: u64) -> bool needs { rolling.mac.C, std.sy
         } { return true }
     }
     false
+}
+
+/// What a file of a take says, which is nothing when there is no such file. `None` when it is there and can't be
+/// read, which is not the same: whoever takes that for nothing saves over it.
+pub fn said_in(path: str) -> Option<str> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => return if std.sys.Fs.exists(path) ?? true { .None } else { .Some("") }
+        std.Malformed { .. } => return .None
+    }
+    .Some(text)
+}
+
+/// Fails when what was changed about a take is there and can't be read just now, so that nobody goes on as if
+/// nothing had been. What is no text at all is put aside, which for its changes `edit` does.
+pub fn readable(dir: str) needs { std.sys.Fs } fails { Unreadable } {
+    for path in [changes(dir), saved_look(dir)] {
+        let _ = std.sys.Fs.read_text(path) catch {
+            std.sys.IoError { .. } => {
+                if !(std.sys.Fs.exists(path) ?? true) { continue }
+                fail Unreadable {
+                    why: "The changes to this recording are there, but macOS won't let Rolling read them. Check who may read $path, then try again."
+                }
+            }
+            std.Malformed { .. } => {
+                if path == changes(dir) { continue }
+                let to = aside(path)
+                fail Unreadable {
+                    why: "The look of this recording couldn't be read. It is kept beside it as $to, and next time it starts again with the usual one."
+                }
+            }
+        }
+    }
 }
 
 pub fn save_edit(dir: str, e: rolling.edit.Edit) needs { std.sys.Fs } fails { std.sys.IoError } {

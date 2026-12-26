@@ -1,0 +1,90 @@
+/// Tests of what can be seen: the camera staying back for a label, and titles behind the window.
+namespace rolling.scene
+
+/// A window 1000 by 600 in which its bottom left was clicked five seconds in.
+fn clicked() -> rolling.track.Track {
+    let samples: Vec<rolling.track.Sample> = []
+    for x in [(1.0f64, false), (5.0, true), (5.1, false)] {
+        samples.push(rolling.track.Sample { t: x.0, x: 100.0, y: 500.0, down: x.1 })
+    }
+    rolling.track.Track { app: "A", width: 1000.0, height: 600.0, seconds: 20.0, captions: [], samples }
+}
+
+fn label(start: f64, end: f64, x: f64, y: f64) -> rolling.edit.Note {
+    rolling.edit.Note { start, end, text: "Here", x, y, w: 80.0, h: 24.0 }
+}
+
+test "the camera stays back from a click that would lose what a label is on" {
+    let t = clicked()
+    let e = rolling.edit.from(t)
+    let look = rolling.look.Look {}
+    assert shots(t, e, look).len() == 1
+    // What was clicked is in the picture anyway, and so is a label at another time.
+    e.notes = [label(5.0, 6.0, 110.0, 490.0), label(12.0, 14.0, 940.0, 40.0)]
+    assert shots(t, e, look) == e.shots(t, look)
+    e.notes = [label(5.0, 6.0, 940.0, 40.0)]
+    assert shots(t, e, look).is_empty()
+    assert unseen(t, e, look)[0].is_none()
+}
+
+test "a zoom that was asked for stays, and the label it loses is told of" {
+    let t = clicked()
+    let e = rolling.edit.from(t)
+    let look = rolling.look.Look {}
+    e.zooms = [rolling.track.Zoom { start: 4.0, end: 8.0, scale: 2.0, aim: .Spot, x: 100.0, y: 500.0 }]
+    e.notes = [label(5.0, 6.5, 940.0, 40.0), label(5.0, 6.5, 110.0, 490.0), label(12.0, 14.0, 940.0, 40.0)]
+    assert shots(t, e, look) == e.zooms
+    let gone = unseen(t, e, look)
+    assert gone[0].is_some() && gone[1].is_none() && gone[2].is_none()
+}
+
+test "a label that moves out of a view keeps the camera back too" {
+    let t = clicked()
+    t.paths = [
+        rolling.track.Path {
+            samples: [
+                rolling.track.Sample { t: 4.6, x: 110.0, y: 490.0, down: false }
+                rolling.track.Sample { t: 6.4, x: 940.0, y: 40.0, down: false }
+            ]
+        }
+    ]
+    let e = rolling.edit.from(t)
+    let n = label(4.6, 6.6, 110.0, 490.0)
+    n.path = 1
+    e.notes = [n]
+    assert shots(t, e, rolling.look.Look {}).is_empty()
+}
+
+fn under(x: f64, y: f64, size: f64) -> rolling.edit.Title {
+    rolling.edit.Title { start: 10.0, end: 14.0, text: "BEHIND", behind: true, x, y, size }
+}
+
+test "a title is hidden when the window covers it all the time" {
+    provide { rolling.mac.C } {
+        let t = clicked()
+        let e = rolling.edit.from(t)
+        let look = rolling.look.Look {}
+        let front = under(0.5, 0.5, 0.2)
+        front.behind = false
+        let space = under(0.5, 0.5, 0.2)
+        space.space = true
+        // The last is as wide as the picture, and shows on both sides.
+        e.titles = [under(0.5, 0.5, 0.2), front, space, under(0.5, 0.02, 0.2), under(0.5, 0.5, 0.7)]
+        assert hidden(t, e, look) == [true, false, true, false, false]
+    }
+}
+
+test "what is said to make room for a title does" {
+    provide { rolling.mac.C } {
+        let t = clicked()
+        for shape in rolling.look.SHAPES {
+            for size in [0.085f64, 0.16, 0.24, 0.3] {
+                let e = rolling.edit.from(t)
+                let look = rolling.look.Look { shape: shape.1 }
+                e.titles = [under(0.5, 0.2, size)]
+                e.cams = [rolling.edit.Cam { start: 10.0, end: 14.0, pose: rolling.space.Pose { size: 0.7, y: -0.14 } }]
+                assert hidden(t, e, look, 0.5) == [false]
+            }
+        }
+    }
+}

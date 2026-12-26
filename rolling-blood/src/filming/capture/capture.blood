@@ -76,6 +76,8 @@ pub struct Recorder {
     pub chases: Vec<Chase>
     asker: rolling.asking.Asker
     pub asked: Vec<Asked>
+    /// Whether a script was given a list of what is in a window that wasn't all of it.
+    pub partly: bool = false
 }
 
 fn even(v: f64) -> i64 { std.f64.round(v / 2.0).to_i64() * 2 }

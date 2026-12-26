@@ -45,6 +45,7 @@ pub fn edit(
     o.trial = only
     o.name_all()
     let heard = o.voiced()
+    let lost = o.lost()
     let wrong = try {
         programmed(mut o, program)?
         ""
@@ -58,6 +59,7 @@ pub fn edit(
     }
     let made = if shots.any() { seen(o, shots)? } else { [] }
     o.hushed(heard)
+    o.missed(lost)
     if !only {
         // Undone in one go.
         let now = o.save(was)?

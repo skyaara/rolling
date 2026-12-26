@@ -169,3 +169,78 @@ test "Kokoro's voices have names people can read" {
     assert rolling.kokoro.is_ours("af_heart")
     assert !rolling.kokoro.is_ours("com.apple.voice.compact.en-US.Samantha")
 }
+
+test "a long text is read to its end, with each word at its own time" {
+    // macOS reads this in several parts.
+    let one = "It was late when she asked her agent for a video of her app. She typed one line and sat back, and the typing kept going. It was the agent, clicking through her app and filming it behind her other windows."
+    let text = "$one $one $one"
+    provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
+        let room = std.r#test.TempDir.with_prefix("read")?
+        defer room.close_quiet()
+        let voice = rolling.voice.find("Samantha")?
+        let part = rolling.voice.speak(one, voice, 1.0, std.path.join(room.path(), "one.caf"))?
+        let file = std.path.join(room.path(), "all.caf")
+        let all = rolling.voice.speak(text, voice, 1.0, file)?
+        assert all.seconds > part.seconds * 2.8
+        assert std.f64.abs(rolling.sound.length(file) - all.seconds) < 0.05
+        assert all.beats.len() == text.split(" ").len()
+        // Never several words at one moment, as when those that weren't heard are squeezed into the end.
+        for i in 1..all.beats.len() { assert all.beats[i] - all.beats[i - 1] > 0.02 }
+    }
+}
+
+test "sound that breaks off is not taken for silence" {
+    provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
+        let room = std.r#test.TempDir.with_prefix("broke")?
+        defer room.close_quiet()
+        let file = std.path.join(room.path(), "whole.caf")
+        // Twenty seconds of a tone.
+        rolling.kokoro.save([if i / 40 % 2 == 0 { 0.4f32 } else { -0.4f32 } for i in 0..480_000u64], file)?
+        assert std.f64.abs(rolling.sound.wave(file, 0)?.len().to_f64() / 8000.0 - 20.0) < 0.05
+        // Copied only halfway.
+        let bytes = std.sys.Fs.read(file)?
+        let half = std.path.join(room.path(), "half.caf")
+        std.sys.Fs.write(half, bytes.slice(0, bytes.len() / 2))?
+        let after = try {
+            let _ = rolling.sound.wave(half, 0)?
+            -1.0
+        } catch { rolling.sound.Unheard { after } => after }
+        assert after > 1.0 && after < 10.5
+        assert (try {
+            let _ = rolling.beat.samples(half)?
+            true
+        } catch { rolling.sound.Unheard { .. } => false }) == false
+    }
+}
+
+test "a sound file that was only half copied isn't taken for a whole one" {
+    provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
+        let room = std.r#test.TempDir.with_prefix("half")?
+        defer room.close_quiet()
+        let file = std.path.join(room.path(), "whole.caf")
+        rolling.kokoro.save([if i / 40 % 2 == 0 { 0.4f32 } else { -0.4f32 } for i in 0..240_000u64], file)?
+        assert rolling.sound.is_whole(file)
+        let bytes = std.sys.Fs.read(file)?
+        let half = std.path.join(room.path(), "half.caf")
+        std.sys.Fs.write(half, bytes.slice(0, bytes.len() / 2))?
+        assert !rolling.sound.is_whole(half)
+    }
+}
+
+test "a movie that ends in the middle of one of its parts is cut off" {
+    provide { std.sys.MemFs } {
+        // Two parts: 16 bytes that say what kind of file it is, and 24 of what is in it.
+        let bytes: Vec<u8> = []
+        for w in ["\0\0\0\u{10}ftypisom0000", "\0\0\0\u{18}mdat0123456789abcdef"] {
+            for i in 0..w.len() { bytes.push(w.byte(i)) }
+        }
+        assert bytes.len() == 40
+        std.sys.Fs.write("/whole.mp4", bytes)?
+        std.sys.Fs.write("/cut.mp4", bytes.slice(0, 39))?
+        std.sys.Fs.write("/other.wav", std.bytes.of_str("RIFF0000WAVEfmt 0000"))?
+        assert !rolling.sound.is_cut_off("/whole.mp4")
+        assert rolling.sound.is_cut_off("/cut.mp4")
+        assert !rolling.sound.is_cut_off("/other.wav")
+        assert !rolling.sound.is_cut_off("/none.mp4")
+    }
+}

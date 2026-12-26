@@ -447,3 +447,31 @@ test "a label that was cut out isn't copied, and no other is touched" {
         assert opened(dir)?.edit.notes == was
     }
 }
+
+test "a label or title that can't be seen is told of once, and what is said about it helps" {
+    provide { std.sys.Host, rolling.mac.C, rolling.control.Signals, rolling.follow.Pixels, std.Unsafe } {
+        let o = bench(rolling.edit.Edit {})
+        for x in [(5.0f64, true), (5.1, false)] {
+            o.track.samples.push(rolling.track.Sample { t: x.0, x: 60.0, y: 560.0, down: x.1 })
+        }
+        // The camera stays back from the click for the first by itself, but not from a zoom that was asked for.
+        o.edit.notes = [rolling.edit.Note { start: 5.0, end: 6.5, text: "Hi", x: 740.0, y: 30.0, w: 60.0, h: 20.0 }]
+        o.edit.titles = [titled(8.0, 11.0, "BEHIND")]
+        o.edit.titles[0].behind = true
+        o.name_all()
+        let was = o.lost()
+        assert was.len() == 1 && was[0].why.contains("rolling camera TAKE --from 8.0 --to 11.0")
+        o.edit.zooms = [rolling.track.Zoom { start: 4.0, end: 8.0, scale: 2.0, aim: .Spot, x: 60.0, y: 560.0 }]
+        let now = o.lost()
+        assert now.len() == 2 && now[0].why.starts_with("Note 1 can't be seen from") && now[1].thing == was[0].thing
+        o.edit.zooms = []
+        assert told_off("camera", mut o, "One --from 8 --to 11 --size 0.7 --y -0.14".split(" ")).is_empty()
+        assert told_off("change", mut o, "One title 1 --place 0.5,0.2".split(" ")).is_empty()
+        assert o.lost().is_empty()
+        // Where the picture is tall there is room over the window as it is.
+        o.edit.cams = []
+        o.edit.titles[0].y = 0.5
+        o.look.shape = .Tall
+        assert o.lost()[0].why.ends_with("puts it over the window's edge.")
+    }
+}

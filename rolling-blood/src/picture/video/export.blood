@@ -327,6 +327,9 @@ fn feed_of(input: rolling.mac.Obj, wide: u64, tall: u64) -> rolling.mac.Obj need
     )
 }
 
+/// How long macOS may take none of the sound before it is taken to be stuck, in seconds.
+const ENDLESS: f64 = 30.0
+
 /// Waits for the rest of the sound, and closes the file after `total` frames.
 fn finish(
     writer: rolling.mac.Obj, input: rolling.mac.Obj, mut sound: Sound, total: u64, fps: u64
@@ -334,13 +337,19 @@ fn finish(
     let dt = 1.0 / fps.to_f64()
     no_more(writer, input)
     let length = total.to_f64() * dt
-    let waited: u64 = 0
-    while sound.is_behind(length) && is_writing(writer) && waited < 20_000 {
+    let since = rolling.mac.C.now()
+    while sound.is_behind(length) && is_writing(writer) && rolling.mac.C.now() - since < ENDLESS {
+        let was = sound.next
         sound.pass(length)
+        if sound.next.raw != was.raw { since = rolling.mac.C.now() }
         let _ = rolling.mac.C.usleep(500)
-        waited += 1
     }
+    let short = sound.is_behind(length) && is_writing(writer)
     sound.close()
+    if short {
+        give_up(writer)
+        fail Failed { why: "macOS took no more of the sound before its end, so the video wasn't made. Make it again." }
+    }
     if sound.broke {
         give_up(writer)
         fail Failed { why: SILENT }
@@ -398,7 +407,11 @@ fn make(
     let mix = rolling.sound.arrange(folder, rolling.clock.of(track, edit, look), edit, look)
     defer rolling.mac.C.release(mix.whole)
     // A clip is heard in another video, which is brought there as a whole.
-    let level = if room.is_none() { mix.level() } else { rolling.sound.Level {} }
+    let level = if room.is_none() {
+        mix.level() catch { rolling.sound.Unheard { .. } => fail Failed { why: SILENT } }
+    } else {
+        rolling.sound.Level {}
+    }
     let quiet = faint(level)
     let sound = listen(mix, move level, writer)?
     if !rolling.mac.C.get_bool(writer, rolling.mac.C.sel(c"startWriting")) {

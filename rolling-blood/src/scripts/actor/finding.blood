@@ -112,7 +112,7 @@ fn whole(x: f64) -> str { rolling.look.short(std.f64.round(x)) }
 
 /// Looks something up in an app for a script written as a program, and answers in JSON: a list of
 /// what fits, best first, with places counted from the window's top left.
-pub fn answer(s: Stage, asks: str) -> str needs { rolling.mac.C, std.Unsafe } fails { Stuck } {
+pub fn answer(mut s: Stage, asks: str) -> str needs { rolling.mac.C, std.Unsafe } fails { Stuck } {
     let want = rolling.ax.Wanted {}
     let app = ""
     let all = false
@@ -134,7 +134,9 @@ pub fn answer(s: Stage, asks: str) -> str needs { rolling.mac.C, std.Unsafe } fa
     let i = if app.is_empty() { s.who } else { who(s, app)? }
     let found: Vec<rolling.ax.Thing> = []
     if all {
-        for t in rolling.ax.list(s.cast[i].window) {
+        let there = rolling.ax.list(s.cast[i].window)
+        if !there.whole { s.r.partly = true }
+        for t in there.things {
             if !rolling.ax.role_fits("AX${t.role}", want.role) || !want.id.is_empty() && t.id != want.id { continue }
             if want.text.is_empty()
                     || rolling.ax.fits(t.label, want.text) > 0

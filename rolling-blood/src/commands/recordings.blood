@@ -46,14 +46,18 @@ fn take(name: str) -> str needs { std.sys.Env, std.sys.Fs } fails { Oops } {
 }
 
 fn loaded(dir: str) -> rolling.track.Track needs { std.sys.Fs } fails { Oops } {
-    rolling.take.load(dir) catch { rolling.take.Unreadable { why } => fail Oops { why } }
+    try {
+        rolling.take.readable(dir)?
+        rolling.take.load(dir)?
+    } catch { rolling.take.Unreadable { why } => fail Oops { why } }
 }
 
 /// Refuses to go on without the changes made to a take when they can't be read, once: they are put aside, and
 /// after that it is as it was filmed.
 fn intact(dir: str) needs { std.sys.Fs } fails { Oops } {
+    let track = loaded(dir)?
     if !rolling.take.is_damaged(dir) { return }
-    let _ = rolling.take.edit(dir, loaded(dir)?)
+    let _ = rolling.take.edit(dir, track)
     fail Oops { why: rolling.take.LOST }
 }
 

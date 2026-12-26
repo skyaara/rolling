@@ -85,8 +85,20 @@ struct Video { make: bool, to: str, force: bool }
 
 fn video_of(mut w: Words) -> Video needs { std.sys.Env, std.sys.Fs } fails { Oops } {
     let v = Video { make: !w.has("no-video"), to: full(w.take("video") ?? ""), force: w.has("force") }
-    if v.make && !v.to.is_empty() && !v.force { is_clear(v.to)? }
+    if v.make && !v.to.is_empty() {
+        spares(v.to)?
+        if !v.force { is_clear(v.to)? }
+    }
     v
+}
+
+/// Fails when what is to be saved there would take the place of part of a recording. Not even --force does that.
+fn spares(path: str) needs { std.sys.Fs } fails { Oops } {
+    if rolling.take.is_part(path) {
+        fail Oops {
+            why: "$path is part of a recording, and couldn't be brought back, so nothing is saved over it. Choose another name."
+        }
+    }
 }
 
 /// Fails when a video put there would take the place of something: a file of its name, or the subtitles beside it.

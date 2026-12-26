@@ -61,14 +61,15 @@ pub fn elements(
     let origin = rolling.capture.window_origin(windows[0].id, rolling.mac.Point { x: 0.0, y: 0.0 })
     let parts: Vec<str> = []
     // Chrome and apps made with it only show their page once something has looked for it.
-    let all = rolling.ax.list(cast[0].window)
+    let listed = rolling.ax.list(cast[0].window)
     for i in 0..6u64 {
         let _ = rolling.mac.C.usleep(350_000)
         let more = rolling.ax.list(cast[0].window)
-        let same = more.len() == all.len()
-        all = more
+        let same = more.things.len() == listed.things.len()
+        listed = more
         if same { break }
     }
+    let all = listed.things.clone()
     // Counted among all there are, as a script does.
     let nth = rolling.mapping.indexes(all)
     let frame = rolling.mac.Rect { x: origin.x, y: origin.y, w: windows[0].width, h: windows[0].height }
@@ -94,6 +95,7 @@ pub fn elements(
     }
     if json { out("[${std.text.join(parts, ",")}]") }
     if !all.is_empty() { say(PLACES) }
+    if !listed.whole { say("This isn't all: there is more in that window than could be looked through in time.") }
     if png.is_empty() { return }
     if !rolling.mac.C.may_record() {
         fail Oops { why: "There's no picture, since Screen Recording is off. `rolling check` helps turn it on." }

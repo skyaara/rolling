@@ -388,7 +388,11 @@ pub fn closest(wanted: str, names: Vec<str>, most: u64) -> Vec<str> {
 
 /// What to say when nothing in a window was what was looked for: what there is that comes closest. It starts with a
 /// space, or is empty when there is nothing to tell.
-pub fn instead(what: Wanted, all: Vec<Thing>) -> str {
+pub fn instead(what: Wanted, all: Listed) -> str {
+    "${nearest(what, all.things)}${if all.whole { "" } else { UNSEEN }}"
+}
+
+fn nearest(what: Wanted, all: Vec<Thing>) -> str {
     let fitting = [t.clone() for t in all if role_fits("AX${t.role}", what.role)]
     let from = if fitting.is_empty() { [t.clone() for t in all] } else { fitting.clone() }
     let names: Vec<str> = []
@@ -417,9 +421,15 @@ pub fn instead(what: Wanted, all: Vec<Thing>) -> str {
     " The closest ${what_of}s there are ${std.text.join(near.slice(0, near.len() - 1), ", ")} and ${near[near.len() - 1]}."
 }
 
-/// Everything in `root` with a name, nearest first. An app that answers slowly gives what there was time for in
-/// `long` seconds.
-pub fn list(root: rolling.mac.Obj, long: f64 = 8.0) -> Vec<Thing> needs { rolling.mac.C, std.Unsafe } {
+/// What there was in a window, and whether that is all: an app that answers slowly, or a page with very much on it,
+/// can't be looked through to its end in time.
+pub struct Listed { pub things: Vec<Thing>, pub whole: bool }
+
+/// What to add to word that something isn't there, when not everything was looked at.
+pub const UNSEEN: str = " There is more in that window than could be looked through in time, so it may be there. Scroll to it first, or point at a place in the window instead."
+
+/// Everything in `root` with a name, nearest first, as far as `long` seconds go.
+pub fn list(root: rolling.mac.Obj, long: f64 = 8.0) -> Listed needs { rolling.mac.C, std.Unsafe } {
     let names = questions()
     let out: Vec<Thing> = []
     let queue: Vec<rolling.mac.Obj> = [rolling.mac.C.retain(root)]
@@ -450,8 +460,9 @@ pub fn list(root: rolling.mac.Obj, long: f64 = 8.0) -> Vec<Thing> needs { rollin
         rolling.mac.C.pool_pop(pool)
         i += 1
     }
+    let whole = i >= queue.len()
     for e in queue { rolling.mac.C.release(e) }
-    out
+    Listed { things: out, whole }
 }
 
 /// Whether something is in a page drawn by Chrome, as it is in Electron apps too. Those say yes to

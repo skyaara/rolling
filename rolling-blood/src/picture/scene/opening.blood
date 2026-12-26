@@ -39,7 +39,7 @@ pub fn open(
     let time = rolling.clock.of(track, edit, look)
     let clicks = rolling.track.clicks(track)
     let views = rolling.motion.plan(
-        track, rolling.motion.views(edit.shots(track, look), clicks, look, stage, w, h), time, look, stage, w, h
+        track, rolling.motion.views(shots(track, edit, look), clicks, look, stage, w, h), time, look, stage, w, h
     )
     // Sprites are drawn at the size they reach at the closest zoom, so they are only ever scaled down.
     let near: f64 = 1.0

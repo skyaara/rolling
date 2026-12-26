@@ -37,6 +37,76 @@ pub fn holds(path: str) -> (bool, bool) needs { rolling.mac.C } {
     (track_of(a, "vide", 0).raw != 0, track_of(a, "soun", 0).raw != 0)
 }
 
+/// Whether a movie or sound file can be read to its end. One that is damaged or was only half copied often says it is
+/// as long as ever, so all of it is gone through. No pictures are made of it, which is quick, but sound has to be, as
+/// macOS only finds out then that some is missing.
+pub fn is_whole(path: str) -> bool needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if is_cut_off(path) { return false }
+    let _ = wave(path, 0) catch { Unheard { .. } => return false }
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let asset = open(path)
+    let track = track_of(asset, "vide", 0)
+    if track.raw == 0 { return true }
+    let r = rolling.mac.C.with_err1(
+        rolling.mac.alloc(c"AVAssetReader"), rolling.mac.C.sel(c"initWithAsset:error:"), asset, 0
+    )
+    if r.raw == 0 { return false }
+    defer rolling.mac.C.release(r)
+    let output = rolling.mac.C.with2(
+        rolling.mac.alloc(c"AVAssetReaderTrackOutput"),
+        rolling.mac.C.sel(c"initWithTrack:outputSettings:"),
+        track,
+        rolling.mac.NIL,
+    )
+    defer rolling.mac.C.release(output)
+    rolling.mac.C.set_bool(output, rolling.mac.C.sel(c"setAlwaysCopiesSampleData:"), false)
+    let _ = rolling.mac.C.with(r, rolling.mac.C.sel(c"addOutput:"), output)
+    if !rolling.mac.C.get_bool(r, rolling.mac.C.sel(c"startReading")) { return false }
+    loop {
+        let one = rolling.mac.C.pool_push()
+        defer rolling.mac.C.pool_pop(one)
+        let s = rolling.mac.C.get(output, rolling.mac.C.sel(c"copyNextSampleBuffer"))
+        if s.raw == 0 { break }
+        rolling.mac.C.cf_release(s)
+    }
+    // AVAssetReaderStatusFailed
+    rolling.mac.C.get_i64(r, rolling.mac.C.sel(c"status")) != 3
+}
+
+/// Whether a movie file ends in the middle of one of its parts, which macOS plays up to there without a word. Each part
+/// begins with how many bytes it has and four letters for what it is.
+fn is_cut_off(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        let long = std.sys.Fs.stat(path)?.len
+        let fd = std.sys.Fs.open(path, .Read)?
+        defer std.sys.Fs.close(move fd) ?? ()
+        let at: u64 = 0
+        // Never more than a few, unless it was written bit by bit.
+        for n in 0..100_000u64 {
+            if at + 16 > long { return false }
+            let head = std.bytes.Bytes.with_capacity(16)
+            if std.sys.Fs.read_at(fd, at, 16, mut head)? < 16 { return false }
+            let size: u64 = 0
+            for i in 0..4u64 { size = size * 256 + head.byte(i).to_u64() }
+            if n == 0 && !(["ftyp", "moov", "mdat", "wide", "free", "skip", "pnot"].any { k =>
+                std.bytes.of_str(k) == [head.byte(i) for i in 4..8u64]
+            }) { return false }
+            // 1 says that the size follows, and 0 that the part goes on to the end, whatever that is.
+            if size == 1 {
+                size = 0
+                // More than any file has would not fit either.
+                if head.byte(8) > 0 { return true }
+                for i in 9..16u64 { size = size * 256 + head.byte(i).to_u64() }
+            }
+            if size < 8 { return false }
+            if size > long - at { return true }
+            at += size
+        }
+        false
+    } catch { std.sys.IoError { .. } => false }
+}
+
 /// How many seconds a movie or sound file lasts, or 0 when it can't be read.
 pub fn length(path: str) -> f64 needs { rolling.mac.C } {
     let pool = rolling.mac.C.pool_push()

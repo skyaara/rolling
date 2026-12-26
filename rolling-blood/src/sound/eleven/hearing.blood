@@ -130,8 +130,11 @@ pub fn listen(
         fail rolling.voice.Mute { why: NO_KEY.clone() }
     }
     // The app's sound, and the microphone's where there is one.
-    let whole = rolling.sound.wave(path, 0, HZ)
-    let second = rolling.sound.wave(path, 1, HZ)
+    let (whole, second) = try { (rolling.sound.wave(path, 0, HZ)?, rolling.sound.wave(path, 1, HZ)?) } catch {
+        rolling.sound.Unheard { after } => fail rolling.voice.Mute {
+            why: rolling.sound.Unheard { after }.why(std.path.file_name(path) ?? path.clone())
+        }
+    }
     while whole.len() < second.len() { whole.push(0.0) }
     for i in 0..second.len() { whole[i] += second[i] }
     if whole.len() < HZ / 10 { fail rolling.voice.Mute { why: "There's no sound in it to listen to." } }

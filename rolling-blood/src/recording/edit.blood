@@ -450,8 +450,13 @@ pub fn from(t: rolling.track.Track) -> Edit {
     Edit { zooms: t.zooms.clone(), cams: t.cams.clone(), captions: t.captions.clone(), lines: t.lines.clone() }
 }
 
-/// Every stretch the camera spends zoomed in, in order: the ones asked for, then clicks.
-pub fn Edit.shots(e: Edit, t: rolling.track.Track, look: rolling.look.Look) -> Vec<rolling.track.Zoom> {
+/// Every stretch the camera spends zoomed in, in order: the ones asked for, then clicks. In `back` it goes in on no
+/// click.
+pub fn Edit.shots(
+    e: Edit, t: rolling.track.Track, look: rolling.look.Look, back: Vec<rolling.track.Span> = []
+) -> Vec<rolling.track.Zoom> {
+    let taken: Vec<rolling.track.Span> = [rolling.track.Span { from: z.start, to: z.end } for z in e.zooms]
+    for b in back { taken.push(b) }
     let out = e.zooms.clone()
     if e.auto && look.zoom > 1.0 {
         for s in rolling.track.shots(rolling.track.clicks(t), t.seconds, look.move_time / 2.0, look.stay) {
@@ -466,17 +471,17 @@ pub fn Edit.shots(e: Edit, t: rolling.track.Track, look: rolling.look.Look) -> V
                 }
             }
             if !alone { continue }
-            // Whatever is left of it between the zooms that were asked for, if that's worth going in for.
+            // Whatever is left of it between those, if that's worth going in for.
             let parts: Vec<rolling.track.Span> = [s]
-            for z in e.zooms {
+            for z in taken {
                 let left: Vec<rolling.track.Span> = []
                 for p in parts {
-                    if z.start >= p.to || z.end <= p.from {
+                    if z.from >= p.to || z.to <= p.from {
                         left.push(p)
                         continue
                     }
-                    if z.start > p.from { left.push(rolling.track.Span { from: p.from, to: z.start }) }
-                    if z.end < p.to { left.push(rolling.track.Span { from: z.end, to: p.to }) }
+                    if z.from > p.from { left.push(rolling.track.Span { from: p.from, to: z.from }) }
+                    if z.to < p.to { left.push(rolling.track.Span { from: z.to, to: p.to }) }
                 }
                 parts = left
             }

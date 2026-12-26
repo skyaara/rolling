@@ -114,6 +114,7 @@ pub fn presets(
         for d in dirs {
             let turn = alone(d)?
             defer let_in(move turn)
+            let _ = loaded(d)?
             let was = step_of(d)
             std.sys.write_text(rolling.take.saved_look(d), look)?
             let _ = done(d, was)

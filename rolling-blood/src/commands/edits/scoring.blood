@@ -34,7 +34,14 @@ fn music(
             }
         }
         if w.values.len() > 1 || m.beats.is_empty() {
-            let b = rolling.beat.find(rolling.beat.samples(there))
+            let b = rolling.beat.find(
+                rolling.beat.samples(there) catch {
+                    rolling.sound.Unheard { after } => {
+                        if at.is_none() { let _ = std.sys.Fs.remove(there) ?? () }
+                        fail Oops { why: rolling.sound.Unheard { after }.why(m.name) }
+                    }
+                }
+            )
             m.beats = b.at.clone()
             m.bar = b.bar
         }

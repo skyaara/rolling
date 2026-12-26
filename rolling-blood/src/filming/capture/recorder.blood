@@ -19,6 +19,9 @@ fn pace(ticks: u64, still: u64, seconds: f64) -> f64 {
     if still == 0 && each < 10.0 { 0.0 } else { each }
 }
 
+/// How many seconds of sound couldn't be saved.
+pub fn Recorder.skipped(r: Recorder) -> f64 needs { std.Unsafe } { rolling.mac.peek<f64>(r.state + SKIPPED) }
+
 /// Why macOS ended the recording early, or empty while it runs.
 pub fn Recorder.cut(r: Recorder) -> str needs { rolling.mac.C, std.Unsafe } {
     if rolling.mac.peek<u64>(r.state + ENDED) == 0 {

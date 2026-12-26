@@ -18,7 +18,9 @@ const LOUD: u64 = 72
 /// only word.
 const TICKS: u64 = 80
 const STILL: u64 = 88
-const STATE_BYTES: u64 = 96
+/// How many seconds of sound couldn't be saved.
+const SKIPPED: u64 = 96
+const STATE_BYTES: u64 = 104
 /// Something arrives many times a second, even from a still and silent window. This long without
 /// anything means macOS has dropped the recording, which it can do without saying so.
 const SILENCE: f64 = 3.0
@@ -83,10 +85,16 @@ pub fn on_frame(
             let at = rolling.mac.C.extra_bytes(this)
             let input = rolling.mac.peek<rolling.mac.Obj>(at + SOUND)
             if is_loud(sample) { rolling.mac.poke<f64>(at + LOUD, rolling.mac.C.now()) }
+            // Before the first picture there is no movie to put it in.
             if rolling.mac.peek<u64>(at + FRAMES) > 0
-                    && rolling.mac.C.get_bool(input, rolling.mac.C.sel(c"isReadyForMoreMediaData")) {
-                let _ = rolling.mac.C.with_bool(input, rolling.mac.C.sel(c"appendSampleBuffer:"), sample)
-            }
+                    && !(rolling.mac.C.get_bool(input, rolling.mac.C.sel(c"isReadyForMoreMediaData"))
+                        && rolling.mac.C.with_bool(input, rolling.mac.C.sel(c"appendSampleBuffer:"), sample)) {
+                    rolling.mac.poke<f64>(
+                        at + SKIPPED,
+                        rolling.mac.peek<f64>(at + SKIPPED)
+                            + rolling.mac.C.time_seconds(rolling.mac.C.sample_long(sample)),
+                    )
+                }
         }
     }
 }

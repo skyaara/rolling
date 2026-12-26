@@ -165,6 +165,8 @@ pub fn open(
 fn wake(
     mut s: State, take: str, first: str
 ) needs { rolling.mac.C, std.sys.Fs, std.sys.Env, std.sys.Process, std.Unsafe } {
+    let lost = rolling.settings.mended()
+    if !lost.is_empty() { warn(mut s, lost) }
     s.settings = rolling.settings.load()
     s.set_from = s.settings.clone()
     // These are what they came as before they could follow the window.

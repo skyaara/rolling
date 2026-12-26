@@ -54,6 +54,48 @@ fn Open.hushed(o: Open, was: Vec<u64>) needs { std.sys.Stdio } {
     }
 }
 
+/// A label or a title nobody would see: its name, what it is, and what to say about it.
+struct Lost { id: u64, thing: str, why: str }
+
+fn Open.lost(o: Open) -> Vec<Lost> needs { rolling.mac.C } {
+    let out: Vec<Lost> = []
+    let notes = o.ids[seat(.Note)].clone()
+    let gone = rolling.scene.unseen(o.track, o.edit, o.look)
+    for i in 0..gone.len() {
+        let .Some((from, to)) = gone[i] else { continue }
+        let when = "from ${round2(from)} to ${round2(to)} seconds"
+        let why = "Note ${i + 1} can't be seen $when: a zoom that was asked for has what it is on outside the picture."
+        out.push(Lost { id: notes[i], thing: std.json.encode(o.edit.notes[i]), why })
+    }
+    let titles = o.ids[seat(.Title)].clone()
+    let under = rolling.scene.hidden(o.track, o.edit, o.look)
+    for i in 0..under.len() {
+        if !under[i] { continue }
+        let t = o.edit.titles[i].clone()
+        out.push(Lost { id: titles[i], thing: std.json.encode(t), why: o.uncovering(i, t) })
+    }
+    out
+}
+
+/// What to do about title `i`, which the window covers.
+fn Open.uncovering(o: Open, i: u64, t: rolling.edit.Title) -> str needs { rolling.mac.C } {
+    let place = "`rolling change TAKE title ${i + 1} --place 0.5,0.2`"
+    let moved = o.edit.clone()
+    moved.titles[i].x = 0.5
+    moved.titles[i].y = 0.2
+    let why = "Title ${i + 1} can't be seen: the window covers it."
+    if !rolling.scene.hidden(o.track, moved, o.look, 0.5)[i] { return "$why $place puts it over the window's edge." }
+    let spans = o.time.shown(t.start, t.end)
+    let (from, to) = (round2(spans[0].from), round2(spans[spans.len() - 1].to))
+    "$why `rolling camera TAKE --from $from --to $to --size 0.7 --y -0.14` makes room over the window, and $place puts it there."
+}
+
+/// Says which labels and titles can't be seen, once all that was asked for is done. What was so before and wasn't
+/// touched is known.
+fn Open.missed(o: Open, was: Vec<Lost>) needs { rolling.mac.C, std.sys.Fs, std.sys.Stdio } {
+    for x in o.lost() { if !(was.any { q => q.id == x.id && q.thing == x.thing }) { o.warned(x.why) } }
+}
+
 fn Open.tell_length(o: Open) needs { std.sys.Stdio } { out("The video is ${round2(o.time.seconds)} seconds long.") }
 
 fn opened(name: str) -> Open needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { Oops } {
