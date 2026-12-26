@@ -259,11 +259,14 @@ rolling say TAKE "Text" --at 3.5        add a line; --voice, --pace 0.5 to 2, --
 rolling say TAKE --revoice Daniel       say them all again
 rolling change TAKE say 2 "Other words"     and move, copy, remove; remove TAKE say all
 
-rolling key elevenlabs [--remove]       keep a key in your Keychain; asks for it, or reads what is piped in
+rolling key elevenlabs [--remove]       a key in your Keychain, which a person has to type in
 rolling voices --with elevenlabs        the voices that go with it
 rolling say TAKE "Text" --at 3.5 --with elevenlabs --voice NAME
 rolling caption TAKE --from-sound --with elevenlabs    captions for the words in its own sound
 rolling caption TAKE FILE --from-sound --with elevenlabs [--at 0]    or in another file's
+
+An agent can use the key through these, but is never shown it, and should never ask for it. Whoever has it
+adds it in Settings, under Voices, or with `rolling key elevenlabs` in Terminal.
 
 ElevenLabs is a paid service. Rolling sends it only the sound, or the words, of a command that names
 it or a voice of its (`eleven:...`), or that speaks when the voice you chose in Settings is one of its.
