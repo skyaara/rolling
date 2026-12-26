@@ -102,7 +102,7 @@ fn info(app: str, key: str) -> str needs { std.sys.Process } {
 fn feed(app: str) -> str needs { std.sys.Process } { info(app, "RollingUpdates") }
 
 /// Whether this copy is one that can be updated at all.
-pub fn can() -> bool needs { std.sys.Env, std.sys.Process } {
+pub fn can() -> bool needs { std.sys.Process } {
     let app = home()
     !app.is_empty() && !feed(app).is_empty()
 }

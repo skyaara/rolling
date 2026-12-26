@@ -21,7 +21,7 @@ fn must_wait(mut s: State) -> bool {
 }
 
 /// Has the next press on the video say what a label is on.
-fn aim(mut s: State, how: Aim) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+fn aim(mut s: State, how: Aim) needs { rolling.mac.C, std.Unsafe } {
     unaim(mut s)
     if how is .Nothing || !is_open(s) || s.player.is_empty() { return }
     if must_wait(mut s) { return }

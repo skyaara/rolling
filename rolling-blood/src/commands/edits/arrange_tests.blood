@@ -146,10 +146,10 @@ test "a moment just off either end of the video is that end" {
 
 test "a mistyped word is answered with the one it may have been" {
     let all: Vec<str> = ["title", "timeline", "zoom", "size"]
-    assert nearly("titel", all, "") == " Did you mean title?"
-    assert nearly("sise", all, "--") == " Did you mean --size?"
-    assert nearly("zom", all, "") == " Did you mean zoom?"
-    assert nearly("elephant", all, "").is_empty() && nearly("", all, "").is_empty()
+    assert rolling.numbers.nearly("titel", all, "") == " Did you mean title?"
+    assert rolling.numbers.nearly("sise", all, "--") == " Did you mean --size?"
+    assert rolling.numbers.nearly("zom", all, "") == " Did you mean zoom?"
+    assert rolling.numbers.nearly("elephant", all, "").is_empty() && rolling.numbers.nearly("", all, "").is_empty()
     let w = Words { values: [], options: [("sise", "3")] }
     let _ = w.take("size")
     let said = try {

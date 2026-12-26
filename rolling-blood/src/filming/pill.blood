@@ -59,13 +59,13 @@ pub fn words(n: rolling.control.Now, at: i64, driven: bool, stopping: bool, step
     }
     if n.phase != "filming" { return Words { main: "Saving", about: n.app.clone(), urgent: true, can_stop: false } }
     let secs = std.f64.max(0.0, (at - n.began).to_f64())
-    let time = rolling.studio.clock(secs)
+    let time = rolling.numbers.clock(secs)
     if stopping { return Words { main: time, about: "Stopping", urgent: true, can_stop: false } }
     let left = n.limit - secs
     // A short recording was asked to be short, so its end is no surprise.
     if n.limit > 120.0 && left <= 60.0 {
         return Words {
-            main: time, about: "Stops in ${rolling.studio.clock(std.f64.max(0.0, left))}", live: true, urgent: true
+            main: time, about: "Stops in ${rolling.numbers.clock(std.f64.max(0.0, left))}", live: true, urgent: true
         }
     }
     if driven {

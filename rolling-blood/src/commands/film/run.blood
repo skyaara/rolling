@@ -67,7 +67,7 @@ fn speak_ahead(
     dir: str,
     ears: rolling.control.Ears,
 ) -> Vec<Early> needs {
-    rolling.mac.C, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
+    rolling.mac.C, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.Unsafe
 } fails { Oops, rolling.voice.Mute } {
     let known = [r.text.clone() for r in ready]
     let steps = [
@@ -115,7 +115,7 @@ fn voiced(
     early: Vec<Early>,
     ears: Option<rolling.control.Ears>,
 ) -> Vec<rolling.actor.Ready> needs {
-    rolling.mac.C, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
+    rolling.mac.C, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.Unsafe
 } fails { Oops, rolling.voice.Mute } {
     let out: Vec<rolling.actor.Ready> = []
     for s in steps {

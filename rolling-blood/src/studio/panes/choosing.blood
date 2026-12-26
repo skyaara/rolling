@@ -141,7 +141,7 @@ fn filming(s: State, mut v: ui.View<Msg>, left: f32) {
         style: v.style(ui.Style { bg: .Some(kit.ink(kit.PIT)) })
     }) { mut v =>
         if s.rolling {
-            digits(mut v, clock(s.now - s.began))
+            digits(mut v, rolling.numbers.clock(s.now - s.began))
         } else {
             kit.words(
                 mut v, "starting", if s.stopping { "Saving" } else { "Starting" }, kit.DISPLAY, ui.FACE_LIGHT, kit.SOFT

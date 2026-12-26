@@ -42,7 +42,7 @@ pub fn with_eleven(mut w: Words) -> bool fails { Usage } {
 /// asked for without showing it, and never taken from the command line, where others could see it.
 pub fn key(
     mut w: Words
-) needs { rolling.mac.C, std.sys.Env, std.sys.Stdio, std.sys.Tty, std.Unsafe } fails { Usage, Oops } {
+) needs { rolling.mac.C, std.sys.Stdio, std.sys.Tty, std.Unsafe } fails { Usage, Oops } {
     let gone = w.has("remove")
     w.done()?
     let how = "Use it like this: rolling key elevenlabs [--remove]. It asks for the key, or reads it from what is piped in."

@@ -6,7 +6,7 @@ fn lay(
     mut o: Open, mut w: Words
 ) needs {
     std.sys.Process, rolling.mac.C, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
-} fails { Usage, Oops, std.sys.IoError } {
+} fails { Usage, Oops } {
     for x in w.options {
         if one_of(["over", "fill", "join", "join-time", "join-color"], x.0) {
             fail Usage {

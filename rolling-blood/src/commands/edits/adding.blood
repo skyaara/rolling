@@ -7,7 +7,7 @@ fn add(
     mut o: Open, mut w: Words
 ) -> u64 needs {
     std.sys.Process, rolling.mac.C, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
-} fails { Usage, Oops, std.sys.IoError } {
+} fails { Usage, Oops } {
     let whole = o.time.seconds
     let t = w.number("at", whole, 0.0, whole)?
     let over: Vec<(f64, f64)> = if w.take("over") is .Some(v) { [stretch_of(v, whole)?] } else { [] }

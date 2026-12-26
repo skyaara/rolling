@@ -4,9 +4,7 @@ namespace rolling.cli
 /// Adds a line of narration, changes or moves one, says them all again, or takes them out.
 fn narrate(
     mut o: Open, mut w: Words
-) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails {
-    Usage, Oops, rolling.voice.Mute, std.sys.IoError
-} {
+) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } fails { Usage, rolling.voice.Mute } {
     let s = rolling.settings.load()
     let named = w.take("voice")
     let eleven = with_eleven(mut w)?
@@ -59,7 +57,7 @@ fn narrate(
 fn caption(
     mut o: Open, mut w: Words
 ) needs { rolling.mac.C, std.Unsafe, std.sys.Stdio, std.sys.Env, std.sys.Fs } fails {
-    rolling.voice.Mute, Usage, Oops, std.sys.IoError
+    rolling.voice.Mute, Usage, Oops
 } {
     let mute = silent(o.edit)
     if w.has("from-sound") {
@@ -95,7 +93,7 @@ fn caption(
 fn heard(
     mut o: Open, mut w: Words
 ) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails {
-    Usage, Oops, rolling.voice.Mute, std.sys.IoError
+    Usage, Oops, rolling.voice.Mute
 } {
     let ok = with_eleven(mut w)?
     let place = if w.take("place") is .Some(p) { caption_place(p)? } else { "" }

@@ -16,7 +16,7 @@ pub fn edit(
     std.sys.Fs
     std.sys.Stdio
     std.Unsafe
-} fails { Usage, Oops, rolling.voice.Mute, std.sys.IoError } {
+} fails { Usage, Oops, std.sys.IoError } {
     need(
         w,
         1,
@@ -103,7 +103,7 @@ fn changes_in(
 /// Pictures of a take with its changes so far.
 fn seen(
     o: Open, shots: Shots
-) -> Vec<str> needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Oops } {
+) -> Vec<str> needs { rolling.mac.C, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Oops } {
     shots.shoot(o.dir, o.track, o.edit, o.look) catch {
         Usage { why } => fail Oops { why: "$why Nothing was changed." }
         rolling.export.Failed { why } => fail Oops { why: "$why Nothing was changed." }
@@ -129,7 +129,7 @@ fn one(
     let wrong = try {
         if !is_edit(verb) {
             fail Usage {
-                why: "There's no change called $verb.${nearly(verb, [e.0.clone() for e in EDITS], "")} There are ${std.text.join([e.0.clone() for e in EDITS], ", ")}."
+                why: "There's no change called $verb.${rolling.numbers.nearly(verb, [e.0.clone() for e in EDITS], "")} There are ${std.text.join([e.0.clone() for e in EDITS], ", ")}."
             }
         }
         change(verb, mut o, mut words)?

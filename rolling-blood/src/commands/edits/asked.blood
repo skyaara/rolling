@@ -79,7 +79,7 @@ const TIMES: [str; 10] = ["at", "from", "to", "for", "start", "end", "time", "ea
 
 /// Turns times written as beats into seconds: `--at b12`, `--from bar2`, `--for 2b`, and the same in
 /// a camera's path.
-fn timed(o: Open, mut w: Words) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { Usage, Oops } {
+fn timed(o: Open, mut w: Words) fails { Usage } {
     let beats: Vec<f64> = []
     let bars: Vec<f64> = []
     let looked = false

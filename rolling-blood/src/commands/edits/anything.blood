@@ -238,7 +238,7 @@ fn change_any(
     std.sys.Fs
     std.sys.Stdio
     std.Unsafe
-} fails { Usage, Oops, rolling.voice.Mute, std.sys.IoError } {
+} fails { Usage, Oops, rolling.voice.Mute } {
     let words: Vec<str> = [w.values[0].clone()]
     if what is .Clip { words.push("${i + 1}") } else { w.options.push(("change", "${i + 1}")) }
     for v in w.values.slice(3, w.values.len()) { words.push(v.clone()) }

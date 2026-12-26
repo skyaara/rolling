@@ -213,7 +213,7 @@ fn command(verb: str, mut w: rolling.cli.Words, status: str) needs {
         "skill" => rolling.cli.skill(mut w)?
         _ if rolling.cli.is_edit(verb) => rolling.cli.change_one(verb, mut w)?
         _ => fail rolling.cli.Usage {
-            why: "There's no command called $verb.${rolling.cli.nearly(verb, rolling.help.commands(), "")} `rolling help` lists them."
+            why: "There's no command called $verb.${rolling.numbers.nearly(verb, rolling.help.commands(), "")} `rolling help` lists them."
         }
     }
 }

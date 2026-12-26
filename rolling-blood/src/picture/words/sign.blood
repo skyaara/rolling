@@ -95,8 +95,7 @@ fn evened(lines: Vec<Vec<Word>>, most: f64) -> Vec<Vec<Word>> {
             let x = some[i].clone()
             let gap = gaps[i]
             if !row.is_empty() && long + gap + x.w > limit {
-                rows.push(row.clone())
-                row = []
+                rows.push(std.mem.take(mut row))
                 long = 0.0
             }
             long += if row.is_empty() { x.w } else { gap + x.w }

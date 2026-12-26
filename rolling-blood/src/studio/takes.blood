@@ -111,7 +111,7 @@ fn welcome_first(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
     let new = later[0].clone()
     s.awaiting = false
     // Whoever has gone on to something else is only told.
-    if s.chosen == s.awaited_over && s.typing is .Nothing { open_take(mut s, new.dir.clone()) }
+    if s.chosen == s.awaited_over && s.typing is .Nothing { open_take(mut s, new.dir) }
     tell(mut s, "Your agent filmed ${new.app}", "")
 }
 

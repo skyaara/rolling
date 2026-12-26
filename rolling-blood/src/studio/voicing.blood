@@ -30,10 +30,10 @@ fn speak(
     true
 }
 
-fn see_key(mut s: State) needs { rolling.mac.C, std.sys.Env, std.Unsafe } { s.eleven = rolling.eleven.has_key() }
+fn see_key(mut s: State) needs { rolling.mac.C, std.Unsafe } { s.eleven = rolling.eleven.has_key() }
 
 /// Asks for the ElevenLabs key and keeps it. Whether there is one now.
-fn ask_key(mut s: State) -> bool needs { rolling.mac.C, std.sys.Env, std.Unsafe } {
+fn ask_key(mut s: State) -> bool needs { rolling.mac.C, std.Unsafe } {
     let k = rolling.bar.secret(
         "ElevenLabs key",
         "It is kept in your Keychain. Rolling sends ElevenLabs only the sound or the words you ask it to, and ElevenLabs charges your account for them.",

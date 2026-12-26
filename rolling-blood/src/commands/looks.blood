@@ -333,7 +333,7 @@ fn filling(path: str, w: f64, h: f64) -> rolling.mac.Obj needs { rolling.mac.C }
     rolling.image.crop(rolling.image.place(i, k, (w - e.w * k) / 2.0, (h - e.h * k) / 2.0), 0.0, 0.0, w, h)
 }
 
-fn show_dials(id: str) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { rolling.shade.Broken } {
+fn show_dials(id: str) needs { std.sys.Fs, std.sys.Stdio } fails { rolling.shade.Broken } {
     let name = rolling.shade.known(id) ?? rolling.shade.known_over(id) ?? rolling.shade.known_cut(id) ?? id.clone()
     let way = way_of(name)
     out("$id\t--$way")
@@ -380,7 +380,7 @@ pub fn fonts(
     mut w: Words
 ) needs {
     std.sys.Process, rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
-} fails { Usage, Oops, std.sys.IoError } {
+} fails { Usage, Oops } {
     let what = if w.values.is_empty() { "list" } else { w.values[0].clone() }
     let json = w.has("json")
     w.done()?

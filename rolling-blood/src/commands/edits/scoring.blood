@@ -3,7 +3,7 @@ namespace rolling.cli
 
 fn music(
     mut o: Open, mut w: Words
-) needs { std.sys.Stdio, rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } fails { Usage, Oops, std.sys.IoError } {
+) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } fails { Usage, Oops } {
     if w.has("clear") {
         o.edit.music = []
     } else if numbered(mut w, "remove", o.edit.music.len(), "music")? is .Some(i) {
@@ -47,7 +47,7 @@ fn music(
 /// Tells when the music beats, sets it by hand, or moves what is in the video onto the beat.
 fn beat(
     mut o: Open, mut w: Words
-) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Usage, Oops, std.sys.IoError } {
+) needs { rolling.mac.C, std.sys.Stdio, std.Unsafe } fails { Usage, Oops } {
     let json = w.has("json")
     let n = numbered(mut w, "music", o.edit.music.len(), "music")? ?? 0
     if o.edit.music.is_empty() { fail Oops { why: "There's no music in it yet: rolling music TAKE FILE." } }

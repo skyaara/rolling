@@ -7,9 +7,7 @@ const ICON: f64 = 44.0
 /// Puts a label on something, changes one, or takes one off.
 fn note(
     mut o: Open, mut w: Words
-) needs {
-    rolling.mac.C, rolling.follow.Pixels, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
-} fails { Usage, Oops, std.sys.IoError } {
+) needs { rolling.mac.C, rolling.follow.Pixels, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Usage, Oops } {
     if w.has("clear") {
         w.done()?
         o.edit.notes = []
@@ -96,9 +94,7 @@ struct View { clip: rolling.edit.Clip, image: rolling.mac.Obj, scale: f64, w: f6
 /// Finds what a note is on where it starts, and follows it for as long as the note is up.
 fn Open.attach(
     mut o: Open, mut n: rolling.edit.Note, what: str
-) needs {
-    rolling.mac.C, rolling.follow.Pixels, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
-} fails { Usage, Oops } {
+) needs { rolling.mac.C, rolling.follow.Pixels, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Usage, Oops } {
     let pool = rolling.mac.C.pool_push()
     defer rolling.mac.C.pool_pop(pool)
     let shelf = rolling.reel.shelf(o.dir) catch { rolling.reel.Unreadable { why } => fail Oops { why } }
@@ -262,9 +258,7 @@ fn by(s: rolling.reading.Seen, k: f64) -> rolling.reading.Seen { in_points(s, 1.
 /// Goes along with what a note is on while that moves. Where it goes out of sight the note ends.
 fn Open.pursue(
     mut o: Open, mut n: rolling.edit.Note, v: View, mut shelf: rolling.reel.Shelf
-) needs {
-    rolling.mac.C, rolling.follow.Pixels, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
-} fails { Oops } {
+) needs { rolling.mac.C, rolling.follow.Pixels, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Oops } {
     let film = v.clip.kind is .Film
     let unit = if film { 1.0 } else { v.w / 1000.0 }
     let path = if n.on.is_empty() { o.by_looks(n, v, unit)? } else { o.by_words(n, mut shelf, unit)? }
@@ -398,7 +392,7 @@ fn whereabouts(n: rolling.edit.Note) -> str {
 /// Has a label that was put at another time find its thing again, where that is still there.
 fn Open.reattach(
     mut o: Open, i: u64
-) needs { rolling.mac.C, rolling.follow.Pixels, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } {
+) needs { rolling.mac.C, rolling.follow.Pixels, std.sys.Fs, std.sys.Stdio, std.Unsafe } {
     let n = o.edit.notes[i].clone()
     let what = whereabouts(n)
     let said = ""

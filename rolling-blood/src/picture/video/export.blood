@@ -248,7 +248,7 @@ fn draw_all(
     folder: str,
     mut sound: Sound,
     progress: f64 -> bool,
-) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } fails { Failed } {
+) needs { rolling.mac.C, std.Unsafe } fails { Failed } {
     let total = scene.frames()
     let slot = rolling.mac.C.calloc(1, 8)
     defer rolling.mac.C.free(slot)
@@ -283,7 +283,7 @@ fn draw_all(
             fail Failed { why: STOPPED }
         }
         if n % 120 == 0 {
-            let left = rolling.guard.free(folder)
+            let left = rolling.mac.free(folder)
             if left >= 0.0 && left < SPARE {
                 give_up(writer)
                 fail Failed {
@@ -382,7 +382,7 @@ fn make(
 
     let total = scene.frames()
     let bytes = weight(wide, tall, look, total.to_f64() / look.fps.to_f64())
-    let left = rolling.guard.free(folder_of(to))
+    let left = rolling.mac.free(folder_of(to))
     if left >= 0.0 && left < bytes + SPARE {
         fail Failed {
             why: "The video needs about ${gigabytes(bytes + SPARE)} GB, and there are ${gigabytes(left)} GB free. Free some space first."

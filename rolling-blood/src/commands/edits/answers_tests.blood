@@ -2,7 +2,7 @@
 namespace rolling.cli
 
 /// What a command says is wrong, or nothing when it goes through.
-fn refusal(verb: str, mut o: Open, args: Vec<str>) -> str needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } {
+fn refusal(verb: str, mut o: Open, args: Vec<str>) -> str {
     try {
         let w = read(args)?
         if verb == "cut" {
@@ -16,7 +16,6 @@ fn refusal(verb: str, mut o: Open, args: Vec<str>) -> str needs { std.sys.Stdio,
     } catch {
         Usage { why } => why
         Oops { why } => why
-        std.sys.IoError { .. } => "Couldn't write."
     }
 }
 

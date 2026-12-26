@@ -404,12 +404,6 @@ struct State {
     note: Note = Note {}
 }
 
-pub fn clock(seconds: f64) -> str {
-    let s = std.f64.max(0.0, seconds).to_u64()
-    let tail = s % 60
-    if tail < 10 { "${s / 60}:0$tail" } else { "${s / 60}:$tail" }
-}
-
 fn is_open(s: State) -> bool { !s.chosen.is_empty() }
 
 /// Puts away whatever hangs from a button.

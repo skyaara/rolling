@@ -4,7 +4,7 @@ namespace rolling.cli
 /// Takes a stretch out, or everything before one moment or after another.
 fn cut(
     mut o: Open, mut w: Words
-) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { Usage, Oops, std.sys.IoError } {
+) fails { Usage, Oops } {
     if w.has("clear") {
         w.done()?
         o.edit.clips = []
@@ -41,7 +41,7 @@ fn cut(
 
 fn split(
     mut o: Open, mut w: Words
-) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { Usage, Oops, std.sys.IoError } {
+) fails { Usage, Oops } {
     w.done()?
     let t = moment(w.values[1], "The moment", o.time.seconds)?
     if !o.edit.split(o.time.clip_at(t), o.time.source(t), o.track.seconds) {
@@ -83,7 +83,7 @@ fn clip(
     mut o: Open, mut w: Words
 ) needs {
     std.sys.Process, std.sys.Stdio, std.Unsafe, rolling.control.Signals, rolling.mac.C, std.sys.Env, std.sys.Fs
-} fails { Usage, Oops, std.sys.IoError } {
+} fails { Usage, Oops } {
     let all = o.edit.laid(o.track.seconds)
     let n = std.num.parse_u64(w.values[1]) ?? 0
     if n < 1 || n > all.len() {

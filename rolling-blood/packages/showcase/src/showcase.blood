@@ -168,7 +168,6 @@ pub fn window(
     rolling.mac.C
     rolling.bar.Native
     std.sys.Fs
-    std.sys.Env
     std.sys.Process
     std.Unsafe
 } {

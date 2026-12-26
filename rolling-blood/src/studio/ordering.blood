@@ -6,7 +6,7 @@ fn number(text: str) -> f32 {
 }
 
 /// A right click at (`x`, `y`): on a recording, or on part of the timeline.
-fn ask_at(mut s: State, x: f32, y: f32) needs { rolling.mac.C, std.sys.Fs, std.sys.Env, std.sys.Process, std.Unsafe } {
+fn ask_at(mut s: State, x: f32, y: f32) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
     if s.left && x < s.left_w {
         if s.over_take >= s.takes.len() { return }
         let dir = s.takes[s.over_take].dir.clone()
@@ -172,7 +172,7 @@ fn obey_open(
 /// Puts something in the video, by what `ADDING` calls it.
 fn add_named(
     mut s: State, kind: str
-) needs { rolling.mac.C, rolling.bar.Native, std.sys.Fs, std.sys.Env, std.sys.Process, std.Unsafe } {
+) needs { rolling.mac.C, rolling.bar.Native, std.sys.Fs, std.sys.Process, std.Unsafe } {
     if kind == "title" {
         add_title(mut s)
     } else if kind == "card" {

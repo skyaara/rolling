@@ -184,9 +184,17 @@ pub const WEIGHTS: [(str, f64); 5] = [
 /// How a name from one of these lists is written in a file: `Ease in` is `ease-in`.
 pub fn plain(name: str) -> str { std.text.ascii_lower_str(name).replace(" ", "-") }
 
+/// A curve as it is spelled here: `jump` is a `cut`, `easein` is `ease-in`.
+fn spelled(name: str) -> str {
+    if name == "jump" || name == "none" { return "cut" }
+    if name == "easein" { return "ease-in" }
+    if name == "easeout" { return "ease-out" }
+    name.clone()
+}
+
 /// Where a curve is in `CURVES`, counted from 1, or 0 for one that isn't there.
 pub fn curve_number(name: str) -> u64 {
-    let want = rolling.script.curve(name)
+    let want = spelled(name)
     for i in 0..CURVES.len() { if plain(CURVES[i].0) == want { return i + 1 } }
     0
 }

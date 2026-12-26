@@ -514,3 +514,16 @@ pub fn program_of(pid: i32) -> str needs { C } {
     if n <= 0 { return "" }
     std.text.from_utf8_slice(b[0..n.to_u64()]) catch { std.Malformed { .. } => "" }
 }
+
+/// Bytes free where `folder` is.
+pub fn free(folder: str) -> f64 needs { C, std.Unsafe } {
+    let pool = C.pool_push()
+    defer C.pool_pop(pool)
+    let files = C.get(C.class(c"NSFileManager"), C.sel(c"defaultManager"))
+    let facts = C.with_err1(
+        files, C.sel(c"attributesOfFileSystemForPath:error:"), string(folder), 0
+    )
+    if facts.raw == 0 { return -1.0 }
+    let v = C.with(facts, C.sel(c"objectForKey:"), string("NSFileSystemFreeSize"))
+    if v.raw == 0 { -1.0 } else { C.get_i64(v, C.sel(c"longLongValue")).to_f64() }
+}

@@ -78,26 +78,12 @@ pub fn read(args: Vec<str>) -> Words fails { Usage } {
         }
         if i >= args.len() {
             let what = if is_option(name) { "--$name needs a value." } else { "There's no option called --$name here." }
-            fail Usage { why: "$what${nearly(name, [s.clone() for s in SWITCHES], "--")}" }
+            fail Usage { why: "$what${rolling.numbers.nearly(name, [s.clone() for s in SWITCHES], "--")}" }
         }
         out.options.push((name, next))
         i += 1
     }
     out
-}
-
-/// " Did you mean X?" when one of some words is close to what was typed, or nothing.
-pub fn nearly(typed: str, all: Vec<str>, lead: str) -> str {
-    let best = if typed.len() < 4 { 2u64 } else { 3 }
-    let word = ""
-    for a in all {
-        let n = rolling.numbers.apart(typed, a)
-        if n < best {
-            best = n
-            word = a.clone()
-        }
-    }
-    if word.is_empty() { "" } else { " Did you mean $lead$word?" }
 }
 
 /// Takes an option out, so what is left can be checked.
@@ -122,7 +108,7 @@ pub fn Words.done(w: Words) fails { Usage } {
 fn Words.slip(w: Words) fails { Usage } { for o in w.options { if !is_option(o.0) { fail w.unknown(o.0) } } }
 
 fn Words.unknown(w: Words, name: str) -> Usage {
-    Usage { why: "There's no option called --$name here.${nearly(name, w.asked, "--")}" }
+    Usage { why: "There's no option called --$name here.${rolling.numbers.nearly(name, w.asked, "--")}" }
 }
 
 fn Words.number(mut w: Words, name: str, fallback: f64, low: f64, high: f64) -> f64 fails { Usage } {
@@ -283,7 +269,7 @@ pub fn dress(mut look: rolling.look.Look, name: str, value: str) fails { Usage }
         rolling.look.Bad { why } => {
             // A setting nobody knows may be one with a slip in it.
             let near = if why.starts_with("There's no setting") {
-                nearly(name, [p.0.clone() for p in look.pairs()], "")
+                rolling.numbers.nearly(name, [p.0.clone() for p in look.pairs()], "")
             } else {
                 ""
             }

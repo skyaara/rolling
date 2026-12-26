@@ -198,7 +198,7 @@ fn ruler(s: State, mut v: ui.View<Msg>, w: f32) {
                 at: ui.Rect.new(x, RULER - kit.TIGHT - high, thin, high), fill: if whole { tall } else { low }
             })
             if whole && x <= w - 36.0 {
-                let _ = v.paint_text(if step < 1.0 { timer(t) } else { clock(t) }, ui.PaintText {
+                let _ = v.paint_text(if step < 1.0 { timer(t) } else { rolling.numbers.clock(t) }, ui.PaintText {
                     at: ui.Rect.new(x + kit.NEAR, kit.TIGHT - 1.0, 60.0, 10.0)
                     color: kit.ink(kit.SOFT)
                     font: ui.Font.sized(kit.CAPTION, ui.FACE_REGULAR)

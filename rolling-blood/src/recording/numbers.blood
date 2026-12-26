@@ -1,4 +1,4 @@
-/// Numbers as people write them, and in order.
+/// Numbers and moments as people write them, and which of two comes first or is closer.
 namespace rolling.numbers
 
 /// Past anything a time, a place or a size can be, and well inside what a whole number holds.
@@ -30,4 +30,25 @@ pub fn apart(a: str, b: str) -> u64 {
         }
     }
     row[b.len()]
+}
+
+/// Seconds as minutes and seconds: `1:05`.
+pub fn clock(seconds: f64) -> str {
+    let s = std.f64.max(0.0, seconds).to_u64()
+    let tail = s % 60
+    if tail < 10 { "${s / 60}:0$tail" } else { "${s / 60}:$tail" }
+}
+
+/// " Did you mean X?" when one of some words is close to what was typed, or nothing.
+pub fn nearly(typed: str, all: Vec<str>, lead: str) -> str {
+    let best = if typed.len() < 4 { 2u64 } else { 3 }
+    let word = ""
+    for a in all {
+        let n = apart(typed, a)
+        if n < best {
+            best = n
+            word = a.clone()
+        }
+    }
+    if word.is_empty() { "" } else { " Did you mean $lead$word?" }
 }

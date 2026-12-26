@@ -167,7 +167,7 @@ fn change(
 /// Shows a take's look, or changes it for good. `render` with the same options changes one video.
 fn dressed(
     mut o: Open, mut w: Words
-) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Usage, Oops, std.sys.IoError } {
+) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Usage, Oops } {
     if w.options.is_empty() {
         for p in o.look.settings() { out("${p.0}\t${p.1}") }
         return

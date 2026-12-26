@@ -206,7 +206,7 @@ pub fn bring(dir: str, path: str) -> Brought needs { rolling.mac.C, std.sys.Fs, 
         }
         kind = if seen { .Video } else { .Sound }
     }
-    let room = rolling.guard.free(dir)
+    let room = rolling.mac.free(dir)
     if room >= 0.0 && room < size.len.to_f64() + 300_000_000.0 {
         fail Unreadable { why: "There isn't room on the disk for $name." }
     }
