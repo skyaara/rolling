@@ -5,6 +5,8 @@ fn labelled(start: f64, end: f64, text: str) -> Note { Note { start, end, text: 
 fn laid_on(start: f64, end: f64, file: str) -> Overlay {
     Overlay { start, end, file: file.clone(), name: "of $file" }
 }
+fn near(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 0.002 }
+
 fn wide_track(seconds: f64) -> rolling.track.Track {
     rolling.track.Track { app: "A", width: 800.0, height: 600.0, seconds, samples: [], captions: [] }
 }
@@ -221,4 +223,51 @@ test "a label found again beside the window, while it is changed in it, is still
     for e in [ours.merged(base, found), found.merged(base, ours)] {
         assert [n.text.clone() for n in e.notes] == ["b", "c"]
     }
+}
+
+test "a logo goes on over cards and clips, and stays right as those come, go and change places" {
+    let track = wide_track(20.0)
+    let look = rolling.look.Look {}
+    let e = rolling.edit.Edit {}
+    for t in [0.0f64, 24.0] {
+        let at = e.fresh()
+        let card = rolling.edit.Clip { from: at, to: at + 4.0, kind: .Card }
+        let _ = rolling.clock.put_in(mut e, card, t, track, look)
+    }
+    let c = rolling.clock.of(track, e, look)
+    assert std.f64.abs(c.seconds - 28.0) < 0.001 && c.clips.len() == 3
+    let all = rolling.edit.Overlay { start: 0.0, end: 0.0, file: "in-1.png" }
+    let some = all.clone()
+    c.lay_over(mut all, 0.0, 99.0)
+    c.lay_over(mut some, 2.0, 4.0)
+    let whole = c.over(all)
+    let part = c.over(some)
+    assert whole.len() == 1 && near(whole[0].from, 0.0) && near(whole[0].to, 28.0)
+    assert part.len() == 1 && near(part[0].from, 2.0) && near(part[0].to, 6.0)
+    // Within one clip it is on that alone, as before.
+    let within = all.clone()
+    c.lay_over(mut within, 6.0, 5.0)
+    assert within.lasts == 0.0 && near(within.end - within.start, 5.0)
+    // The last card goes: the one for the whole video stays until its end, and the other is as it was.
+    let less = e.clone()
+    assert less.drop(2, 20.0)
+    let d = rolling.clock.of(track, less, look)
+    assert near(d.over(all)[0].from, 0.0) && near(d.over(all)[0].to, 24.0) && near(d.over(some)[0].to, 6.0)
+    // The first card goes, on which both started.
+    let later = e.clone()
+    assert later.drop(0, 20.0)
+    let f = rolling.clock.of(track, later, look)
+    assert near(f.over(all)[0].from, 0.0) && near(f.over(all)[0].to, 24.0)
+    assert near(f.over(some)[0].from, 0.0) && near(f.over(some)[0].to, 2.0)
+    // The first card is put last, so that both would end before they start.
+    let other = e.clone()
+    other.move_clip(0, 2, 20.0)
+    let g = rolling.clock.of(track, other, look)
+    for o in [all.clone(), some.clone()] {
+        let x = g.over(o)
+        assert x.len() == 1 && x[0].from >= 0.0 && x[0].to <= g.seconds + 0.001 && x[0].to > x[0].from
+    }
+    // Nothing it was on is left.
+    let none = rolling.edit.Overlay { start: 90.0 * rolling.edit.SPACE, end: 91.0 * rolling.edit.SPACE, lasts: 3.0 }
+    assert g.over(none).is_empty()
 }

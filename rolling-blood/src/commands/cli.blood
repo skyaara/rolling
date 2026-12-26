@@ -176,8 +176,8 @@ fn curve(mut w: Words) -> str fails { Usage } {
     c
 }
 
-fn pair(at: str) -> (f64, f64) fails { Usage } {
-    let .Some(p) = rolling.script.two(at) else { fail Usage { why: "A place is written like 240,300." } }
+fn pair(at: str, like: str = "240,300") -> (f64, f64) fails { Usage } {
+    let .Some(p) = rolling.script.two(at) else { fail Usage { why: "A place is written like $like." } }
     p
 }
 

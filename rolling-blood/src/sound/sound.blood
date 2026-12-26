@@ -254,7 +254,7 @@ fn lay_overlays(
         let from = sound_of(folder, o.file)
         if from.raw == 0 { continue }
         let gone: f64 = 0.0
-        for x in time.shown(o.start, o.end) {
+        for x in time.over(o) {
             let long = std.f64.min(x.to - x.from, o.long - gone)
             if long >= 0.05 {
                 let to = row(d.whole, "soun")
@@ -328,7 +328,7 @@ pub fn stamp(edit: rolling.edit.Edit, look: rolling.look.Look) -> str {
     let out = "${look.pauses is .Keep} ${look.pauses is .Cut} ${look.pause_over} ${look.speed} ${look.sound} ${look.sound_level} ${look.voice} ${look.voice_level} ${look.under}"
     for c in edit.clips { out.push(" c${c.from}-${c.to} ${c.speed} ${c.level} ${c.file}") }
     for m in edit.music { out.push(" m${m.file} ${m.at} ${m.from} ${m.seconds} ${m.level} ${m.fade}") }
-    for o in edit.overlays { if o.kind is .Video { out.push(" o${o.file} ${o.start}-${o.end} ${o.level}") } }
+    for o in edit.overlays { if o.kind is .Video { out.push(" o${o.file} ${o.start}-${o.end} ${o.lasts} ${o.level}") } }
     for l in edit.lines { out.push(" l${l.t} ${l.file} ${l.seconds}") }
     // What is said and done decides what counts as a pause.
     if !(look.pauses is .Keep) {

@@ -90,7 +90,7 @@ fn lay_labels(s: State, p: rolling.clock.Clock, mut all: Vec<Block>) {
     }
     for i in 0..s.edit.overlays.len() {
         let o = s.edit.overlays[i].clone()
-        for x in p.shown(o.start, o.end) {
+        for x in p.over(o) {
             all.push(Block { pick: .Overlay(i), lane: .Tops, from: x.from, to: x.to, text: o.name.clone(), mine: true })
         }
     }

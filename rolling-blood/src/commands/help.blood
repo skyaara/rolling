@@ -156,8 +156,8 @@ A step that can't be done ends the script. It says which line, what in the app c
 and where there is a picture of that moment. What was filmed until then is kept.
 
 Changing a recording: every change in `rolling help edit` is a function with the same name and options,
-options last: cut split merge add zoom track camera title caption say music beat look change move copy
-remove. What puts something in gives it back, to go on with, whatever its number becomes:
+options last: cut split merge add zoom track camera title note caption say music beat look change move
+copy remove. What puts something in gives it back, to go on with, whatever its number becomes:
 
     const t = title(args.title ?? 'Orders', { at: 0.2, for: 1.6 })
     t.change({ size: 0.12, metal: 1 })      // and t.change('New words')
@@ -166,7 +166,8 @@ remove. What puts something in gives it back, to go on with, whatever its number
     c.change({ speed: 2 })
 
 video() is what `rolling edit TAKE --json` tells, as the changes so far have left it: clips, zooms,
-cameras, titles, captions, lines, music, clicks and more. What is on its lists can be changed the same way:
+cameras, titles, notes, overlays, captions, lines, music, clicks and more. What is on its lists can be
+changed the same way:
 
     for (const c of video().clicks) zoom({ from: c.at - 0.3, to: c.at + 1, x: c.x, y: c.y, scale: 2 })
     const save = video().clicks.find(c => c.label === 'Save')     // each has its app, label and role too
@@ -407,7 +408,8 @@ rolling add TAKE RECORDING --at S       another recording, made to look like thi
                     --over 4-7.5        in place of that stretch; works with files as well
 rolling add TAKE FILE --at S --place 0.8,0.2 [--size 0.3] [--for 3]     lay a picture, a video or another
                                         recording on top instead, that share of the video wide. It is an
-                                        overlay from then on. --volume 0 silences a video
+                                        overlay from then on, and goes on over
+                                        cards and clips. --volume 0 silences a video
 
 Cameras
 rolling zoom TAKE --from 2 --to 5 --scale 2 [--x X --y Y] [--on pointer|clicks]
@@ -428,7 +430,7 @@ rolling title TAKE "Text" --at S [--for 3] [--place 0.5,0.2 | random] [--size 0.
 rolling note TAKE "Text" --on "Share" --at S [--for 3]     a label with a line to what says that. It
               finds the button by its words, draws an outline round it, and stays on it when it
               moves, zooms or turns. --on also takes a place, 240,300, or a box, 240,300,80,24
-              --dim 0.5   darken all the rest      --mark box|circle|none   what goes round it
+              --dim 0.5   darken all the rest, up to 0.95   --mark box|circle|none   what goes round it
               --place 0.8,0.2   where the label goes, else where there is room      --color --size
               Without a text there is only the outline
 rolling caption TAKE "Text" --at S [--for 3] [--place top]     words nobody says

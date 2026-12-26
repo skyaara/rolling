@@ -74,7 +74,9 @@ test "what is wrong with a label is said, and none is put in" {
         for x in [
             ("One Hi --at 2", "Say what it is on: --on"), ("One Hi --on 9,9", "Say when it starts")
             ("One Hi --on 9,9 --at 2 --place 1.2,0.5", "--place is where the label goes")
-            ("One Hi --on 9,9 --at 2 --place 5", "A place is written like")
+            ("One Hi --on 9,9 --at 2 --place 5", "--place is where the label goes"), (
+                "One Hi --on 9,9 --at 2 --place left", "--place is where the label goes"
+            )
             ("One Hi --on 9,9 --at 2 --dim 0.96", "--dim"), ("One Hi --on 9,9 --at 2 --dim -0.1", "--dim")
             ("One Hi --on 9,9 --at 2 --size 0.5", "--size")
             ("One Hi --on 9,9 --at 2 --mark star", "--mark is one of box, circle, none.")
@@ -292,12 +294,12 @@ test "the timeline and JSON tell of labels and of what is on top" {
     }
     // Every row is told of, and those up at the same time are under each other.
     let drawn = std.text.join(o.drawn(), "\n")
-    for x in ["on top", "logo.png", "b.mp4", "titles", "note 1 ", "note 2 "] {
+    for x in ["on top", "logo.png", "b.mp4", "titles", "labels", "[1 Say", "[2 "] {
         if !drawn.contains(x) { assert drawn == x }
     }
     assert !row(o, "on top").contains("nothing") && !row(o, "titles").contains("nothing")
     let bare = bench(rolling.edit.Edit {})
-    assert row(bare, "on top").contains("add TAKE FILE") && row(bare, "titles").contains("note")
+    assert row(bare, "on top").contains("add TAKE FILE") && row(bare, "labels").contains("note TAKE")
     assert all_json(bare).contains("\"notes\":[]") && all_json(bare).contains("\"overlays\":[]")
 }
 

@@ -93,6 +93,8 @@ pub fn change_one(
         // Changed in the Studio meanwhile, the numbers may be others by now.
         if before == was && !made.is_empty() { out(made) }
         o.tell_length()
+    } else {
+        out("Nothing changed: it was like that already.")
     }
 }
 

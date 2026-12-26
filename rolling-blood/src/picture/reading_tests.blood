@@ -101,7 +101,7 @@ test "a place is on the words there, or on the nearest within reach" {
 fn a_page(
     text: str, w: f64, h: f64, x: f64, y: f64
 ) -> (rolling.mac.Obj, Seen) needs { rolling.mac.C, std.Unsafe } {
-    let t = rolling.caption.tag(text, 0x2255CC, 24.0, 400.0)
+    let t = rolling.caption.tag(text, 0x2255CC, 24.0, 400.0, 400.0)
     let s = rolling.image.extent(t.sprite.image)
     let page = rolling.image.over(
         rolling.image.place(t.sprite.image, 1.0, x - s.x, h - y - s.h - s.y), rolling.image.plain(0xF4F4F4, 1.0, w, h)

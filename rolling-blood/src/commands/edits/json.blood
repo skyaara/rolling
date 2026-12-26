@@ -85,7 +85,7 @@ fn overlays_json(o: Open, rows: Vec<Vec<u64>>) -> str {
     let some: Vec<str> = []
     for i in 0..o.edit.overlays.len() {
         let p = o.edit.overlays[i].clone()
-        let all = o.time.shown(p.start, p.end)
+        let all = o.time.over(p)
         some.push(
             "{\"overlay\":${i + 1}${o.tag(rows, .Overlay, i)},\"from\":${when(all, false)},\"to\":${when(all, true)}${again(all)},\"what\":\"${if p.kind is .Video { "video" } else { "picture" }}\",\"name\":${text_of(p.name)},\"file\":${text_of(p.file)}${if p.take.is_empty() { "" } else { ",\"recording\":${text_of(p.take)}" }},\"place\":[${round2(p.x)},${round2(p.y)}],\"size\":${rolling.look.short(p.size)}${if p.kind is .Video { ",\"seconds\":${round2(p.long)},\"volume\":${round2(p.level)}" } else { "" }}}",
         )

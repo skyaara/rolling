@@ -127,3 +127,32 @@ test "something put in the middle parts what is on top, and a video goes on afte
     let (into, age, rest) = over_at(time, o, 10.0) ?? (-1.0, -1.0, -1.0)
     assert std.f64.abs(into - 3.0) < 0.001 && std.f64.abs(age - 1.0) < 0.001 && std.f64.abs(rest - 1.0) < 0.001
 }
+
+test "a label with a web address, or a sentence without spaces, stays within its room" {
+    provide { rolling.mac.C, std.Unsafe } {
+        for text in [
+            "https://example.com/a/very/long/address/that/has/no/spaces/in/it/at/all?and=more&of=it"
+            "この地図はあなたの走った道をすべて一つの場所にまとめて見せてくれます"
+            "short and thenaverylongwordthatdoesnotfitinonerowatall"
+        ] {
+            let t = rolling.caption.tag(text, 0xD92638, 40.0, 400.0, 700.0)
+            assert t.w <= 400.0 + 40.0 * 1.24 + 1.0
+            assert t.h > 40.0 * 1.24 * 2.0
+        }
+        let long = std.text.join(["word" for _ in 0..900u64], " ")
+        let t = rolling.caption.tag(long, 0xD92638, 40.0, 400.0, 700.0)
+        assert t.h <= 700.0 && t.w <= 400.0 + 40.0 * 1.24 + 41.0
+    }
+}
+
+test "a label leaves with its thing when most of that is cut off, and not when a little is" {
+    assert clear(100.0, 100.0, 200.0, 140.0, 1920.0, 1080.0) == 1.0
+    // In the menu bar, at the very top.
+    assert clear(300.0, 1050.0, 360.0, 1086.0, 1920.0, 1080.0) == 1.0
+    // Half of it is over the edge, and all of it.
+    assert clear(1800.0, 1060.0, 1900.0, 1100.0, 1920.0, 1080.0) == 0.0
+    assert clear(2000.0, 500.0, 2100.0, 540.0, 1920.0, 1080.0) == 0.0
+    // A place alone, and a thing larger than the frame.
+    assert clear(5.0, 5.0, 5.0, 5.0, 1920.0, 1080.0) == 1.0 && clear(-1.0, 5.0, -1.0, 5.0, 1920.0, 1080.0) == 0.0
+    assert clear(-900.0, -200.0, 1800.0, 1300.0, 1920.0, 1080.0) == 1.0
+}

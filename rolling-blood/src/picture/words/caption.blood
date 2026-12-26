@@ -357,6 +357,43 @@ pub fn room(captions: Vec<rolling.track.Caption>, look: rolling.look.Look, w: f6
     }
 }
 
+/// A word in as many pieces as it takes for none to be past `most` wide, with how wide each is: a web address, or a
+/// sentence in a language that has no spaces.
+fn pieces(
+    word: str, face: rolling.mac.Obj, paint: rolling.mac.Obj, most: f64
+) -> Vec<(str, f64)> needs { rolling.mac.C } {
+    let whole = width(word, face, paint)
+    if whole <= most { return [(word.clone(), whole)] }
+    // Where a row can end in it, and anywhere if that isn't enough.
+    let bits: Vec<str> = []
+    for part_of in rolling.letters.parts(word) {
+        if width(part_of, face, paint) <= most { bits.push(part_of.clone()) } else {
+            for c in rolling.letters.marks(part_of) { bits.push(c.clone()) }
+        }
+    }
+    let out: Vec<(str, f64)> = []
+    let piece = ""
+    let x: f64 = 0.0
+    for b in bits {
+        let w = width(b, face, paint)
+        if x > 0.0 && x + w > most {
+            out.push((piece.clone(), x))
+            piece = ""
+            x = 0.0
+        }
+        piece.push(b)
+        x += w
+    }
+    out.push((piece, x))
+    out
+}
+
+fn width(text: str, face: rolling.mac.Obj, paint: rolling.mac.Obj) -> f64 needs { rolling.mac.C } {
+    let (l, wide) = line(text, face, paint)
+    rolling.mac.C.cf_release(l)
+    wide
+}
+
 /// Words in even rows, none past `most` wide.
 fn rows_of(
     text: str, face: rolling.mac.Obj, paint: rolling.mac.Obj, most: f64
@@ -365,23 +402,29 @@ fn rows_of(
     rolling.mac.C.cf_release(gap_line)
     let rows: Vec<str> = []
     for part_of in text.split("\n") {
-        let words: Vec<str> = part_of.split(" ").filter { x => !x.is_empty() }
+        let words: Vec<str> = []
         let widths: Vec<f64> = []
-        for x in words {
-            let (l, wide) = line(x, face, paint)
-            rolling.mac.C.cf_release(l)
-            widths.push(wide)
+        let gaps: Vec<f64> = []
+        for x in part_of.split(" ") {
+            if x.is_empty() { continue }
+            let first = true
+            for (piece, wide) in pieces(x, face, paint, most) {
+                words.push(piece.clone())
+                widths.push(wide)
+                gaps.push(if first { space } else { 0.0 })
+                first = false
+            }
         }
-        let limit = even(widths, [space for _ in 0..widths.len()], most) + 0.01
+        let limit = even(widths, gaps, most) + 0.01
         let row = ""
         let x: f64 = 0.0
         for i in 0..words.len() {
-            if x > 0.0 && x + space + widths[i] > limit {
+            if x > 0.0 && x + gaps[i] + widths[i] > limit {
                 rows.push(row.clone())
                 row = ""
                 x = 0.0
             }
-            if x > 0.0 {
+            if x > 0.0 && gaps[i] > 0.0 {
                 row.push(" ")
                 x += space
             }
@@ -394,13 +437,19 @@ fn rows_of(
 }
 
 /// A label: words on a plate of one colour, light on dark or dark on light. Its anchor is its middle, and the plate
-/// is `margin` in from the edges of the picture.
+/// is `margin` in from the edges of the picture. None is past `most` wide or `tall` high: the rest isn't drawn.
 pub struct Tag { pub sprite: rolling.image.Sprite, pub w: f64, pub h: f64 }
 
-pub fn tag(text: str, rgb: u64, size: f64, most: f64) -> Tag needs { rolling.mac.C } {
+pub fn tag(text: str, rgb: u64, size: f64, most: f64, tall: f64) -> Tag needs { rolling.mac.C } {
     let paint = ink(if lightness(rgb) > 0.55 { 0x141416 } else { 0xFFFFFF }, 1.0)
     let face = font("", 2, size)
+    let row_h = size * 1.24
     let rows = rows_of(text, face, paint, most)
+    let room = std.f64.max(1.0, std.f64.floor((tall - size * 0.66) / row_h)).to_u64()
+    if rows.len() > room {
+        rows = rows.slice(0, room)
+        rows[room - 1].push("…")
+    }
     let set: Vec<(rolling.mac.Obj, f64)> = []
     let longest: f64 = 1.0
     for r in rows {
@@ -408,7 +457,6 @@ pub fn tag(text: str, rgb: u64, size: f64, most: f64) -> Tag needs { rolling.mac
         longest = std.f64.max(longest, l.1)
         set.push(l)
     }
-    let row_h = size * 1.24
     let margin = std.f64.ceil(size * 0.9)
     let w = std.f64.ceil(longest + size * 1.24)
     let h = std.f64.ceil(row_h * rows.len().to_f64() + size * 0.66)

@@ -40,7 +40,7 @@ fn put_title(mut t: rolling.edit.Title, mut w: Words, others: u64) fails { Usage
         if p == "random" {
             by_chance = true
         } else {
-            let (x, y) = pair(p)?
+            let (x, y) = pair(p, "0.8,0.2")?
             t.x = std.f64.clamp(x, 0.0, 1.0)
             t.y = std.f64.clamp(y, 0.0, 1.0)
         }

@@ -26,22 +26,22 @@ fn Words.near(mut w: Words, name: str, fallback: f64, most: f64, ends: bool) -> 
     w.number(name, fallback, 0.0, most)?
 }
 
-/// The moments a thing takes, from --from and --to or --at and --for. What isn't said stays as it was.
-fn Open.moments(o: Open, mut w: Words, was: Option<(f64, f64)>, usual: f64, what: str) -> (f64, f64) fails { Usage } {
+/// When something starts and how long it lasts in the video, from --from and --to or --at and --for. `now` is where it
+/// is. Nothing when none of them was given.
+fn Open.when(
+    o: Open, mut w: Words, now: Option<rolling.track.Span>, usual: f64, what: str
+) -> Option<(f64, f64)> fails { Usage } {
     let most = o.time.seconds
     let start: f64 = -1.0
     let long = usual
-    if was is .Some(m) {
-        let all = o.time.shown(m.0, m.1)
-        if !all.is_empty() {
-            start = all[0].from
-            long = all[0].to - start
-        }
+    if now is .Some(s) {
+        start = s.from
+        long = s.to - s.from
     }
     let from = w.near("from", w.number("at", -1.0, 0.0, most)?, most, false)?
     let to = w.near("to", -1.0, most, true)?
     let wide = w.number("for", -1.0, 0.1, 3600.0)?
-    if was is .Some(m) { if from < 0.0 && to < 0.0 && wide < 0.0 { return m } }
+    if now.is_some() && from < 0.0 && to < 0.0 && wide < 0.0 { return .None }
     if from >= 0.0 { start = from }
     if start < 0.0 {
         w.slip()?
@@ -50,7 +50,29 @@ fn Open.moments(o: Open, mut w: Words, was: Option<(f64, f64)>, usual: f64, what
     if wide > 0.0 { long = wide }
     if to >= 0.0 { long = to - start }
     if long < 0.05 { fail Usage { why: "The end has to come after the start." } }
-    (o.time.source(start), o.time.until(start, long))
+    .Some((start, long))
+}
+
+/// The moments a thing takes in what it is on. What isn't said stays as it was.
+fn Open.moments(
+    o: Open, mut w: Words, was: Option<(f64, f64)>, usual: f64, what: str
+) -> (f64, f64) needs { std.sys.Fs, std.sys.Stdio } fails { Usage } {
+    let asked = w.options.any { x => x.0 == "for" || x.0 == "to" }
+    let now: Option<rolling.track.Span> = .None
+    if was is .Some(m) {
+        let all = o.time.shown(m.0, m.1)
+        if !all.is_empty() { now = .Some(all[0]) } else if !(w.options.any { x => one_of(["at", "from"], x.0) }) {
+            if !asked { return m }
+        }
+    }
+    let .Some((start, long)) = o.when(mut w, now, usual, what)? else { return was ?? (0.0, 0.0) }
+    let end = o.time.until(start, long)
+    // It can't go on over the next clip, and whoever asked for that should know.
+    let last = std.f64.min(o.time.run(start).1, o.time.seconds)
+    if asked && start + long > last + 0.1 && last < o.time.seconds - 0.05 {
+        o.warned("It ends at ${round2(last)} seconds, where the next clip starts.")
+    }
+    (o.time.source(start), end)
 }
 
 const TIMES: [str; 10] = ["at", "from", "to", "for", "start", "end", "time", "each", "join-time", "path"]

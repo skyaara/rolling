@@ -23,7 +23,7 @@ fn moments(
         }
     }
     for i in 0..edit.overlays.len() {
-        for s in time.shown(edit.overlays[i].start, edit.overlays[i].end) {
+        for s in time.over(edit.overlays[i]) {
             out.push(Moment { n: frame_at((s.from + s.to) / 2.0, fps), what: "overlay ${i + 1}", rank: 0 })
         }
     }

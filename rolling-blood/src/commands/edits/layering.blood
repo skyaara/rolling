@@ -18,7 +18,7 @@ fn lay(
     let p = rolling.edit.Overlay { start: 0.0, end: 0.0 }
     let trial = Words { values: [], options: [x.clone() for x in w.options] }
     // What is wrong with the rest is said before anything is copied or made.
-    let _ = o.moments(mut trial, .None, 3.0, "it")?
+    let _ = o.when(mut trial, .None, 3.0, "it")?
     put_overlay(mut p, mut trial)?
     trial.done()?
     let other = recording(w.values[1])?
@@ -34,9 +34,9 @@ fn lay(
         p.kind = .Video
         p.long = b.seconds
     }
-    let (start, end) = o.moments(mut w, .None, if p.kind is .Video { b.seconds } else { 3.0 }, "it")?
-    p.start = start
-    p.end = end
+    if o.when(mut w, .None, if p.kind is .Video { b.seconds } else { 3.0 }, "it")? is .Some((start, long)) {
+        o.time.lay_over(mut p, start, long)
+    }
     put_overlay(mut p, mut w)?
     w.done()?
     o.edit.overlays.push(p)
@@ -49,9 +49,11 @@ fn relay(mut o: Open, mut w: Words) fails { Usage } {
     let .Some(i) = numbered(mut w, "change", o.edit.overlays.len(), "overlay")? else { return }
     if w.values.len() > 1 { fail Usage { why: "It has no words to change: \"${w.values[1]}\"." } }
     let p = o.edit.overlays[i].clone()
-    let (a, b) = o.moments(mut w, .Some((p.start, p.end)), 3.0, "it")?
-    p.start = a
-    p.end = b
+    let now = rolling.arrange.place(o.edit, o.time, .Overlay, i)
+    // One on a clip that was taken out stays there unless it is told where to go.
+    if now.is_some() || (w.options.any { x => one_of(["at", "from", "to", "for"], x.0) }) {
+        if o.when(mut w, now, 3.0, "it")? is .Some((start, long)) { o.time.lay_over(mut p, start, long) }
+    }
     put_overlay(mut p, mut w)?
     w.done()?
     o.edit.overlays[i] = p
@@ -62,7 +64,7 @@ fn relay(mut o: Open, mut w: Words) fails { Usage } {
 /// Where it goes, how wide it is and how loud it plays.
 fn put_overlay(mut p: rolling.edit.Overlay, mut w: Words) fails { Usage } {
     if w.take("place") is .Some(v) {
-        let (x, y) = pair(v)?
+        let (x, y) = pair(v, "0.8,0.2")?
         if x < 0.0 || x > 1.0 || y < 0.0 || y > 1.0 {
             fail Usage {
                 why: "--place is where its middle goes, as shares of the frame: 0.8,0.2 is near the top right."

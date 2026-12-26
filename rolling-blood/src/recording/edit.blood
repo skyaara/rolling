@@ -355,6 +355,8 @@ pub struct Overlay {
     /// How long the file is and how loud it plays, for a video.
     pub long: f64 = 0.0
     pub level: f64 = 1.0
+    /// How many seconds of the video it lasts, for one that goes on over other clips than the one it starts on.
+    pub lasts: f64 = 0.0
 }
 
 /// The names the videos laid on top are read by. Each has a reader of its own, since one file can be there twice.
@@ -534,6 +536,7 @@ fn Edit.sound_minded(mut e: Edit) {
         o.size = within(o.size, 0.01, 4.0)
         o.long = within(o.long, 0.0, SPACE)
         o.level = within(o.level, 0.0, 4.0)
+        o.lasts = within(o.lasts, 0.0, SPACE)
         if o.kind is .Film | .Card { o.kind = .Picture }
     }
 }

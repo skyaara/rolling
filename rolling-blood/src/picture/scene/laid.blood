@@ -88,7 +88,7 @@ fn Scene.laying(
 /// How far into an overlay's own file the video is at `t`, how long it has been up and how long it has left.
 fn over_at(time: rolling.clock.Clock, o: rolling.edit.Overlay, t: f64) -> Option<(f64, f64, f64)> {
     let gone: f64 = 0.0
-    for x in time.shown(o.start, o.end) {
+    for x in time.over(o) {
         if t >= x.from - 0.0005 && t < x.to {
             return .Some((gone + std.f64.max(0.0, t - x.from), t - x.from, x.to - t))
         }
@@ -107,7 +107,7 @@ fn Scene.covered(
     let some = false
     for k in 0..s.overlays.len() {
         let o = s.overlays[k].clone()
-        if at < o.start || at >= o.end { continue }
+        if o.lasts <= 0.0 && (at < o.start || at >= o.end) { continue }
         let .Some((into, age, left)) = over_at(s.time, o, t) else { continue }
         let picture = shelf.laid(o, s.names[k], into)?
         let e = rolling.image.extent(picture)

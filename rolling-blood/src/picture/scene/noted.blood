@@ -82,12 +82,25 @@ fn Scene.held(s: Scene, i: u64, n: rolling.edit.Note, at: f64) -> Option<Held> {
     .Some(out)
 }
 
-/// How much of a thing's middle is in the frame, from 0 when it has left it to 1.
+/// How much of a stretch is within another, from 0 to 1. A place alone is in it or isn't.
+fn within(a: f64, b: f64, low: f64, high: f64) -> f64 {
+    if b - a < 0.001 { return if a >= low && a <= high { 1.0 } else { 0.0 } }
+    std.f64.max(0.0, std.f64.min(b, high) - std.f64.max(a, low)) / (b - a)
+}
+
+/// How well a thing can be seen in a frame `w` by `h`, from 0 to 1. Of one that is cut off, more than half has to be
+/// left. One that is nearly as large as the frame only has to have its middle there.
+fn clear(left: f64, low: f64, right: f64, high: f64, w: f64, h: f64) -> f64 {
+    if right - left > w * 0.5 || high - low > h * 0.5 {
+        return within((left + right) / 2.0, (left + right) / 2.0, 0.0, w)
+            * within((low + high) / 2.0, (low + high) / 2.0, 0.0, h)
+    }
+    std.f64.smoothstep(0.55, 0.7, within(left, right, 0.0, w) * within(low, high, 0.0, h))
+}
+
+/// How well a thing can be seen, from 0 when it has left the frame or its window to 1.
 fn Scene.in_sight(s: Scene, i: u64, n: rolling.edit.Note, at: f64, q: Held) -> f64 {
-    let x = (q.left + q.right) / 2.0
-    let y = (q.low + q.high) / 2.0
-    let in_frame = std.f64.min(std.f64.min(x, s.w - x), std.f64.min(y, s.h - y)) / s.h
-    let out = std.f64.smoothstep(-0.02, 0.012, in_frame)
+    let out = clear(q.left, q.low, q.right, q.high, s.w, s.h)
     if !(s.clip_on(i).kind is .Film) { return out }
     // It may have been scrolled or dragged out of its window.
     let (px, py) = note_at(n, s.paths, at)
@@ -167,7 +180,9 @@ fn Scene.tag(mut s: Scene, n: rolling.edit.Note) -> u64 needs { rolling.mac.C } 
         if s.tags[k].text == n.text && s.tags[k].color == n.color && s.tags[k].size == size { return k }
     }
     s.tags.push(Tagged {
-        text: n.text.clone(), color: n.color, size, tag: rolling.caption.tag(n.text, n.color, size, s.w * 0.36)
+        text: n.text.clone(), color: n.color, size, tag: rolling.caption.tag(
+            n.text, n.color, size, s.w * 0.36, s.h * 0.7
+        )
     })
     s.tags.len() - 1
 }
@@ -447,7 +462,8 @@ pub fn unseen(
             let (px, py) = note_at(n, track.paths, time.source(t))
             let (cx, cy) = stage.at(px, py)
             let v = views[i - 1]
-            if cx > v.x && cx < v.x + v.w && cy > v.y && cy < v.y + v.h { continue }
+            let (hw, hh) = (n.w / 2.0 * stage.scale, n.h / 2.0 * stage.scale)
+            if clear(cx - hw - v.x, cy - hh - v.y, cx + hw - v.x, cy + hh - v.y, v.w, v.h) > 0.6 { continue }
             if first < 0.0 { first = t }
             last = t
             count += 1.0
