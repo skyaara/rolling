@@ -168,7 +168,7 @@ package = open(app + '/package.blood').read()
 package = re.sub(r' *Dep \{ name: "rolling\.mac"[^\n]*\n', '', package)
 package = package.replace('"rolling.main"', '"rolling.studio.web_open"').replace('        Dep { name: "shader"', '        Dep { name: "ui.web", source: .Blood }\n        Dep { name: "shader"')
 put('package.blood', package)
-put('workspace.blood', 'Workspace {\n    members: [%s]\n    toolchain: "0.0.22"\n}\n' % ', '.join(['"."'] + ['"packages/%s"' % p for p in PACKS]))
+put('workspace.blood', 'Workspace {\n    members: [%s]\n    %s\n}\n' % (', '.join(['"."'] + ['"packages/%s"' % p for p in PACKS]), re.search(r'toolchain: "[^"]*"', open(app + '/../workspace.blood').read()).group(0)))
 
 for path in glob.glob(out + '/src/*.blood') + glob.glob(out + '/packages/**/*.blood', recursive=True):
     if os.path.relpath(path, out) not in keep: os.remove(path)

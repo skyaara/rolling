@@ -2,7 +2,7 @@
 
 Films one Mac app window and turns it into a polished video: a background, a camera that moves in on
 clicks, a smooth pointer, captions and the app's own sound. Every line is
-[Blood](https://github.com/anomalyco/blood) 0.0.22. There is no Swift, C or Objective-C.
+[Blood](https://github.com/anomalyco/blood) 0.0.23. There is no Swift, C or Objective-C.
 
 Needs macOS 15 or later, with Screen Recording turned on. Scripts also need Accessibility.
 

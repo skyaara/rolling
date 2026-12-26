@@ -4,5 +4,5 @@ Workspace {
         "rolling-blood", "rolling-blood/packages/kit", "rolling-blood/packages/mac", "rolling-blood/packages/phonemes"
         "rolling-blood/packages/psychoscript", "rolling-blood/packages/showcase", "rolling-blood/packages/skill", "site"
     ]
-    toolchain: "0.0.22"
+    toolchain: "0.0.23"
 }
