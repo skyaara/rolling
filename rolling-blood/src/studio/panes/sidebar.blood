@@ -93,7 +93,11 @@ fn entry(s: State, mut v: ui.View<Msg>, i: u64) {
                 kit.words(
                     mut v,
                     "length",
-                    if say { "${clock(e.seconds)} · Rendered" } else { clock(e.seconds) },
+                    if say {
+                        "${rolling.numbers.clock(e.seconds)} · Rendered"
+                    } else {
+                        rolling.numbers.clock(e.seconds)
+                    },
                     kit.LABEL,
                     ui.FACE_REGULAR,
                     kit.SOFT,

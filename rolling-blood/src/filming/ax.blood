@@ -375,7 +375,7 @@ pub fn closest(wanted: str, names: Vec<str>, most: u64) -> Vec<str> {
         let far = if short >= 3 && (low.contains(want) || want.contains(low)) {
             0.3 * (1.0 - short.to_f64() / long)
         } else {
-            0.3 + rolling.cli.apart(want, low).to_f64() / long
+            0.3 + rolling.numbers.apart(want, low).to_f64() / long
         }
         all.push((far, name))
     }

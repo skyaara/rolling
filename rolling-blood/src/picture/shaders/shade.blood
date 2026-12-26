@@ -15,42 +15,6 @@ fn titled(word: str) -> str {
     rolling.look.capital(word.replace("_", " "))
 }
 
-fn labelled(ids: Vec<str>) -> Vec<(str, str)> { [(titled(id), id.clone()) for id in ids] }
-
-/// The one of `ids` that `word` is, in either form of its name.
-fn among(ids: Vec<str>, word: str) -> Option<str> {
-    for id in ids { if std.text.eq_ignore_ascii_case(id, word.replace(" ", "_")) { return .Some(id.clone()) } }
-    .None
-}
-
-/// The backgrounds that come with Rolling: what to call each, and its written name.
-pub fn names() -> Vec<(str, str)> {
-    labelled(rolling.shades.ids())
-}
-
-/// The same for the ones that go over the whole picture.
-pub fn over_names() -> Vec<(str, str)> { labelled(rolling.veils.ids()) }
-
-/// The same for the cuts between clips.
-pub fn cut_names() -> Vec<(str, str)> { labelled(rolling.seams.ids()) }
-
-/// The written name for `word`, which is a shader's name in either form or a file's path.
-pub fn known(word: str) -> Option<str> {
-    if word.contains("/") { return .Some(word.clone()) }
-    among(rolling.shades.ids(), word)
-}
-
-/// The written name for `word` among the ones that go over the whole picture.
-pub fn known_over(word: str) -> Option<str> {
-    if word.contains("/") { return .Some(word.clone()) }
-    among(rolling.veils.ids(), word)
-}
-
-/// The written name for `word` among the cuts.
-pub fn known_cut(word: str) -> Option<str> {
-    among(rolling.seams.ids(), word)
-}
-
 /// What a shader draws: a moving background, something over the whole picture, or a cut between clips.
 @derive(Copy, Eq, Show)
 pub enum Part { Ground, Over, Cut }
@@ -203,7 +167,7 @@ fn written(id: str) -> Option<str> {
 
 /// A shader as it is written.
 pub fn source(word: str) -> str needs { std.sys.Fs } fails { Broken } {
-    let id = known(word) ?? known_over(word) ?? known_cut(word) ?? word.clone()
+    let id = rolling.look.known_shader(word) ?? rolling.look.known_effect(word) ?? rolling.look.known_cut(word) ?? word.clone()
     if id.contains("/") {
         return std.sys.Fs.read_text(id) catch { _ => fail Broken { why: "Couldn't open the shader $id." } }
     }

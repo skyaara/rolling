@@ -176,8 +176,8 @@ test "the timeline and each of its rows are as tall as they are dragged" {
     lift(mut s, 0, 400.0, true)
     assert s.low_own == 0.0 && timeline_h(s) == was
     // Taller, and the rows share what that gives.
-    pull_up(mut s, 0, 400.0, 60.0)
-    assert std.f32.abs(timeline_h(s) - was - 60.0) < 1.0
+    pull_up(mut s, 0, 400.0, 70.0)
+    assert std.f32.abs(timeline_h(s) - was - 70.0) < 1.0
         && row_h(s, .Zooms) == LANE + 10.0
         && row_h(s, .Film) == FILM + 10.0
     assert std.f32.abs(lanes_h(s) - shown_h(s)) < 1.0
@@ -298,4 +298,41 @@ test "the first time on the ruler is there at every size of the interface" {
             assert found
         }
     }
+}
+
+test "a label stands with the titles, and what lies on top has a row of its own" {
+    let s = three()
+    let all: Vec<Block> = [
+        for_title(0, 1.0, 4.0)
+        Block { pick: .Note(0), lane: .Titles, from: 2.0, to: 5.0, text: "Tap here", mine: true }
+        Block { pick: .Overlay(0), lane: .Tops, from: 1.0, to: 4.0, text: "logo.png", mine: true }
+        Block { pick: .Overlay(1), lane: .Tops, from: 3.0, to: 6.0, text: "me.mov", mine: true }
+    ]
+    for l in LANES { stack_up(mut all, l) }
+    s.blocks = all.clone()
+    assert rows(s, .Titles) == 2 && rows(s, .Tops) == 2 && rows(s, .Words) == 1
+    let y = lane_y(s, .Titles) + LANE / 2.0
+    let (a, g) = hit(s, 35.0, y + LANE + GAP, 100.0)
+    assert a == Pick.Note(0) && g is .Whole
+    let (b, _) = hit(s, 50.0, lane_y(s, .Tops) + LANE + GAP + LANE / 2.0, 100.0)
+    assert b == Pick.Overlay(1)
+    assert block_said(all[1]) == "Label: Tap here, 0:02.0 to 0:05.0"
+        && block_said(all[2]) == "On top: logo.png, 0:01.0 to 0:04.0"
+}
+
+test "each lane keeps its own height, and one that was saved before there were as many still fits" {
+    let seen: Vec<u64> = [seat(.Film)]
+    for l in LANES {
+        assert !seen.contains(seat(l)) && seat(l) <= LANES.len()
+        assert LANES[lane_no(l)] == l
+        seen.push(seat(l))
+    }
+    let s = three()
+    s.tall_own = [0.0, 30.0, 0.0, 0.0, 40.0, 0.0]
+    assert row_h(s, .Zooms) == 30.0 && row_h(s, .Words) == 40.0 && row_h(s, .Tops) == LANE
+    s.h = 860.0
+    s.low = timeline_h(s)
+    // The one on top is the fourth of them, after the film.
+    pull_up(mut s, 5, 400.0, 10.0)
+    assert row_h(s, .Tops) == LANE + 10.0 && row_h(s, .Words) == 40.0 && s.tall_own.len() == LANES.len() + 1
 }

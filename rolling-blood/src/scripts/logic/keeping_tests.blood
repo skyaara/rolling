@@ -59,9 +59,9 @@ test "times are written the way people write them" {
 }
 
 test "the clock reads as minutes and seconds" {
-    assert rolling.studio.clock(0.4) == "0:00"
-    assert rolling.studio.clock(83.9) == "1:23"
-    assert rolling.studio.clock(-2.0) == "0:00"
+    assert rolling.numbers.clock(0.4) == "0:00"
+    assert rolling.numbers.clock(83.9) == "1:23"
+    assert rolling.numbers.clock(-2.0) == "0:00"
 }
 
 test "a version is newer by its numbers, and nonsense never is" {

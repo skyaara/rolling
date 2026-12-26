@@ -110,7 +110,7 @@ fn cut(
         let k = std.f64.max(wide / iw, tall / ih)
         let placed = rolling.image.place(image, k, (wide - iw * k) / 2.0, (tall - ih * k) / 2.0)
         out = Vec.zeroed_u8(w * h * 4)
-        rolling.scene.bytes(context, rolling.image.space(), placed, wide, tall, mut out)
+        rolling.image.bytes(context, rolling.image.space(), placed, wide, tall, mut out)
         rolling.mac.C.drop_still(one)
     }
     rolling.mac.C.pool_pop(pool)
@@ -129,7 +129,7 @@ pub fn picture(context: rolling.mac.Obj, file: str, w: u64, h: u64) -> Vec<u8> n
         let k = std.f64.max(wide / std.f64.max(1.0, r.w), tall / std.f64.max(1.0, r.h))
         let placed = rolling.image.place(image, k, (wide - r.w * k) / 2.0 - r.x * k, (tall - r.h * k) / 2.0 - r.y * k)
         out = Vec.zeroed_u8(w * h * 4)
-        rolling.scene.bytes(context, rolling.image.space(), placed, wide, tall, mut out)
+        rolling.image.bytes(context, rolling.image.space(), placed, wide, tall, mut out)
     }
     rolling.mac.C.pool_pop(pool)
     out
@@ -162,7 +162,7 @@ pub fn icon(context: rolling.mac.Obj, path: str, size: u64) -> Vec<u8> needs { r
     if image.raw != 0 {
         let side = size.to_f64()
         out = Vec.zeroed_u8(size * size * 4)
-        rolling.scene.bytes(
+        rolling.image.bytes(
             context, rolling.image.space(), rolling.image.place(image, side / best, 0.0, 0.0), side, side, mut out
         )
     }

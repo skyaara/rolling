@@ -16,6 +16,8 @@ fn typing_field(s: State) -> ui.Id {
                 second.child("Caption style")
             } else if s.well.starts_with("title") {
                 own.child("This title")
+            } else if s.well == "note-color" {
+                own.child("This label")
             } else if s.well == "join-color" || mixes_cut(s) {
                 own.child("This clip")
             } else if mixes_over(s) {
@@ -26,6 +28,7 @@ fn typing_field(s: State) -> ui.Id {
         ).child("mixer inside").child("whole").child("hexes").child("field")
         .Caption(_) => second.child("Captions").child("field")
         .Title(_) => own.child("This title").child("field")
+        .Label(_) => own.child("This label").child("field")
         _ => first.child("Narration").child("field")
     }
 }
@@ -67,6 +70,7 @@ fn shortcuts(s: State, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 122 }, ui.Mods {}, .AddZoom)
     v.key(.Char { ch: 99 }, ui.Mods {}, .AddCam)
     v.key(.Char { ch: 116 }, ui.Mods {}, .AddTitle)
+    v.key(.Char { ch: 108 }, ui.Mods {}, .Aim(.Fresh))
     v.key(.Char { ch: 61 }, ui.Mods {}, .Closer(std.f64.log2(s.close) + 0.5))
     v.key(.Char { ch: 45 }, ui.Mods {}, .Closer(std.f64.log2(s.close) - 0.5))
     v.key(.Char { ch: 48 }, ui.Mods {}, .Closer(0.0))
@@ -76,6 +80,7 @@ fn shortcuts(s: State, mut v: ui.View<Msg>) {
     if !(s.pick is .Nothing) {
         v.key(.Backspace, ui.Mods {}, .Remove)
         v.key(.Delete, ui.Mods {}, .Remove)
-        v.key(.Escape, ui.Mods {}, .Take(.Nothing))
+        if s.aiming is .Nothing { v.key(.Escape, ui.Mods {}, .Take(.Nothing)) }
     }
+    if !(s.aiming is .Nothing) { v.key(.Escape, ui.Mods {}, .Aim(.Nothing)) }
 }

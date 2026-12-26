@@ -19,7 +19,7 @@ fn take(mut s: Stage, lane: u64) -> bool {
 /// arrives as a key of its own.
 const MODIFIERS: [(u64, u16); 5] = [(0x80_0000, 63), (0x4_0000, 59), (0x8_0000, 58), (0x2_0000, 56), (0x10_0000, 55)]
 
-fn post_key(pid: i32, code: u16, flags: u64, down: bool, again: bool = false) needs { rolling.mac.C } {
+priv fn post_key(pid: i32, code: u16, flags: u64, down: bool, again: bool = false) needs { rolling.mac.C } {
     let e = rolling.mac.C.key_event(0, code, down)
     let real = pid == WHOLE_MAC
     rolling.mac.C.key_flags(e, if real { flags | rolling.keys.marks(code) } else { flags })

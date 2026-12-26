@@ -206,7 +206,7 @@ let known = null
 // Something on the timeline that a script was given or made, to do more to. It stays the same thing as
 // others come and go, however its number changes.
 let made = 0
-const what = { clip: 'clip', zoom: 'zoom', camera: 'camera', title: 'title', caption: 'caption', say: 'say', music: 'music', add: 'clip', split: 'clip', track: 'zoom' }
+const what = { clip: 'clip', zoom: 'zoom', camera: 'camera', title: 'title', caption: 'caption', say: 'say', music: 'music', add: 'clip', split: 'clip', track: 'zoom', note: 'note', overlay: 'overlay' }
 const holds = (kind, id, thing) => {
   const act = (name, f) => Object.defineProperty(thing, name, { value: f })
   act('change', (...all) => { const o = is(all[all.length - 1]) ? all.pop() : {}; emit('change', [kind, id, ...all], kind === 'camera' ? route(o) : o); return thing })
@@ -239,12 +239,14 @@ const verb = name => (...all) => {
   if (name === 'camera') { if (typeof all[0] === 'string') o = { angle: all.shift(), ...o }; o = route(o) }
   if (name === 'change' && String(all[0]).startsWith('camera')) o = route(o)
   all = all.filter(v => v !== undefined)
-  const kind = what[name] || name === 'copy' && what[all[0]]
+  // With a place or a size it is laid on top.
+  const top = name === 'add' && (o.place !== undefined || o.size !== undefined)
+  const kind = top ? 'overlay' : what[name] || name === 'copy' && what[all[0]]
   if (kind) return fresh(name, kind, all, o)
   emit(name, all, o)
 }
-for (const v of ['cut', 'split', 'merge', 'add', 'zoom', 'track', 'camera', 'title', 'caption', 'music', 'beat', 'say', 'look', 'change', 'move', 'copy', 'remove']) G[v] = verb(v)
-const lists = { clips: 'clip', zooms: 'zoom', cameras: 'camera', titles: 'title', captions: 'caption', lines: 'say', music: 'music' }
+for (const v of ['cut', 'split', 'merge', 'add', 'zoom', 'track', 'camera', 'title', 'note', 'caption', 'music', 'beat', 'say', 'look', 'change', 'move', 'copy', 'remove']) G[v] = verb(v)
+const lists = { clips: 'clip', zooms: 'zoom', cameras: 'camera', titles: 'title', notes: 'note', overlays: 'overlay', captions: 'caption', lines: 'say', music: 'music' }
 const seen = v => { for (const k in lists) for (const x of v[k] || []) if (x.id) holds(lists[k], x.id, x); return v }
 // The video as it is now, looked up again after each change.
 G.video = () => known || (known = seen(JSON.parse(__ask('video'))))

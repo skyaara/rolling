@@ -2,10 +2,12 @@
 namespace rolling.cli
 
 /// The lanes of the timeline, and what goes on each.
-const LANES: [(str, [rolling.arrange.What; 2], str); 6] = [
+const LANES: [(str, [rolling.arrange.What; 2], str); 8] = [
     ("clips", [.Clip, .Clip], ""), ("zooms", [.Zoom, .Zoom], "zoom TAKE --from 2 --to 5"), (
         "cameras", [.Camera, .Camera], "camera TAKE --from 2 --to 5 --angle left"
     )
+    ("on top", [.Overlay, .Overlay], "add TAKE FILE --at 1 --place 0.8,0.2")
+    ("labels", [.Note, .Note], "note TAKE \"Text\" --on \"Share\" --at 1")
     ("titles", [.Title, .Title], "title TAKE \"Text\" --at 1"), (
         "words", [.Line, .Caption], "say TAKE \"Text\" --at 1, or caption"
     ), ("music", [.Music, .Music], "music TAKE FILE")
@@ -48,6 +50,8 @@ fn Open.label(o: Open, what: rolling.arrange.What, i: u64) -> str {
         .Caption => o.edit.captions[o.real(what, i)].text.clone()
         .Line => o.edit.lines[i].text.clone()
         .Music => o.edit.music[i].name.clone()
+        .Note => rolling.edit.said_by(o.edit.notes[i])
+        .Overlay => o.edit.overlays[i].name.clone()
     }
     "${if what is .Caption { "caption " } else if what is .Line { "say " } else { "" }}${i + 1} $said"
 }

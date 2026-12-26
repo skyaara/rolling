@@ -25,7 +25,7 @@ pub fn runs(t: rolling.edit.Title) -> Vec<Run> {
         let some = plain.clone()
         some.text = after_space(text[ends + 1..close].clone())
         let fits = !some.text.is_empty()
-        for w in rolling.script.said("x ${text[open + 1..ends]}") {
+        for w in rolling.path.pieces("x ${text[open + 1..ends]}") {
             if w.name == "font" {
                 some.font = w.value.clone()
             } else if w.name == "size" {

@@ -4,7 +4,7 @@ namespace rolling.cli
 /// Takes a stretch out, or everything before one moment or after another.
 fn cut(
     mut o: Open, mut w: Words
-) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { Usage, Oops, std.sys.IoError } {
+) fails { Usage, Oops } {
     if w.has("clear") {
         w.done()?
         o.edit.clips = []
@@ -41,7 +41,7 @@ fn cut(
 
 fn split(
     mut o: Open, mut w: Words
-) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { Usage, Oops, std.sys.IoError } {
+) fails { Usage, Oops } {
     w.done()?
     let t = moment(w.values[1], "The moment", o.time.seconds)?
     if !o.edit.split(o.time.clip_at(t), o.time.source(t), o.track.seconds) {
@@ -83,7 +83,7 @@ fn clip(
     mut o: Open, mut w: Words
 ) needs {
     std.sys.Process, std.sys.Stdio, std.Unsafe, rolling.control.Signals, rolling.mac.C, std.sys.Env, std.sys.Fs
-} fails { Usage, Oops, std.sys.IoError } {
+} fails { Usage, Oops } {
     let all = o.edit.laid(o.track.seconds)
     let n = std.num.parse_u64(w.values[1]) ?? 0
     if n < 1 || n > all.len() {
@@ -103,7 +103,7 @@ fn clip(
     if w.take("fill") is .Some(f) { c.fill = is_on(f) }
     if w.has("refresh") {
         if c.take.is_empty() { fail Usage { why: "--refresh is for a clip that is another recording." } }
-        let b = o.filmed(take(c.take)?)?
+        let b = o.filmed(take(c.take)?, false)?
         // One that played to its end still does.
         if rolling.edit.into(c.to) >= c.long - 0.05 || rolling.edit.into(c.to) > b.seconds {
             c.to = c.from - rolling.edit.into(c.from) + b.seconds
@@ -156,7 +156,7 @@ fn joined_by(mut c: rolling.edit.Clip, mut w: Words) -> bool needs { std.sys.Env
             c.join_color = ink
             continue
         }
-        c.tune(x.0[5..x.0.len()].clone(), x.1.clone())
+        c.tune(x.0[5..x.0.len()].clone(), x.1)
     }
     w.options = left
     // A setting it hasn't got, or a mistake in it, would only be found out when the video is made.
@@ -172,7 +172,7 @@ fn join(mut c: rolling.edit.Clip, name: str) needs { std.sys.Env, std.sys.Fs } f
         }
     }
     let all: Vec<str> = [std.text.ascii_lower_str(j.0) for j in rolling.edit.JOINS]
-    for n in rolling.shade.cut_names() { all.push(n.1.clone()) }
+    for n in rolling.look.cuts() { all.push(n.1.clone()) }
     let id = shader_named(name) catch {
         Oops { .. } => fail Usage {
             why: if name.ends_with(".wgsl") {

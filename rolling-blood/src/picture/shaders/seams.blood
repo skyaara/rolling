@@ -43,8 +43,6 @@ fn shade(uv: vec2f, px: vec2f) -> vec4f {
 /// Written name, then source.
 const ALL: [(str, str); 1] = [("burn", BURN)]
 
-pub fn ids() -> Vec<str> { [s.0.clone() for s in ALL] }
-
 pub fn source(id: str) -> Option<str> {
     for s in ALL { if s.0 == id { return .Some(s.1.clone()) } }
     .None

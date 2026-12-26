@@ -3,6 +3,7 @@
 Package {
     name: "rolling.mac"
     src: "src"
+    caps: []
     ffi: Ffi {
         symbols: ["*"]
         macos: Link {

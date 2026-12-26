@@ -14,7 +14,7 @@ pub fn run(args: Vec<str>) -> str needs { std.sys.Env, rolling.mac.C, std.sys.Fs
     }
     try {
         if args[3] == "add" && args.len() > 7 {
-            rolling.words.add(
+            rolling.lines.add(
                 dir,
                 mut e,
                 args[7],
@@ -25,7 +25,7 @@ pub fn run(args: Vec<str>) -> str needs { std.sys.Env, rolling.mac.C, std.sys.Fs
         } else if args[3] == "say" && args.len() > 6 {
             let i = std.num.parse_u64(args[4]) ?? 0
             if i < e.lines.len() {
-                rolling.words.reword(dir, mut e, i, args[6], rolling.numbers.parse(args[5]) ?? 1.0)?
+                rolling.lines.reword(dir, mut e, i, args[6], rolling.numbers.parse(args[5]) ?? 1.0)?
             }
         } else if args[3] == "heard" {
             let long = 1000000.0
@@ -39,7 +39,7 @@ pub fn run(args: Vec<str>) -> str needs { std.sys.Env, rolling.mac.C, std.sys.Fs
             }
             return ""
         } else if args[3] == "again" {
-            rolling.words.revoice(dir, mut e, args[4], rolling.numbers.parse(args[5]) ?? 1.0)?
+            rolling.lines.revoice(dir, mut e, args[4], rolling.numbers.parse(args[5]) ?? 1.0)?
         }
     } catch { rolling.voice.Mute { why } =>
         {

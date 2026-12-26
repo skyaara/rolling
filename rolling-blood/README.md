@@ -55,7 +55,7 @@ the video. `rolling settings border off`, or the Studio's settings, takes the li
 ### Editing
 
 The timeline under the video is in the video's own time: its clips, then a lane each for zooms, camera
-moves, titles, words and music.
+moves, titles and labels, pictures and videos on top, words and music.
 
 Every lane is there from the start, and an empty one says how to put something on it. Things at the same
 moment go one above the other. Drag the edge of the timeline, of any lane, or of a side panel to resize it.
@@ -76,6 +76,9 @@ moment go one above the other. Drag the edge of the timeline, of any lane, or of
   before; a title's words, font and colour. Drag a title on the video to place it.
 - **Titles** come and go in 13 ways, by letter, word or line. They can be cast in liquid metal, torn, set in a strip of colour,
   filled with a moving shader, stand in the 3D scene, or go behind the window.
+- **Label** (L), then a click on something in the video, puts a label on it: words, a line to it and an outline
+  round it. It stays on it as it moves, zooms or turns, and can darken all the rest.
+- **On top** holds pictures and videos laid over the video, each at any place and size. Drag them about on the video.
 - **Music** shows its beats on the timeline, and *Move everything to the beat* puts cuts, titles, cameras
   and zooms on them. The shaders `blood` and `murk` pulse with it.
 - **Clips** can take over with liquid that pours over the picture, a dive through it, a whip or a burn, or with a
@@ -104,6 +107,8 @@ it is made.
 ./rolling camera "My take" --from 4 --to 7 --angle left --drift 6
 ./rolling camera "My take" --at 8 --path "0 left, 2 turn=10 tilt=20, 4 front size=1.2"
 ./rolling title "My take" "Orders in a minute" --at 0.2 --for 2 --font ~/Fonts/Mine.ttf
+./rolling note "My take" "Send it to your team" --on "Share" --at 6 --dim 0.4
+./rolling add "My take" logo.png --at 3 --for 4 --place 0.85,0.15 --size 0.15
 ./rolling look "My take" --effect crt --effect.lines 0.3
 ./rolling change "My take" title 1 --size 0.1
 ./rolling move "My take" title 1 --at 4
@@ -121,7 +126,7 @@ t.change({ size: 0.12, metal: 1 })
 for (const c of video().clicks) zoom({ from: c.at - 0.3, to: c.at + 1, x: c.x, y: c.y })
 ```
 
-`--sheet` puts the titles, joins, captions and clicks of a video on one picture, so an agent can look at its work.
+`--sheet` puts the titles, labels, joins, captions and clicks of a video on one picture, so an agent can look at its work.
 `edit` takes it too, so one command makes the changes and shows them, and with `--try` nothing is saved.
 `./rolling help edit` has the rest.
 
@@ -254,12 +259,12 @@ unsigned build can't update itself.
 | `src/main.blood` | Picks the command, or opens the app |
 | `src/commands/` | Every command and its help. `film/` is filming, `edits/` is changing a recording |
 | `src/scripts/` | Psychoscript: `program/` runs one, `script/` is what it can say, `actor/` does it in other apps |
-| `src/filming/` | Films windows, with the pointer beside them: `capture/`, limits, the pill, the border, the hidden 2x display |
-| `src/recording/` | A recording on disk: what happened, what was changed, and how it looks, which is `look/` |
+| `src/filming/` | Films windows: `capture/`, limits, the pill, the border, the hidden 2x display, and saving what a crash cut short |
+| `src/recording/` | A recording on disk: what happened, where the pointer went, what was changed, the words of its narration and captions, the camera's paths, and how it looks, which is `look/` |
 | `src/picture/` | Draws a frame, for the Studio and the finished video alike: `scene/` puts it together, `shaders/`, `words/` for titles and captions, `video/` for playing and exporting |
-| `src/sound/` | Narration, Kokoro's voices in `kokoro/`, ElevenLabs in `eleven/`, music and its beats |
+| `src/sound/` | Speaks narration, with Kokoro's voices in `kokoro/`, ElevenLabs in `eleven/`, music and its beats |
 | `src/studio/` | The Studio: `panes/` is what is on screen, `settings/` the panel, `timeline/`, and `welcome/` |
-| `src/system/` | The menu bar, windows and panels in `bar/`, work in the background, and updates |
+| `src/system/` | The menu bar, windows and panels in `bar/`, the keyboard, orders from one Rolling to another, work in the background, and updates |
 | `src/proofs/` | What is proved or checked at length. `VERIFICATION.md` says what, and how far it goes |
 | `packages/kit/` | The design system: colours, sizes, and the controls in `parts/` |
 | `packages/mac/` | Every macOS function the app calls, and no decisions |
@@ -270,6 +275,9 @@ unsigned build can't update itself.
 | `app/` | Makes the Mac app: `app/bundle.sh rolling` |
 | `app/film/` | The scripts that film and cut the clips in the welcome and on the site, and the sample: `app/film/film.sh rolling shoot`, then `cut`; `sample` films and cuts the sample |
 | `tools/` | For working on Rolling: `format.py` lays the source out, `showcase.sh` opens the kit's pages |
+
+Each folder builds on the ones before it and uses none after it: `recording`, `system`, `sound`, `picture`,
+`filming`, `scripts`, `commands`, `studio`, then `main.blood`. `src/proofs/folders_tests.blood` fails if one does.
 
 Tests are beside what they test, in `*_tests.blood`. A folder within one of these has the same namespace as
 the folder it is in, so its files see each other's names.

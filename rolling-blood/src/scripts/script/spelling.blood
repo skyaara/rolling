@@ -1,39 +1,6 @@
 /// How names, numbers, switches, places and curves are written in a script.
 namespace rolling.script
 
-/// The names and values in a few words: `left turn=20 path="0 left, 2 right"`. A word without a name
-/// has none, and a quote that is never closed leaves nothing.
-pub fn said(line: str) -> Vec<rolling.path.Said> {
-    let out: Vec<rolling.path.Said> = []
-    let b = std.bytes.of_str(line)
-    let i: u64 = 0
-    while i < b.len() {
-        if b[i] == ' ' || b[i] == '\t' {
-            i += 1
-            continue
-        }
-        let name = ""
-        let text = std.bytes.Bytes.new()
-        while i < b.len() && b[i] != ' ' && b[i] != '\t' {
-            let c = b[i]
-            i += 1
-            if c == '"' || c == '\'' {
-                while i < b.len() && b[i] != c {
-                    text.push_byte(b[i])
-                    i += 1
-                }
-                if i >= b.len() { return [] }
-                i += 1
-            } else if c == '=' && name.is_empty() && text.len() > 0 {
-                name = text.to_str() ?? ""
-                text.clear()
-            } else { text.push_byte(c) }
-        }
-        out.push(rolling.path.Said { name, value: text.to_str() ?? "" })
-    }
-    out
-}
-
 /// Names ignore case and dashes: `sound-from`, `soundFrom`.
 pub fn plain(name: str) -> str { std.text.ascii_lower_str(name.replace("-", "").replace("_", "")) }
 
@@ -122,14 +89,6 @@ pub const CURVES: [str; 14] = [
     "smooth", "snap", "spring", "natural", "linear", "ease-in", "ease-out", "jump", "cut", "easein", "easeout", ""
     "ease", "none"
 ]
-
-/// A curve as looks spell it: `jump` is a `cut`, `easein` is `ease-in`.
-pub fn curve(name: str) -> str {
-    if name == "jump" || name == "none" { return "cut" }
-    if name == "easein" { return "ease-in" }
-    if name == "easeout" { return "ease-out" }
-    name.clone()
-}
 
 fn place(value: str) -> str fails { Wrong } {
     let look = rolling.look.Look {}

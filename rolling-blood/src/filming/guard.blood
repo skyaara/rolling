@@ -56,19 +56,6 @@ pub fn fresh(limits: rolling.settings.Settings, now: f64, wall: i64, windows: u6
     }
 }
 
-/// Bytes free where `folder` is.
-pub fn free(folder: str) -> f64 needs { rolling.mac.C, std.Unsafe } {
-    let pool = rolling.mac.C.pool_push()
-    defer rolling.mac.C.pool_pop(pool)
-    let files = rolling.mac.C.get(rolling.mac.C.class(c"NSFileManager"), rolling.mac.C.sel(c"defaultManager"))
-    let facts = rolling.mac.C.with_err1(
-        files, rolling.mac.C.sel(c"attributesOfFileSystemForPath:error:"), rolling.mac.string(folder), 0
-    )
-    if facts.raw == 0 { return -1.0 }
-    let v = rolling.mac.C.with(facts, rolling.mac.C.sel(c"objectForKey:"), rolling.mac.string("NSFileSystemFreeSize"))
-    if v.raw == 0 { -1.0 } else { rolling.mac.C.get_i64(v, rolling.mac.C.sel(c"longLongValue")).to_f64() }
-}
-
 const GB: f64 = 1_000_000_000.0
 
 /// Why filming can't start now, or empty.
@@ -79,7 +66,7 @@ pub fn not_yet(folder: str, keep: f64) -> str needs { rolling.mac.C, std.Unsafe 
 
 /// Why there isn't room to start, or empty.
 pub fn no_room(folder: str, keep: f64) -> str needs { rolling.mac.C, std.Unsafe } {
-    let left = free(folder)
+    let left = rolling.mac.free(folder)
     let need = std.f64.max(2.0, keep + 1.0)
     if left < 0.0 || left >= need * GB { return "" }
     "There is ${rolling.look.short(std.f64.floor(left / GB * 10.0) / 10.0)} GB free, and filming needs ${rolling.look.short(need)}. Free some space first."
@@ -126,7 +113,7 @@ pub fn Guard.check(
         now, wall: rolling.mac.C.wall(0), cut: r.cut(), locked: locked(), untouched: rolling.mac.C.quiet_for(
             0, 0xFFFF_FFFF
         ), sounded: r.sounded(), quit
-        open: [rolling.capture.exists(w) for w in g.windows], free: free(g.folder)
+        open: [rolling.capture.exists(w) for w in g.windows], free: rolling.mac.free(g.folder)
     }
     let why = g.judge(f, mut warning)
     if why.is_empty() && warning.is_empty() && !g.odd && !r.odd.is_empty() {

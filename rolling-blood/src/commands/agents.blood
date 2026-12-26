@@ -2,6 +2,9 @@
 /// hand one a request.
 namespace rolling.agents
 
+/// What the command is called, and the folder its skill is in.
+pub const COMMAND: str = "rolling"
+
 /// One kind of agent, as its makers' own pages describe it.
 pub struct Kind {
     pub name: str
@@ -172,6 +175,7 @@ fn is_before(m: str) -> bool {
     false
 }
 
+@derive(Copy)
 pub enum Page { Missing, Current, Older, Changed }
 
 /// How a page that is there compares with ours.
@@ -189,7 +193,7 @@ pub fn state(old: str) -> Page {
 /// Puts the page as it is now wherever an older one of ours is. A folder without one stays without.
 pub fn renew() needs { std.sys.Env, std.sys.Fs } {
     for f in FOLDERS {
-        let path = std.path.join(home(), "$f/${rolling.cli.COMMAND}/SKILL.md")
+        let path = std.path.join(home(), "$f/${COMMAND}/SKILL.md")
         if state(std.sys.Fs.read_text(path) ?? "") is .Older { std.sys.write_text(path, page()) ?? () }
     }
 }
@@ -197,7 +201,7 @@ pub fn renew() needs { std.sys.Env, std.sys.Fs } {
 /// Whether every folder has the page as it is now, or one somebody has made their own.
 pub fn is_taught() -> bool needs { std.sys.Env, std.sys.Fs } {
     for f in FOLDERS {
-        match state(std.sys.Fs.read_text(std.path.join(home(), "$f/${rolling.cli.COMMAND}/SKILL.md")) ?? "") {
+        match state(std.sys.Fs.read_text(std.path.join(home(), "$f/${COMMAND}/SKILL.md")) ?? "") {
             .Missing | .Older => return false
             .Current | .Changed => {}
         }

@@ -54,9 +54,6 @@ pub fn settings(mut w: Words) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } f
     out("permissions ${if s.asks { "on" } else { "off" }}   says so when macOS doesn't allow something Rolling uses")
 }
 
-/// What this program is called on the command line.
-pub const COMMAND: str = "rolling"
-
 fn home_path(rest: str) -> str needs { std.sys.Env } { std.path.join(std.sys.Env.var("HOME") ?? "/", rest) }
 
 /// A line every command file of ours has, so none but ours is ever replaced or removed.
@@ -146,7 +143,7 @@ pub fn install(
     let look = w.has("check")
     let dir = from_here(full(w.take("dir") ?? home_path(".local/bin")))
     w.done()?
-    let path = std.path.join(dir, COMMAND)
+    let path = std.path.join(dir, rolling.agents.COMMAND)
     if std.sys.Fs.exists(path)? && !is_ours(path) {
         fail Oops { why: "There's something else at $path, so it was left alone. Choose another folder with --dir." }
     }
@@ -157,7 +154,7 @@ pub fn install(
     if look {
         if (std.sys.Fs.read_text(path) ?? "") != text || !(looks_in() ?? []).contains(dir) {
             fail Oops {
-                why: "`$COMMAND` isn't set up for new terminal windows. `$COMMAND install-cli --add-to-path` does that."
+                why: "`${rolling.agents.COMMAND}` isn't set up for new terminal windows. `${rolling.agents.COMMAND} install-cli --add-to-path` does that."
             }
         }
         out(path)
@@ -181,7 +178,7 @@ pub fn install(
         }
         if now.contains(dir) { return }
         let file = have_looked_in(dir)?
-        say("Added $dir to your PATH in $file. New terminal windows will find `$COMMAND`.")
+        say("Added $dir to your PATH in $file. New terminal windows will find `${rolling.agents.COMMAND}`.")
         if !(looks_in() ?? []).contains(dir) {
             fail Oops {
                 why: "New terminal windows still don't look in $dir. Something in your shell's settings replaces the PATH."
@@ -191,13 +188,13 @@ pub fn install(
     }
     let on_path = false
     for p in (std.sys.Env.var("PATH") ?? "").split(":") { if p == dir { on_path = true } }
-    if !on_path { say("$dir isn't on your PATH. `$COMMAND install-cli --add-to-path` puts it there.") }
+    if !on_path { say("$dir isn't on your PATH. `${rolling.agents.COMMAND} install-cli --add-to-path` puts it there.") }
 }
 
 pub fn uninstall(
     mut w: Words
 ) needs { rolling.mac.C, std.Unsafe, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Usage, Oops, std.sys.IoError } {
-    let path = std.path.join(from_here(full(w.take("dir") ?? home_path(".local/bin"))), COMMAND)
+    let path = std.path.join(from_here(full(w.take("dir") ?? home_path(".local/bin"))), rolling.agents.COMMAND)
     w.done()?
     if !std.sys.Fs.exists(path)? { fail Oops { why: "There's no command at $path." } }
     if !is_ours(path) { fail Oops { why: "What is at $path isn't Rolling's, so it was left alone." } }
@@ -267,12 +264,12 @@ pub fn skill(mut w: Words) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fail
     }
     w.done()?
     for d in dirs {
-        let path = std.path.join(d, "$COMMAND/SKILL.md")
+        let path = std.path.join(d, "${rolling.agents.COMMAND}/SKILL.md")
         if rolling.agents.state(std.sys.Fs.read_text(path) ?? "") is .Changed && !force {
             if keep { continue }
             fail Oops { why: "$path has been changed. Add --force to replace it." }
         }
-        std.sys.Fs.make_dir_all(std.path.join(d, COMMAND))?
+        std.sys.Fs.make_dir_all(std.path.join(d, rolling.agents.COMMAND))?
         std.sys.write_text(path, rolling.agents.page())?
         out(path)
     }

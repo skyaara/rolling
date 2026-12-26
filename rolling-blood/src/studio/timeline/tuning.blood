@@ -13,6 +13,14 @@ fn tune(mut s: State, name: str, x: f64) needs { rolling.mac.C, std.sys.Fs, std.
             tune_title(mut s, i, name, x)
             return
         }
+        .Note(i) => if i < s.edit.notes.len() {
+            tune_note(mut s, i, name, x)
+            return
+        }
+        .Overlay(i) => if i < s.edit.overlays.len() {
+            if name == "size" { s.edit.overlays[i].size = x }
+            if name == "level" { s.edit.overlays[i].level = x }
+        }
         .Music(i) => if i < s.edit.music.len() {
             if name == "level" { s.edit.music[i].level = x }
             if name == "fade" { s.edit.music[i].fade = x > 0.5 }
@@ -87,7 +95,7 @@ fn tune_title(mut s: State, i: u64, name: str, x: f64) needs { rolling.mac.C, st
         if x < 0.5 && s.well == "title-block" { s.well = "" }
     }
     if name == "shader" {
-        let all = rolling.shade.names()
+        let all = rolling.look.shaders()
         t.tuned = []
         t.shader = if k == 0 || k > all.len() { "" } else { all[k - 1].1.clone() }
     }
@@ -113,7 +121,7 @@ fn snap_all(mut s: State) {
     if s.player.is_empty() { return }
     let beats = rolling.beat.heard(s.edit.music, s.seconds)
     if beats.len() > 1 {
-        rolling.cli.snap(mut s.edit, s.player[0].track, s.look, beats, true, true, true, true)
+        rolling.cli.snap(mut s.edit, s.player[0].track, s.look, beats, rolling.cli.Snaps {})
         tell(mut s, "Cuts, titles, cameras and zooms are on the beat", "")
     }
 }

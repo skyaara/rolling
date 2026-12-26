@@ -5,7 +5,6 @@ namespace rolling.scene
 /// Where something sits in the frame, and what goes round it: all that is behind it with its shadow
 /// on, the same without, the shadow alone with room round the frame, and its shape. The shadow alone
 /// is there only when the 3D camera needs it.
-@derive(Copy)
 struct Plate {
     stage: rolling.camera.Stage
     behind: rolling.mac.Obj
@@ -120,7 +119,12 @@ fn Scene.guest(
     let i = shelf.guest(c, at)?
     let e = rolling.image.extent(i)
     let name = "${c.file} ${c.fill}"
-    for g in s.guests { if g.0 == name { return (put(s, i, e, g.1.stage), g.1) } }
+    for g in s.guests {
+        if g.0 == name {
+            s.guest_stage = spread(e, g.1.stage)
+            return (put(s, i, e, g.1.stage), g.1)
+        }
+    }
     let k = std.f64.max(s.w / e.w, s.h / e.h)
     let stage = if c.fill {
         rolling.camera.Stage { x: 0.0, y: 0.0, w: s.w, h: s.h, scale: k }
@@ -140,8 +144,17 @@ fn Scene.guest(
             s.h,
         ),
     )
-    s.guests.push((name, p))
+    s.guests.push((name, p.clone()))
+    s.guest_stage = spread(e, stage)
     (put(s, i, e, stage), p)
+}
+
+/// Where all of a picture `e` in size goes, with what is cut off at the sides.
+fn spread(e: rolling.mac.Rect, stage: rolling.camera.Stage) -> rolling.camera.Stage {
+    let (w, h) = (e.w * stage.scale, e.h * stage.scale)
+    rolling.camera.Stage {
+        x: stage.x + (stage.w - w) / 2.0, y: stage.y + (stage.h - h) / 2.0, w, h, scale: stage.scale
+    }
 }
 
 /// A picture `e` in size, set in the middle of where it goes.

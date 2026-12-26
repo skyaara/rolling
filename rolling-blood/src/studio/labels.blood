@@ -1,0 +1,224 @@
+/// Labels on things in the video, and pictures and videos laid on top of it: adding them, and what is
+/// done with a press on the video that says what a label is on.
+namespace rolling.studio
+
+/// What the next press on the video is for: nothing, putting a new label on what is there, or moving the
+/// chosen one to it.
+@derive(Copy, Eq)
+enum Aim { Nothing, Fresh, Chosen }
+
+/// What a command that runs beside the window is putting in, to be chosen once it is there.
+@derive(Copy, Eq)
+enum Due { Nothing, Label, Moved, Found, Laid }
+
+const ASKS: str = "Click what the label is about"
+
+/// Whether a command is still changing the recording, which is said.
+fn must_wait(mut s: State) -> bool {
+    if s.changer.is_none() { return false }
+    warn(mut s, "One thing at a time. This can be done once the last one is.")
+    true
+}
+
+/// Has the next press on the video say what a label is on.
+fn aim(mut s: State, how: Aim) needs { rolling.mac.C, std.Unsafe } {
+    unaim(mut s)
+    if how is .Nothing || !is_open(s) || s.player.is_empty() { return }
+    if must_wait(mut s) { return }
+    if s.playing {
+        s.player[0].pause()
+        s.playing = false
+    }
+    s.typing = .Nothing
+    if how is .Chosen {
+        let .Note(i) = s.pick else { return }
+        if i >= s.edit.notes.len() { return }
+        // It is looked for where the label starts.
+        go(mut s, starts(s, i) ?? s.at)
+    } else if on_card(s) {
+        warn(mut s, NO_CARD)
+        return
+    }
+    s.aiming = how
+    ask_aim(mut s, ASKS)
+}
+
+const NO_CARD: str = "There's nothing on a card for a label to be about. Go to a moment that shows the recording."
+
+/// It stays until there was a press, or it was called off.
+fn ask_aim(mut s: State, text: str) {
+    s.note = Note { text: text.clone(), action: "Cancel", until: s.now + 3600.0 }
+}
+
+fn unaim(mut s: State) {
+    if s.aiming is .Nothing { return }
+    s.aiming = .Nothing
+    s.note.until = 0.0
+}
+
+/// Whether what plays now is a plain card.
+fn on_card(s: State) -> bool {
+    let i = clip_here(s)
+    i < s.clips.len() && s.clips[i].kind is .Card
+}
+
+/// The second of the video a label comes up at, if it does.
+fn starts(s: State, i: u64) -> Option<f64> {
+    for b in s.blocks { if b.pick == Pick.Note(i) { return .Some(b.from + 0.001) } }
+    .None
+}
+
+/// The second something new goes in at, with some of the video left for it to be on.
+fn room_at(s: State) -> f64 { std.f64.max(0.0, std.f64.min(s.at, s.seconds - 0.3)) }
+
+/// The press that says what a label is on. `false` when it wasn't for that.
+fn land(mut s: State, x: f64, y: f64) -> bool needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    let how = s.aiming
+    if how is .Nothing { return false }
+    if must_wait(mut s) { return true }
+    if how is .Chosen && !(s.pick is .Note(_)) {
+        unaim(mut s)
+        return false
+    }
+    if s.playing {
+        flip_play(mut s)
+        return true
+    }
+    if how is .Chosen {
+        let .Note(i) = s.pick else { return false }
+        let from = starts(s, i) ?? s.at
+        if std.f64.abs(s.at - from) > 0.05 {
+            go(mut s, from)
+            ask_aim(mut s, "This is where the label starts. $ASKS")
+            return true
+        }
+    }
+    let .Some(on) = pointed_at(mut s, x, y) else { return true }
+    unaim(mut s)
+    let words = label_words(s, how, on)
+    if how is .Chosen {
+        s.due = .Moved
+        have_changed(mut s, words, "Moving the label there…", "Moved the label")
+    } else {
+        s.due = .Label
+        have_changed(mut s, words, "Putting a label there…", "Added a label")
+    }
+    true
+}
+
+/// The command that puts a new label on a place, or the chosen one.
+fn label_words(s: State, how: Aim, on: str) -> Vec<str> {
+    if how is .Chosen && s.pick is .Note(i) {
+        return ["change", s.chosen.clone(), "note", "${i + 1}", "--on", on.clone()]
+    }
+    ["note", s.chosen.clone(), "Label", "--on", on.clone(), "--at", rolling.look.short(room_at(s))]
+}
+
+/// The place in the recording under a press, as the command line takes it. Nothing when a label can't go there,
+/// which is said.
+fn pointed_at(mut s: State, x: f64, y: f64) -> Option<str> {
+    if on_card(s) {
+        unaim(mut s)
+        warn(mut s, NO_CARD)
+        return .None
+    }
+    let (px, py) = s.player[0].point_under(x, y)
+    let i = clip_here(s)
+    let film = i >= s.clips.len() || s.clips[i].kind is .Film
+    if px < 0.0 || py < 0.0 || film && (px > s.window_w || py > s.window_h) {
+        ask_aim(mut s, "That is beside the window. $ASKS")
+        return .None
+    }
+    .Some("${rolling.look.short(px)},${rolling.look.short(py)}")
+}
+
+/// Has a label find its thing again, after it was put at another time.
+fn find_label(mut s: State, i: u64) needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    if !is_open(s) || i >= s.edit.notes.len() { return }
+    // One that stays where it is, on a place alone, is as right there as before.
+    if s.edit.notes[i].on.is_empty() && s.edit.notes[i].path == 0 { return }
+    if s.changer.is_some() {
+        s.again = true
+        return
+    }
+    s.again = false
+    let .Some(at) = starts(s, i) else { return }
+    s.due = .Found
+    let words: Vec<str> = ["move", s.chosen.clone(), "note", "${i + 1}", "--at", rolling.look.short(at - 0.001)]
+    have_changed(
+        mut s,
+        words,
+        "Finding what the label is on…",
+        "Moved the label",
+    )
+}
+
+/// Lays a picture or a video over the video, small and near a corner, at the needle.
+fn add_overlay(mut s: State, path: str) needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    if !is_open(s) || must_wait(mut s) { return }
+    let name = rolling.library.file_name(path)
+    s.due = .Laid
+    let words = overlay_words(s, path)
+    have_changed(mut s, words, "Putting $name on top…", "Added $name")
+}
+
+fn overlay_words(s: State, path: str) -> Vec<str> {
+    [
+        "add", s.chosen.clone(), path.clone(), "--at", rolling.look.short(room_at(s)), "--place", "0.78,0.24", "--size"
+        "0.32"
+    ]
+}
+
+/// The first of `now` that wasn't in `was`.
+fn newcomer<T: std.Clone + std.Eq>(was: Vec<T>, now: Vec<T>) -> Option<u64> {
+    for i in 0..now.len() { if !was.contains(now[i]) { return .Some(i) } }
+    .None
+}
+
+/// Chooses what a command has put in, now that it is here. `write` is whether a new label can be written on
+/// at once.
+fn choose_due(mut s: State, was: rolling.edit.Edit, write: bool) needs { rolling.mac.C } {
+    let due = s.due
+    if due is .Nothing { return }
+    let found: Pick = match due {
+        .Laid => if newcomer(was.overlays, s.edit.overlays) is .Some(i) { .Overlay(i) } else { .Nothing }
+        _ => if newcomer(was.notes, s.edit.notes) is .Some(i) { .Note(i) } else { .Nothing }
+    }
+    if found is .Nothing { return }
+    s.due = .Nothing
+    s.pick = found
+    s.aside = .Nothing
+    s.right = true
+    reach(mut s)
+    if due is .Label && write { if found is .Note(i) { type_in(mut s, .Label(i)) } } else { bring_up(mut s) }
+}
+
+/// Whether there would be nothing of a label to see.
+fn is_blank(n: rolling.edit.Note) -> bool {
+    n.text.trim().is_empty() && n.dim <= 0.0 && (n.mark is .None || is_dot(n))
+}
+/// Whether it is on a place, with nothing there to go round.
+fn is_dot(n: rolling.edit.Note) -> bool { n.w <= 0.0 && n.h <= 0.0 }
+
+fn tune_note(mut s: State, i: u64, name: str, x: f64) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    let n = s.edit.notes[i].clone()
+    if name == "size" { n.size = x }
+    if name == "dim" { n.dim = x }
+    if name == "mark" { n.mark = rolling.edit.MARKS[std.num.min(x.to_u64(), rolling.edit.MARKS.len() - 1)].1 }
+    if name == "auto" {
+        n.at_x = -1.0
+        n.at_y = -1.0
+    }
+    // What goes round a place has to have a size.
+    if is_dot(n) && (name == "mark" && !(n.mark is .None) || name == "dim" && x > 0.0) {
+        n.w = rolling.cli.ICON
+        n.h = rolling.cli.ICON
+        if name == "dim" { n.mark = .Circle }
+    }
+    if is_blank(n) {
+        warn(mut s, "With no words, no outline and nothing darkened there would be nothing to see.")
+        return
+    }
+    s.edit.notes[i] = n
+    settle(mut s)
+}

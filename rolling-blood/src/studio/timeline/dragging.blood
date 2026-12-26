@@ -275,15 +275,43 @@ fn drag_stop(
     go(mut s, stop_time(s, after, k))
 }
 
-/// Moves a zoom, a camera move, a title or a caption in `e`, or one end of it. Gives the second of the
+/// Moves what lies on top, or one end of it. It can go on over any clip, up to the ends of the video.
+fn drag_over(s: State, mut o: rolling.edit.Overlay, by: f64, wide: f32) -> Option<f64> {
+    let c = s.player[0].time
+    let all = c.over(o)
+    if all.is_empty() { return .None }
+    let from = all[0].from
+    if s.grab is .Whole {
+        let long = all[0].to - from
+        let at = held(landed(s, from + by, long, wide), 0.0, std.f64.max(0.0, c.seconds - long))
+        c.lay_over(mut o, at, long)
+        return .Some(at + 0.02)
+    }
+    let to = std.f64.max(all[0].to, all[all.len() - 1].to)
+    if s.grab is .Back {
+        let x = held(snapped(s, to + by, wide), std.f64.min(to, from + 0.2), c.seconds)
+        c.lay_over(mut o, from, x - from)
+        return .Some(x - 0.02)
+    }
+    let x = held(snapped(s, from + by, wide), 0.0, std.f64.max(from, to - 0.2))
+    c.lay_over(mut o, x, to - x)
+    .Some(x + 0.02)
+}
+
+/// Moves a zoom, a camera move, a title, a label or a caption in `e`, or one end of it. Gives the second of the
 /// video to show, or nothing when it isn't there to move.
 fn drag_span(s: State, mut e: rolling.edit.Edit, by: f64, wide: f32) -> Option<f64> {
     let c = s.player[0].time
+    if s.pick is .Overlay(i) {
+        if i >= e.overlays.len() { return .None }
+        return drag_over(s, mut e.overlays[i], by, wide)
+    }
     let was = match s.pick {
         .Zoom(i) => if i < e.zooms.len() { (e.zooms[i].start, e.zooms[i].end) } else { return .None }
         .Cam(i) => if i < e.cams.len() { (e.cams[i].start, e.cams[i].end) } else { return .None }
         .Title(i) => if i < e.titles.len() { (e.titles[i].start, e.titles[i].end) } else { return .None }
         .Caption(i) => if i < e.captions.len() { (e.captions[i].start, e.captions[i].end) } else { return .None }
+        .Note(i) => if i < e.notes.len() { (e.notes[i].start, e.notes[i].end) } else { return .None }
         _ => return .None
     }
     let .Some((from, to)) = c.ends(was.0, was.1) else { return .None }
@@ -318,6 +346,10 @@ fn drag_span(s: State, mut e: rolling.edit.Edit, by: f64, wide: f32) -> Option<f
         .Caption(i) => {
             e.captions[i].start = a
             e.captions[i].end = b
+        }
+        .Note(i) => {
+            e.notes[i].start = a
+            e.notes[i].end = b
         }
         _ => {}
     }

@@ -16,6 +16,7 @@ pub const FINE: u64 = 48000
 const STEP: u64 = 48
 
 /// One ear's filter, as the standard gives it for 48000 samples a second, and what it remembers.
+@derive(Copy)
 struct Ear { a: f64 = 0.0, b: f64 = 0.0, c: f64 = 0.0, d: f64 = 0.0 }
 
 fn Ear.hear(mut e: Ear, x: f64) -> f64 {

@@ -177,15 +177,6 @@ pub fn spread(known: Vec<f64>, seconds: f64) -> Vec<f64> {
 pub const LONGEST: u64 = 64
 pub const MOST_WORDS: u64 = 13
 
-/// The words of a line, whatever space is between them.
-pub fn words_of(text: str) -> Vec<str> {
-    let out: Vec<str> = []
-    for w in text.replace("\n", " ").replace("\t", " ").replace("\r", " ").split(" ") {
-        if !w.is_empty() { out.push(w.clone()) }
-    }
-    out
-}
-
 /// What ends a sentence.
 const ENDS: [str; 6] = [".", "!", "?", "。", "！", "？"]
 pub fn ends_sentence(word: str) -> bool {
@@ -292,7 +283,7 @@ fn pauses(word: str) -> bool {
 /// Splits a spoken line into captions of a readable length, breaking at sentences first. Each
 /// shows from just before its first word until just after its last.
 pub fn captions(text: str, spoken: Spoken, at: f64, place: str) -> Vec<rolling.track.Caption> {
-    let words = words_of(text)
+    let words = rolling.words.of(text)
     let beats = spoken.beats.clone()
     let glued: Vec<bool> = [false for _ in 0..words.len()]
     if beats.len() == words.len() {

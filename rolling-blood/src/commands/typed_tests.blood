@@ -115,10 +115,10 @@ test "scripts take several apps, sizes and looks" {
 }
 
 test "a few words are read as names and values" {
-    let all = rolling.script.said("left turn=20 path=\"0 left, 2 right\"  x='a b'")
+    let all = rolling.path.pieces("left turn=20 path=\"0 left, 2 right\"  x='a b'")
     assert [w.name.clone() for w in all] == ["", "turn", "path", "x"]
         && [w.value.clone() for w in all] == ["left", "20", "0 left, 2 right", "a b"]
-    assert rolling.script.said("").is_empty() && rolling.script.said("path=\"0 left").is_empty()
+    assert rolling.path.pieces("").is_empty() && rolling.path.pieces("path=\"0 left").is_empty()
 }
 
 test "orders are read as JSON and as plain words" {
@@ -169,7 +169,7 @@ test "help knows every command, and says when it doesn't know a word" {
         assert rolling.help.topic("shader-cuts").contains("  ${std.text.ascii_lower_str(j.0)} ")
         assert skill.PAGE.contains("`${std.text.ascii_lower_str(j.0)}`")
     }
-    for n in rolling.shade.cut_names() {
+    for n in rolling.look.cuts() {
         assert rolling.help.topic("cuts").contains("  ${n.1} ") && skill.PAGE.contains("`${n.1}`")
     }
     // Every page the skill sends an agent to is there.

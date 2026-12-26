@@ -1,35 +1,9 @@
 /// Where the camera looks and how the drawn pointer glides. Pure arithmetic, no graphics.
 namespace rolling.camera
 
-/// A stretch of the take the camera spends zoomed in.
-@derive(Copy, Show)
-pub struct Shot {
-    pub start: f64
-    pub end: f64
-}
-
-/// Shots closer together than this join, so the camera doesn't bob in and out.
-pub const JOIN: f64 = 1.6
-
-/// The camera moves in `lead` seconds before a click and stays `stay` seconds after it.
-pub fn shots(clicks: Vec<rolling.track.Click>, seconds: f64, lead: f64, stay: f64) -> Vec<Shot> {
-    let out: Vec<Shot> = []
-    for c in clicks {
-        let start = std.f64.max(0.0, c.t - lead)
-        let end = std.f64.min(seconds, c.t + stay)
-        let n = out.len()
-        if n > 0 && start - out[n - 1].end < JOIN {
-            out[n - 1].end = std.f64.max(out[n - 1].end, end)
-        } else {
-            out.push(Shot { start, end })
-        }
-    }
-    out
-}
-
-pub fn in_shot(shots: Vec<Shot>, t: f64) -> bool {
+pub fn in_shot(shots: Vec<rolling.track.Span>, t: f64) -> bool {
     for s in shots {
-        if s.start <= t && t < s.end { return true }
+        if s.from <= t && t < s.to { return true }
     }
     false
 }
@@ -39,8 +13,8 @@ pub const REST: f64 = 1.5
 pub const WAKE: f64 = 0.25
 
 /// The stretches when the pointer is worth drawing: while it moves or clicks, and just around that.
-pub fn awake(samples: Vec<rolling.track.Sample>) -> Vec<Shot> {
-    let out: Vec<Shot> = []
+pub fn awake(samples: Vec<rolling.track.Sample>) -> Vec<rolling.track.Span> {
+    let out: Vec<rolling.track.Span> = []
     let from_x: f64 = 0.0
     let from_y: f64 = 0.0
     for i in 0..samples.len() {
@@ -50,10 +24,10 @@ pub fn awake(samples: Vec<rolling.track.Sample>) -> Vec<Shot> {
         from_x = s.x
         from_y = s.y
         let n = out.len()
-        if n > 0 && s.t - WAKE <= out[n - 1].end {
-            out[n - 1].end = s.t + REST
+        if n > 0 && s.t - WAKE <= out[n - 1].to {
+            out[n - 1].to = s.t + REST
         } else {
-            out.push(Shot { start: s.t - WAKE, end: s.t + REST })
+            out.push(rolling.track.Span { from: s.t - WAKE, to: s.t + REST })
         }
     }
     out

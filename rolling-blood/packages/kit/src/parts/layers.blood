@@ -1,9 +1,13 @@
 /// What lies on the timeline: its layers, and the times over them.
 namespace kit
 
+/// How a layer is: chosen, put there by you, under the pointer, and with ends that can be dragged, which two
+/// marks say.
+@derive(Copy)
+pub struct Layer { pub on: bool = false, pub mine: bool = false, pub near: bool = false, pub bends: bool = true }
+
 /// Something on the timeline, in the colour of its kind. One that Rolling put there itself is fainter
 /// than one of your own, and the one that is chosen has the whole colour.
-/// `near` when the pointer is over it, and `bends` when its ends can be dragged, which two marks say.
 /// `said` is its whole name, however little of it `text` has room for.
 pub fn layer<Msg>(
     mut v: ui.View<Msg>,
@@ -11,22 +15,19 @@ pub fn layer<Msg>(
     said: str,
     text: str,
     tint: u64,
-    on: bool,
-    mine: bool,
-    near: bool,
-    bends: bool,
+    how: Layer,
     w: f32,
     h: f32,
     move msg: Msg,
 ) {
     v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
-        let k = ui.clamp01(v.spring("on", if on { 1.0 } else { 0.0 }, touch()))
+        let k = ui.clamp01(v.spring("on", if how.on { 1.0 } else { 0.0 }, touch()))
         let id = v.scope_id().child("press")
         let glow = std.f32.max(
-            lit(mut v, id, "lit"), ui.clamp01(v.spring("near", if near { 1.0 } else { 0.0 }, touch()))
+            lit(mut v, id, "lit"), ui.clamp01(v.spring("near", if how.near { 1.0 } else { 0.0 }, touch()))
         )
-        let deep: f32 = (if mine { 0.42 } else { 0.2 }) + glow * 0.12
-        let words = mix(if mine { INK } else { SOFT }, over(tint), k)
+        let deep: f32 = (if how.mine { 0.42 } else { 0.2 }) + glow * 0.12
+        let words = mix(if how.mine { INK } else { SOFT }, over(tint), k)
         // Only what is yours stands out. The rest is Rolling's own, and lies flat.
         ground(
             mut v,
@@ -35,14 +36,14 @@ pub fn layer<Msg>(
                 down: nothing()
                 edge: blend(mix(SHELL, tint, deep + 0.3), ink(INK), k)
                 words
-                raised: mine
+                raised: how.mine
                 much: 0.6
             },
             h,
             INNER,
         )
         press(mut v, "press", said, INNER, move msg)
-        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        v.describe(if how.on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
         v.row("name", ui.Box {
             h: .Fill, align: .Center, style: v.style(ui.Style { pad: ui.Insets.xy(CLEAR, 0.0), clip_children: true })
         }) { mut v =>
@@ -54,7 +55,7 @@ pub fn layer<Msg>(
             )
         }
         let shown = std.f32.max(glow, k)
-        if bends && shown > 0.01 && w > SLIM {
+        if how.bends && shown > 0.01 && w > SLIM {
             v.row("ends", ui.Box {
                 h: .Fill, align: .Center, style: v.style(ui.Style { pad: ui.Insets.xy(2.0, 0.0) })
             }) { mut v =>

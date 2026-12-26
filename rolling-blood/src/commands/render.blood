@@ -104,9 +104,7 @@ fn Words.shots(mut w: Words, to: str) -> Shots needs { std.sys.Env } fails { Usa
 /// Makes the pictures of a take that is edited like this, saved or not, and returns where they are.
 fn Shots.shoot(
     s: Shots, dir: str, track: rolling.track.Track, edit: rolling.edit.Edit, look: rolling.look.Look
-) -> Vec<str> needs {
-    rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
-} fails { Usage, rolling.export.Failed } {
+) -> Vec<str> needs { rolling.mac.C, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Usage, rolling.export.Failed } {
     let long = rolling.clock.of(track, edit, look).seconds
     let made: Vec<str> = []
     let moment = if s.at.is_empty() { 0.0 } else { ranged(s.at, "--frame", 0.0, long)? }
@@ -179,7 +177,7 @@ fn lines_in_time(
         let good = like > 0.5 && std.f64.abs(off) <= IN_TIME
         if !good { bad += 1 }
         out(
-            "${rolling.studio.clock(at)}\t${if like <= 0.5 { "not heard" } else if ms == 0 { "in time" } else if ms > 0 { "$ms ms late" } else { "${0 - ms} ms early" }}\t${l.text}",
+            "${rolling.numbers.clock(at)}\t${if like <= 0.5 { "not heard" } else if ms == 0 { "in time" } else if ms > 0 { "$ms ms late" } else { "${0 - ms} ms early" }}\t${l.text}",
         )
     }
     (n, bad)
@@ -276,7 +274,7 @@ fn lit(
             if how is .Right { continue }
             bad += 1
             out(
-                "${rolling.studio.clock(cap.start + cap.beats[k])}\tword ${k + 1} ${match how { .Dark => "isn't on screen when it is said", .Early => "lights too early", .Late => "lights too late", .Right => "" }}\t${cap.text}",
+                "${rolling.numbers.clock(cap.start + cap.beats[k])}\tword ${k + 1} ${match how { .Dark => "isn't on screen when it is said", .Early => "lights too early", .Late => "lights too late", .Right => "" }}\t${cap.text}",
             )
         }
     }

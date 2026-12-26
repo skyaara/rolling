@@ -40,6 +40,13 @@ test "a sheet shows every title, join, caption and click it has room for" {
     assert [m.what.clone() for m in picked(all, 3, 0, 569, 30)] == ["title 1", "clip 2", "clip 3"]
     // Only what is in the part that is asked for.
     assert [m.what.clone() for m in picked(all, 6, 300, 420, 30)].filter { w => !w.is_empty() } == ["clip 2", "caption"]
+    // Labels and what is laid on top are things to look at too.
+    e.notes = [rolling.edit.Note { start: 3.0, end: 4.0, text: "Here", x: 5.0, y: 5.0 }]
+    e.overlays = [rolling.edit.Overlay { start: 8.0, end: 9.0, file: "in-1.png", name: "a.png" }]
+    let more = moments(t, e, look, rolling.clock.of(t, e, look))
+    assert ["${m.n} ${m.what}" for m in more.filter { m => m.rank == 0 }] == [
+        "39 title 1", "105 note 1", "255 overlay 1"
+    ]
     look.captions = false
     assert !(moments(t, e, look, rolling.clock.of(t, e, look)).any { m => m.what == "caption" })
 }

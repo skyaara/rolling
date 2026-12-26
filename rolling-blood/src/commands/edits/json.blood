@@ -12,6 +12,8 @@ fn all_json(o: Open) -> str {
     parts.push("\"zooms\":${zooms_json(o, rows)},\"zooms_on_clicks\":${o.edit.auto}")
     parts.push("\"cameras\":${cameras_json(o, rows)}")
     parts.push("\"titles\":${titles_json(o, rows)}")
+    parts.push("\"notes\":${notes_json(o, rows)}")
+    parts.push("\"overlays\":${overlays_json(o, rows)}")
     parts.push("\"lines\":${lines_json(o, rows)}")
     parts.push("\"captions\":${captions_json(o, rows)}")
     parts.push("\"music\":${music_json(o, rows)}")
@@ -67,15 +69,42 @@ fn titles_json(o: Open, rows: Vec<Vec<u64>>) -> str {
     joined(some)
 }
 
+fn notes_json(o: Open, rows: Vec<Vec<u64>>) -> str {
+    let some: Vec<str> = []
+    for i in 0..o.edit.notes.len() {
+        let n = o.edit.notes[i].clone()
+        let all = o.time.shown(n.start, n.end)
+        some.push(
+            "{\"note\":${i + 1}${o.tag(rows, .Note, i)},\"from\":${when(all, false)},\"to\":${when(all, true)}${again(all)},\"text\":${text_of(n.text)},\"on\":${text_of(n.on)},\"box\":[${round2(n.x - n.w / 2.0)},${round2(n.y - n.h / 2.0)},${round2(n.w)},${round2(n.h)}],\"moves\":${n.path > 0},\"mark\":\"${picked_name(rolling.edit.MARKS, n.mark)}\",\"dim\":${round2(n.dim)},\"color\":\"${kit.hex_text(n.color)}\",\"size\":${rolling.look.short(n.size)},\"place\":${if n.is_placed() { "[${round2(n.at_x)},${round2(n.at_y)}]" } else { "\"auto\"" }}}",
+        )
+    }
+    joined(some)
+}
+
+fn overlays_json(o: Open, rows: Vec<Vec<u64>>) -> str {
+    let some: Vec<str> = []
+    for i in 0..o.edit.overlays.len() {
+        let p = o.edit.overlays[i].clone()
+        let all = o.time.over(p)
+        some.push(
+            "{\"overlay\":${i + 1}${o.tag(rows, .Overlay, i)},\"from\":${when(all, false)},\"to\":${when(all, true)}${again(all)},\"what\":\"${if p.kind is .Video { "video" } else { "picture" }}\",\"name\":${text_of(p.name)},\"file\":${text_of(p.file)}${if p.take.is_empty() { "" } else { ",\"recording\":${text_of(p.take)}" }},\"place\":[${round2(p.x)},${round2(p.y)}],\"size\":${rolling.look.short(p.size)}${if p.kind is .Video { ",\"seconds\":${round2(p.long)},\"volume\":${round2(p.level)}" } else { "" }}}",
+        )
+    }
+    joined(some)
+}
+
 fn lines_json(o: Open, rows: Vec<Vec<u64>>) -> str {
     let e = o.edit
     let t = o.time
     let some: Vec<str> = []
     for i in 0..e.lines.len() {
         let l = e.lines[i].clone()
+        let words = [
+            "{\"word\":${text_of(x.0)},\"at\":${round2(x.1)}}" for x in rolling.words.spoken(e, t, i)
+        ]
         let at = if rolling.words.heard_at(e, t, i) is .Some(x) { round2(x) } else { "null" }
         some.push(
-            "{\"say\":${i + 1}${o.tag(rows, .Line, i)},\"at\":$at,\"seconds\":${round2(l.seconds)},\"text\":${text_of(l.text)},\"voice\":${text_of(l.voice)}}",
+            "{\"say\":${i + 1}${o.tag(rows, .Line, i)},\"at\":$at,\"seconds\":${round2(l.seconds)},\"text\":${text_of(l.text)},\"voice\":${text_of(l.voice)},\"words\":${joined(words)}}",
         )
     }
     joined(some)

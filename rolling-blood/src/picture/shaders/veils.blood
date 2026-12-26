@@ -198,8 +198,6 @@ const ALL: [(str, str); 8] = [
     ("pixels", PIXELS), ("water", WATER), ("rush", RUSH), ("glitch", GLITCH)
 ]
 
-pub fn ids() -> Vec<str> { [s.0.clone() for s in ALL] }
-
 pub fn source(id: str) -> Option<str> {
     for s in ALL { if s.0 == id { return .Some(s.1.clone()) } }
     .None

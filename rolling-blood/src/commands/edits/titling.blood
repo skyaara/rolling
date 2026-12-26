@@ -3,7 +3,7 @@ namespace rolling.cli
 
 fn title(
     mut o: Open, mut w: Words
-) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { Usage, Oops, std.sys.IoError } {
+) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { Usage } {
     if w.has("clear") {
         o.edit.titles = []
     } else if numbered(mut w, "remove", o.edit.titles.len(), "title")? is .Some(i) {
@@ -40,7 +40,7 @@ fn put_title(mut t: rolling.edit.Title, mut w: Words, others: u64) fails { Usage
         if p == "random" {
             by_chance = true
         } else {
-            let (x, y) = pair(p)?
+            let (x, y) = pair(p, "0.8,0.2")?
             t.x = std.f64.clamp(x, 0.0, 1.0)
             t.y = std.f64.clamp(y, 0.0, 1.0)
         }
@@ -96,7 +96,7 @@ fn move_title(mut t: rolling.edit.Title, mut w: Words) fails { Usage } {
 }
 
 /// What it stands in and on: the space, a block of colour, a shader and its settings.
-fn back_title(mut t: rolling.edit.Title, mut w: Words) needs { std.sys.Env, std.sys.Fs } fails { Usage } {
+fn back_title(mut t: rolling.edit.Title, mut w: Words) needs { std.sys.Env } fails { Usage } {
     if w.take("space") is .Some(v) { t.space = is_on(v) }
     if w.take("behind") is .Some(v) { t.behind = is_on(v) }
     if w.take("block") is .Some(c) {
@@ -108,7 +108,7 @@ fn back_title(mut t: rolling.edit.Title, mut w: Words) needs { std.sys.Env, std.
     }
     if w.take("shader") is .Some(name) {
         t.tuned = []
-        t.shader = if !is_on(name) || name == "none" { "" } else { rolling.shade.known(full(name)) ?? "" }
+        t.shader = if !is_on(name) || name == "none" { "" } else { rolling.look.known_shader(full(name)) ?? "" }
         if t.shader.is_empty() && is_on(name) && name != "none" {
             fail Usage {
                 why: "There's no background called $name: rolling shaders lists them, and a .wgsl file's path works too."

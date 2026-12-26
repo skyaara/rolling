@@ -214,7 +214,7 @@ fn sharpened(
 
 /// Puts up the pill that says what is being filmed, and has the plan leave it out of the picture.
 /// It takes itself down when filming is over.
-fn afloat(
+priv fn afloat(
     mut plan: rolling.capture.Plan, driven: bool, unseen: bool, border: bool
 ) needs { rolling.mac.C, std.sys.Process, std.Unsafe } {
     // What is filmed on a hidden display is in nobody's way.

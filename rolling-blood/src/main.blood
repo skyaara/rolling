@@ -64,6 +64,7 @@ pub fn main() -> u8 {
             }
             rolling.waiting.watch()
             let w = rolling.cli.read(rest)?
+            w.status = status.clone()
             if draws(verb, w) { rolling.fonts.ready(rolling.cli.home()) }
             if w.has("help") {
                 std.sys.Stdio.write_out(rolling.help.topic(verb))?
@@ -212,7 +213,7 @@ fn command(verb: str, mut w: rolling.cli.Words, status: str) needs {
         "skill" => rolling.cli.skill(mut w)?
         _ if rolling.cli.is_edit(verb) => rolling.cli.change_one(verb, mut w)?
         _ => fail rolling.cli.Usage {
-            why: "There's no command called $verb.${rolling.cli.nearly(verb, rolling.help.commands(), "")} `rolling help` lists them."
+            why: "There's no command called $verb.${rolling.numbers.nearly(verb, rolling.help.commands(), "")} `rolling help` lists them."
         }
     }
 }
@@ -262,7 +263,7 @@ fn draws(verb: str, w: rolling.cli.Words) -> bool {
     if verb == "edit" && w.values.len() < 2 && !(w.options.any { o => o.0 == "do" }) { return false }
     let plain: Vec<str> = [
         "windows", "displays", "elements", "stop", "status", "mark", "list", "ls", "rename", "mv", "delete", "rm", "folder", "recover", "clean", "settings", "undo", "redo", "timeline"
-        "cut", "split", "merge", "add", "zoom", "track", "camera", "title", "caption", "say", "music", "beat", "look", "change", "clip", "move", "copy", "remove", "voices", "key", "shader", "shaders"
+        "cut", "split", "merge", "add", "zoom", "track", "camera", "title", "note", "caption", "say", "music", "beat", "look", "change", "clip", "move", "copy", "remove", "voices", "key", "shader", "shaders"
         "preset", "presets", "install-cli", "uninstall-cli", "update", "skill"
     ]
     !plain.contains(verb)

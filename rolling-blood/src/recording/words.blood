@@ -1,12 +1,21 @@
-/// What is said in a take: adding lines, saying them again, and subtitles beside the video.
+/// What is said in a take and the captions that go with it: where each is, moving them, and subtitles beside the video.
 namespace rolling.words
+
+/// The words of a line, whatever space is between them.
+pub fn of(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in text.replace("\n", " ").replace("\t", " ").replace("\r", " ").split(" ") {
+        if !w.is_empty() { out.push(w.clone()) }
+    }
+    out
+}
 
 /// A line's own captions are the ones that start with it, before the next line.
 fn is_of(c: rolling.track.Caption, l: rolling.track.Line) -> bool {
     !c.beats.is_empty()
         && c.start >= l.t - 0.15
         && c.start < l.t + std.f64.max(0.2, l.seconds)
-        && std.text.join(rolling.voice.words_of(l.text), " ").contains(c.text)
+        && std.text.join(of(l.text), " ").contains(c.text)
 }
 
 /// Whether a caption belongs to one of these lines. The rest are ones somebody wrote, or heard in the sound.
@@ -61,6 +70,21 @@ pub fn heard_at(e: rolling.edit.Edit, time: rolling.clock.Clock, i: u64) -> Opti
     for h in heard(e, time) { if h.0 == i { return .Some(h.1) } }
     // One that has no sound yet is waited for by no other.
     if i < e.lines.len() && begins(time, e.lines[i].t) { .Some(time.video(e.lines[i].t)) } else { .None }
+}
+
+/// When each word of a line is said in the video, as its captions have it: what it is and when. None when that isn't
+/// known, or when the line isn't heard.
+pub fn spoken(e: rolling.edit.Edit, time: rolling.clock.Clock, i: u64) -> Vec<(str, f64)> {
+    let out: Vec<(str, f64)> = []
+    let .Some(at) = heard_at(e, time, i) else { return out }
+    let l = e.lines[i].clone()
+    for c in e.captions {
+        if !is_of(c, l) { continue }
+        let words = of(c.text)
+        if words.len() != c.beats.len() { continue }
+        for k in 0..words.len() { out.push((words[k].clone(), at + c.start - l.t + c.beats[k])) }
+    }
+    out
 }
 
 /// The captions as they are in the video, in its own time. A line's own go with its voice, which is never
@@ -135,22 +159,9 @@ pub fn free_at(lines: Vec<rolling.track.Line>, t: f64, long: f64) -> f64 {
     at
 }
 
-/// Speaks a line and puts it in at `t`.
-pub fn add(
-    dir: str, mut e: rolling.edit.Edit, text: str, t: f64, voice: str, pace: f64, place: str = ""
-) needs { std.sys.Env, rolling.mac.C, std.sys.Fs, std.Unsafe } fails { rolling.voice.Mute } {
-    let v = rolling.voice.find(voice)?
-    let file = rolling.voice.fresh(dir)
-    errdefer std.sys.Fs.remove(std.path.join(dir, file)) ?? ()
-    let s = rolling.voice.speak(text, v, pace, std.path.join(dir, file))?
-    e.lines.push(rolling.track.Line { t, text: text.clone(), voice: v.id.clone(), file, seconds: s.seconds })
-    for c in rolling.voice.captions(text, s, t, place) { e.captions.push(c.clone()) }
-    order(mut e)
-    resettle(mut e)
-}
-
-/// Keeps lines clear of each other, and their captions with them.
+/// Puts lines and captions in order, and keeps lines clear of each other with their captions beside them.
 pub fn resettle(mut e: rolling.edit.Edit) {
+    order(mut e)
     let was = e.lines.clone()
     spread(mut e.lines)
     for i in 0..was.len() {
@@ -167,35 +178,9 @@ pub fn resettle(mut e: rolling.edit.Edit) {
 }
 
 /// Where a line's captions were put, when that isn't with the rest.
-fn place_of(captions: Vec<rolling.track.Caption>, l: rolling.track.Line) -> str {
+pub fn place_of(captions: Vec<rolling.track.Caption>, l: rolling.track.Line) -> str {
     for c in captions { if is_of(c, l) { return c.place.clone() } }
     ""
-}
-
-/// Says every line again in another voice. Each keeps its place unless the one before now runs into it.
-pub fn revoice(
-    dir: str, mut e: rolling.edit.Edit, voice: str, pace: f64
-) needs { std.sys.Env, rolling.mac.C, std.sys.Fs, std.Unsafe } fails { rolling.voice.Mute } {
-    let lines = e.lines.clone()
-    let captions = e.captions.clone()
-    for l in lines { captions = without(captions, l) }
-    let fresh = e.clone()
-    fresh.lines = []
-    fresh.captions = captions
-    for l in lines { add(dir, mut fresh, l.text, l.t, voice, pace, place_of(e.captions, l))? }
-    e = fresh
-}
-
-/// Changes what one line says, or takes it out when nothing is left of it.
-pub fn reword(
-    dir: str, mut e: rolling.edit.Edit, i: u64, text: str, pace: f64, voice: str = "", put: str = ""
-) needs { std.sys.Env, rolling.mac.C, std.sys.Fs, std.Unsafe } fails { rolling.voice.Mute } {
-    let l = e.lines[i].clone()
-    let place = if put.is_empty() { place_of(e.captions, l) } else { put }
-    drop(mut e, i)
-    if !text.trim().is_empty() {
-        add(dir, mut e, text.trim(), l.t, if voice.is_empty() { l.voice } else { voice }, pace, place)?
-    }
 }
 
 /// Moves a line, and the captions that go with it, to start at `t`.

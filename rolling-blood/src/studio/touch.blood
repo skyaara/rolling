@@ -48,11 +48,17 @@ fn line_place(mut s: State, k: u64) needs { rolling.mac.C, std.sys.Fs, std.Unsaf
 /// Goes to where a title is all there, unless it is on the stage already.
 fn show_title(mut s: State, i: u64) needs { rolling.mac.C } {
     if s.player.is_empty() || i >= s.edit.titles.len() { return }
-    let at = s.player[0].time.shown(s.edit.titles[i].start, s.edit.titles[i].end)
+    show_all_of(mut s, s.player[0].time.shown(s.edit.titles[i].start, s.edit.titles[i].end))
+}
+fn show_all_of(mut s: State, at: Vec<rolling.track.Span>) needs { rolling.mac.C } {
     if at.is_empty() { return }
     let long = at[0].to - at[0].from
     if s.at >= at[0].from + std.f64.min(0.5, long / 2.0) && s.at < at[0].to - 0.3 { return }
     go(mut s, at[0].from + std.f64.min(0.7, long / 2.0))
+}
+/// The same for a label, or what lies on top, once it is chosen.
+fn show_whole(mut s: State) needs { rolling.mac.C } {
+    show_all_of(mut s, [rolling.track.Span { from: b.from, to: b.to } for b in s.blocks if b.pick == s.pick])
 }
 
 /// Chooses something on the timeline and goes to it.
@@ -64,6 +70,8 @@ fn take(mut s: State, p: Pick) needs { rolling.mac.C } {
         .Clip(i) => if i < s.spans.len() { go(mut s, s.spans[i].from + 0.001) }
         .Cam(i) => show_cam(mut s, i)
         .Title(i) => show_title(mut s, i)
+        .Note(_) => show_whole(mut s)
+        .Overlay(_) => show_whole(mut s)
         .Line(i) => type_in(mut s, .Line(i))
         .Caption(i) => type_in(mut s, .Caption(i))
         .Auto(i) => if i < s.autos.len() { go_moment(mut s, s.autos[i].start) }
@@ -77,23 +85,57 @@ fn take(mut s: State, p: Pick) needs { rolling.mac.C } {
     }
 }
 
-/// A press on the video, and what it does as it moves: takes hold of a title, points a zoom, places
-/// captions or takes the camera round. Anything else plays it.
-fn on_stage(mut s: State, x: f64, y: f64, clicks: u32) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+/// `x`, held a little by the middle of the picture.
+fn middling(x: f64) -> f64 {
+    let to = std.f64.clamp(x, 0.0, 1.0)
+    if std.f64.abs(to - 0.5) < 0.012 { 0.5 } else { to }
+}
+
+/// Takes hold of the title, the label or the picture on top that is under a press, the nearest first.
+fn take_hold(mut s: State, x: f64, y: f64, clicks: u32) -> bool needs { rolling.mac.C, std.Unsafe } {
+    if s.playing { return false }
+    if s.player[0].title_at(x, y) is .Some(i) {
+        s.staged = .Title(i)
+        s.stage_was = rolling.mac.Point { x: s.edit.titles[i].x, y: s.edit.titles[i].y }
+        s.pick = .Title(i)
+        s.right = true
+        if clicks >= 2 { type_in(mut s, .Title(i)) }
+        return true
+    }
+    if s.player[0].note_at(x, y) is .Some(i) {
+        let (px, py) = s.player[0].note_place(i) ?? (x, y)
+        s.staged = .Label(i)
+        s.stage_was = rolling.mac.Point { x: px, y: py }
+        s.pick = .Note(i)
+        s.right = true
+        if clicks >= 2 { type_in(mut s, .Label(i)) }
+        return true
+    }
+    if s.player[0].overlay_at(x, y) is .Some(i) {
+        s.staged = .Overlay(i)
+        s.stage_was = rolling.mac.Point { x: s.edit.overlays[i].x, y: s.edit.overlays[i].y }
+        s.pick = .Overlay(i)
+        s.right = true
+        return true
+    }
+    false
+}
+
+/// A press on the video, and what it does as it moves: says what a label is on, takes hold of what lies on
+/// the video, points a zoom, places captions or takes the camera round. Anything else plays it.
+fn on_stage(
+    mut s: State, x: f64, y: f64, clicks: u32
+) needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.Unsafe } {
     if s.player.is_empty() { return }
     if clicks > 0 {
+        if land(mut s, x, y) { return }
         s.staging = true
         s.stage_moved = false
         s.stage_x = x
         s.stage_y = y
         s.typing = .Nothing
-        let on_title = if s.playing { Option<u64>.None } else { s.player[0].title_at(x, y) }
-        if on_title is .Some(i) {
-            s.staged = .Title(i)
-            s.stage_was = rolling.mac.Point { x: s.edit.titles[i].x, y: s.edit.titles[i].y }
-            s.pick = .Title(i)
-            s.right = true
-            if clicks >= 2 { type_in(mut s, .Title(i)) }
+        if take_hold(mut s, x, y, clicks) {
+            s.aside = .Nothing
         } else if spot(mut s, x, y) || place_captions(mut s, x, y) {
             s.staged = .Spot
         } else if s.tab is .Camera && s.right {
@@ -106,14 +148,24 @@ fn on_stage(mut s: State, x: f64, y: f64, clicks: u32) needs { rolling.mac.C, st
     }
     if !s.stage_moved && std.f64.hypot(x - s.stage_x, y - s.stage_y) < 0.006 { return }
     s.stage_moved = true
+    let (tx, ty) = (middling(s.stage_was.x + x - s.stage_x), middling(s.stage_was.y + y - s.stage_y))
     match s.staged {
         .Title(i) => if i < s.edit.titles.len() {
             remember(mut s, "place title $i")
-            // The middle of the picture holds on to it a little.
-            let tx = std.f64.clamp(s.stage_was.x + x - s.stage_x, 0.0, 1.0)
-            let ty = std.f64.clamp(s.stage_was.y + y - s.stage_y, 0.0, 1.0)
-            s.edit.titles[i].x = if std.f64.abs(tx - 0.5) < 0.012 { 0.5 } else { tx }
-            s.edit.titles[i].y = if std.f64.abs(ty - 0.5) < 0.012 { 0.5 } else { ty }
+            s.edit.titles[i].x = tx
+            s.edit.titles[i].y = ty
+            settle(mut s)
+        }
+        .Label(i) => if i < s.edit.notes.len() {
+            remember(mut s, "place label $i")
+            s.edit.notes[i].at_x = tx
+            s.edit.notes[i].at_y = ty
+            settle(mut s)
+        }
+        .Overlay(i) => if i < s.edit.overlays.len() {
+            remember(mut s, "place overlay $i")
+            s.edit.overlays[i].x = tx
+            s.edit.overlays[i].y = ty
             settle(mut s)
         }
         .Camera => orbit(mut s, x - s.stage_x, y - s.stage_y, true, false)

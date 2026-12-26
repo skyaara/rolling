@@ -1,0 +1,66 @@
+/// What keeps the folders in order: each builds on the ones before it and knows nothing of those after.
+namespace rolling
+
+/// From the bottom up. `main.blood` is over them all.
+const FOLDERS: [str; 8] = ["recording", "system", "sound", "picture", "filming", "scripts", "commands", "studio"]
+
+struct File { at: u64, name: str, space: str, text: str }
+
+/// Reads what is in a folder and in those within it, tests left out.
+fn gather(dir: str, at: u64, mut out: Vec<File>) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    for e in std.sys.Fs.list(dir)? {
+        let path = "$dir/${e.name}"
+        if !e.name.contains(".") {
+            gather(path, at, mut out)?
+            continue
+        }
+        if !e.name.ends_with(".blood") || e.name.ends_with("_tests.blood") { continue }
+        let file = File { at, name: e.name.clone(), space: "", text: "" }
+        for l in std.sys.Fs.read_text(path)?.lines() {
+            if l.starts_with("namespace ") { file.space = l[10..l.len()].trim().clone() }
+            if !l.trim().starts_with("//") { file.text.push("$l\n") }
+        }
+        out.push(file)
+    }
+}
+
+fn has(all: [str], one: str) -> bool {
+    for x in all { if x == one { return true } }
+    false
+}
+
+/// Whether a file speaks of a namespace by its full name.
+fn uses(text: str, space: str) -> bool {
+    let from: u64 = 0
+    loop {
+        let i = text.find_from("$space.", from) catch { NotFound { .. } => return false }
+        let before = if i == 0 { ' ' } else { text.byte(i - 1) }
+        if !(before >= 'a' && before <= 'z' || before == '_' || before == '.') { return true }
+        from = i + 1
+    }
+}
+
+test "no folder uses one that is over it" {
+    provide { std.sys.Host } {
+        let files: Vec<File> = []
+        for i in 0..FOLDERS.len() { gather("src/${FOLDERS[i]}", i, mut files)? }
+        assert files.len() > 200
+        // Every folder the app is in has its place in the order.
+        for e in std.sys.Fs.list("src")? {
+            assert e.name.contains(".") || e.name == "proofs" || has(FOLDERS, e.name)
+        }
+        let homes: Map<str, u64> = Map.new()
+        for f in files {
+            // A namespace is all in one folder.
+            assert (homes.lookup(f.space) ?? f.at) == f.at
+            homes.insert(f.space.clone(), f.at)
+        }
+        for f in files {
+            for space in homes.keys_view() {
+                let is_over = (homes.lookup(space) ?? 0) > f.at && uses(f.text, space)
+                if is_over { let _ = dbg("${f.name} uses $space, which is over it") }
+                assert !is_over
+            }
+        }
+    }
+}

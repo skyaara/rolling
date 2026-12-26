@@ -219,14 +219,18 @@ pub fn choice<Msg: std.Clone>(
                 opener_of(
                     mut v,
                     key,
-                    if name.is_empty() { key } else { name },
-                    if at < names.len() { names[at].clone() } else { "Choose" },
+                    Told {
+                        name: if name.is_empty() { key.clone() } else { name.clone() }
+                        shown: if at < names.len() { names[at].clone() } else { "Choose" }
+                    },
                     w,
                     r.open,
                     move menu,
                     hang,
                 )
-            } else { segments(mut v, key, if name.is_empty() { key } else { name }, names, at, w, pick) }
+            } else {
+                segments(mut v, key, if name.is_empty() { key.clone() } else { name.clone() }, names, at, w, pick)
+            }
         }
     }
 }

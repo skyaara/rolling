@@ -1,0 +1,55 @@
+/// Pictures, videos and sound files from elsewhere, copied into a take.
+namespace rolling.brought
+
+@derive(Show)
+pub struct Unusable { pub why: str }
+
+/// Something put in a take from elsewhere: what it is called there, its name in the folder, and
+/// how long it lasts.
+@derive(Copy)
+pub enum Stuff { Picture, Video, Sound }
+pub struct Brought { pub kind: Stuff, pub file: str, pub name: str, pub seconds: f64 }
+
+/// Copies a picture, video or sound file into a take, so the take has all it needs with it.
+pub fn into(dir: str, path: str) -> Brought needs { rolling.mac.C, std.sys.Fs, std.Unsafe } fails { Unusable } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let name = std.path.file_name(path) ?? path.clone()
+    let size = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => fail Unusable { why: "Couldn't open $name." } }
+    let kind: Stuff = .Picture
+    let seconds: f64 = 0.0
+    if rolling.take.is_picture(path) {
+        if rolling.image.upright(path).raw == 0 { fail Unusable { why: "$name isn't a picture that can be opened." } }
+    } else {
+        let (seen, heard) = rolling.sound.holds(path)
+        seconds = rolling.sound.length(path)
+        if !seen && !heard || seconds < 0.05 {
+            fail Unusable { why: "Rolling can't use $name. Choose a picture, a video or a sound file." }
+        }
+        kind = if seen { .Video } else { .Sound }
+    }
+    let room = rolling.mac.free(dir)
+    if room >= 0.0 && room < size.len.to_f64() + 300_000_000.0 {
+        fail Unusable { why: "There isn't room on the disk for $name." }
+    }
+    // On the same disk this takes no more room.
+    let files = rolling.mac.C.get(rolling.mac.C.class(c"NSFileManager"), rolling.mac.C.sel(c"defaultManager"))
+    let file = ""
+    for _ in 0..50 {
+        let name = rolling.take.fresh(dir, rolling.take.ending(path))
+        if rolling.mac.C.copied(
+            files,
+            rolling.mac.C.sel(c"copyItemAtPath:toPath:error:"),
+            rolling.mac.string(path),
+            rolling.mac.string(std.path.join(dir, name)),
+            0,
+        ) {
+            file = name
+            break
+        }
+        // Something else may have put a file there in between, and then the next name is tried.
+        if !(std.sys.Fs.exists(std.path.join(dir, name)) ?? false) { break }
+    }
+    if file.is_empty() { fail Unusable { why: "Couldn't copy $name into the recording." } }
+    Brought { kind: move kind, file, name, seconds }
+}

@@ -108,6 +108,7 @@ fn refresh_clip(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.sys.Process
 fn have_changed(
     mut s: State, words: Vec<str>, saying: str, said: str
 ) needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    unaim(mut s)
     keep(mut s)
     s.changes_in = s.chosen.clone()
     std.sys.write_text(change_file(s), "") ?? ()
@@ -132,7 +133,14 @@ fn hear_changer(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
     std.sys.Fs.remove(change_file(s)) ?? ()
     if job.worked() {
         tell(mut s, s.changing.clone(), "")
+        // Done, with something to know about it. How to change it from a terminal is of no use here.
+        if word.starts_with("~") {
+            s.note.text = word[1..word.find(" `rolling ") ?? word.len()].clone()
+            s.note.until = s.now + 12.0
+        }
     } else {
+        s.due = .Nothing
+        s.again = false
         blame(
             mut s,
             if word.starts_with("!") {

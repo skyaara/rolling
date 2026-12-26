@@ -3,7 +3,7 @@ namespace rolling.studio
 
 /// The shaders to pick from, by what to call them and their written names: Rolling's, then yours.
 fn shaders(s: State, over: bool) -> Vec<(str, str)> {
-    let all = if over { rolling.shade.over_names() } else { rolling.shade.names() }
+    let all = if over { rolling.look.effects() } else { rolling.look.shaders() }
     for o in s.own {
         if o.1 == (if over { rolling.shade.Part.Over } else { rolling.shade.Part.Ground }) {
             let name = rolling.library.file_name(o.0)
@@ -15,7 +15,7 @@ fn shaders(s: State, over: bool) -> Vec<(str, str)> {
 
 /// The shaders a clip can come in with, the same way. `id` is there too, wherever its file is.
 fn cuts(s: State, id: str) -> Vec<(str, str)> {
-    let all = rolling.shade.cut_names()
+    let all = rolling.look.cuts()
     let files: Vec<str> = []
     for o in s.own { if o.1 is .Cut { files.push(o.0.clone()) } }
     if id.contains("/") && !files.contains(id) { files.push(id.clone()) }

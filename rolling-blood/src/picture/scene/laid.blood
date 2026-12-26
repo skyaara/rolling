@@ -1,0 +1,178 @@
+/// Pictures and videos laid over the picture for a while, with round corners and a soft shadow.
+namespace rolling.scene
+
+/// How long one takes to come and to go.
+const LAID_IN: motion.Spring = motion.Spring { duration: 0.42, bounce: 0.12 }
+const LAID_OUT: f64 = 0.24
+
+/// How tall one is drawn at most, in pixels.
+const MOST: f64 = 8192.0
+
+/// What an overlay is made of, worked out once: its picture when it keeps still, the shape a video is cut to, and its
+/// shadow, which starts `room` further out on every side.
+@derive(Copy)
+struct Laid { still: rolling.mac.Obj, mask: rolling.mac.Obj, shadow: rolling.mac.Obj, room: f64, w: f64, h: f64 }
+
+/// What tells overlays apart that are made of the same.
+fn rolling.edit.Overlay.made_as(o: rolling.edit.Overlay) -> str { "${o.file} ${o.size}" }
+
+fn Laid.close(p: Laid) needs { rolling.mac.C } {
+    for o in [p.still, p.mask, p.shadow] { if o.raw != 0 { rolling.mac.C.release(o) } }
+}
+
+/// A picture worked out now and kept, `w` by `h` pixels from its bottom left.
+fn Scene.kept(
+    s: Scene, i: rolling.mac.Obj, w: f64, h: f64
+) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } {
+    let b = new_buffer(std.f64.max(1.0, w).to_u64(), std.f64.max(1.0, h).to_u64())
+    if b.raw == 0 { return b }
+    paint_with(s.context, s.space, i, b, w, h)
+    let now = rolling.mac.C.retain(rolling.image.from_buffer(b))
+    rolling.mac.C.cf_release(b)
+    now
+}
+
+/// A picture `e` in size made exactly `w` by `h`.
+fn sized(i: rolling.mac.Obj, e: rolling.mac.Rect, w: f64, h: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let k = w / std.f64.max(1.0, e.w)
+    // Made much smaller, fine lines would be left out here and there.
+    let out = if k < 0.7 { rolling.image.resized(i, k) } else { rolling.image.place(i, k, 0.0, 0.0) }
+    rolling.image.crop(out, 0.0, 0.0, w, h)
+}
+
+/// What overlay `k` is made of, for one whose picture is `e` in size.
+fn Scene.laying(
+    mut s: Scene, k: u64, i: rolling.mac.Obj, e: rolling.mac.Rect
+) -> Laid needs { rolling.mac.C, std.Unsafe } {
+    let o = s.overlays[k].clone()
+    let name = o.made_as()
+    for l in s.laid { if l.0 == name { return l.1 } }
+    let w = std.f64.max(2.0, std.f64.round(o.size * s.w))
+    let h = std.f64.max(2.0, std.f64.round(w * e.h / std.f64.max(1.0, e.w)))
+    // A picture of a long page would be larger than the graphics card can take.
+    if h > MOST {
+        w = std.f64.max(2.0, std.f64.round(w * MOST / h))
+        h = MOST
+    }
+    let round = std.f64.min(s.look.corners * s.stage.scale, std.f64.min(w, h) * 0.12)
+    let white = kit.rgb(0xFFFFFF)
+    let mask = rolling.image.block(0.0, 0.0, w, h, round, white)
+    let still = o.kind is .Picture
+    let whole = if still {
+        rolling.image.masked(sized(i, e, w, h), rolling.image.empty(), mask)
+    } else { mask }
+    // Its shadow has its own shape: a logo with nothing behind it casts that of the logo.
+    let soft = s.h * 0.018
+    let room = std.f64.ceil(soft * 3.0)
+    let shadow = rolling.mac.NIL
+    if s.look.shadow > 0.0 {
+        let fall = rolling.image.softened(rolling.image.silhouette(whole, std.f64.min(1.0, s.look.shadow)), soft)
+        shadow = s.kept(
+            rolling.image.place(fall, 1.0, room, room), w + room * 2.0, h + room * 2.0
+        )
+    }
+    let out = Laid {
+        still: if still { s.kept(whole, w, h) } else { rolling.mac.NIL }
+        mask: if still { rolling.mac.NIL } else { s.kept(mask, w, h) }
+        shadow
+        room
+        w
+        h
+    }
+    // Being dragged larger or smaller leaves many behind that nothing uses any more.
+    if s.laid.len() > 12 {
+        let kept: Vec<(str, Laid)> = []
+        for l in s.laid {
+            if s.overlays.any({ x => x.made_as() == l.0 }) { kept.push(l.clone()) } else { l.1.close() }
+        }
+        s.laid = kept
+    }
+    s.laid.push((name, out))
+    out
+}
+
+/// How far into an overlay's own file the video is at `t`, how long it has been up and how long it has left.
+fn over_at(time: rolling.clock.Clock, o: rolling.edit.Overlay, t: f64) -> Option<(f64, f64, f64)> {
+    let gone: f64 = 0.0
+    for x in time.over(o) {
+        if t >= x.from - 0.0005 && t < x.to {
+            return .Some((gone + std.f64.max(0.0, t - x.from), t - x.from, x.to - t))
+        }
+        gone += x.to - x.from
+    }
+    .None
+}
+
+/// Lays the overlays showing on frame `i` over it.
+fn Scene.covered(
+    mut s: Scene, i: u64, at: f64, under: rolling.mac.Obj, mut shelf: rolling.reel.Shelf
+) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } fails { rolling.reel.Unreadable } {
+    if s.overlays.is_empty() { return under }
+    let t = i.to_f64() / s.look.fps.to_f64()
+    let drawn = under
+    let some = false
+    for k in 0..s.overlays.len() {
+        let o = s.overlays[k].clone()
+        if o.lasts <= 0.0 && (at < o.start || at >= o.end) { continue }
+        let .Some((into, age, left)) = over_at(s.time, o, t) else { continue }
+        let picture = shelf.laid(o, s.names[k], into)?
+        let e = rolling.image.extent(picture)
+        let p = s.laying(k, picture, e)
+        let shown = std.f64.smoothstep(0.0, 0.16, age + 0.02) * std.f64.smoothstep(0.0, LAID_OUT, left)
+        let size = motion.sample(LAID_IN, 0.92, 0.0, 1.0, age.to_f32()).x.to_f64()
+        let x = o.x * s.w - p.w / 2.0 * size
+        let y = s.h - o.y * s.h - p.h / 2.0 * size
+        let one = if p.still.raw != 0 { p.still } else {
+            rolling.image.masked(sized(picture, e, p.w, p.h), rolling.image.empty(), p.mask)
+        }
+        let whole = rolling.image.place(one, size, x, y)
+        if p.shadow.raw != 0 {
+            let fall = rolling.image.place(p.shadow, size, x - p.room * size, y - (p.room + s.h * 0.008) * size)
+            whole = rolling.image.over(whole, fall)
+        }
+        drawn = rolling.image.over(if shown < 0.99 { rolling.image.fade(whole, shown) } else { whole }, drawn)
+        some = true
+    }
+    if some { rolling.image.crop(drawn, 0.0, 0.0, s.w, s.h) } else { drawn }
+}
+
+/// Whether the videos laid over frame `i` can be drawn without waiting for any.
+fn Scene.has_laid(
+    s: Scene, i: u64, playing: bool, mut shelf: rolling.reel.Shelf
+) -> bool needs { rolling.mac.C, std.Unsafe } {
+    let t = i.to_f64() / s.look.fps.to_f64()
+    let all = true
+    for k in 0..s.overlays.len() {
+        if !(s.overlays[k].kind is .Video) { continue }
+        // Each is asked, so that all of them are on their way at once.
+        if over_at(s.time, s.overlays[k], t) is .Some((into, _, _)) {
+            if !shelf.has_laid(s.names[k], into, playing) { all = false }
+        }
+    }
+    all
+}
+
+/// The overlay under a point of frame `n`, given as shares of its size, the top one first.
+pub fn Scene.overlay_at(s: Scene, n: u64, x: f64, y: f64) -> Option<u64> {
+    let t = std.num.min(n, s.views.len() - 1).to_f64() / s.look.fps.to_f64()
+    for j in 0..s.overlays.len() {
+        let k = s.overlays.len() - 1 - j
+        let o = s.overlays[k].clone()
+        if over_at(s.time, o, t).is_none() { continue }
+        for l in s.laid {
+            if l.0 == o.made_as()
+                    && std.f64.abs(x - o.x) * s.w < l.1.w / 2.0
+                    && std.f64.abs(y - o.y) * s.h < l.1.h / 2.0 {
+                return .Some(k)
+            }
+        }
+    }
+    .None
+}
+
+/// Takes on other overlays.
+fn Scene.relay(mut s: Scene, overlays: Vec<rolling.edit.Overlay>) {
+    if s.overlays == overlays { return }
+    s.overlays = overlays.clone()
+    s.names = rolling.edit.readers(overlays)
+}

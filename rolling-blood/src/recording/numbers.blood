@@ -1,4 +1,4 @@
-/// Numbers as people write them, and in order.
+/// Numbers and moments as people write them, and which of two comes first or is closer.
 namespace rolling.numbers
 
 /// Past anything a time, a place or a size can be, and well inside what a whole number holds.
@@ -15,4 +15,40 @@ pub fn parse(s: str) -> f64 fails { std.Malformed } {
 /// Which of two times or places comes first, for sorting.
 pub fn sooner(a: f64, b: f64) -> std.Ordering {
     if a < b { .Less } else if a > b { .Greater } else { .Equal }
+}
+
+/// How many letters have to change to make one word the other.
+pub fn apart(a: str, b: str) -> u64 {
+    let row: Vec<u64> = [i for i in 0..b.len() + 1]
+    for i in 0..a.len() {
+        let last = row[0]
+        row[0] = i + 1
+        for k in 0..b.len() {
+            let was = row[k + 1]
+            row[k + 1] = if a.byte(i) == b.byte(k) { last } else { 1 + std.num.min(last, std.num.min(row[k], was)) }
+            last = was
+        }
+    }
+    row[b.len()]
+}
+
+/// Seconds as minutes and seconds: `1:05`.
+pub fn clock(seconds: f64) -> str {
+    let s = std.f64.max(0.0, seconds).to_u64()
+    let tail = s % 60
+    if tail < 10 { "${s / 60}:0$tail" } else { "${s / 60}:$tail" }
+}
+
+/// " Did you mean X?" when one of some words is close to what was typed, or nothing.
+pub fn nearly(typed: str, all: Vec<str>, lead: str) -> str {
+    let best = if typed.len() < 4 { 2u64 } else { 3 }
+    let word = ""
+    for a in all {
+        let n = apart(typed, a)
+        if n < best {
+            best = n
+            word = a.clone()
+        }
+    }
+    if word.is_empty() { "" } else { " Did you mean $lead$word?" }
 }

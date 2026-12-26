@@ -207,7 +207,9 @@ fn given(s: rolling.script.Step, carry: bool) -> f64 {
 }
 
 /// Moves the pointer on towards where it goes, with the button down if it is to `carry` something.
-fn glide(mut s: Stage, mut a: Act, carry: bool, fresh: bool, age: f64) -> bool needs { rolling.mac.C, std.Unsafe } {
+priv fn glide(
+    mut s: Stage, mut a: Act, carry: bool, fresh: bool, age: f64
+) -> bool needs { rolling.mac.C, std.Unsafe } {
     if fresh {
         if carry { a.to = a.end }
         a.from = a.hand

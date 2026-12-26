@@ -97,8 +97,8 @@ const FILMS: [str; 30] = [
     "drag", "pause", "wait", "waitGone", "zoom", "zoomOut", "camera", "cameraOut", "say", "caption", "marker", "inApp"
     "together", "find", "findAll", "has", "read", "print"
 ]
-const EDITS: [str; 19] = [
-    "cut", "split", "merge", "add", "zoom", "track", "camera", "title", "caption", "music", "beat", "say", "look"
+const EDITS: [str; 20] = [
+    "cut", "split", "merge", "add", "zoom", "track", "camera", "title", "note", "caption", "music", "beat", "say", "look"
     "change", "move", "copy", "remove", "video", "print"
 ]
 
@@ -119,7 +119,7 @@ fn calls(code: str, name: str) -> bool {
 /// What to say of a name that stands for nothing. `code` is the line it is on, or empty when that isn't known.
 fn nameless(name: str, code: str, edits: bool) -> str {
     if !code.is_empty() && !calls(code, name) { return "there's nothing called $name" }
-    let close = rolling.cli.nearly(
+    let close = rolling.numbers.nearly(
         name, if edits { [n.clone() for n in EDITS] } else { [n.clone() for n in FILMS] }, ""
     )
     let kind = if edits { "change" } else { "step" }

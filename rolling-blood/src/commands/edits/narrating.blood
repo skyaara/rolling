@@ -4,15 +4,13 @@ namespace rolling.cli
 /// Adds a line of narration, changes or moves one, says them all again, or takes them out.
 fn narrate(
     mut o: Open, mut w: Words
-) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails {
-    Usage, Oops, rolling.voice.Mute, std.sys.IoError
-} {
+) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } fails { Usage, rolling.voice.Mute } {
     let s = rolling.settings.load()
     let named = w.take("voice")
     let eleven = with_eleven(mut w)?
     let voice = if eleven { rolling.eleven.find(named ?? "")?.id.clone() } else { named ?? s.voice.clone() }
     let other = eleven || named.is_some()
-    for o in w.options { if o.0 == "pace" || o.0 == "caption" { other = true } }
+    for x in w.options { if x.0 == "pace" || x.0 == "caption" { other = true } }
     let pace = w.number("pace", s.pace, 0.5, 2.0)?
     let place = if w.take("caption") is .Some(p) { caption_place(p)? } else { "" }
     let clear = w.has("clear")
@@ -33,7 +31,7 @@ fn narrate(
         if at >= 0.0 { rolling.words.move_to(mut o.edit, i, o.time.source(at)) }
         if other || !said.is_empty() {
             let l = o.edit.lines[i].clone()
-            rolling.words.reword(
+            rolling.lines.reword(
                 o.dir,
                 mut o.edit,
                 i,
@@ -46,10 +44,10 @@ fn narrate(
         o.edit.lines.sort_by { a, b => earlier(a.t, b.t) }
         o.edit.captions.sort_by { a, b => earlier(a.start, b.start) }
     } else {
-        if again is .Some(v) { rolling.words.revoice(o.dir, mut o.edit, if v == "on" { voice } else { v }, pace)? }
+        if again is .Some(v) { rolling.lines.revoice(o.dir, mut o.edit, if v == "on" { voice } else { v }, pace)? }
         if !said.is_empty() {
             if at < 0.0 { fail Usage { why: "Say when: --at SECONDS, up to ${round2(o.time.seconds)}." } }
-            rolling.words.add(o.dir, mut o.edit, said, o.time.source(at), voice, pace, place)?
+            rolling.lines.add(o.dir, mut o.edit, said, o.time.source(at), voice, pace, place)?
         } else if again.is_none() { fail Usage { why: "Say what is said: rolling say TAKE \"Text\" --at 3." } }
     }
     o.moved()
@@ -59,7 +57,7 @@ fn narrate(
 fn caption(
     mut o: Open, mut w: Words
 ) needs { rolling.mac.C, std.Unsafe, std.sys.Stdio, std.sys.Env, std.sys.Fs } fails {
-    rolling.voice.Mute, Usage, Oops, std.sys.IoError
+    rolling.voice.Mute, Usage, Oops
 } {
     let mute = silent(o.edit)
     if w.has("from-sound") {
@@ -95,7 +93,7 @@ fn caption(
 fn heard(
     mut o: Open, mut w: Words
 ) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails {
-    Usage, Oops, rolling.voice.Mute, std.sys.IoError
+    Usage, Oops, rolling.voice.Mute
 } {
     let ok = with_eleven(mut w)?
     let place = if w.take("place") is .Some(p) { caption_place(p)? } else { "" }

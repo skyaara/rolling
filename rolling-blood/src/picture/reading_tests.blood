@@ -1,0 +1,199 @@
+/// Tests of finding things in a picture by what they say.
+namespace rolling.reading
+
+test "what was read answers to what was looked for" {
+    for x in [
+        ("Save", "Save", WHOLE), ("SAVE", "save", WHOLE), ("  Save ", "save", WHOLE), ("Save…", "save", WHOLE)
+        ("Save...", "Save", WHOLE), ("Save", "Save…", WHOLE), ("Don’t save", "don't save", WHOLE)
+        ("Save as", "save", WORDS), ("Save as", "as", WORDS), ("File: Save (2)", "save", WORDS)
+        ("Unsaved", "save", INSIDE), ("Saved", "save", INSIDE), ("Resave", "save", INSIDE)
+        ("Open", "save", NOT), ("Sav", "save", NOT), ("", "save", NOT), ("Save", "", NOT), ("Save", "  ", NOT)
+        ("Save", "…", NOT), ("…", "…", NOT)
+    ] {
+        assert answers(x.0, x.1) == x.2
+    }
+}
+
+test "words that are there on their own count, also after some they are inside of" {
+    assert answers("Unsaved: save", "save") == WORDS
+}
+
+test "letters of more than a byte are looked through too" {
+    assert answers("詳細設定", "設定") == INSIDE && answers("詳細 設定", "設定") == WORDS
+    assert answers("été été", "té") == INSIDE && answers("😀😀", "😀") == INSIDE && answers("設", "設定") == NOT
+}
+
+test "a letter misread in a longer name is still that name, and in a short one it isn't" {
+    assert answers("Sunday hiils", "Sunday hills") == NEARLY && answers("Expart", "Export") == NEARLY
+    assert answers("Setilnqs", "Settings") == NOT && answers("Sane", "Save") == NOT
+}
+
+test "a picture read as a letter before a name is left out" {
+    assert clean("t Share") == "Share" && clean("* Share") == "Share" && clean("  Share  ") == "Share"
+    assert clean("X") == "X" && clean("") == "" && clean("Room 5") == "Room 5" && clean("9.2 km") == "9.2 km"
+}
+
+test "a name that ends in a letter of its own keeps it" {
+    assert clean("Option A") == "Option A" && clean("Plan B") == "Plan B"
+}
+
+/// A made-up part of a picture, all of one grey.
+fn grey(w: u64, h: u64, v: u8) -> Field { Field { pixels: [v for _ in 0..w * h * 4], w, h } }
+
+/// Colours a box of it, from its top left.
+fn Field.painted(mut f: Field, x: u64, y: u64, w: u64, h: u64, v: u8) {
+    for j in y..y + h { for i in x..x + w { for k in 0..3u64 { f.pixels[(j * f.w + i) * 4 + k] = v } } }
+}
+
+fn as_seen(b: Option<(f64, f64, f64, f64)>) -> Vec<f64> { if b is .Some(x) { [x.0, x.1, x.2, x.3] } else { [] } }
+
+test "a button is as large as its colour goes" {
+    let f = grey(200, 100, 240)
+    f.painted(40, 30, 120, 36, 60)
+    // Its words, as bars of another colour with gaps between them.
+    for i in 0..8u64 { f.painted(76 + i * 6, 42, 3, 12, 250) }
+    assert as_seen(f.grown(76.0, 42.0, 45.0, 12.0)) == [40.0, 30.0, 120.0, 36.0]
+    // Words much to one side of it are on the same button.
+    let g = grey(200, 100, 240)
+    g.painted(20, 30, 160, 30, 60)
+    for i in 0..4u64 { g.painted(30 + i * 6, 40, 3, 10, 250) }
+    assert as_seen(g.grown(30.0, 40.0, 21.0, 10.0)) == [20.0, 30.0, 160.0, 30.0]
+}
+
+test "words on a plain page are on no button" {
+    let f = grey(200, 100, 240)
+    for i in 0..8u64 { f.painted(76 + i * 6, 42, 3, 12, 20) }
+    assert f.grown(76.0, 42.0, 45.0, 12.0).is_none()
+    // Nor when the colour goes on to one side of what was looked at.
+    let g = grey(200, 100, 240)
+    g.painted(0, 30, 120, 36, 60)
+    assert g.grown(40.0, 42.0, 30.0, 12.0).is_none()
+}
+
+test "words at the edge of the picture, and pictures too small for any, are no trouble" {
+    let f = grey(60, 30, 240)
+    for x in [
+        (0.0f64, 0.0f64, 60.0f64, 30.0f64), (0.0, 0.0, 10.0, 8.0), (50.0, 22.0, 10.0, 8.0), (-5.0, -5.0, 9.0, 9.0)
+        (100.0, 100.0, 10.0, 10.0), (30.0, 15.0, 0.0, 0.0)
+    ] {
+        assert f.grown(x.0, x.1, x.2, x.3).is_none()
+    }
+    for size in [(8u64, 8u64), (8, 60), (60, 8)] {
+        assert grey(size.0, size.1, 9).grown(0.0, 0.0, 1.0, 1.0).is_none()
+    }
+}
+
+fn there(text: str, x: f64, y: f64, w: f64, h: f64) -> Seen { Seen { text: text.clone(), x, y, w, h } }
+
+test "a place is on the words there, or on the nearest within reach" {
+    let all: Vec<Seen> = [there("One", 10.0, 10.0, 40.0, 10.0), there("Two", 10.0, 30.0, 40.0, 10.0)]
+    for x in [
+        (20.0f64, 15.0f64, 0.0f64, "One"), (20.0, 35.0, 5.0, "Two"), (20.0, 23.0, 5.0, "One"), (20.0, 27.0, 5.0, "Two")
+        (20.0, 25.0, 4.0, ""), (54.0, 15.0, 5.0, "One"), (56.0, 15.0, 5.0, "")
+    ] {
+        let said = if at(all, x.0, x.1, x.2) is .Some(s) { s.text } else { "" }
+        assert said == x.3
+    }
+    assert at([], 1.0, 1.0, 100.0).is_none()
+}
+
+/// A plain page with a button on it that says something, and where the button is from the top left.
+fn a_page(
+    text: str, w: f64, h: f64, x: f64, y: f64
+) -> (rolling.mac.Obj, Seen) needs { rolling.mac.C, std.Unsafe } {
+    let t = rolling.caption.tag(text, 0x2255CC, 24.0, 400.0, 400.0)
+    let s = rolling.image.extent(t.sprite.image)
+    let page = rolling.image.over(
+        rolling.image.place(t.sprite.image, 1.0, x - s.x, h - y - s.h - s.y), rolling.image.plain(0xF4F4F4, 1.0, w, h)
+    )
+    // The plate is in from the picture's edges by as much on every side.
+    let button = there(text, x + (s.w - t.w) / 2.0, y + (s.h - t.h) / 2.0, t.w, t.h)
+    (rolling.image.crop(page, 0.0, 0.0, w, h), button)
+}
+
+test "a button is found in a picture by what it says" {
+    provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
+        let pool = rolling.mac.C.pool_push()
+        defer rolling.mac.C.pool_pop(pool)
+        let (page, drawn) = a_page("Share", 480.0, 270.0, 120.0, 60.0)
+        let context = rolling.mac.C.get(rolling.mac.C.class(c"CIContext"), rolling.mac.C.sel(c"context"))
+        let all = read(page).find("share")
+        assert all.len() == 1 && all[0].text == "Share"
+        let s = all[0].clone()
+        // The words are on the button.
+        assert s.x > drawn.x && s.y >= drawn.y - 2.0 && s.x + s.w < drawn.x + drawn.w + 2.0
+        assert s.y + s.h <= drawn.y + drawn.h + 2.0
+        let b = button(context, page, s)
+        assert std.f64.abs(b.x - drawn.x) <= 3.0 && std.f64.abs(b.y - drawn.y) <= 3.0
+        assert std.f64.abs(b.w - drawn.w) <= 6.0 && std.f64.abs(b.h - drawn.h) <= 6.0
+        assert read(page).find("Delete").is_empty() && read(page).find("").is_empty()
+    }
+}
+
+test "the box of a drawn button is told from where its words are" {
+    provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
+        let pool = rolling.mac.C.pool_push()
+        defer rolling.mac.C.pool_pop(pool)
+        let context = rolling.mac.C.get(rolling.mac.C.class(c"CIContext"), rolling.mac.C.sel(c"context"))
+        // Near each corner of the picture, and in the middle.
+        for x in [(20.0f64, 16.0f64), (120.0, 60.0), (330.0, 16.0), (20.0, 200.0), (330.0, 200.0)] {
+            let (page, drawn) = a_page("Share", 480.0, 270.0, x.0, x.1)
+            let words = there("Share", drawn.x + 15.0, drawn.y + 13.0, drawn.w - 30.0, drawn.h - 26.0)
+            let b = button(context, page, words)
+            assert std.f64.abs(b.x - drawn.x) <= 3.0 && std.f64.abs(b.y - drawn.y) <= 3.0
+            assert std.f64.abs(b.w - drawn.w) <= 6.0 && std.f64.abs(b.h - drawn.h) <= 6.0
+        }
+        // Words on the page itself are only what they are.
+        let (page, drawn) = a_page("Share", 480.0, 270.0, 120.0, 60.0)
+        let bare = there("Chapter", 300.0, 200.0, 90.0, 18.0)
+        assert button(context, page, bare) == bare && drawn.w > 20.0
+    }
+}
+
+test "only the places that say it best are told" {
+    provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
+        let pool = rolling.mac.C.pool_push()
+        defer rolling.mac.C.pool_pop(pool)
+        let (one, _) = a_page("Export film", 480.0, 270.0, 40.0, 20.0)
+        let (two, _) = a_page("Export", 480.0, 270.0, 200.0, 150.0)
+        // The lower half is of the second page.
+        let both = rolling.image.over(rolling.image.crop(two, 0.0, 0.0, 480.0, 135.0), one)
+        assert read(both).words().len() == 2
+        let whole = read(both).find("Export")
+        assert whole.len() == 1 && whole[0].text == "Export" && whole[0].y > 135.0
+        // Part of a line is only where those words are.
+        let film = read(both).find("film")
+        assert film.len() == 1
+        let line = read(both).find("Export film")
+        assert line.len() == 1 && film[0].x > line[0].x + line[0].w * 0.4 && film[0].w < line[0].w * 0.6
+    }
+}
+
+test "words on nothing of their own are a box by themselves, and an empty picture says nothing" {
+    provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
+        let pool = rolling.mac.C.pool_push()
+        defer rolling.mac.C.pool_pop(pool)
+        let blank = rolling.image.plain(0xF4F4F4, 1.0, 480.0, 270.0)
+        assert read(blank).words().is_empty() && read(blank).find("Share").is_empty()
+        let face = rolling.caption.font("", 2, 24.0)
+        let t = rolling.caption.title("Chapter", face, 0x101010, 24.0, 400.0)
+        let page = rolling.image.crop(
+            rolling.image.over(rolling.image.place(t.image, 1.0, 150.0, 100.0), blank), 0.0, 0.0, 480.0, 270.0
+        )
+        let all = read(page).find("chapter")
+        assert all.len() == 1
+        let context = rolling.mac.C.get(rolling.mac.C.class(c"CIContext"), rolling.mac.C.sel(c"context"))
+        assert button(context, page, all[0]) == all[0]
+    }
+}
+
+test "words that didn't change aren't read again, and any that did are" {
+    let a: Vec<u8> = [240 for _ in 0..4000u64]
+    let film = a.clone()
+    for i in 0..4000u64 { film[i] = if i % 3 == 0 { 250 } else { 234 } }
+    assert is_same(a, a) && is_same(a, film)
+    // Twenty of a thousand pixels, as a letter would be.
+    let one = film.clone()
+    for i in 0..80u64 { one[i] = 40 }
+    assert !is_same(a, one) && !is_same(a, a.slice(0, 3996)) && !is_same([], [])
+}

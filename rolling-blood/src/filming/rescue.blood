@@ -1,0 +1,19 @@
+/// A take that was cut off while it was filmed, put right as far as it got.
+namespace rolling.rescue
+
+/// Puts right a take that was cut off, as far as it got. Answers how many seconds there are.
+pub fn recover(
+    dir: str
+) -> f64 needs { rolling.mac.C, std.sys.Fs, std.Unsafe } fails { rolling.take.Unreadable, std.sys.IoError } {
+    let t = rolling.take.load(dir)?
+    t.denser(t.drawn)
+    let long = rolling.sound.length(rolling.take.movie(dir))
+    if long < 0.1 {
+        fail rolling.take.Unreadable { why: "Nothing was saved of the picture in $dir before it was cut off." }
+    }
+    rolling.take.mend(mut t, long)
+    t.heard = rolling.sound.audible(rolling.sound.wave(rolling.take.movie(dir), 0))
+    rolling.take.save(dir, t)?
+    rolling.take.finished(dir)
+    long
+}

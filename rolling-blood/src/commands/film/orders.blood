@@ -105,7 +105,7 @@ pub fn status(
 ) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Usage } {
     let json = w.has("json")
     w.done()?
-    let free = std.f64.max(0.0, rolling.guard.free(standing(home())))
+    let free = std.f64.max(0.0, rolling.mac.free(standing(home())))
     let .Some(n) = rolling.control.now() else {
         out(
             if json {
@@ -139,6 +139,6 @@ pub fn status(
         return
     }
     out(
-        "Filming ${n.app} for ${rolling.studio.clock(secs.to_f64())}, into ${n.folder}. ${size(bytes.to_f64())} so far, ${size(free)} free.${if n.limit > 0.0 { " Stops by itself in ${rolling.studio.clock(left)}." } else { "" }}",
+        "Filming ${n.app} for ${rolling.numbers.clock(secs.to_f64())}, into ${n.folder}. ${size(bytes.to_f64())} so far, ${size(free)} free.${if n.limit > 0.0 { " Stops by itself in ${rolling.numbers.clock(left)}." } else { "" }}",
     )
 }

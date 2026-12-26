@@ -516,12 +516,12 @@ namespace rolling.guard
 
 test "filming needs room, and a disk that can't be asked doesn't stop it" {
     provide { rolling.mac.C, std.Unsafe } {
-        let left = free("/")
+        let left = rolling.mac.free("/")
         assert left >= 0.0
         // More than any disk has.
         let why = no_room("/", 9_000_000_000.0)
         assert why.starts_with("There is ") && why.contains("GB free") && why.contains("Free some space first.")
-        assert free("/no/such/folder") < 0.0
+        assert rolling.mac.free("/no/such/folder") < 0.0
         assert no_room("/no/such/folder", 9_000_000_000.0).is_empty()
     }
 }

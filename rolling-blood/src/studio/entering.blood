@@ -12,11 +12,18 @@ fn write_in(mut s: State, what: Typing, start: str) {
 
 fn typed(mut s: State, change: ui.FieldChange) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
     let _ = s.field.apply_change(change)
-    // A title is on the video as it is typed.
+    // A title or a label is on the video as it is typed.
     if s.typing is .Title(i) {
         if i < s.edit.titles.len() && s.edit.titles[i].text != s.field.value {
             remember(mut s, "title words $i")
             s.edit.titles[i].text = s.field.value.clone()
+            settle(mut s)
+        }
+    }
+    if s.typing is .Label(i) {
+        if i < s.edit.notes.len() && s.edit.notes[i].text != s.field.value {
+            remember(mut s, "label words $i")
+            s.edit.notes[i].text = s.field.value.clone()
             settle(mut s)
         }
     }
@@ -68,6 +75,11 @@ fn accept(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.sys.Env, std.sys.
             s.pick = .Title(i)
             remove(mut s)
         }
+        // Without words there can still be an outline.
+        .Label(i) => if i < s.edit.notes.len() && is_blank(s.edit.notes[i]) {
+            s.pick = .Note(i)
+            remove(mut s)
+        }
         .Hex => {
             let c = rolling.look.hex("colour", if said.starts_with("#") { said.clone() } else { "#$said" }) catch {
                 rolling.look.Bad { .. } => {
@@ -89,6 +101,12 @@ fn dismiss(mut s: State) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Uns
     if s.typing is .Title(i) {
         if i < s.edit.titles.len() && s.edit.titles[i].text != s.was_said.replace("\n", " ") {
             s.edit.titles[i].text = s.was_said.clone()
+            settle(mut s)
+        }
+    }
+    if s.typing is .Label(i) {
+        if i < s.edit.notes.len() && s.edit.notes[i].text != s.was_said.replace("\n", " ") {
+            s.edit.notes[i].text = s.was_said.clone()
             settle(mut s)
         }
     }
@@ -124,6 +142,14 @@ fn type_in(mut s: State, what: Typing) needs { rolling.mac.C } {
         s.was_said = s.edit.titles[i].text.clone()
         show_title(mut s, i)
         write_in(mut s, what, s.edit.titles[i].text.replace("\n", " "))
+    } else if what is .Label(i) {
+        if i >= s.edit.notes.len() { return }
+        s.pick = .Note(i)
+        s.aside = .Nothing
+        s.right = true
+        s.was_said = s.edit.notes[i].text.clone()
+        show_whole(mut s)
+        write_in(mut s, what, s.edit.notes[i].text.replace("\n", " "))
     } else if what is .Hex {
         write_in(mut s, what, kit.hex_text(well_color(s)))
     } else if what is .Nothing {

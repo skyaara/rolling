@@ -3,12 +3,12 @@
 namespace rolling.arrange
 
 @derive(Copy, Eq, Show)
-pub enum What { Clip, Zoom, Camera, Title, Caption, Line, Music }
+pub enum What { Clip, Zoom, Camera, Title, Caption, Line, Music, Note, Overlay }
 
 /// What each is called in commands and scripts.
-pub const NAMES: [(str, What); 7] = [
+pub const NAMES: [(str, What); 9] = [
     ("clip", .Clip), ("zoom", .Zoom), ("camera", .Camera), ("title", .Title), ("caption", .Caption), ("say", .Line)
-    ("music", .Music)
+    ("music", .Music), ("note", .Note), ("overlay", .Overlay)
 ]
 
 /// The moments of one that is kept by its moments.
@@ -18,6 +18,8 @@ fn moments(e: rolling.edit.Edit, what: What, i: u64) -> (f64, f64) {
         .Camera => (e.cams[i].start, e.cams[i].end)
         .Title => (e.titles[i].start, e.titles[i].end)
         .Caption => (e.captions[i].start, e.captions[i].end)
+        .Note => (e.notes[i].start, e.notes[i].end)
+        .Overlay => (e.overlays[i].start, e.overlays[i].end)
         _ => (0.0, 0.0)
     }
 }
@@ -40,7 +42,7 @@ pub fn place(e: rolling.edit.Edit, time: rolling.clock.Clock, what: What, i: u64
         }
         _ => {
             let (a, b) = moments(e, what, i)
-            let all = time.shown(a, b)
+            let all = if what is .Overlay { time.over(e.overlays[i]) } else { time.shown(a, b) }
             if all.is_empty() { .None } else { .Some(all[0]) }
         }
     }
@@ -60,8 +62,14 @@ pub fn move_to(mut e: rolling.edit.Edit, time: rolling.clock.Clock, what: What, 
     let long = if place(e, time, what, i) is .Some(s) {
         s.to - s.from
     } else {
+        // One that went on over other clips starts and ends in different ones, which are nowhere near each other.
         let (a, b) = moments(e, what, i)
-        std.f64.max(rolling.edit.LEAST, b - a)
+        let lasts = if what is .Overlay { e.overlays[i].lasts } else { 0.0 }
+        std.f64.max(rolling.edit.LEAST, if lasts > 0.0 { lasts } else { b - a })
+    }
+    if what is .Overlay {
+        time.lay_over(mut e.overlays[i], t, long)
+        return
     }
     let a = time.source(t)
     let b = time.until(t, long)
@@ -81,6 +89,10 @@ pub fn move_to(mut e: rolling.edit.Edit, time: rolling.clock.Clock, what: What, 
         .Caption => {
             e.captions[i].start = a
             e.captions[i].end = b
+        }
+        .Note => {
+            e.notes[i].start = a
+            e.notes[i].end = b
         }
         _ => {}
     }
@@ -127,6 +139,16 @@ pub fn copy(mut e: rolling.edit.Edit, time: rolling.clock.Clock, what: What, i: 
             e.music.push(x)
             e.music.len()
         }
+        .Note => {
+            let x = e.notes[i].clone()
+            e.notes.push(x)
+            e.notes.len()
+        }
+        .Overlay => {
+            let x = e.overlays[i].clone()
+            e.overlays.push(x)
+            e.overlays.len()
+        }
         .Line => return i
     }
     move_to(mut e, time, what, n - 1, t)
@@ -164,6 +186,8 @@ pub fn sort(mut e: rolling.edit.Edit) {
     e.zooms.sort_by { a, b => rolling.numbers.sooner(a.start, b.start) }
     e.cams.sort_by { a, b => rolling.numbers.sooner(a.start, b.start) }
     e.titles.sort_by { a, b => rolling.numbers.sooner(a.start, b.start) }
+    e.notes.sort_by { a, b => rolling.numbers.sooner(a.start, b.start) }
+    e.overlays.sort_by { a, b => rolling.numbers.sooner(a.start, b.start) }
     e.captions.sort_by { a, b => rolling.numbers.sooner(a.start, b.start) }
     e.lines.sort_by { a, b => rolling.numbers.sooner(a.t, b.t) }
 }

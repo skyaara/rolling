@@ -6,7 +6,7 @@ namespace skill
 pub const PAGE: str = """
 ---
 name: rolling
-description: Make a polished video of any Mac app's real window with the rolling command. Film it with a script or while you use the app, then edit without filming again - clips, shader cuts and other transitions, titles, zooms, a 3D camera, captions, narration, music, shaders. Use when asked to record, film, make, edit or export a video, demo, walkthrough, tutorial or launch clip of an app, or to change one that Rolling made.
+description: Make a polished video of any Mac app's real window with the rolling command. Film it with a script or while you use the app, then edit without filming again - clips, shader cuts and other transitions, titles, labels on buttons, pictures and videos on top, zooms, a 3D camera, captions, narration, music, shaders. Use when asked to record, film, make, edit or export a video, demo, walkthrough, tutorial or launch clip of an app, or to change one that Rolling made.
 ---
 
 # Rolling
@@ -60,7 +60,7 @@ its video.
 
 # Look
 
-- `rolling render TAKE --sheet all.png` puts its titles, joins, captions and clicks on one picture, then frames
+- `rolling render TAKE --sheet all.png` puts its titles, labels, joins, captions and clicks on one picture, then frames
   evenly between, each with its time. Read that picture. With more than it has room for, ask for more with
   `--frames 24`, or look closer at one part: `--from 4 --to 7`.
 - `rolling render TAKE --frame 3 --output f.png` is one moment in full. Check small text and every title this way.
@@ -84,6 +84,8 @@ the app itself did the wrong thing, change the script and film again. Anything e
        // each click also has the app, label and role of what was clicked, when that is known
        for (const c of video().clicks) zoom({ from: c.at - 0.3, to: c.at + 1, x: c.x, y: c.y, scale: 2 })
        camera('left', { from: 9, to: 12, drift: 6 })
+       note('Sends it to your team', { on: 'Share', at: 6, for: 3, dim: 0.4 })
+       add('logo.png', { at: 1, for: 4, place: [0.9, 0.1], size: 0.12 })
        look({ background: 'aura', vignette: 0.3 })
 
    Each change sees the video as those above left it, so cut from the end back and the earlier times stay true.
@@ -93,6 +95,10 @@ the app itself did the wrong thing, change the script and film again. Anything e
    Read the picture it makes: it is the video with your edits. `--from 4 --to 7` looks closer at one part, and
    `--frame 3 --output f.png` is one moment in full. Add `--try` to see it without saving anything. A few
    changes need no file: `rolling edit TAKE --do "cut(0, 1.2); title('Hi', { at: 1 })" --sheet all.png`.
+   `note` puts a label on what says `on`, with a line to it and an outline round it, and stays on it as it moves.
+   If nothing says that, it lists what does; `on` can also be a place, `[240, 300]`. `add` with a `place` lays a
+   picture, a video or another recording on top. Look at each: a label mustn't cover what matters.
+   Bring a label in as its word is said: `video().lines[0].words` has every `word` and when it comes, `at`.
 3. For one small fix there is a command: `rolling title TAKE "Hi" --at 2`, `rolling cut TAKE 0 1.2`. What is there
    goes by kind and number: `rolling change TAKE title 1 --size 0.1`, and `move`, `copy` and `remove` alike.
 4. A spoken line that starts in a part you cut goes with it, and Rolling says so. A title, zoom or camera move
@@ -150,6 +156,7 @@ Then look at them: `rolling render TAKE --sheet all.png` shows each one half way
 
 - Start on what matters. Cut the wait before the first click, and end soon after the result shows.
 - One or two camera moves in a short video, and time to read between them. Zoom in to show something small.
+- Point with a `note` when people have to find something small. One at a time.
 - A title says one thing in a few words. Leave it up long enough to read twice.
 - One background, one font and one accent colour all through.
 - Captions whenever something is said, since many people watch without sound.

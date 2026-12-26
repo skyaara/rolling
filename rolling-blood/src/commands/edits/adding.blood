@@ -7,7 +7,7 @@ fn add(
     mut o: Open, mut w: Words
 ) -> u64 needs {
     std.sys.Process, rolling.mac.C, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
-} fails { Usage, Oops, std.sys.IoError } {
+} fails { Usage, Oops } {
     let whole = o.time.seconds
     let t = w.number("at", whole, 0.0, whole)?
     let over: Vec<(f64, f64)> = if w.take("over") is .Some(v) { [stretch_of(v, whole)?] } else { [] }
@@ -22,7 +22,7 @@ fn add(
     c.to = c.from + if long > 0.0 { long } else { 3.0 }
     if w.values[1] != "card" {
         let other = recording(w.values[1])?
-        let b = if other.is_empty() { o.bring(w.values[1])? } else { o.filmed(other)? }
+        let b = if other.is_empty() { o.bring(w.values[1])? } else { o.filmed(other, false)? }
         // It has a background of its own already.
         if !other.is_empty() {
             c.take = from_here(other)
@@ -68,8 +68,8 @@ fn stretch_of(v: str, whole: f64) -> (f64, f64) fails { Usage } {
 
 fn Open.bring(
     o: Open, path: str
-) -> rolling.take.Brought needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } fails { Oops } {
-    rolling.take.bring(o.dir, full(path)) catch { rolling.take.Unreadable { why } => fail Oops { why } }
+) -> rolling.brought.Brought needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } fails { Oops } {
+    rolling.brought.into(o.dir, full(path)) catch { rolling.brought.Unusable { why } => fail Oops { why } }
 }
 
 /// A recording by what was typed, when that isn't a file: its name, its folder or `last`.
@@ -88,10 +88,11 @@ fn recording(name: str) -> str needs { std.sys.Env, std.sys.Fs } fails { Oops } 
 }
 
 /// Makes a video of another recording to go in this one, looking the way this one does. What goes over
-/// the whole picture is left off, as it is put on with the rest.
+/// the whole picture is left off, as it is put on with the rest. For one laid on top only the window is
+/// filmed: small as it is there, a background and words of its own would be in the way.
 fn Open.filmed(
-    o: Open, dir: str
-) -> rolling.take.Brought needs {
+    o: Open, dir: str, on_top: bool
+) -> rolling.brought.Brought needs {
     std.sys.Process, rolling.mac.C, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
 } fails { Oops } {
     if same_place(dir, o.dir) {
@@ -101,7 +102,18 @@ fn Open.filmed(
     rolling.fonts.ready(home())
     let track = loaded(dir)?
     let look = o.look.clone()
-    let (w, h) = look.size(o.track.width, o.track.height)
+    if on_top {
+        look.width = 0
+        look.height = 0
+        look.shape = .Fit
+        look.padding = 0.0
+        look.corners = 0.0
+        look.shadow = 0.0
+        look.rim = 0.0
+        look.captions = false
+        look.keys = false
+    }
+    let (w, h) = if on_top { look.size(track.width, track.height) } else { look.size(o.track.width, o.track.height) }
     look.width = w
     look.height = h
     look.quality = 3
@@ -133,7 +145,7 @@ fn Open.filmed(
         }
     }
     told.over(true)
-    rolling.take.Brought {
+    rolling.brought.Brought {
         kind: .Video, file: file.clone(), name, seconds: rolling.sound.length(std.path.join(o.dir, file))
     }
 }

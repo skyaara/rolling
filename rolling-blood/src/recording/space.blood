@@ -70,7 +70,7 @@ pub fn Pose.kept(p: Pose) -> Pose {
 pub fn Pose.slant(p: Pose) -> f64 { std.f64.smoothstep(0.0, 24.0, std.f64.hypot(p.turn, p.tilt)) }
 
 /// What the camera does to a flat picture: each point goes to (a x + b y + c, d x + e y + f), over (g x + h y + i).
-@derive(Copy, Show)
+@derive(Show)
 pub struct Plane { a: f64, b: f64, c: f64, d: f64, e: f64, f: f64, g: f64, h: f64, i: f64, pub depth: f64 }
 
 /// How near the camera a point may come, as a share of how far away the window is.
@@ -133,6 +133,9 @@ pub fn Plane.at(m: Plane, x: f64, y: f64) -> (f64, f64) {
     let low = m.g * x + m.h * y + m.i
     ((m.a * x + m.b * y + m.c) / low, (m.d * x + m.e * y + m.f) / low)
 }
+
+/// Whether a point of the picture is in front of the camera, and not too near to be seen.
+pub fn Plane.faces(m: Plane, x: f64, y: f64) -> bool { m.g * x + m.h * y + m.i > m.depth * NEAREST }
 
 /// Which point of the picture is seen at a place in the frame: `at`, the other way round.
 pub fn Plane.under(m: Plane, x: f64, y: f64) -> (f64, f64) {

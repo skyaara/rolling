@@ -35,6 +35,7 @@ fn lay_out(mut s: State) {
             })
         }
     }
+    lay_labels(s, p, mut all)
     lay_words(s, p, mut all)
     for i in 0..s.edit.music.len() {
         let m = s.edit.music[i].clone()
@@ -73,6 +74,24 @@ fn lay_zooms(s: State, p: rolling.clock.Clock, mut all: Vec<Block>) {
                 text: "${tenths(if z.scale > 0.0 { z.scale } else { s.look.zoom })}×"
                 mine: true
             })
+        }
+    }
+}
+
+/// The labels, beside the titles, and what lies on top.
+fn lay_labels(s: State, p: rolling.clock.Clock, mut all: Vec<Block>) {
+    for i in 0..s.edit.notes.len() {
+        let n = s.edit.notes[i].clone()
+        for x in p.shown(n.start, n.end) {
+            all.push(Block {
+                pick: .Note(i), lane: .Titles, from: x.from, to: x.to, text: rolling.edit.said_by(n), mine: true
+            })
+        }
+    }
+    for i in 0..s.edit.overlays.len() {
+        let o = s.edit.overlays[i].clone()
+        for x in p.over(o) {
+            all.push(Block { pick: .Overlay(i), lane: .Tops, from: x.from, to: x.to, text: o.name.clone(), mine: true })
         }
     }
 }

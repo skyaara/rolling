@@ -68,7 +68,7 @@ test "a colour survives the sliders" (seed: u64, mut random: std.Tape) {
 
 test "every shader that comes with Rolling becomes Metal, with settings inside their limits" {
     provide { std.sys.MemFs } {
-        for n in rolling.shade.names() {
+        for n in rolling.look.shaders() {
             let (sh, _, part) = rolling.shade.load(n.1)?
             assert part is .Ground && sh.msl()?.contains("shader_fs_pm")
             for d in rolling.shade.dials(n.1)? {
@@ -83,7 +83,7 @@ test "every shader that comes with Rolling becomes Metal, with settings inside t
 
 test "every shader over the picture is handed the picture, and nothing else is" {
     provide { std.sys.MemFs } {
-        for n in rolling.shade.over_names() {
+        for n in rolling.look.effects() {
             let (sh, _, part) = rolling.shade.load(n.1)?
             assert part is .Over
             let code = rolling.shade.threaded(sh.msl()?)?
@@ -104,7 +104,7 @@ test "every shader over the picture is handed the picture, and nothing else is" 
 
 test "a cut between clips is handed both pictures" {
     provide { std.sys.MemFs } {
-        for n in rolling.shade.cut_names() {
+        for n in rolling.look.cuts() {
             let (sh, _, part) = rolling.shade.load(n.1)?
             assert part is .Cut
             let code = rolling.shade.threaded(sh.msl()?, true)?

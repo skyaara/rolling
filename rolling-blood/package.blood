@@ -13,13 +13,15 @@ Package {
         Dep { name: "rolling.mac", source: .Path { path: "packages/mac" }, allow_ffi: true }
         Dep { name: "psychoscript", source: .Path { path: "packages/psychoscript" }, caps: [] }
     ]
+    // No `.Net`: voices and updates are fetched by `curl`, started as a program of its own.
+    caps: [.Fs, .Process, .Env, .Stdio, .Tty, .Clock]
     ffi: Ffi {
         symbols: ["*"]
         macos: Link {
             frameworks: [
                 "Foundation", "AppKit", "ApplicationServices", "CoreGraphics", "CoreText", "QuartzCore"
                 "CoreImage", "CoreMedia", "CoreVideo", "AVFoundation", "ScreenCaptureKit", "UniformTypeIdentifiers"
-                "Metal", "CoreML", "Carbon", "Security"
+                "Metal", "CoreML", "Carbon", "Security", "Vision"
             ]
         }
     }

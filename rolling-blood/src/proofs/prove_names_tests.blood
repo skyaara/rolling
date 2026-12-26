@@ -65,7 +65,7 @@ test "a new name loses no file and mixes none up, whatever is there" {
                 strew("New", theirs)?
                 let before = held()?
                 let were = names()?
-                let to = rename("/m/Old.take", "New") catch { Refused { .. } => "" }
+                let to = rename("/m/Old.take", "New") ?? ""
                 assert held()? == before
                 // It goes through only when the name is free, and then all of it goes.
                 assert to.is_empty() == (theirs != 0)
@@ -83,7 +83,7 @@ test "a new name that fails half way leaves the recording with its video" {
             strew("Old", 31)?
             let before = held()?
             std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 0, meta_eio_at: at })
-            let to = rename("/m/Old.take", "New") catch { Refused { .. } => "" }
+            let to = rename("/m/Old.take", "New") ?? ""
             std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 0 })
             assert held()? == before
             let all = names()?

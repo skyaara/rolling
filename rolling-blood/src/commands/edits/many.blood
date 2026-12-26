@@ -16,7 +16,7 @@ pub fn edit(
     std.sys.Fs
     std.sys.Stdio
     std.Unsafe
-} fails { Usage, Oops, rolling.voice.Mute, std.sys.IoError } {
+} fails { Usage, Oops, std.sys.IoError } {
     need(
         w,
         1,
@@ -103,7 +103,7 @@ fn changes_in(
 /// Pictures of a take with its changes so far.
 fn seen(
     o: Open, shots: Shots
-) -> Vec<str> needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Oops } {
+) -> Vec<str> needs { rolling.mac.C, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Oops } {
     shots.shoot(o.dir, o.track, o.edit, o.look) catch {
         Usage { why } => fail Oops { why: "$why Nothing was changed." }
         rolling.export.Failed { why } => fail Oops { why: "$why Nothing was changed." }
@@ -129,7 +129,7 @@ fn one(
     let wrong = try {
         if !is_edit(verb) {
             fail Usage {
-                why: "There's no change called $verb.${nearly(verb, [e.0.clone() for e in EDITS], "")} There are ${std.text.join([e.0.clone() for e in EDITS], ", ")}."
+                why: "There's no change called $verb.${rolling.numbers.nearly(verb, [e.0.clone() for e in EDITS], "")} There are ${std.text.join([e.0.clone() for e in EDITS], ", ")}."
             }
         }
         change(verb, mut o, mut words)?
@@ -138,7 +138,6 @@ fn one(
         Usage { why } => why
         Oops { why } => why
         rolling.voice.Mute { why } => why
-        std.sys.IoError { .. } => "Couldn't write beside the recording."
     }
     if !wrong.is_empty() { fail Spoiled { why: "$place: $wrong" } }
 }
@@ -181,9 +180,11 @@ fn catch_up(
 
 /// Whether a change has to speak, listen, film or watch, which can take longer than a program may run.
 fn is_slow(c: Change) -> bool {
-    if one_of(["say", "track", "add", "music"], c.verb) { return true }
+    if one_of(["say", "track", "add", "music", "note"], c.verb) { return true }
     for x in c.options { if one_of(["from-sound", "refresh"], x[0]) { return true } }
-    one_of(["change", "copy"], c.verb) && c.values.len() > 0 && one_of(["say", "line", "lines", "music"], c.values[0])
+    one_of(["change", "copy", "move"], c.verb)
+        && c.values.len() > 0
+        && one_of(["say", "line", "lines", "music", "note", "notes"], c.values[0])
 }
 
 /// What a program is changing, while it runs.

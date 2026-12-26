@@ -309,3 +309,36 @@ pub fn stop(mut cams: Vec<rolling.edit.Cam>, t: f64) {
     cams = cams.filter { c => c.start < t }
     for c in mut cams { if c.end > t { c.cut(t) } }
 }
+
+/// The names and values in a few words: `left turn=20 path="0 left, 2 right"`. A word without a name
+/// has none, and a quote that is never closed leaves nothing.
+pub fn pieces(line: str) -> Vec<Said> {
+    let out: Vec<Said> = []
+    let b = std.bytes.of_str(line)
+    let i: u64 = 0
+    while i < b.len() {
+        if b[i] == ' ' || b[i] == '\t' {
+            i += 1
+            continue
+        }
+        let name = ""
+        let text = std.bytes.Bytes.new()
+        while i < b.len() && b[i] != ' ' && b[i] != '\t' {
+            let c = b[i]
+            i += 1
+            if c == '"' || c == '\'' {
+                while i < b.len() && b[i] != c {
+                    text.push_byte(b[i])
+                    i += 1
+                }
+                if i >= b.len() { return [] }
+                i += 1
+            } else if c == '=' && name.is_empty() && text.len() > 0 {
+                name = text.to_str() ?? ""
+                text.clear()
+            } else { text.push_byte(c) }
+        }
+        out.push(Said { name, value: text.to_str() ?? "" })
+    }
+    out
+}

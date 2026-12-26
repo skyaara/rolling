@@ -74,6 +74,9 @@ pub extern service C {
     fn with3(o: Obj, s: Sel, a: Obj, b: Obj, c: Obj) -> Obj = "objc_msgSend"
     fn with_err(o: Obj, s: Sel, a: Obj, b: Obj, err: u64) -> Obj = "objc_msgSend"
     fn with_err1(o: Obj, s: Sel, a: Obj, err: u64) -> Obj = "objc_msgSend"
+    fn with_ok(o: Obj, s: Sel, a: Obj, err: u64) -> bool = "objc_msgSend"
+    fn range_in(o: Obj, s: Sel, a: Obj, options: u64) -> Range = "objc_msgSend"
+    fn rect_in(o: Obj, s: Sel, move r: Range, err: u64) -> Obj = "objc_msgSend"
     fn shaped(o: Obj, s: Sel, a: Obj, kind: i64, err: u64) -> Obj = "objc_msgSend"
     fn room_for(o: Obj, s: Sel, format: Obj, frames: u32) -> Obj = "objc_msgSend"
     fn add_output(o: Obj, s: Sel, a: Obj, kind: i64, queue: Obj, err: u64) -> bool = "objc_msgSend"
@@ -509,5 +512,18 @@ pub fn program_of(pid: i32) -> str needs { C } {
     let b: Vec<u8> = Vec.zeroed_u8(4096)
     let n = C.path_of(pid, mut b.items.slice_mut(0, 4096), 4096)
     if n <= 0 { return "" }
-    std.text.from_utf8_slice(b[0..n.to_u64()]) catch { std.Malformed { .. } => "" }
+    std.text.from_utf8_slice(b[0..n.to_u64()]) ?? ""
+}
+
+/// Bytes free where `folder` is.
+pub fn free(folder: str) -> f64 needs { C, std.Unsafe } {
+    let pool = C.pool_push()
+    defer C.pool_pop(pool)
+    let files = C.get(C.class(c"NSFileManager"), C.sel(c"defaultManager"))
+    let facts = C.with_err1(
+        files, C.sel(c"attributesOfFileSystemForPath:error:"), string(folder), 0
+    )
+    if facts.raw == 0 { return -1.0 }
+    let v = C.with(facts, C.sel(c"objectForKey:"), string("NSFileSystemFreeSize"))
+    if v.raw == 0 { -1.0 } else { C.get_i64(v, C.sel(c"longLongValue")).to_f64() }
 }

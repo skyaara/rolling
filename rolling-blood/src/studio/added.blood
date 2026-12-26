@@ -95,6 +95,12 @@ fn forget(mut s: State, path: str) needs { rolling.mac.C, std.sys.Env, std.sys.F
     }
 }
 
+/// Whether a file was dropped on the lane of what lies on top, and can lie there.
+fn lands_on_top(s: State, path: str) -> bool {
+    let from = deep(s) - s.low
+    s.drop_y > from && lane_at(s, s.drop_y - from) is .Tops && goes_on_top(path)
+}
+
 fn use_file(mut s: State, path: str) needs { std.sys.Process, std.sys.Env, rolling.mac.C, std.sys.Fs, std.Unsafe } {
     if path.ends_with(".take") {
         s.screen = .Studio
@@ -114,6 +120,10 @@ fn use_file(mut s: State, path: str) needs { std.sys.Process, std.sys.Env, rolli
     if !is_open(s) { return }
     if rolling.fonts.is_font(path) {
         use_font(mut s, path)
+        return
+    }
+    if lands_on_top(s, path) {
+        add_overlay(mut s, path)
         return
     }
     // A picture on the timeline goes into the video. Anywhere else it is the background.
@@ -153,6 +163,13 @@ fn use_file(mut s: State, path: str) needs { std.sys.Process, std.sys.Env, rolli
     }
     add_own(mut s, path)
     s.fade = true
+}
+
+/// Whether this is a file that can lie on top of the video.
+fn goes_on_top(path: str) -> bool {
+    if rolling.take.is_picture(path) { return true }
+    let end = std.text.ascii_lower_str(rolling.take.ending(path))
+    end == "mov" || end == "mp4" || end == "m4v"
 }
 
 /// The fonts to pick from, your own first. Those of `SYSTEM_FONTS` are left out, since the menus show them above

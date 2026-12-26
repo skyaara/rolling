@@ -21,7 +21,7 @@ test "a shader's field is worked out on a grid of its own, and shade only reads 
 
 test "a shader without a field is left as it is" {
     provide { std.sys.MemFs } {
-        for id in rolling.shades.ids() {
+        for id in rolling.look.SHADERS {
             if id == "blood" { continue }
             let (made, _, _) = load(id)?
             assert meshed(made.msl()?) == made.msl()?

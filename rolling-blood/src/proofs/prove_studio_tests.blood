@@ -403,10 +403,10 @@ test "the video fits on the stage in any window, in its own shape" {
 
 test "the time reads as it is" {
     for n in 0..20_000u64 {
-        let s = clock(n.to_f64() + 0.4)
+        let s = rolling.numbers.clock(n.to_f64() + 0.4)
         assert std.num.parse_u64(s[0..s.len() - 3])? * 60 + std.num.parse_u64(s[s.len() - 2..s.len()])? == n
     }
-    assert clock(-5.0) == "0:00"
+    assert rolling.numbers.clock(-5.0) == "0:00"
 }
 
 test "the pill always says something, and only offers to stop what can be stopped" {
@@ -422,7 +422,12 @@ test "the pill always says something, and only offers to stop what can be stoppe
             percent: t.pick(101)
         }
         let stopping = t.bool()
-        let w = rolling.pill.words(n, t.int_span(0, 20000), t.bool(), stopping, if t.bool() { "" } else { "click" })
+        let w = rolling.pill.words(
+            n,
+            t.int_span(0, 20000),
+            if t.bool() { .Hand } else if t.bool() { .Script("") } else { .Script("click") },
+            stopping,
+        )
         !w.main.is_empty()
             && !w.about.is_empty()
             && w.can_stop == (!stopping && (phase == "filming" || phase == "starting"))

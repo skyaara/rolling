@@ -9,7 +9,7 @@ const HOME: str = "https://api.elevenlabs.io"
 const EARS: str = "scribe_v2"
 const MOUTH: str = "eleven_multilingual_v2"
 
-fn entry() -> rolling.mac.Obj needs { rolling.mac.C, std.sys.Env, std.Unsafe } {
+fn entry() -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } {
     let d = rolling.mac.dict()
     let put = rolling.mac.C.sel(c"setObject:forKey:")
     let _ = rolling.mac.C.with2(d, put, word(rolling.mac.C.sec_password()), word(rolling.mac.C.sec_kind()))
@@ -34,7 +34,7 @@ fn has_only(s: str, marks: str) -> bool {
 pub fn is_key(k: str) -> bool { k.len() >= 16 && k.len() <= 256 && has_only(k, "_-") }
 
 /// The key in the Keychain, which is the only place it is kept. Empty when there is none.
-fn key() -> str needs { rolling.mac.C, std.sys.Env, std.Unsafe } {
+fn key() -> str needs { rolling.mac.C, std.Unsafe } {
     let pool = rolling.mac.C.pool_push()
     defer rolling.mac.C.pool_pop(pool)
     let d = entry()
@@ -54,14 +54,14 @@ fn key() -> str needs { rolling.mac.C, std.sys.Env, std.Unsafe } {
 }
 
 /// Whether there is a key, without reading it, so that macOS has nothing to ask about.
-pub fn has_key() -> bool needs { rolling.mac.C, std.sys.Env, std.Unsafe } {
+pub fn has_key() -> bool needs { rolling.mac.C, std.Unsafe } {
     let pool = rolling.mac.C.pool_push()
     defer rolling.mac.C.pool_pop(pool)
     rolling.mac.C.find_secret(entry(), 0) == 0
 }
 
 /// Keeps a key in the Keychain, in place of the one before. What went wrong, or nothing.
-pub fn keep(k: str) -> str needs { rolling.mac.C, std.sys.Env, std.Unsafe } {
+pub fn keep(k: str) -> str needs { rolling.mac.C, std.Unsafe } {
     if !is_key(k) { return "That isn't an ElevenLabs key. Copy it again from your ElevenLabs settings." }
     let pool = rolling.mac.C.pool_push()
     defer rolling.mac.C.pool_pop(pool)
@@ -84,7 +84,7 @@ pub fn keep(k: str) -> str needs { rolling.mac.C, std.sys.Env, std.Unsafe } {
 }
 
 /// Takes the key out of the Keychain. `false` when there was none.
-pub fn forget() -> bool needs { rolling.mac.C, std.sys.Env, std.Unsafe } {
+pub fn forget() -> bool needs { rolling.mac.C, std.Unsafe } {
     let pool = rolling.mac.C.pool_push()
     defer rolling.mac.C.pool_pop(pool)
     rolling.mac.C.drop_secret(entry()) == 0

@@ -92,11 +92,14 @@ fn find_again(mut s: State, was: rolling.edit.Edit) {
         .Caption(i) => if same_as(was.captions, e.captions, i) is .Some(k) { .Caption(k) } else { .Nothing }
         .Line(i) => if same_line(was.lines, e.lines, i) is .Some(k) { .Line(k) } else { .Nothing }
         .Music(i) => if same_as(was.music, e.music, i) is .Some(k) { .Music(k) } else { .Nothing }
+        .Note(i) => if same_as(was.notes, e.notes, i) is .Some(k) { .Note(k) } else { .Nothing }
+        .Overlay(i) => if same_as(was.overlays, e.overlays, i) is .Some(k) { .Overlay(k) } else { .Nothing }
     }
     let now: Typing = match s.typing {
         .Line(i) => if same_line(was.lines, e.lines, i) is .Some(k) { .Line(k) } else { .Nothing }
         .Caption(i) => if same_as(was.captions, e.captions, i) is .Some(k) { .Caption(k) } else { .Nothing }
         .Title(i) => if same_as(was.titles, e.titles, i) is .Some(k) { .Title(k) } else { .Nothing }
+        .Label(i) => if same_as(was.notes, e.notes, i) is .Some(k) { .Label(k) } else { .Nothing }
         _ => return
     }
     s.typing = now

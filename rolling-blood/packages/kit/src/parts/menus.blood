@@ -1,13 +1,16 @@
 /// Menus: the buttons that open them, what they hold and how they are moved through, and how they are drawn.
 namespace kit
 
+/// What a button that opens a menu says: what it sets, which is read out first, what is chosen, and a word at
+/// its end.
+pub struct Told { pub name: str, pub shown: str, pub note: str = "" }
+
 /// A button that opens a menu, showing what is chosen. `hang` is sent where the button is, which the
 /// menu hangs from. It opens as soon as it is pressed.
-/// `name` is what it sets, which is read out before what is chosen.
 pub fn opener<Msg>(
-    mut v: ui.View<Msg>, key: str, name: str, shown: str, note: str, w: f32, open: bool, hang: |ui.Rect| -> Msg
+    mut v: ui.View<Msg>, key: str, told: Told, w: f32, open: bool, hang: |ui.Rect| -> Msg
 ) {
-    opener_face(mut v, key, name, shown, note, w, open, hang(ui.Rect.zero())) { mut v =>
+    opener_face(mut v, key, told, w, open, hang(ui.Rect.zero())) { mut v =>
         v.on_input { move e => if !open && opens(e.kind) { .Send(hang(e.rect)) } else { .Pass } }
     }
 }
@@ -16,8 +19,7 @@ pub fn opener<Msg>(
 fn opener_of<Msg: std.Clone>(
     mut v: ui.View<Msg>,
     key: str,
-    name: str,
-    shown: str,
+    told: Told,
     w: f32,
     open: bool,
     move menu: Hung<Msg>,
@@ -25,7 +27,7 @@ fn opener_of<Msg: std.Clone>(
 ) {
     let anywhere = hang(menu.clone())
     let ready = move menu
-    opener_face(mut v, key, name, shown, "", w, open, move anywhere) { mut v =>
+    opener_face(mut v, key, told, w, open, move anywhere) { mut v =>
         v.on_input { move e =>
             if open || !opens(e.kind) { return .Pass }
             let m = ready.clone()
@@ -48,9 +50,7 @@ fn opens(k: ui.InputKind) -> bool {
 fn opener_face<Msg>(
     mut v: ui.View<Msg>,
     key: str,
-    name: str,
-    shown: str,
-    note: str,
+    told: Told,
     w: f32,
     open: bool,
     move msg: Msg,
@@ -62,29 +62,32 @@ fn opener_face<Msg>(
         let k = ui.clamp01(v.spring("open", if open { 1.0 } else { glow }, touch()))
         let f = face_of(.Soft, k, false)
         // Long names stop short of what is at the end.
-        let end = ROW + if note.is_empty() {
+        let end = ROW + if told.note.is_empty() {
             0.0
         } else {
-            v.measure_text(note, ui.Font.sized(TEXT, ui.FACE_REGULAR)) + NEAR
+            v.measure_text(told.note, ui.Font.sized(TEXT, ui.FACE_REGULAR)) + NEAR
         }
         ground(mut v, f, ROW, ROUND)
-        press(mut v, "press", name, ROUND, move msg)
+        press(mut v, "press", told.name, ROUND, move msg)
         listen(mut v)
-        v.describe(if open { ui.EXPANDED } else { 0 }, if note.is_empty() { shown.clone() } else { "$shown, $note" })
+        v.describe(
+            if open { ui.EXPANDED } else { 0 },
+            if told.note.is_empty() { told.shown.clone() } else { "${told.shown}, ${told.note}" },
+        )
         v.row("shown", ui.Box {
             h: .Fill
             align: .Center
             style: v.style(ui.Style { pad: ui.Insets { left: CLEAR, top: 0.0, right: end, bottom: 0.0 } })
         }) { mut v =>
             v.decorative()
-            cut(mut v, "say", shown, TEXT, ui.FACE_MEDIUM, INK)
+            cut(mut v, "say", told.shown, TEXT, ui.FACE_MEDIUM, INK)
         }
         v.row("end", ui.Box {
             h: .Fill, align: .Center, gap: NEAR, style: v.style(ui.Style { pad: ui.Insets.xy(NEAR + 2.0, 0.0) })
         }) { mut v =>
             v.decorative()
             v.space()
-            if !note.is_empty() { words(mut v, "note", note, TEXT, ui.FACE_REGULAR, SOFT) }
+            if !told.note.is_empty() { words(mut v, "note", told.note, TEXT, ui.FACE_REGULAR, SOFT) }
             mark(mut v, "mark", "chevron.up.chevron.down", ARROW, mix(SOFT, INK, k))
         }
     }
@@ -310,7 +313,7 @@ fn entries<Msg: std.Clone>(mut v: ui.View<Msg>, h: Hung<Msg>, rolls: bool, steer
 
 /// A line in a menu. The one in use is solid, light with dark words. The one the pointer or the keys
 /// are on is a little lighter than the menu.
-fn item<Msg>(
+priv fn item<Msg>(
     mut v: ui.View<Msg>,
     i: u64,
     name: str,

@@ -6,7 +6,9 @@ fn tenths(v: f64) -> str {
     let n = std.f64.round(v * 10.0).to_u64()
     "${n / 10}.${n % 10}"
 }
-fn timer(v: f64) -> str { "${clock(v)}.${std.f64.floor(std.f64.max(0.0, v) * 10.0 + 0.001).to_u64() % 10}" }
+fn timer(v: f64) -> str {
+    "${rolling.numbers.clock(v)}.${std.f64.floor(std.f64.max(0.0, v) * 10.0 + 0.001).to_u64() % 10}"
+}
 
 /// The bar over the timeline. Playing is in the middle of the video above it, with the time on one side
 /// and the length on the other. Changing the video is on the left, and how it is seen and heard on the
@@ -37,7 +39,7 @@ fn transport(s: State, mut v: ui.View<Msg>, room: f32) {
                 timeline_scale(s, mut v)
                 v.spacer("after scale", .Fixed(0.0), .Fixed(1.0))
             }
-            kit.choice_icon(mut v, "volume", "Volume", volume_sign(s), .Bare, false, s.mixing, .Mixing)
+            kit.choice_icon(mut v, "volume", "Volume", volume_sign(s), .Bare, s.mixing, .Mixing)
             kit.icon(
                 mut v,
                 "snap",

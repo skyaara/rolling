@@ -1,0 +1,532 @@
+/// Labels on things in the picture: an outline round the thing, a line, and the words at its end. Each stays on
+/// its thing wherever the cameras take it, and everything else can be darkened meanwhile.
+namespace rolling.scene
+
+/// How long one takes to go, and how each part of it comes.
+const NOTE_OUT: f64 = 0.22
+const NOTE_IN: motion.Spring = motion.Spring { duration: 0.34, bounce: 0.24 }
+
+/// Which way from its thing a label goes, right and up.
+const SIDES: [(f64, f64); 4] = [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)]
+
+/// Words drawn as a label, kept for as long as some note says them.
+struct Tagged { text: str, color: u64, size: f64, tag: rolling.caption.Tag }
+
+/// A thing a label is on, as it is in a frame: a box in the frame before the 3D camera turns, and how that camera
+/// sees it. Pixels, counted up from the bottom.
+struct Held {
+    x0: f64
+    y0: f64
+    x1: f64
+    y1: f64
+    plane: rolling.space.Plane
+    flat: bool
+    /// The box around it as it is seen.
+    left: f64
+    low: f64
+    right: f64
+    high: f64
+}
+
+/// Where a note's thing is at a moment, in points of what it is in.
+fn note_at(n: rolling.edit.Note, paths: Vec<rolling.track.Path>, at: f64) -> (f64, f64) {
+    if n.path == 0 || n.path > paths.len() || paths[n.path - 1].samples.is_empty() { return (n.x, n.y) }
+    let all = paths[n.path - 1].samples
+    // Before what was followed, and after, it stays where it was.
+    let low: u64 = 0
+    let high = all.len() - 1
+    if at <= all[low].t { return (all[low].x, all[low].y) }
+    if at >= all[high].t { return (all[high].x, all[high].y) }
+    while high - low > 1 {
+        let mid = (low + high) / 2
+        if all[mid].t <= at { low = mid } else { high = mid }
+    }
+    let u = (at - all[low].t) / std.f64.max(0.0001, all[high].t - all[low].t)
+    (all[low].x + (all[high].x - all[low].x) * u, all[low].y + (all[high].y - all[low].y) * u)
+}
+
+/// Where that is on frame `i`, with a little room round it, or nothing when nothing there can be pointed at.
+fn Scene.held(s: Scene, i: u64, n: rolling.edit.Note, at: f64) -> Option<Held> {
+    let clip = s.clip_on(i)
+    if clip.kind is .Card { return .None }
+    let on = if clip.kind is .Film { s.stage } else { s.guest_stage }
+    if on.scale <= 0.0 { return .None }
+    let (x, y) = note_at(n, s.paths, at)
+    let v = s.views[i]
+    let k = s.w / v.w
+    let (cx, cy) = on.at(x, y)
+    // The room is the same in the frame, however near the camera is.
+    let room = if n.w > 0.0 || n.h > 0.0 { s.scale() * 0.0055 } else { 0.0 }
+    let half_w = n.w / 2.0 * on.scale * k + room
+    let half_h = n.h / 2.0 * on.scale * k + room
+    let mx = (cx - v.x) * k
+    let my = s.h - (cy - v.y) * k
+    let pose = s.pose(i)
+    let out = Held {
+        x0: mx - half_w, y0: my - half_h, x1: mx + half_w, y1: my + half_h, plane: pose.plane(s.w, s.h, 0.0)
+        flat: pose.is_flat(), left: mx - half_w, low: my - half_h, right: mx + half_w, high: my + half_h
+    }
+    if out.flat { return .Some(out) }
+    // Seen from behind it would come out on the wrong side of the frame.
+    let corners = [(out.x0, out.y0), (out.x1, out.y0), (out.x0, out.y1), (out.x1, out.y1)]
+    if corners.any({ c => !out.plane.faces(c.0, c.1) }) { return .None }
+    let (px, py) = out.plane.at(out.x0, out.y0)
+    out.left = px
+    out.right = px
+    out.low = py
+    out.high = py
+    for (qx, qy) in [(out.x1, out.y0), (out.x0, out.y1), (out.x1, out.y1)] {
+        let (ax, ay) = out.plane.at(qx, qy)
+        out.left = std.f64.min(out.left, ax)
+        out.right = std.f64.max(out.right, ax)
+        out.low = std.f64.min(out.low, ay)
+        out.high = std.f64.max(out.high, ay)
+    }
+    .Some(out)
+}
+
+/// How much of a stretch is within another, from 0 to 1. A place alone is in it or isn't.
+fn within(a: f64, b: f64, low: f64, high: f64) -> f64 {
+    if b - a < 0.001 { return if a >= low && a <= high { 1.0 } else { 0.0 } }
+    std.f64.max(0.0, std.f64.min(b, high) - std.f64.max(a, low)) / (b - a)
+}
+
+/// How well a thing can be seen in a frame `w` by `h`, from 0 to 1. Of one that is cut off, more than half has to be
+/// left. One that is nearly as large as the frame only has to have its middle there.
+fn clear(left: f64, low: f64, right: f64, high: f64, w: f64, h: f64) -> f64 {
+    if right - left > w * 0.5 || high - low > h * 0.5 {
+        return within((left + right) / 2.0, (left + right) / 2.0, 0.0, w)
+            * within((low + high) / 2.0, (low + high) / 2.0, 0.0, h)
+    }
+    std.f64.smoothstep(0.55, 0.7, within(left, right, 0.0, w) * within(low, high, 0.0, h))
+}
+
+/// How well a thing can be seen, from 0 when it has left the frame or its window to 1.
+fn Scene.in_sight(s: Scene, i: u64, n: rolling.edit.Note, at: f64, q: Held) -> f64 {
+    let out = clear(q.left, q.low, q.right, q.high, s.w, s.h)
+    if !(s.clip_on(i).kind is .Film) { return out }
+    // It may have been scrolled or dragged out of its window.
+    let (px, py) = note_at(n, s.paths, at)
+    let inside = std.f64.min(std.f64.min(px, s.window_w - px), std.f64.min(py, s.window_h - py)) / s.window_h
+    out * std.f64.smoothstep(-0.012, 0.004, inside)
+}
+
+/// A shape as large as a thing, as that is seen. `by` makes it larger all round.
+fn Held.shape(q: Held, circle: bool, by: f64, c: kit.Rgb, h: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let (wide, tall) = (q.x1 - q.x0 + by * 2.0, q.y1 - q.y0 + by * 2.0)
+    // One drawn round, then stretched, as an oval round a wide button is.
+    if circle {
+        let grown = circled(wide, tall)
+        let r = std.f64.max(1.0, grown.1 / 2.0)
+        let disc = rolling.image.block(0.0 - r, 0.0 - r, r * 2.0, r * 2.0, r, c)
+        return rolling.image.stretched(
+            disc, grown.0 / 2.0 / r, 1.0, (q.x0 + q.x1) / 2.0, (q.y0 + q.y1) / 2.0
+        )
+    }
+    let round = std.f64.min(h * 0.012 + by, std.f64.min(wide, tall) / 2.0)
+    rolling.image.block(q.x0 - by, q.y0 - by, wide, tall, round, c)
+}
+
+/// How wide and tall an oval is that goes round a box without touching its corners much.
+fn circled(w: f64, h: f64) -> (f64, f64) {
+    if w < h * 1.7 && h < w * 1.7 {
+        let d = std.f64.hypot(w, h) * 0.96
+        return (d, d)
+    }
+    (w * 1.18, h * 1.5)
+}
+
+/// Something drawn flat round a thing, as the 3D camera sees it.
+fn Held.turned(q: Held, flat: rolling.mac.Obj, room: f64) -> rolling.mac.Obj needs { rolling.mac.C } {
+    if q.flat { return flat }
+    let (w, h) = circled(q.x1 - q.x0, q.y1 - q.y0)
+    let (mx, my) = ((q.x0 + q.x1) / 2.0, (q.y0 + q.y1) / 2.0)
+    rolling.image.seen(
+        flat,
+        q.plane,
+        rolling.space.Part {
+            x0: mx - w / 2.0 - room, x1: mx + w / 2.0 + room, y0: my - h / 2.0 - room, y1: my + h / 2.0 + room
+        },
+        2.0,
+    )
+}
+
+/// Where the line from a place in the frame meets a thing's edge.
+fn Held.edge(q: Held, x: f64, y: f64, circle: bool) -> (f64, f64) {
+    let (mx, my) = ((q.x0 + q.x1) / 2.0, (q.y0 + q.y1) / 2.0)
+    // Worked out before the 3D camera turns, since straight lines stay straight.
+    let (fx, fy) = if q.flat { (x, y) } else { q.plane.under(x, y) }
+    let (dx, dy) = (fx - mx, fy - my)
+    let (w, h) = (q.x1 - q.x0, q.y1 - q.y0)
+    let u = if circle {
+        let (ow, oh) = circled(w, h)
+        1.0 / std.f64.max(0.0001, std.f64.hypot(dx / std.f64.max(1.0, ow / 2.0), dy / std.f64.max(1.0, oh / 2.0)))
+    } else {
+        1.0 / std.f64.max(
+            0.0001, std.f64.max(
+                std.f64.abs(dx) / std.f64.max(1.0, w / 2.0), std.f64.abs(dy) / std.f64.max(1.0, h / 2.0)
+            )
+        )
+    }
+    let (ex, ey) = (mx + dx * std.f64.min(1.0, u), my + dy * std.f64.min(1.0, u))
+    if q.flat { (ex, ey) } else { q.plane.at(ex, ey) }
+}
+
+/// What the sizes of a label are shares of: the height of the frame, and less than that of one taller than it is wide,
+/// where a label as large would leave no room for anything else.
+fn Scene.scale(s: Scene) -> f64 { std.f64.min(s.h, s.w * 1.25) }
+
+/// How large the type of a note is, in pixels.
+fn Scene.type_of(s: Scene, n: rolling.edit.Note) -> f64 { std.f64.max(6.0, s.scale() * n.size) }
+
+fn Tagged.is_of(t: Tagged, n: rolling.edit.Note, size: f64) -> bool {
+    t.size == size && t.color == n.color && t.text == n.text
+}
+
+/// The words of a note as a label, drawn the first time.
+fn Scene.tag(mut s: Scene, n: rolling.edit.Note) -> u64 needs { rolling.mac.C } {
+    let size = s.type_of(n)
+    for k in 0..s.tags.len() { if s.tags[k].is_of(n, size) { return k } }
+    s.tags.push(Tagged {
+        text: n.text.clone(), color: n.color, size, tag: rolling.caption.tag(
+            n.text, n.color, size, s.w * 0.36, s.h * 0.7
+        )
+    })
+    s.tags.len() - 1
+}
+
+/// A label's middle on one side of its thing, kept in the frame.
+fn Scene.beside(s: Scene, q: Held, side: u64, w: f64, h: f64) -> (f64, f64) {
+    let gap = s.scale() * 0.062
+    let edge = s.scale() * 0.03
+    let (sx, sy) = SIDES[side]
+    let x = (q.left + q.right) / 2.0 + sx * ((q.right - q.left) / 2.0 + gap + w / 2.0)
+    let y = (q.low + q.high) / 2.0 + sy * ((q.high - q.low) / 2.0 + gap + h / 2.0)
+    // A caption keeps its place at the bottom.
+    let low = if s.captions.is_empty() { edge } else { s.h * 0.15 }
+    (
+        std.f64.clamp(x, edge + w / 2.0, std.f64.max(edge + w / 2.0, s.w - edge - w / 2.0)),
+        std.f64.clamp(y, low + h / 2.0, std.f64.max(low + h / 2.0, s.h - edge - h / 2.0)),
+    )
+}
+
+/// How much two boxes, each given by its middle and size, share of the first.
+fn shared(x: f64, y: f64, w: f64, h: f64, left: f64, low: f64, right: f64, high: f64) -> f64 {
+    let across = std.f64.min(x + w / 2.0, right) - std.f64.max(x - w / 2.0, left)
+    let up = std.f64.min(y + h / 2.0, high) - std.f64.max(y - h / 2.0, low)
+    if across <= 0.0 || up <= 0.0 { 0.0 } else { across * up / std.f64.max(1.0, w * h) }
+}
+
+/// Which side of its thing a label goes on. It is settled once, half way through, so that it never jumps.
+fn Scene.side(mut s: Scene, k: u64) -> u64 needs { rolling.mac.C } {
+    for x in s.sides { if x.0 == k { return x.1 } }
+    let best = s.best_side(k)
+    s.sides.push((k, best))
+    best
+}
+
+fn Scene.best_side(mut s: Scene, k: u64) -> u64 needs { rolling.mac.C } {
+    let n = s.notes[k].clone()
+    if n.text.is_empty() || n.is_placed() { return 0 }
+    let spans = s.time.shown(n.start, n.end)
+    if spans.is_empty() { return 0 }
+    let i = s.frame_of((spans[0].from + spans[0].to) / 2.0)
+    let at = s.moment(i)
+    let .Some(q) = s.held(i, n, at) else { return 0 }
+    let t = s.tag(n)
+    let (w, h) = (s.tags[t].tag.w, s.tags[t].tag.h)
+    // Everything else that is pointed at then, and the labels before it, which are settled first. So it is the same
+    // whichever frame is drawn first. What is up at one moment is all on one clip.
+    let taken: Vec<(f64, f64, f64, f64)> = []
+    for j in 0..s.notes.len() {
+        if j == k || at < s.notes[j].start || at >= s.notes[j].end { continue }
+        let m = s.notes[j].clone()
+        let .Some(p) = s.held(i, m, at) else { continue }
+        taken.push((p.left, p.low, p.right, p.high))
+        if m.text.is_empty() || !(j < k || m.is_placed()) { continue }
+        let (tx, ty, tw, th) = s.label_at(j, p)
+        taken.push((tx - tw / 2.0, ty - th / 2.0, tx + tw / 2.0, ty + th / 2.0))
+    }
+    let words = s.words_by(i, n, at)
+    let best: u64 = 0
+    let least = std.f64.INFINITY
+    for side in 0..SIDES.len() {
+        let (x, y) = s.beside(q, side, w, h)
+        // Worst is over what it is about, then over something else, then far from the nearest edge.
+        let cost = 8.0 * shared(x, y, w, h, q.left, q.low, q.right, q.high)
+        for b in taken { cost += 4.0 * shared(x, y, w, h, b.0, b.1, b.2, b.3) }
+        let (sx, sy) = SIDES[side]
+        let room = if sx > 0.0 { (s.w - q.right) / s.w } else if sx < 0.0 { q.left / s.w } else if sy > 0.0 {
+            (s.h - q.high) / s.h
+        } else { q.low / s.h }
+        // Nor should its line strike out a word, or the label hide one.
+        cost += 1.6 * in_the_way(words, (q.left, q.low, q.right, q.high), side, (x, y, w, h), s.scale() * 0.006)
+        cost += 0.6 * (1.0 - room) + 0.04 * side.to_f64()
+        if cost < least {
+            least = cost
+            best = side
+        }
+    }
+    best
+}
+
+/// Where the other words round a note's thing are on a frame: left, low, right and high.
+fn Scene.words_by(s: Scene, i: u64, n: rolling.edit.Note, at: f64) -> Vec<(f64, f64, f64, f64)> {
+    let out: Vec<(f64, f64, f64, f64)> = []
+    let (x, y) = note_at(n, s.paths, at)
+    for k in 0..n.beside.len() / 4 {
+        let b = n.beside.slice(k * 4, k * 4 + 4)
+        let word = rolling.edit.Note { start: n.start, end: n.end, x: x + b[0], y: y + b[1], w: b[2], h: b[3] }
+        if s.held(i, word, at) is .Some(q) { out.push((q.left, q.low, q.right, q.high)) }
+    }
+    out
+}
+
+/// How much is written where a label on one side of its thing goes, from 0 to 1. A word the line would run through
+/// counts for more than one the label would hide. `line` is how far from its middle the line needs to be free.
+fn in_the_way(
+    words: Vec<(f64, f64, f64, f64)>, thing: (f64, f64, f64, f64), side: u64, label: (f64, f64, f64, f64), line: f64
+) -> f64 {
+    let (x, y, w, h) = label
+    let (sx, sy) = SIDES[side]
+    let (mx, my) = ((thing.0 + thing.2) / 2.0, (thing.1 + thing.3) / 2.0)
+    // From the edge of the thing to that of the label.
+    let from = (if sx < 0.0 { x + w / 2.0 } else if sx > 0.0 { thing.2 } else { mx - line }, if sy < 0.0 {
+        y + h / 2.0
+    } else if sy > 0.0 { thing.3 } else { my - line })
+    let to = (if sx < 0.0 { thing.0 } else if sx > 0.0 { x - w / 2.0 } else { mx + line }, if sy < 0.0 {
+        thing.1
+    } else if sy > 0.0 { y - h / 2.0 } else { my + line })
+    let struck: f64 = 0.0
+    let hidden: f64 = 0.0
+    for b in words {
+        let (bx, by, bw, bh) = ((b.0 + b.2) / 2.0, (b.1 + b.3) / 2.0, b.2 - b.0, b.3 - b.1)
+        if shared(bx, by, bw, bh, from.0, from.1, to.0, to.1) > 0.0 { struck = 1.0 }
+        hidden += shared(bx, by, bw, bh, x - w / 2.0, y - h / 2.0, x + w / 2.0, y + h / 2.0)
+    }
+    std.f64.min(1.0, 0.5 * struck + 0.35 * hidden)
+}
+
+fn Scene.frame_of(s: Scene, t: f64) -> u64 {
+    std.num.min(std.f64.floor(std.f64.max(0.0, t) * s.look.fps.to_f64() + 0.001).to_u64(), s.views.len() - 1)
+}
+
+/// How long something has been up at `t` and how long it has left, when it is up.
+fn up(time: rolling.clock.Clock, start: f64, end: f64, t: f64) -> Option<(f64, f64)> {
+    for x in time.shown(start, end) { if t >= x.from - 0.0005 && t < x.to { return .Some((t - x.from, x.to - t)) } }
+    .None
+}
+
+/// Where a note's label is on a frame: its middle, and how large it is. Pixels, counted up from the bottom.
+fn Scene.label_at(mut s: Scene, k: u64, q: Held) -> (f64, f64, f64, f64) needs { rolling.mac.C } {
+    let n = s.notes[k].clone()
+    let t = s.tag(n)
+    let (w, h) = (s.tags[t].tag.w, s.tags[t].tag.h)
+    if n.is_placed() { return (n.at_x * s.w, (1.0 - n.at_y) * s.h, w, h) }
+    let side = s.side(k)
+    let (x, y) = s.beside(q, side, w, h)
+    (x, y, w, h)
+}
+
+/// The labels up on frame `i`: which, how long each has been, how much of it is there, and where what it is on is.
+fn Scene.pointed(s: Scene, i: u64, at: f64) -> Vec<(u64, f64, f64, Held)> {
+    let t = i.to_f64() / s.look.fps.to_f64()
+    let all: Vec<(u64, f64, f64, Held)> = []
+    for k in 0..s.notes.len() {
+        if at < s.notes[k].start || at >= s.notes[k].end { continue }
+        let n = s.notes[k].clone()
+        let .Some((age, left)) = up(s.time, n.start, n.end, t) else { continue }
+        let .Some(q) = s.held(i, n, at) else { continue }
+        let there = std.f64.smoothstep(0.0, NOTE_OUT, left) * s.in_sight(i, n, at, q)
+        if there <= 0.003 { continue }
+        all.push((k, age, there, q))
+    }
+    all
+}
+
+/// How dark a label makes the rest by now.
+fn darkness(n: rolling.edit.Note, age: f64, there: f64) -> f64 {
+    n.dim * there * std.f64.smoothstep(0.0, 0.3, age)
+}
+
+/// Darkens a frame but for what the labels on it are on. What is laid on top comes after, and stays as it is.
+fn Scene.darkened(
+    s: Scene, all: Vec<(u64, f64, f64, Held)>, under: rolling.mac.Obj
+) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let dark: f64 = 0.0
+    for (k, age, there, _) in all { dark = std.f64.max(dark, darkness(s.notes[k], age, there)) }
+    if dark <= 0.003 { return under }
+    let white = kit.rgb(0xFFFFFF)
+    let holes = rolling.image.empty()
+    for (k, age, there, q) in all {
+        let n = s.notes[k].clone()
+        if n.dim <= 0.0 { continue }
+        let open = std.f64.min(1.0, darkness(n, age, there) / dark)
+        let hole = q.turned(q.shape(n.mark is .Circle, 0.0, white, s.h), 4.0)
+        holes = rolling.image.over(if open < 0.99 { rolling.image.fade(hole, open) } else { hole }, holes)
+    }
+    rolling.image.over(rolling.image.outside(rolling.image.plain(0x050507, dark, s.w, s.h), holes), under)
+}
+
+/// Lays the labels showing on a frame over it.
+fn Scene.labelled(
+    mut s: Scene, all: Vec<(u64, f64, f64, Held)>, under: rolling.mac.Obj
+) -> rolling.mac.Obj needs { rolling.mac.C } {
+    if all.is_empty() { return under }
+    let drawn = under
+    let white = kit.rgb(0xFFFFFF)
+    let thick = std.f64.max(1.5, s.scale() * 0.0034)
+    for (k, age, there, q) in all {
+        let n = s.notes[k].clone()
+        let ink = kit.rgb(n.color)
+        let circle = n.mark is .Circle
+        let whole = rolling.image.empty()
+        if !(n.mark is .None) && n.w + n.h > 0.0 {
+            // It closes in on the thing as it comes.
+            let come = motion.sample(NOTE_IN, 0.0, 0.0, 1.0, age.to_f32()).x.to_f64()
+            let by = (1.0 - come) * s.scale() * 0.016
+            let line = rolling.image.outside(
+                q.shape(circle, by + thick, ink, s.h), q.shape(circle, by, white, s.h)
+            )
+            whole = rolling.image.fade(q.turned(line, by + thick + 4.0), std.f64.smoothstep(0.0, 0.16, age))
+        }
+        if !n.text.is_empty() {
+            let (x, y, w, h) = s.label_at(k, q)
+            let (ex, ey) = q.edge(x, y, circle)
+            let (tx, ty) = met(x, y, w, h, ex, ey)
+            // The line runs out to the label, which then opens.
+            let run = std.f64.smoothstep(0.08, 0.3, age)
+            let over_it = shared(ex, ey, 2.0, 2.0, x - w / 2.0, y - h / 2.0, x + w / 2.0, y + h / 2.0) > 0.0
+            if run > 0.0 && !over_it {
+                let to = (ex + (tx - ex) * run, ey + (ty - ey) * run)
+                whole = rolling.image.over(whole, rolling.image.stroke((ex, ey), to, thick, ink))
+            }
+            if n.mark is .None || n.w + n.h <= 0.0 {
+                let r = thick * 2.4 * std.f64.smoothstep(0.0, 0.14, age)
+                if r > 0.5 {
+                    whole = rolling.image.over(rolling.image.block(ex - r, ey - r, r * 2.0, r * 2.0, r, ink), whole)
+                }
+            }
+            let since = age - 0.17
+            if since > 0.0 {
+                let tagged = s.tag(n)
+                let p = s.tags[tagged].tag.sprite
+                let size = motion.sample(NOTE_IN, 0.84, 0.0, 1.0, since.to_f32()).x.to_f64()
+                let label = rolling.image.place(p.image, size, x - p.ax * size, y - p.ay * size)
+                let shown = std.f64.smoothstep(0.0, 0.12, since)
+                whole = rolling.image.over(if shown < 0.99 { rolling.image.fade(label, shown) } else { label }, whole)
+            }
+        }
+        drawn = rolling.image.over(if there < 0.99 { rolling.image.fade(whole, there) } else { whole }, drawn)
+    }
+    rolling.image.crop(drawn, 0.0, 0.0, s.w, s.h)
+}
+
+/// Where the line to a place leaves a label.
+fn met(x: f64, y: f64, w: f64, h: f64, to_x: f64, to_y: f64) -> (f64, f64) {
+    let (dx, dy) = (to_x - x, to_y - y)
+    let u = std.f64.max(std.f64.abs(dx) / (w / 2.0), std.f64.abs(dy) / (h / 2.0))
+    if u <= 1.0 { (x, y) } else { (x + dx / u, y + dy / u) }
+}
+
+/// The note whose label is under a point of frame `n`, given as shares of its size, the top one first. With `thing`
+/// also one whose outline is.
+pub fn Scene.note_at(mut s: Scene, n: u64, x: f64, y: f64) -> Option<u64> needs { rolling.mac.C } {
+    let i = std.num.min(n, s.views.len() - 1)
+    let at = s.moment(i)
+    let (px, py) = (x * s.w, (1.0 - y) * s.h)
+    for j in 0..s.notes.len() {
+        let k = s.notes.len() - 1 - j
+        let m = s.notes[k].clone()
+        if at < m.start || at >= m.end { continue }
+        let .Some(q) = s.held(i, m, at) else { continue }
+        if m.text.is_empty() {
+            if px > q.left && px < q.right && py > q.low && py < q.high { return .Some(k) }
+            continue
+        }
+        let (lx, ly, w, h) = s.label_at(k, q)
+        if std.f64.abs(px - lx) < w / 2.0 + 4.0 && std.f64.abs(py - ly) < h / 2.0 + 4.0 { return .Some(k) }
+    }
+    .None
+}
+
+/// The middle of that label, as shares of the frame.
+pub fn Scene.note_place(mut s: Scene, n: u64, k: u64) -> Option<(f64, f64)> needs { rolling.mac.C } {
+    let i = std.num.min(n, s.views.len() - 1)
+    if k >= s.notes.len() { return .None }
+    let m = s.notes[k].clone()
+    let .Some(q) = s.held(i, m, s.moment(i)) else { return .None }
+    let (x, y, _, _) = s.label_at(k, q)
+    .Some((x / s.w, 1.0 - y / s.h))
+}
+
+/// Which point of what is showing is under a point of frame `n`, both from the top left: points of the recording,
+/// or pixels of what was put in.
+pub fn Scene.point_under(s: Scene, n: u64, x: f64, y: f64) -> (f64, f64) {
+    let i = std.num.min(n, s.views.len() - 1)
+    let v = s.views[i]
+    let on = if s.clip_on(i).kind is .Film { s.stage } else { s.guest_stage }
+    let (px, py) = s.pose(i).plane(s.w, s.h, 0.0).under(x * s.w, s.h - y * s.h)
+    let scale = std.f64.max(0.0001, on.scale)
+    ((v.x + px / s.w * v.w - on.x) / scale, (v.y + (1.0 - py / s.h) * v.h - on.y) / scale)
+}
+
+/// Takes on other labels.
+fn Scene.renote(
+    mut s: Scene, notes: Vec<rolling.edit.Note>, paths: Vec<rolling.track.Path>
+) needs { rolling.mac.C } {
+    s.sides = []
+    if s.notes == notes && s.paths.len() == paths.len() { return }
+    s.notes = notes.clone()
+    s.paths = paths.clone()
+    // What no note says any more goes, once there is a good deal of it.
+    if s.tags.len() > 24 {
+        let kept: Vec<Tagged> = []
+        for t in s.tags {
+            if s.notes.any({ n => t.is_of(n, s.type_of(n)) }) { kept.push(t.clone()) } else { t.tag.sprite.close() }
+        }
+        s.tags = kept
+    }
+}
+
+/// The stretch of the video, as far as a note is up, in which the camera has what it is on outside the frame, or
+/// nothing when that can be seen for nearly all of it.
+pub fn unseen(
+    track: rolling.track.Track, edit: rolling.edit.Edit, look: rolling.look.Look, n: rolling.edit.Note
+) -> Option<(f64, f64)> {
+    let (wide, tall) = look.size(track.width, track.height)
+    let (w, h) = (wide.to_f64(), tall.to_f64())
+    let stage = stage_of(track, edit, look, w, h, .None)
+    let time = rolling.clock.of(track, edit, look)
+    let views = rolling.motion.plan(
+        track,
+        rolling.motion.views(edit.shots(track, look), rolling.track.clicks(track), look, stage, w, h),
+        time,
+        look,
+        stage,
+        w,
+        h,
+    )
+    let fps = look.fps.to_f64()
+    let first: f64 = -1.0
+    let last: f64 = -1.0
+    let count: f64 = 0.0
+    for x in time.shown(n.start, n.end) {
+        let i = std.f64.ceil(x.from * fps).to_u64()
+        while i < views.len() && i.to_f64() / fps < x.to {
+            let t = i.to_f64() / fps
+            i += 1
+            // Only the recording is zoomed in on.
+            if !(time.clips[time.clip_at(t)].kind is .Film) { continue }
+            let (px, py) = note_at(n, track.paths, time.source(t))
+            let (cx, cy) = stage.at(px, py)
+            let v = views[i - 1]
+            let (hw, hh) = (n.w / 2.0 * stage.scale, n.h / 2.0 * stage.scale)
+            if clear(cx - hw - v.x, cy - hh - v.y, cx + hw - v.x, cy + hh - v.y, v.w, v.h) > 0.6 { continue }
+            if first < 0.0 { first = t }
+            last = t
+            count += 1.0
+        }
+    }
+    if count < fps * 0.3 { .None } else { .Some((first, last)) }
+}

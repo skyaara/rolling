@@ -38,7 +38,7 @@ pub struct Mark { pub t: f64, pub name: str }
 pub enum Aim { Clicks, Pointer, Spot, Thing }
 
 /// A stretch the camera spends zoomed in. The look's own zoom is used where `scale` is 0.
-@derive(Copy, Eq, Show, std.Json)
+@derive(Eq, Show, std.Json)
 pub struct Zoom {
     pub start: f64
     pub end: f64
@@ -204,7 +204,7 @@ pub fn Track.denser(mut t: Track, k: f64) {
         p.w /= k
         p.h /= k
     }
-    for i in 0..t.rounds.len() { t.rounds[i] /= k }
+    for r in mut t.rounds { r /= k }
 }
 
 @derive(Copy)
@@ -289,6 +289,25 @@ pub fn caption_at(captions: Vec<Caption>, t: f64) -> Option<u64> {
         if captions[i].start <= t && t < captions[i].end && captions[i].start >= from {
             out = .Some(i)
             from = captions[i].start
+        }
+    }
+    out
+}
+
+/// Shots closer together than this join, so the camera doesn't bob in and out.
+pub const JOIN: f64 = 1.6
+
+/// The camera moves in `lead` seconds before a click and stays `stay` seconds after it.
+pub fn shots(clicks: Vec<Click>, seconds: f64, lead: f64, stay: f64) -> Vec<Span> {
+    let out: Vec<Span> = []
+    for c in clicks {
+        let start = std.f64.max(0.0, c.t - lead)
+        let end = std.f64.min(seconds, c.t + stay)
+        let n = out.len()
+        if n > 0 && start - out[n - 1].to < JOIN {
+            out[n - 1].to = std.f64.max(out[n - 1].to, end)
+        } else {
+            out.push(Span { from: start, to: end })
         }
     }
     out

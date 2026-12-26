@@ -176,7 +176,7 @@ fn ask(s: State, mut v: ui.View<Msg>, i: u64, a: rolling.agents.Agent, tall: f32
 }
 
 /// One thing it needs: what for, whether it is there, and a button that sees to it.
-fn need(
+priv fn need(
     mut v: ui.View<Msg>,
     wide: f32,
     tall: f32,

@@ -6,6 +6,8 @@ fn chosen(s: State, mut v: ui.View<Msg>) {
         .Clip(i) => if i < s.clips.len() && i < s.spans.len() { clip_settings(s, mut v, i) }
         .Zoom(i) => if i < s.edit.zooms.len() { zoom_settings(s, mut v, i) }
         .Title(i) => if i < s.edit.titles.len() { title_settings(s, mut v, i) }
+        .Note(i) => if i < s.edit.notes.len() { note_settings(s, mut v, i) }
+        .Overlay(i) => if i < s.edit.overlays.len() { overlay_settings(s, mut v, i) }
         .Music(i) => if i < s.edit.music.len() { music_settings(s, mut v, i) }
         .Caption(i) => if i < s.edit.captions.len() { caption_settings(s, mut v, i) }
         _ => {}
@@ -143,7 +145,7 @@ fn title_settings(s: State, mut v: ui.View<Msg>, i: u64) {
         dial(s, mut v, "Size", kit.share(t.size / 0.085), t.size, 0.085, 0.02, 0.6, 0.005, "size")
         kit.setting(mut v, "Font") { mut v =>
             kit.opener(
-                mut v, "font", "Font", font_called(t.font), "", field(s), hangs(s, "title fonts")
+                mut v, "font", kit.Told { name: "Font", shown: font_called(t.font) }, field(s), hangs(s, "title fonts")
             ) { at => .Unroll(.TitleFonts, at) }
         }
         choose(s, mut v, "weight", "Weight", [f.clone() for f in FACES], t.weight) { k => .Tune("weight", k.to_f64()) }
@@ -226,7 +228,7 @@ fn title_letters(s: State, mut v: ui.View<Msg>, t: rolling.edit.Title) {
         dial(s, mut v, "Torn edges", kit.share(t.rough), t.rough, 0.0, 0.0, 1.0, 0.01, "rough")
         dial(s, mut v, "Strewn", kit.share(t.scatter), t.scatter, 0.0, 0.0, 1.0, 0.01, "scatter")
         dial(s, mut v, "Shadow", kit.share(t.shadow), t.shadow, 0.32, 0.0, 1.0, 0.01, "shadow")
-        let all = rolling.shade.names()
+        let all = rolling.look.shaders()
         let fills: Vec<str> = ["Colour"]
         let at: u64 = 0
         for k in 0..all.len() {
@@ -235,6 +237,61 @@ fn title_letters(s: State, mut v: ui.View<Msg>, t: rolling.edit.Title) {
         }
         choose(s, mut v, "fill", "Filled with", fills, at) { k => .Tune("shader", k.to_f64()) }
         kit.button(mut v, "anywhere", "Put it somewhere else", .Soft, .Fill, false, .Tune("anywhere", 1.0))
+    }
+}
+
+fn note_settings(s: State, mut v: ui.View<Msg>, i: u64) {
+    let n = s.edit.notes[i].clone()
+    let (from, to) = shows_at(s)
+    own(mut v, "This label") { mut v =>
+        if s.typing == Typing.Label(i) {
+            kit.field(mut v, "field", "Label", s.field, .Fixed(inner(s))) { move c => .Typed(move c) }
+        } else {
+            spoken(
+                mut v,
+                "words",
+                from,
+                if n.text.is_empty() { "No words" } else { n.text.replace("\n", " ") },
+                false,
+                .Type(.Label(i)),
+            )
+        }
+        dial(s, mut v, "Size", kit.share(n.size / 0.032), n.size, 0.032, 0.01, 0.1, 0.001, "size")
+        // On a place alone nothing goes round it, whatever it says.
+        let marks = rolling.edit.MARKS
+        choose(
+            s,
+            mut v,
+            "mark",
+            "Outline",
+            [m.0.clone() for m in marks],
+            place_of(marks, if is_dot(n) { rolling.edit.Mark.None } else { n.mark }),
+        ) { k => .Tune("mark", k.to_f64()) }
+        dial(s, mut v, "Dim the rest", loud_as(n.dim), n.dim, 0.0, 0.0, 0.9, 0.01, "dim")
+        kit.setting(mut v, "Colour") { mut v =>
+            kit.swatch(mut v, "Label colour", n.color, n.color, s.well == "note-color", 64.0, .Well("note-color"))
+        }
+        mixer(s, mut v, s.well == "note-color")
+        kit.button(mut v, "elsewhere", "Put it on something else", .Soft, .Fill, s.changer.is_some(), .Aim(.Chosen))
+        if n.is_placed() {
+            kit.button(mut v, "auto", "Put the words where there is room", .Soft, .Fill, false, .Tune("auto", 1.0))
+        } else { hint(mut v, "Drag the label on the video to move it") }
+        last_row(s, mut v, from, to)
+    }
+}
+
+fn overlay_settings(s: State, mut v: ui.View<Msg>, i: u64) {
+    let o = s.edit.overlays[i].clone()
+    let (from, to) = shows_at(s)
+    let video = o.kind is .Video
+    own(mut v, if video { "This video" } else { "This picture" }) { mut v =>
+        v.row("file", ui.Box { h: .Fixed(kit.ROW), align: .Center }) { mut v =>
+            kit.cut(mut v, "name", o.name, kit.TEXT, ui.FACE_REGULAR, kit.INK)
+        }
+        dial(s, mut v, "Size", kit.share(o.size), o.size, 0.32, 0.05, 1.5, 0.01, "size")
+        if video { dial(s, mut v, "Volume", loud_as(o.level), o.level, 1.0, 0.0, 2.0, 0.01, "level") }
+        hint(mut v, "Drag it on the video to move it")
+        last_row(s, mut v, from, to)
     }
 }
 

@@ -20,6 +20,10 @@ pub struct Edit {
     /// Where the 3D camera goes, and when. Anywhere else it stands where the look says.
     pub cams: Vec<Cam> = []
     pub titles: Vec<Title> = []
+    /// Labels on things in the picture.
+    pub notes: Vec<Note> = []
+    /// Pictures and videos laid over the picture.
+    pub overlays: Vec<Overlay> = []
     pub music: Vec<Music> = []
     pub captions: Vec<rolling.track.Caption> = []
     pub lines: Vec<rolling.track.Line> = []
@@ -33,6 +37,67 @@ fn both<T: std.Clone + std.Eq>(ours: Vec<T>, base: Vec<T>, theirs: Vec<T>) -> Ve
     let out = theirs.filter { x => ours.contains(x) || !base.contains(x) }
     for x in ours { if !base.contains(x) && !out.contains(x) { out.push(x.clone()) } }
     out
+}
+
+/// Whether one label is another with only its words and looks changed, or only when and on what it is.
+fn Note.is_kin(a: Note, b: Note) -> bool { a.at_place_of(b) == a || b.at_place_of(a) == a }
+
+/// A label with the time and the thing of another.
+fn Note.at_place_of(a: Note, b: Note) -> Note {
+    Note {
+        start: b.start
+        end: b.end
+        x: b.x
+        y: b.y
+        w: b.w
+        h: b.h
+        on: b.on.clone()
+        beside: b.beside.clone()
+        path: b.path
+        ..a.clone()
+    }
+}
+
+/// One label changed in two places since it was `was`. When and on what it is go together, and are ours where we
+/// changed them.
+fn Note.joined(ours: Note, was: Note, theirs: Note) -> Note {
+    let n = if ours.at_place_of(was) == ours { ours.at_place_of(theirs) } else { ours.clone() }
+    if ours.text == was.text { n.text = theirs.text.clone() }
+    if ours.mark == was.mark { n.mark = theirs.mark }
+    if ours.dim == was.dim { n.dim = theirs.dim }
+    if ours.color == was.color { n.color = theirs.color }
+    if ours.size == was.size { n.size = theirs.size }
+    if ours.at_x == was.at_x && ours.at_y == was.at_y {
+        n.at_x = theirs.at_x
+        n.at_y = theirs.at_y
+    }
+    n
+}
+
+/// The same for labels. One is looked for on the screen beside the window, which takes a while, and may be written on,
+/// moved or taken out meanwhile. It is still one label then, and one that was taken out is gone.
+fn labels(ours: Vec<Note>, base: Vec<Note>, theirs: Vec<Note>) -> Vec<Note> {
+    let (a, b) = (ours.clone(), theirs.clone())
+    for n in base {
+        if ours.contains(n) || theirs.contains(n) { continue }
+        let (i, k) = (kin_of(a, base, n), kin_of(b, base, n))
+        if i < a.len() && k < b.len() {
+            let one = a[i].joined(n, b[k])
+            a[i] = one.clone()
+            b[k] = one
+        } else if i < a.len() {
+            a = a.filter { x => x != a[i] }
+        } else if k < b.len() {
+            b = b.filter { x => x != b[k] }
+        }
+    }
+    both(a, base, b)
+}
+
+/// The first label that isn't in `base` and is `n` changed.
+fn kin_of(all: Vec<Note>, base: Vec<Note>, n: Note) -> u64 {
+    for i in 0..all.len() { if !base.contains(all[i]) && all[i].is_kin(n) { return i } }
+    all.len()
 }
 
 /// Brings together two edits that were both made from `base`. Where they changed the very same thing,
@@ -50,6 +115,9 @@ pub fn Edit.merged(ours: Edit, base: Edit, theirs: Edit) -> Edit {
     e.zooms = both(ours.zooms, base.zooms, theirs.zooms)
     e.cams = both(ours.cams, base.cams, theirs.cams)
     e.titles = both(ours.titles, base.titles, theirs.titles)
+    e.notes = labels(ours.notes, base.notes, theirs.notes)
+    e.notes.sort_by { a, b => rolling.numbers.sooner(a.start, b.start) }
+    e.overlays = both(ours.overlays, base.overlays, theirs.overlays)
     e.music = both(ours.music, base.music, theirs.music)
     let captions = ours.captions.clone()
     let lines = ours.lines.clone()
@@ -238,6 +306,84 @@ pub fn Title.as_drawn(t: Title) -> Title {
     }
 }
 
+/// What is drawn round the thing a label is on.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Mark { Box, Circle, None }
+
+pub const MARKS: [(str, Mark); 3] = [("Box", .Box), ("Circle", .Circle), ("None", .None)]
+
+/// A label with a line to something in the picture. It stays on that thing wherever the cameras take it.
+@derive(Eq, std.Json)
+pub struct Note {
+    pub start: f64
+    pub end: f64
+    /// Without words there is only what is drawn round the thing.
+    pub text: str = ""
+    /// The middle of what it is on and how large that is, in points of the recording, or in pixels of a picture or
+    /// video that was put in.
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub w: f64 = 0.0
+    pub h: f64 = 0.0
+    /// What that says, when it was found by its words.
+    pub on: str = ""
+    /// The other words round it, which its label should leave alone. Four numbers for each: how far its middle is from
+    /// that of the thing, right and down, and its size.
+    pub beside: Vec<f64> = []
+    /// Which of the recording's paths it goes along with, counted from 1, or 0 when it keeps still.
+    pub path: u64 = 0
+    pub mark: Mark = .Box
+    /// How far everything else is darkened, from 0 to 1.
+    pub dim: f64 = 0.0
+    pub color: u64 = 0xD92638
+    /// How tall its type is, as a share of the video's height.
+    pub size: f64 = 0.028
+    /// Where the middle of the label goes, as shares of the frame. Below 0 it goes wherever there is room.
+    pub at_x: f64 = -1.0
+    pub at_y: f64 = -1.0
+}
+
+/// Whether somebody said where the label goes.
+pub fn Note.is_placed(n: Note) -> bool { n.at_x >= 0.0 && n.at_y >= 0.0 }
+
+/// What a label is known by: its words, or else what it is on.
+pub fn said_by(n: Note) -> str {
+    if !n.text.is_empty() { n.text.replace("\n", " ") } else if !n.on.is_empty() { n.on.clone() } else { "outline" }
+}
+
+/// A picture or a video laid over the picture for a while.
+@derive(Eq, std.Json)
+pub struct Overlay {
+    pub start: f64
+    pub end: f64
+    pub kind: Kind = .Picture
+    pub file: str = ""
+    /// What the file was called.
+    pub name: str = ""
+    /// The recording it was made from, if it was one.
+    pub take: str = ""
+    /// Where its middle is and how wide it is, as shares of the frame.
+    pub x: f64 = 0.5
+    pub y: f64 = 0.5
+    pub size: f64 = 0.35
+    /// How long the file is and how loud it plays, for a video.
+    pub long: f64 = 0.0
+    pub level: f64 = 1.0
+    /// How many seconds of the video it lasts, for one that goes on over other clips than the one it starts on.
+    pub lasts: f64 = 0.0
+}
+
+/// The names the videos laid on top are read by. Each has a reader of its own, since one file can be there twice.
+pub fn readers(all: Vec<Overlay>) -> Vec<str> {
+    let out: Vec<str> = []
+    for o in all {
+        let n: u64 = 0
+        for name in out { if name.starts_with("${o.file}#") { n += 1 } }
+        out.push("${o.file}#$n")
+    }
+    out
+}
+
 /// Music under the video. Unlike the rest it keeps to the video's own time, whatever plays there.
 @derive(Eq, std.Json)
 pub struct Music {
@@ -308,12 +454,12 @@ pub fn from(t: rolling.track.Track) -> Edit {
 pub fn Edit.shots(e: Edit, t: rolling.track.Track, look: rolling.look.Look) -> Vec<rolling.track.Zoom> {
     let out = e.zooms.clone()
     if e.auto && look.zoom > 1.0 {
-        for s in rolling.camera.shots(rolling.track.clicks(t), t.seconds, look.move_time / 2.0, look.stay) {
+        for s in rolling.track.shots(rolling.track.clicks(t), t.seconds, look.move_time / 2.0, look.stay) {
             // While others are at work too, going in on one would leave them out of the picture.
             let alone = true
             for h in t.others {
                 for p in h.samples {
-                    if p.t >= s.start && p.t <= s.end {
+                    if p.t >= s.from && p.t <= s.to {
                         alone = false
                         break
                     }
@@ -321,7 +467,7 @@ pub fn Edit.shots(e: Edit, t: rolling.track.Track, look: rolling.look.Look) -> V
             }
             if !alone { continue }
             // Whatever is left of it between the zooms that were asked for, if that's worth going in for.
-            let parts: Vec<rolling.track.Span> = [rolling.track.Span { from: s.start, to: s.end }]
+            let parts: Vec<rolling.track.Span> = [s]
             for z in e.zooms {
                 let left: Vec<rolling.track.Span> = []
                 for p in parts {
@@ -337,7 +483,7 @@ pub fn Edit.shots(e: Edit, t: rolling.track.Track, look: rolling.look.Look) -> V
             for p in parts {
                 let clicked = false
                 for c in rolling.track.clicks(t) { if c.t >= p.from && c.t <= p.to { clicked = true } }
-                if clicked && (p.to - p.from >= 1.5 || p.to - p.from >= s.end - s.start) {
+                if clicked && (p.to - p.from >= 1.5 || p.to - p.from >= s.to - s.from) {
                     out.push(rolling.track.Zoom { start: p.from, end: p.to })
                 }
             }
@@ -359,6 +505,7 @@ pub fn Edit.folded(mut e: Edit, seconds: f64) {
     e.clips = e.clips.filter { c => is_own(c.file) }
     e.lines = e.lines.filter { l => is_own(l.file) }
     e.music = e.music.filter { m => is_own(m.file) }
+    e.overlays = e.overlays.filter { o => is_own(o.file) && !o.file.is_empty() }
     if e.start <= 0.0 && e.end <= 0.0 && e.cuts.is_empty() { return }
     let cuts = std.mem.take(mut e.cuts)
     let (start, end) = (e.start, e.end)
@@ -386,6 +533,26 @@ fn Edit.sound_minded(mut e: Edit) {
         t.leading = within(t.leading, 0.1, 10.0)
         t.creep = within(t.creep, -0.95, 10.0)
         t.beat = within(t.beat, 0.0, 4.0)
+    }
+    for n in mut e.notes {
+        n.x = within(n.x, 0.0 - SPACE, SPACE)
+        n.y = within(n.y, 0.0 - SPACE, SPACE)
+        n.w = within(n.w, 0.0, SPACE)
+        n.h = within(n.h, 0.0, SPACE)
+        n.dim = within(n.dim, 0.0, 1.0)
+        n.size = within(n.size, 0.005, 0.5)
+        n.at_x = within(n.at_x, -1.0, 1.0)
+        n.at_y = within(n.at_y, -1.0, 1.0)
+        for x in mut n.beside { x = within(x, 0.0 - SPACE, SPACE) }
+    }
+    for o in mut e.overlays {
+        o.x = within(o.x, -1.0, 2.0)
+        o.y = within(o.y, -1.0, 2.0)
+        o.size = within(o.size, 0.01, 4.0)
+        o.long = within(o.long, 0.0, SPACE)
+        o.level = within(o.level, 0.0, 4.0)
+        o.lasts = within(o.lasts, 0.0, SPACE)
+        if o.kind is .Film | .Card { o.kind = .Picture }
     }
 }
 
@@ -478,6 +645,8 @@ pub fn Edit.fresh(e: Edit) -> f64 {
     for c in e.clips { last = std.num.max(last, space_of(c.from)) }
     // What was taken out may come back with undo, so its words mustn't be waiting for something new.
     for t in e.titles { last = std.num.max(last, space_of(t.start)) }
+    for n in e.notes { last = std.num.max(last, space_of(n.start)) }
+    for o in e.overlays { last = std.num.max(last, space_of(o.start)) }
     for c in e.cams { last = std.num.max(last, space_of(c.start)) }
     for l in e.lines { last = std.num.max(last, space_of(l.t)) }
     for z in e.zooms { last = std.num.max(last, space_of(z.start)) }

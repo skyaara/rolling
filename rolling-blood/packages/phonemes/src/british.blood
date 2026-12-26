@@ -59,7 +59,7 @@ fn is_vowel(c: str) -> bool { !c.is_empty() && VOWELS.contains(c) }
 
 /// A vowel with an r after it. `runs` is when that r carries on into another vowel, and `was` is the
 /// sound before.
-fn before_r(w: str, c: str, runs: bool, was: str, strong: bool) -> str {
+priv fn before_r(w: str, c: str, runs: bool, was: str, strong: bool) -> str {
     if c == "ɑ" { return if runs && has(w, ["orr", "ora", "ority"]) { "ɒ" } else { "ɑː" } }
     if c == "ɔ" {
         return if runs

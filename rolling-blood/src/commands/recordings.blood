@@ -83,7 +83,7 @@ pub fn list(mut w: Words) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails
             )
         } else {
             out(
-                "${e.name}\t${e.app}\t${rolling.studio.clock(e.seconds)}\t${size(bytes.to_f64())}${if e.rendered { "\tvideo" } else { "" }}",
+                "${e.name}\t${e.app}\t${rolling.numbers.clock(e.seconds)}\t${size(bytes.to_f64())}${if e.rendered { "\tvideo" } else { "" }}",
             )
         }
     }
@@ -240,8 +240,8 @@ pub fn recover(
     let failed = ""
     for d in dirs {
         try {
-            let long = rolling.take.recover(d)?
-            out("$d\t${rolling.studio.clock(long)}")
+            let long = rolling.rescue.recover(d)?
+            out("$d\t${rolling.numbers.clock(long)}")
         } catch {
             rolling.take.Unreadable { why } => {
                 say(why)

@@ -91,12 +91,12 @@ test "the camera stays after a click as long as it's told to" {
     let clicks: Vec<rolling.track.Click> = [
         rolling.track.Click { t: 2.0, x: 1.0, y: 1.0 }, rolling.track.Click { t: 9.0, x: 1.0, y: 1.0 }
     ]
-    let brief = rolling.camera.shots(clicks, 20.0, 0.5, 1.0)
-    assert brief.len() == 2 && brief[0].end == 3.0
-    let long = rolling.camera.shots(clicks, 20.0, 0.5, 4.0)
-    assert long.len() == 2 && long[0].end == 6.0
+    let brief = rolling.track.shots(clicks, 20.0, 0.5, 1.0)
+    assert brief.len() == 2 && brief[0].to == 3.0
+    let long = rolling.track.shots(clicks, 20.0, 0.5, 4.0)
+    assert long.len() == 2 && long[0].to == 6.0
     // Too short a time to go out and come back in.
-    assert rolling.camera.shots(clicks, 20.0, 0.5, 6.0).len() == 1
+    assert rolling.track.shots(clicks, 20.0, 0.5, 6.0).len() == 1
 }
 
 /// A bright knob on a line, or the line alone, as when a slider's knob turns to glass.

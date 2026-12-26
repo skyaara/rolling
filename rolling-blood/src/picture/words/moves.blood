@@ -2,7 +2,7 @@
 namespace rolling.letters
 
 /// Where a part is against its place, in type sizes and turns, and what it looks like there.
-@derive(Copy, Show)
+@derive(Show)
 pub struct Move {
     pub x: f64 = 0.0, pub y: f64 = 0.0, pub grow: f64 = 1.0
     /// Degrees: over towards you, round like a door, and round like a clock.

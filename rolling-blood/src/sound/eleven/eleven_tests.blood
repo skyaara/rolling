@@ -71,7 +71,7 @@ test "captions keep every word, in order, on time, and short enough to read" {
         let k: u64 = 0
         for i in 0..all.len() {
             let c = all[i]
-            let said = rolling.voice.words_of(c.text)
+            let said = rolling.words.of(c.text)
             if said.len() != c.beats.len()
                     || said.is_empty()
                     || said.len() > rolling.voice.MOST_WORDS

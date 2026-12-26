@@ -61,7 +61,7 @@ pub struct Recorder {
     /// What someone filming should know about the window: it was resized, or went to another screen.
     pub odd: str
     /// The keyboard as it is set up here, for naming shortcuts.
-    pub board: Vec<rolling.board.Key>
+    pub board: Vec<rolling.keys.Key>
     writer: rolling.mac.Obj
     input: rolling.mac.Obj
     sound: rolling.mac.Obj
@@ -392,7 +392,7 @@ fn hears(cfg: rolling.mac.Obj, on: bool) needs { rolling.mac.C } {
 }
 
 /// Opens a stream that hands its pictures, its sound or both to the delegate.
-fn opened(
+priv fn opened(
     filter: rolling.mac.Obj,
     cfg: rolling.mac.Obj,
     delegate: rolling.mac.Obj,

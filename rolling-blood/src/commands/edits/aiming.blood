@@ -4,7 +4,7 @@ namespace rolling.cli
 /// Zooms in on something for a while.
 fn zoom(
     mut o: Open, mut w: Words
-) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { Usage, Oops, std.sys.IoError } {
+) needs { std.sys.Stdio, std.sys.Fs } fails { Usage } {
     let some = false
     if w.take("clicks") is .Some(v) {
         o.edit.auto = is_on(v)
@@ -53,9 +53,7 @@ fn zoom(
 /// Adds a zoom that follows whatever is at a place as it moves, or takes those out.
 fn track(
     mut o: Open, mut w: Words
-) needs {
-    rolling.mac.C, rolling.follow.Pixels, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
-} fails { Usage, Oops, std.sys.IoError } {
+) needs { rolling.mac.C, rolling.follow.Pixels, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Usage, Oops } {
     if w.has("clear") {
         w.done()?
         o.edit.zooms = o.edit.zooms.filter { z => !(z.aim is .Thing) }
@@ -106,7 +104,7 @@ fn track(
 /// Sends the 3D camera somewhere for a stretch of the video, or brings it back to the front.
 fn camera(
     mut o: Open, mut w: Words
-) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { Usage, Oops, std.sys.IoError } {
+) needs { std.sys.Stdio, std.sys.Fs } fails { Usage } {
     if w.has("clear") {
         o.edit.cams = []
     } else if numbered(mut w, "remove", o.edit.cams.len(), "camera move")? is .Some(i) {

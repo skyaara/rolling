@@ -173,20 +173,20 @@ test "shortcuts are shown, and typing never is" {
     assert rolling.keys.worth(37, 0x18_0000, []) == "option+cmd+l"
         && rolling.keys.worth(123, 0x8_0000, []) == "option+left"
     // Where an American keyboard has Z, a German one has Y.
-    let german: Vec<rolling.board.Key> = [rolling.board.Key { character: 'y', code: 6, flags: 0 }]
+    let german: Vec<rolling.keys.Key> = [rolling.keys.Key { character: 'y', code: 6, flags: 0 }]
     assert rolling.keys.worth(6, 0x10_0000, german) == "cmd+y" && rolling.keys.worth(6, 0x10_0000, []) == "cmd+z"
     assert rolling.keys.caps("cmd+shift+s") == ["⇧", "⌘", "S"]
 }
 
-fn at_home(all: Vec<rolling.board.Key>, text: str) -> rolling.keys.Chord {
+fn at_home(all: Vec<rolling.keys.Key>, text: str) -> rolling.keys.Chord {
     rolling.board.settle(all, rolling.keys.chord(text) ?? rolling.keys.Chord { code: 0, flags: 0 })
 }
 
 test "a shortcut finds its key on another keyboard" {
     // A French one has Q where A is on an American one, and its digits need shift.
-    let french: Vec<rolling.board.Key> = [
-        rolling.board.Key { character: 97, code: 12, flags: 0 }
-        rolling.board.Key { character: 49, code: 18, flags: rolling.board.SHIFT }
+    let french: Vec<rolling.keys.Key> = [
+        rolling.keys.Key { character: 97, code: 12, flags: 0 }
+        rolling.keys.Key { character: 49, code: 18, flags: rolling.board.SHIFT }
     ]
     assert at_home(french, "cmd+a") == rolling.keys.Chord { code: 12, flags: 0x10_0000 }
     assert at_home(french, "cmd+1").code == 18 && at_home(french, "return").code == 36

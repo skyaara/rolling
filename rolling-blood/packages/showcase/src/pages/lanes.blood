@@ -6,17 +6,31 @@ fn ends<M: Says + std.Clone>(s: Show, mut v: ui.View<M>, w: f32) {
         let one = kit.each(w, 4)
         for l in LAYERS {
             v.row(l.0, ui.Box { gap: kit.NEAR }) { mut v =>
+                kit.layer(mut v, "own", l.0, l.0, l.1, kit.Layer {}, one, kit.SLIM, Says.said(.Try("", 0.0)))
                 kit.layer(
-                    mut v, "own", l.0, l.0, l.1, false, false, false, true, one, kit.SLIM, Says.said(.Try("", 0.0))
+                    mut v, "yours", l.0, l.0, l.1, kit.Layer { mine: true }, one, kit.SLIM, Says.said(.Try("", 0.0))
                 )
                 kit.layer(
-                    mut v, "yours", l.0, l.0, l.1, false, true, false, true, one, kit.SLIM, Says.said(.Try("", 0.0))
+                    mut v,
+                    "over",
+                    l.0,
+                    l.0,
+                    l.1,
+                    kit.Layer { mine: true, near: true },
+                    one,
+                    kit.SLIM,
+                    Says.said(.Try("", 0.0)),
                 )
                 kit.layer(
-                    mut v, "over", l.0, l.0, l.1, false, true, true, true, one, kit.SLIM, Says.said(.Try("", 0.0))
-                )
-                kit.layer(
-                    mut v, "chosen", l.0, l.0, l.1, true, true, false, true, one, kit.SLIM, Says.said(.Try("", 0.0))
+                    mut v,
+                    "chosen",
+                    l.0,
+                    l.0,
+                    l.1,
+                    kit.Layer { on: true, mine: true },
+                    one,
+                    kit.SLIM,
+                    Says.said(.Try("", 0.0)),
                 )
             }
         }

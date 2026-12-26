@@ -31,16 +31,12 @@ fn buttons<M: Says + std.Clone>(s: Show, mut v: ui.View<M>, w: f32) {
     }
     shown(mut v, "11  Buttons with symbols, and at work") { mut v =>
         kit.beside(mut v, "symbols") { mut v =>
-            kit.button_with(
-                mut v, "new", "record.circle", "New recording", red, .Hug, false, false, Says.said(.Try("", 0.0))
-            )
-            kit.button_with(mut v, "add", "plus", "Add", .Soft, .Hug, false, false, Says.said(.Try("", 0.0)))
-            kit.button_with(mut v, "open", "folder", "Open", .Bare, .Hug, false, false, Says.said(.Try("", 0.0)))
+            kit.button_with(mut v, "new", "record.circle", "New recording", red, .Hug, .Ready, Says.said(.Try("", 0.0)))
+            kit.button_with(mut v, "add", "plus", "Add", .Soft, .Hug, .Ready, Says.said(.Try("", 0.0)))
+            kit.button_with(mut v, "open", "folder", "Open", .Bare, .Hug, .Ready, Says.said(.Try("", 0.0)))
         }
         kit.beside(mut v, "busy") { mut v =>
-            kit.button_with(
-                mut v, "speaking", "waveform", "Speaking", .Soft, .Hug, false, true, Says.said(.Try("", 0.0))
-            )
+            kit.button_with(mut v, "speaking", "waveform", "Speaking", .Soft, .Hug, .Busy, Says.said(.Try("", 0.0)))
             kit.making(
                 mut v,
                 "making",
@@ -66,14 +62,7 @@ fn buttons<M: Says + std.Clone>(s: Show, mut v: ui.View<M>, w: f32) {
             kit.icon(mut v, "soft", "Play", "play.fill", .Soft, false, Says.said(.Try("", 0.0)))
             kit.icon(mut v, "main", "Record", "record.circle", red, false, Says.said(.Try("", 0.0)))
             kit.choice_icon(
-                mut v,
-                "on",
-                "Sound",
-                "speaker.wave.2",
-                .Bare,
-                false,
-                is_tried(s, "sound", true),
-                turned(s, "sound", true),
+                mut v, "on", "Sound", "speaker.wave.2", .Bare, is_tried(s, "sound", true), turned(s, "sound", true)
             )
             kit.icon(mut v, "off", "Undo", "arrow.uturn.backward", .Bare, true, Says.said(.Try("", 0.0)))
             kit.small_icon(mut v, "small", "Close", "xmark", .Bare, false, Says.said(.Try("", 0.0)))

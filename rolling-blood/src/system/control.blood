@@ -99,7 +99,7 @@ pub fn read(text: str) -> Order {
         o.scale = rolling.numbers.parse(parts[0]) ?? 0.0
         if parts.len() > 1 { o.seconds = rolling.numbers.parse(parts[1]) ?? 0.0 }
     }
-    if o.what == "camera" { o.words = rolling.script.said(o.text) }
+    if o.what == "camera" { o.words = rolling.path.pieces(o.text) }
     o
 }
 

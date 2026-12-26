@@ -282,6 +282,45 @@ pub fn Clock.ends(c: Clock, a: f64, b: f64) -> Option<(f64, f64)> {
     if first < std.f64.INFINITY { .Some((x, y)) } else { .None }
 }
 
+/// When a moment plays, if what it is a moment of is in the video at all.
+fn Clock.found(c: Clock, s: f64) -> Option<f64> {
+    for p in c.pieces {
+        if rolling.edit.space_of(p.from) == rolling.edit.space_of(s) { return .Some(c.video(s)) }
+    }
+    .None
+}
+
+/// Less than any frame lasts.
+const HAIR: f64 = 0.001
+
+/// Where in the video something laid on top shows. One that goes on over other clips is there from its start to its
+/// end whatever comes between, and as long as it was meant to be when a clip it starts or ends on was taken out.
+pub fn Clock.over(c: Clock, o: rolling.edit.Overlay) -> Vec<rolling.track.Span> {
+    if o.lasts <= 0.0 { return c.shown(o.start, o.end) }
+    let (a, b) = (c.found(o.start), c.found(o.end))
+    if a.is_none() && b.is_none() { return [] }
+    let from = a ?? std.f64.max(0.0, (b ?? 0.0) - o.lasts)
+    let to = b ?? from + o.lasts
+    // The clips may have changed places.
+    if to <= from { to = from + o.lasts }
+    if to > c.seconds - HAIR * 2.0 { to = c.seconds }
+    if to - from < 0.001 { [] } else { [rolling.track.Span { from, to }] }
+}
+
+/// Has something laid on top show from `t` in the video for `long` seconds.
+pub fn Clock.lay_over(c: Clock, mut o: rolling.edit.Overlay, t: f64, long: f64) {
+    let end = std.f64.min(t + long, c.seconds)
+    o.start = c.source(t)
+    if c.run(t).1 >= end - 0.002 {
+        o.end = c.until(t, long)
+        o.lasts = 0.0
+    } else {
+        // The last moment of the last clip can be the first of one that plays before it, so this is just within it.
+        o.end = c.source(std.f64.min(end, c.seconds - HAIR))
+        o.lasts = end - t
+    }
+}
+
 /// The stretch of the video around `t` that one thing can be on: its clip, and those it leads on to.
 pub fn Clock.run(c: Clock, t: f64) -> (f64, f64) {
     let a = c.clip_at(t)

@@ -21,11 +21,11 @@ enum Tab { Scene, Camera, Motion, Words }
 
 /// What is being typed. Keys belong to the field until it's done.
 @derive(Copy, Eq)
-enum Typing { Nothing, Take, Preset, Note, Fresh, Line(u64), Caption(u64), Title(u64), Hex }
+enum Typing { Nothing, Take, Preset, Note, Fresh, Line(u64), Caption(u64), Title(u64), Label(u64), Hex }
 
 /// What a press on the video took hold of.
 @derive(Copy, Eq)
-enum Staged { Nothing, Spot, Title(u64), Camera }
+enum Staged { Nothing, Spot, Title(u64), Label(u64), Overlay(u64), Camera }
 
 enum Msg {
     Tick
@@ -46,7 +46,7 @@ enum Msg {
     /// along the timeline: how far along, and whether it was just taken hold of.
     Hop(bool), Snap, Along(f64, bool)
     Split, Merge, Refresh, Copy, Tidy(bool), SweepNow, AddMenu
-    AddZoom, AddCam, AddTitle, AddLine, Remove, Take(Pick), Auto
+    AddZoom, AddCam, AddTitle, AddLine, Aim(Aim), Remove, Take(Pick), Auto
     Tune(str, f64), TitleFont(str), BrowseFont
     FollowPath(u64), AddStop, DropStop(u64), GoStop(u64), Way(u64)
     Angle(u64), Stand(u64, f64), Orbit(f32, f32, bool), Shifting(bool)
@@ -208,8 +208,13 @@ struct State {
     lift_y: f32 = -1.0
     lift_low: f32 = 0.0
     lift_row: f32 = 0.0
-    /// Music was asked for on its lane, and is chosen once the pointer lets go.
-    asked_music: bool = false
+    /// A file was asked for on a lane, "sound" or "media", and is chosen once the pointer lets go.
+    asked_file: str = ""
+    /// Whether the next press on the video says what a label is on, and what a command is putting in meanwhile.
+    aiming: Aim = .Nothing
+    due: Due = .Nothing
+    /// The chosen label was moved again while its thing was being found, which is done once more after that.
+    again: bool = false
     /// Whether there is an ElevenLabs key, and whether its voices are in the list.
     eleven: bool = false
     theirs: bool = false
@@ -397,12 +402,6 @@ struct State {
     was: f64 = 0.0
     listed: f64 = 0.0
     note: Note = Note {}
-}
-
-pub fn clock(seconds: f64) -> str {
-    let s = std.f64.max(0.0, seconds).to_u64()
-    let tail = s % 60
-    if tail < 10 { "${s / 60}:0$tail" } else { "${s / 60}:$tail" }
 }
 
 fn is_open(s: State) -> bool { !s.chosen.is_empty() }

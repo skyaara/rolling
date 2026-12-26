@@ -106,7 +106,7 @@ test "putting everything on the beat loses nothing, shows nothing twice, and lan
         let start = t.pick(600).to_f64() / 100.0
         e.titles.push(rolling.edit.Title { start, end: start + 1.5, text: "A" })
         let first = rolling.clock.of(track, e, look)
-        rolling.cli.snap(mut e, track, look, beats, true, true, true, true)
+        rolling.cli.snap(mut e, track, look, beats, rolling.cli.Snaps {})
         let time = rolling.clock.of(track, e, look)
         if e.clips[0].from != 0.0 || e.clips[e.clips.len() - 1].to != from { return false }
         for i in 0..e.clips.len() - 1 {

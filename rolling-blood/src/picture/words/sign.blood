@@ -5,6 +5,7 @@ namespace rolling.letters
 struct Mark { text: str, run: u64, x: f64, y: f64, w: f64 }
 
 /// A part that moves on its own: its middle and half its size, its marks, and where in the atlas it is.
+@derive(Copy)
 pub struct Piece { pub x: f64, pub y: f64, pub hx: f64, pub hy: f64, first: u64, last: u64, u: f64, v: f64 }
 
 /// A title laid out and drawn once.
@@ -95,8 +96,7 @@ fn evened(lines: Vec<Vec<Word>>, most: f64) -> Vec<Vec<Word>> {
             let x = some[i].clone()
             let gap = gaps[i]
             if !row.is_empty() && long + gap + x.w > limit {
-                rows.push(row.clone())
-                row = []
+                rows.push(std.mem.take(mut row))
                 long = 0.0
             }
             long += if row.is_empty() { x.w } else { gap + x.w }
@@ -143,7 +143,7 @@ fn starts(row: Vec<Word>, x: f64, back: bool) -> Vec<f64> {
     xs
 }
 
-/// Puts down the marks of a word that starts at (`x`, `y`), and its letters as pieces when each moves on its
+/// Puts down the marks of a word that starts at (`from`, `y`), and its letters as pieces when each moves on its
 /// own. Answers where the word ends.
 fn spell(
     t: rolling.edit.Title,
@@ -151,13 +151,13 @@ fn spell(
     all: Vec<Run>,
     faces: Vec<rolling.mac.Obj>,
     size: f64,
-    x: f64,
+    from: f64,
     y: f64,
     mut out: Vec<Mark>,
     mut pieces: Vec<Piece>,
 ) -> f64 needs { rolling.mac.C } {
     let track = t.spacing * size
-    let x = x
+    let x = from
     for b in word.bits {
         if track == 0.0 && !(t.by is .Letter) {
             let wd = wide(b.0, faces[b.1])
@@ -167,11 +167,11 @@ fn spell(
         }
         // Each letter where it would be in the word, pairs drawn together and all.
         let before = ""
-        let from = x
+        let left = x
         let n: f64 = 0.0
         for m in marks(b.0) {
             before.push(m)
-            let to = from + wide(before, faces[b.1]) + track * n
+            let to = left + wide(before, faces[b.1]) + track * n
             out.push(Mark { text: m.clone(), run: b.1, x, y, w: to - x })
             if t.by is .Letter {
                 pieces.push(boxed(x, y, to - x, size * all[b.1].size, out.len() - 1, out.len()))

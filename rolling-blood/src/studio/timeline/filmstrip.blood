@@ -41,7 +41,7 @@ fn film_lane(s: State, mut v: ui.View<Msg>, w: f32) {
     }
 }
 
-fn clip_box(
+priv fn clip_box(
     s: State,
     mut v: ui.View<Msg>,
     i: u64,
@@ -168,7 +168,7 @@ fn clip_tag(mut v: ui.View<Msg>, c: rolling.edit.Clip, wide: f32, film: f32, k: 
 }
 
 /// The line round a clip, and once it is chosen its ends, as far as they are on show.
-fn clip_edge(mut v: ui.View<Msg>, wide: f32, film: f32, k: f32, near: f32, front: bool, back: bool) {
+priv fn clip_edge(mut v: ui.View<Msg>, wide: f32, film: f32, k: f32, near: f32, front: bool, back: bool) {
     // A hairline round each, so that a dark clip ends where it ends.
     if k < 0.99 {
         v.rect("rim", ui.Box {

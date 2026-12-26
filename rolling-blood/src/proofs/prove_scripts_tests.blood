@@ -89,7 +89,7 @@ test "a word in quotes comes back as it was" {
     verify.property(verify.TrialOptions { seed: 3, trials: 4000, name: "quotes" }) { mut t =>
         let a = t.utf8(20).replace("\"", "")
         let b = t.ascii(20).replace("\"", "")
-        let all = said("\"$a\" name=\"$b\"")
+        let all = rolling.path.pieces("\"$a\" name=\"$b\"")
         all.len() == 2 && all[0].value == a && all[1].value == b && all[1].name == "name"
     }
 }

@@ -21,7 +21,7 @@ pub fn words_in(raw: str) -> Vec<Word> fails { rolling.voice.Mute } {
     let now: f64 = 0.0
     for p in h.words {
         if p.r#type == "audio_event" { continue }
-        let text = std.text.join(rolling.voice.words_of(p.text), " ")
+        let text = std.text.join(rolling.words.of(p.text), " ")
         if p.r#type == "spacing" || text.is_empty() {
             joined = false
             continue
@@ -34,7 +34,7 @@ pub fn words_in(raw: str) -> Vec<Word> fails { rolling.voice.Mute } {
             out[n - 1].text.push(text)
             out[n - 1].to = to
         } else {
-            let parts = rolling.voice.words_of(text)
+            let parts = rolling.words.of(text)
             for i in 0..parts.len() {
                 out.push(Word {
                     text: parts[i].clone()
@@ -135,13 +135,7 @@ pub fn listen(
     while whole.len() < second.len() { whole.push(0.0) }
     for i in 0..second.len() { whole[i] += second[i] }
     if whole.len() < HZ / 10 { fail rolling.voice.Mute { why: "There's no sound in it to listen to." } }
-    let loud = false
-    for x in whole {
-        if std.f32.abs(x) > 0.003 {
-            loud = true
-            break
-        }
-    }
+    let loud = for x in whole { if std.f32.abs(x) > 0.003 { break true } } else { false }
     // Nothing is sent for silence.
     if !loud { fail rolling.voice.Mute { why: "Its sound is silent, so there are no words to find." } }
     let dir = workshop()?

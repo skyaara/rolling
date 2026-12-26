@@ -12,9 +12,11 @@ const FIRST: u32 = 1
 /// that takes a little longer than the screen gives it doesn't leave the next without a picture.
 const AHEAD: u64 = 2
 
+@derive(Copy)
 struct Face { buffer: rolling.mac.Obj = rolling.mac.NIL, w: u64 = 0, h: u64 = 0, shown: u64 = 0 }
 
 /// A frame being drawn.
+@derive(Copy)
 struct Work { face: u64, job: rolling.scene.Job }
 
 pub struct Wall {
@@ -24,6 +26,7 @@ pub struct Wall {
 }
 
 /// A picture that is ready, and its shape.
+@derive(Copy)
 pub struct Ready { pub image: ui.ImageId, pub shape: f32 }
 
 fn image(i: u64) -> ui.ImageId {
@@ -53,7 +56,7 @@ pub fn Wall.ready(mut w: Wall) -> Option<Ready> needs { rolling.mac.C } {
 pub fn Wall.free(
     mut w: Wall, wide: u64, tall: u64, kept: [ui.ImageId]
 ) -> (u64, rolling.mac.Obj, bool) needs { rolling.mac.C, std.Unsafe } {
-    while w.faces.len() < FACES { w.faces.push(Face {}) }
+    if w.faces.is_empty() { w.faces = [Face {} for _ in 0..FACES] }
     let best = FACES
     for i in 0..FACES {
         let is_kept = false

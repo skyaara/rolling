@@ -76,6 +76,9 @@ fn close_take(mut s: State) needs { std.Unsafe, rolling.mac.C, std.sys.Fs } {
     shut(mut s)
     s.pick = .Nothing
     s.staged = .Nothing
+    unaim(mut s)
+    s.due = .Nothing
+    s.again = false
     s.staging = false
     s.orbit = .None
     s.past = []
@@ -88,7 +91,7 @@ fn mend_all(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.sys.Env, std.Un
     for dir in rolling.library.unfinished(s.folder) {
         if rolling.control.now() is .Some(n) { if n.folder == dir { continue } }
         try {
-            let _ = rolling.take.recover(dir)?
+            let _ = rolling.rescue.recover(dir)?
             mended += 1
         } catch {
             // Nothing of it was saved. It stays in the folder, and out of the list.
@@ -108,7 +111,7 @@ fn welcome_first(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
     let new = later[0].clone()
     s.awaiting = false
     // Whoever has gone on to something else is only told.
-    if s.chosen == s.awaited_over && s.typing is .Nothing { open_take(mut s, new.dir.clone()) }
+    if s.chosen == s.awaited_over && s.typing is .Nothing { open_take(mut s, new.dir) }
     tell(mut s, "Your agent filmed ${new.app}", "")
 }
 
