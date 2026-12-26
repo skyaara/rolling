@@ -207,6 +207,7 @@ test "a picture is laid on top, changed, moved, copied and taken off, and undone
         assert std.f64.abs(o.edit.overlays[0].end - 3.0) < 0.001
         assert commanded("change", [dir.clone(), "overlay", "1", "Words"]).contains("no words to change")
         assert commanded("change", [dir.clone(), "overlay", "1", "--size", "9"]).contains("--size")
+        assert commanded("change", [dir.clone(), "overlay", "1", "--volume", "1"]).contains("has no sound")
         assert commanded("change", [dir.clone(), "overlay", "1", "--place", "2,2"]).contains("--place")
         assert commanded("move", [dir.clone(), "overlay", "1", "--by", "4"]).is_empty()
         assert commanded("copy", [dir.clone(), "overlay", "1", "--at", "0"]).is_empty()

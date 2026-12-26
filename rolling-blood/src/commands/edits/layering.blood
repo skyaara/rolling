@@ -49,6 +49,9 @@ fn relay(mut o: Open, mut w: Words) fails { Usage } {
     let .Some(i) = numbered(mut w, "change", o.edit.overlays.len(), "overlay")? else { return }
     if w.values.len() > 1 { fail Usage { why: "It has no words to change: \"${w.values[1]}\"." } }
     let p = o.edit.overlays[i].clone()
+    if !(p.kind is .Video) && (w.options.any { x => x.0 == "volume" }) {
+        fail Usage { why: "${p.name} is a picture, so it has no sound." }
+    }
     let now = rolling.arrange.place(o.edit, o.time, .Overlay, i)
     // One on a clip that was taken out stays there unless it is told where to go.
     if now.is_some() || (w.options.any { x => one_of(["at", "from", "to", "for"], x.0) }) {
