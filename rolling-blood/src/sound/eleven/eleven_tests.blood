@@ -188,20 +188,48 @@ test "hearing it again replaces what was heard, and leaves what was written or i
     }
 }
 
-test "what is given the key knows nothing of what Rolling was started with" {
+fn proxy(at: str) needs { rolling.mac.C, std.Unsafe } {
+    let text = rolling.mac.C.get_ptr(rolling.mac.string(at), rolling.mac.C.sel(c"UTF8String")).raw()
+    let _ = rolling.mac.C.set_env(c"http_proxy", text, 1)
+}
+
+test "the key goes straight to who is asked, whatever proxy Rolling was started with" {
     provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
         let room = std.r#test.TempDir.with_prefix("alone")?
         defer room.close_quiet()
-        for alone in [false, true] {
-            let to = std.path.join(room.path(), "$alone")
-            let .Some(job) = rolling.helper.launch(
-                "/bin/sh", ["-c", "echo \"[$$HOME]\" > '$to'"], true, alone
-            ) else {
-                assert false
-                return
-            }
-            while job.is_running() { let _ = rolling.mac.C.usleep(5_000) }
-            assert (std.sys.Fs.read_text(to)?.trim() == "[]") == alone
+        let (heard, answer) = (std.path.join(room.path(), "heard"), std.path.join(room.path(), "answer"))
+        std.sys.write_text(answer, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")?
+        let port = 20000 + std.sys.Process.pid() % 20000
+        // Answers once, and writes down what it was asked.
+        let .Some(job) = rolling.helper.launch(
+            "/bin/sh", ["-c", "exec /usr/bin/nc -l 127.0.0.1 $port < '$answer' > '$heard'"], true
+        ) else {
+            assert false
+            return
         }
+        defer job.kill()
+        // Nobody is at this proxy, so nothing comes back when it is used.
+        proxy("http://127.0.0.1:1")
+        defer proxy("")
+        let (said, why) = ("", "")
+        // It takes a moment to be there.
+        for _ in 0..40u64 {
+            said = ask_at("http://127.0.0.1:$port", "sk_0123456789abcdef", "/v2/voices", []) catch {
+                rolling.voice.Mute { why: w } => {
+                    why = w
+                    ""
+                }
+            }
+            if !said.is_empty() { break }
+            let _ = rolling.mac.C.usleep(50_000)
+        }
+        assert (said, if said.is_empty() { why } else { "" }) == ("ok", "")
+        assert std.sys.Fs.read_text(heard)?.contains("xi-api-key: sk_0123456789abcdef")
+    }
+}
+
+test "without a key that works, nobody is told to hand one to an agent" {
+    for why in ["$NO_KEY $YOURSELF", trouble(401, "", "sk_0123456789abcdef")] {
+        assert why.contains("yourself in Rolling's Settings") && why.contains("Never put it in a chat")
     }
 }

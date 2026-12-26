@@ -64,24 +64,39 @@ pub fn has_key() -> bool needs { rolling.mac.C, std.Unsafe } {
 /// from. What went wrong, or nothing.
 pub fn keep(k: str) -> str needs { rolling.mac.C, std.Unsafe } {
     if !is_key(k) { return "That isn't an ElevenLabs key. Copy it again from your ElevenLabs settings." }
+    let why = swap(k)
+    if why.is_empty() {
+        let board = rolling.mac.C.get(
+            rolling.mac.C.class(c"NSPasteboard"), rolling.mac.C.sel(c"generalPasteboard")
+        )
+        let _ = rolling.mac.C.get(board, rolling.mac.C.sel(c"clearContents"))
+    }
+    why
+}
+
+/// Puts a key where the one before was. That one is taken out and not changed where it is, which would keep who may
+/// read it, and another program could have set that before. It is put back when the new one can't be kept.
+fn swap(k: str) -> str needs { rolling.mac.C, std.Unsafe } {
+    let before = if has_key() { key() } else { "" }
+    let gone = rolling.mac.C.drop_secret(entry())
+    // errSecItemNotFound: there was none.
+    if gone != 0 && gone != -25300 { return unkept(gone) }
+    let code = put_in(k)
+    if code == 0 { return "" }
+    if gone != 0 || !before.is_empty() && put_in(before) == 0 { return unkept(code) }
+    "${unkept(code)} The key before it is gone too, so add one again."
+}
+fn unkept(code: i32) -> str {
+    "The Keychain wouldn't keep the key (error $code). Unlock your Mac's login keychain and try again."
+}
+fn put_in(k: str) -> i32 needs { rolling.mac.C, std.Unsafe } {
     let pool = rolling.mac.C.pool_push()
     defer rolling.mac.C.pool_pop(pool)
     let d = entry()
     let raw = std.bytes.of_str(k)
     let data = rolling.mac.C.cf_autorelease(rolling.mac.C.cf_data(0, raw, raw.len().to_i64()))
     let _ = rolling.mac.C.with2(d, rolling.mac.C.sel(c"setObject:forKey:"), data, word(rolling.mac.C.sec_value()))
-    // One that is changed where it is keeps who may read it, which another program could have set before.
-    let _ = rolling.mac.C.drop_secret(entry())
-    let code = rolling.mac.C.keep_secret(d, 0)
-    if code == 0 {
-        let board = rolling.mac.C.get(
-            rolling.mac.C.class(c"NSPasteboard"), rolling.mac.C.sel(c"generalPasteboard")
-        )
-        let _ = rolling.mac.C.get(board, rolling.mac.C.sel(c"clearContents"))
-        ""
-    } else {
-        "The Keychain wouldn't keep the key (error $code). Unlock your Mac's login keychain and try again."
-    }
+    rolling.mac.C.keep_secret(d, 0)
 }
 
 /// Takes the key out of the Keychain. `false` when there was none.
@@ -98,10 +113,10 @@ fn ask(
 ) -> str needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } fails { rolling.voice.Mute } {
     let k = key()
     if k.is_empty() {
-        fail rolling.voice.Mute { why: NO_KEY.clone() }
+        fail rolling.voice.Mute { why: "$NO_KEY $YOURSELF" }
     }
     if !is_key(k) {
-        fail rolling.voice.Mute { why: "The ElevenLabs key has something in it that a key can't have. Add it again." }
+        fail rolling.voice.Mute { why: "The ElevenLabs key has something in it that a key can't have. $YOURSELF" }
     }
     ask_at(HOME, k, what, args)?
 }
@@ -149,7 +164,9 @@ fn ask_at(
     if code != 200 { fail rolling.voice.Mute { why: trouble(code, raw, k) } }
     raw
 }
-const NO_KEY: str = "There's no ElevenLabs key yet. Add one in Rolling's settings, or with `rolling key elevenlabs`."
+/// An agent reads these too, and mustn't come to ask for the key.
+const YOURSELF: str = "Add it yourself in Rolling's Settings, under Voices, or with `rolling key elevenlabs` in Terminal. Never put it in a chat or give it to an agent."
+const NO_KEY: str = "There's no ElevenLabs key yet."
 const UNREADABLE: str = "ElevenLabs answered with something Rolling can't read. Try again."
 const CUT: str = "What ElevenLabs sent was cut off. Try again."
 
@@ -210,7 +227,7 @@ pub fn trouble(code: u64, raw: str, key: str) -> str {
     }
     if code == 401 {
         return if word.is_empty() || word == "invalid_api_key" {
-            "ElevenLabs didn't accept the key. Add it again, or make a new one there."
+            "ElevenLabs didn't accept the key. It may need a new one from your ElevenLabs settings. $YOURSELF"
         } else {
             "ElevenLabs turned this down.$more"
         }

@@ -127,7 +127,7 @@ pub fn listen(
     path: str, language: str
 ) -> Vec<Word> needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } fails { rolling.voice.Mute } {
     if !has_key() {
-        fail rolling.voice.Mute { why: NO_KEY.clone() }
+        fail rolling.voice.Mute { why: "$NO_KEY $YOURSELF" }
     }
     // The app's sound, and the microphone's where there is one.
     let (whole, second) = try { (rolling.sound.wave(path, 0, HZ)?, rolling.sound.wave(path, 1, HZ)?) } catch {
