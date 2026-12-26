@@ -83,10 +83,12 @@ pub fn change_one(
     o.status = w.status.clone()
     o.name_all()
     let heard = o.voiced()
+    let lost = o.lost()
     let first = o.next
     let touched = o.touched(verb, w)
     change(verb, mut o, mut w)?
     o.hushed(heard)
+    o.missed(lost)
     let made = o.made(verb, first, touched)
     let before = o.save(was)?
     if done(dir, before) {

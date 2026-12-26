@@ -14,53 +14,8 @@ const STEP: f64 = 0.005804988662131519
 pub struct Beats { pub at: Vec<f64>, pub bar: u64, pub bpm: f64 }
 
 /// The sound in a file as one channel, or nothing when there is none.
-pub fn samples(path: str) -> Vec<f32> needs { rolling.mac.C, std.Unsafe } {
-    let pool = rolling.mac.C.pool_push()
-    defer rolling.mac.C.pool_pop(pool)
-    let out: Vec<f32> = []
-    let asset = rolling.mac.C.with(
-        rolling.mac.C.class(c"AVURLAsset"), rolling.mac.C.sel(c"assetWithURL:"), rolling.mac.file_url(path)
-    )
-    let tracks = rolling.mac.C.with(asset, rolling.mac.C.sel(c"tracksWithMediaType:"), rolling.mac.string("soun"))
-    if rolling.mac.count(tracks) == 0 { return out }
-    let r = rolling.mac.C.with_err1(
-        rolling.mac.alloc(c"AVAssetReader"), rolling.mac.C.sel(c"initWithAsset:error:"), asset, 0
-    )
-    if r.raw == 0 { return out }
-    defer rolling.mac.C.release(r)
-    let how = rolling.mac.dict()
-    // 'lpcm'
-    rolling.mac.put(how, "AVFormatIDKey", rolling.mac.int(1819304813))
-    rolling.mac.put(how, "AVSampleRateKey", rolling.mac.int(22050))
-    rolling.mac.put(how, "AVNumberOfChannelsKey", rolling.mac.int(1))
-    rolling.mac.put(how, "AVLinearPCMBitDepthKey", rolling.mac.int(32))
-    rolling.mac.put(how, "AVLinearPCMIsFloatKey", rolling.mac.int(1))
-    rolling.mac.put(how, "AVLinearPCMIsBigEndianKey", rolling.mac.int(0))
-    rolling.mac.put(how, "AVLinearPCMIsNonInterleaved", rolling.mac.int(0))
-    let output = rolling.mac.C.with2(
-        rolling.mac.alloc(c"AVAssetReaderTrackOutput"),
-        rolling.mac.C.sel(c"initWithTrack:outputSettings:"),
-        rolling.mac.item(tracks, 0),
-        how,
-    )
-    defer rolling.mac.C.release(output)
-    let _ = rolling.mac.C.with(r, rolling.mac.C.sel(c"addOutput:"), output)
-    if !rolling.mac.C.get_bool(r, rolling.mac.C.sel(c"startReading")) { return out }
-    loop {
-        let s = rolling.mac.C.get(output, rolling.mac.C.sel(c"copyNextSampleBuffer"))
-        if s.raw == 0 { break }
-        let b = rolling.mac.C.sample_bytes(s)
-        if b.raw != 0 {
-            let n = rolling.mac.C.bytes_length(b)
-            let room = rolling.mac.C.calloc(n + 4, 1)
-            if rolling.mac.C.bytes_copy(b, 0, n, room) == 0 {
-                for i in 0..n / 4 { out.push(rolling.mac.peek<f32>(room + i * 4)) }
-            }
-            rolling.mac.C.free(room)
-        }
-        rolling.mac.C.cf_release(s)
-    }
-    out
+pub fn samples(path: str) -> Vec<f32> needs { rolling.mac.C, std.Unsafe } fails { rolling.sound.Unheard } {
+    rolling.sound.wave(path, 0, 22050)?
 }
 
 /// How strongly something starts at each moment: all of it, and the bass alone.

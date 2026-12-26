@@ -286,6 +286,12 @@ fn fitted(mut pieces: Vec<Piece>, pad: f64, fine: f64) -> (f64, f64, f64) {
     (at, size.0, size.1)
 }
 
+/// Half of how wide and how tall a title is in a frame `w` by `h`.
+pub fn extent(t: rolling.edit.Title, w: f64, h: f64) -> (f64, f64) needs { rolling.mac.C } {
+    let (_, _, half_w, half_h) = laid(t, runs(t), w, h)
+    (half_w, half_h)
+}
+
 /// Lays a title out and draws its parts into the card's memory, sharp and softened.
 pub fn sign(
     p: Press, context: rolling.mac.Obj, space: rolling.mac.Obj, t: rolling.edit.Title, w: f64, h: f64, near: f64

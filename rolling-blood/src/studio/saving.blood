@@ -73,7 +73,8 @@ fn hold_clips(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
 /// Brings what the recording's files say now together with what has been changed here.
 fn meet(mut s: State) needs { std.sys.Fs } {
     if is_gone(s) { return }
-    let look_text = std.sys.Fs.read_text(rolling.take.saved_look(s.chosen)) ?? ""
+    // What can't be read now may be next time. Taken for nothing, it would undo all that is there.
+    let .Some(look_text) = rolling.take.said_in(rolling.take.saved_look(s.chosen)) else { return }
     if look_text != s.file_look {
         // It may be made from a preset that wasn't there before.
         s.presets = rolling.library.presets(s.folder)
@@ -82,7 +83,7 @@ fn meet(mut s: State) needs { std.sys.Fs } {
         s.kept_look = theirs
         s.file_look = look_text
     }
-    let edit_text = std.sys.Fs.read_text(rolling.take.changes(s.chosen)) ?? ""
+    let .Some(edit_text) = rolling.take.said_in(rolling.take.changes(s.chosen)) else { return }
     if edit_text != s.file_edit && s.player.len() > 0 {
         // Half a file is no edit. The rest of it will be there next time.
         let theirs = if edit_text.is_empty() {

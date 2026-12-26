@@ -179,14 +179,14 @@ pub fn Level.put(l: Level, room: u64, bytes: u64, first: u64) needs { std.Unsafe
 }
 
 /// Listens to a whole mix, and answers what brings it to where every video is.
-pub fn Mix.level(m: Mix) -> Level needs { rolling.mac.C, std.Unsafe } {
+pub fn Mix.level(m: Mix) -> Level needs { rolling.mac.C, std.Unsafe } fails { Unheard } {
     let pool = rolling.mac.C.pool_push()
     defer rolling.mac.C.pool_pop(pool)
     if !m.heard { return Level {} }
     let output = m.output(plainly(FINE, 2))
     if output.raw == 0 { return Level {} }
     let meter = Meter {}
-    poured(m.whole, output) { at, room, bytes =>
+    let whole = poured(m.whole, output) { at, room, bytes =>
         let first = std.f64.round(at * FINE.to_f64())
         while meter.n.to_f64() < first { meter.hear(0.0, 0.0) }
         for i in 0..bytes / 8 {
@@ -195,5 +195,6 @@ pub fn Mix.level(m: Mix) -> Level needs { rolling.mac.C, std.Unsafe } {
             )
         }
     }
+    if !whole { fail Unheard { after: meter.n.to_f64() / FINE.to_f64() } }
     meter.level()
 }

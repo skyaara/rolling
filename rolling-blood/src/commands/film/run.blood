@@ -170,7 +170,10 @@ fn script_look(
         if r.0 == "output" {
             if video.to.is_empty() {
                 video.to = full(r.1)
-                if video.make && !video.force { is_clear(video.to)? }
+                if video.make {
+                    spares(video.to)?
+                    if !video.force { is_clear(video.to)? }
+                }
             }
             continue
         }
@@ -234,7 +237,7 @@ fn perform_script(
         rolling.actor.begin(mut stage)?
         rolling.actor.perform(mut stage, script.steps)?
         while !ran.asks.is_empty() && stage.ended.is_empty() {
-            let next = rolling.program.go_on(mut program, ran, rolling.actor.answer(stage, ran.asks)?)?
+            let next = rolling.program.go_on(mut program, ran, rolling.actor.answer(mut stage, ran.asks)?)?
             printed(next, ran.said.len())
             let more = rolling.program.script(next)?
             more.setup.apps = stage.setup.apps.clone()

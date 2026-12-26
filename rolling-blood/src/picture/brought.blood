@@ -26,6 +26,11 @@ pub fn into(dir: str, path: str) -> Brought needs { rolling.mac.C, std.sys.Fs, s
         if !seen && !heard || seconds < 0.05 {
             fail Unusable { why: "Rolling can't use $name. Choose a picture, a video or a sound file." }
         }
+        if !rolling.sound.is_whole(path) {
+            fail Unusable {
+                why: "$name breaks off before its end. The file may be damaged or only partly there, so copy or download it again."
+            }
+        }
         kind = if seen { .Video } else { .Sound }
     }
     let room = rolling.mac.free(dir)

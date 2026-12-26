@@ -78,6 +78,22 @@ pub fn load() -> Settings needs { std.sys.Env, std.sys.Fs } {
     s
 }
 
+/// Looks at the settings once, before anything goes by them. Says what is wrong when they can't be read, and puts
+/// what isn't settings at all aside, as `load` would without a word.
+pub fn mended() -> str needs { std.sys.Env, std.sys.Fs } {
+    let .Some(raw) = rolling.take.said_in(file()) else {
+        return "Your settings are there, but can't be read, so Rolling goes by the usual ones. They are in ${file()}."
+    }
+    if raw.is_empty() { return "" }
+    let _ = std.json.decode<Settings>(raw) catch {
+        std.json.Bad { .. } => {
+            let to = rolling.take.aside(file())
+            return "Your settings were damaged, so Rolling starts again with the usual ones, its usual folder for recordings among them. The old ones are kept as ${std.path.join(home(), to)}."
+        }
+    }
+    ""
+}
+
 /// Settings changed in two places since they were `base`. Where both changed one, ours stays.
 pub fn Settings.merged(ours: Settings, base: Settings, theirs: Settings) -> Settings {
     let s = theirs.clone()
@@ -116,6 +132,8 @@ pub fn Settings.merged(ours: Settings, base: Settings, theirs: Settings) -> Sett
 
 pub fn save(s: Settings) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all(home())?
+    // Those that are there and can't be read aren't saved over: what came of them were only the usual ones.
+    if rolling.take.said_in(file()).is_none() { let _ = std.sys.Fs.read(file())? }
     std.sys.Fs.write_atomic(file(), std.bytes.of_str(std.json.encode(s)))?
 }
 

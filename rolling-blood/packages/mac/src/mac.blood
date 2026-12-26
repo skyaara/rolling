@@ -155,6 +155,7 @@ pub extern service C {
     fn time_from(seconds: f64, scale: i32) -> Time = "CMTimeMakeWithSeconds"
 
     fn sample_pts(s: Obj) -> Time = "CMSampleBufferGetPresentationTimeStamp"
+    fn sample_long(s: Obj) -> Time = "CMSampleBufferGetDuration"
     fn sample_ok(s: Obj) -> bool = "CMSampleBufferDataIsReady"
     fn sample_count(s: Obj) -> i64 = "CMSampleBufferGetNumSamples"
     fn sample_image(s: Obj) -> Obj = "CMSampleBufferGetImageBuffer"
@@ -285,6 +286,7 @@ pub extern service C {
     @c_symbol("_NSConcreteGlobalBlock") fn block_isa() -> std.ffi.Ptr<u8>
     @c_symbol("rolling_on_value") fn on_value_fn() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, Obj, Obj) -> ()>
     @c_symbol("rolling_on_sound") fn on_sound_fn() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, Obj) -> ()>
+    @c_symbol("rolling_on_spoken") fn on_spoken_fn() -> std.ffi.CFn<fn(Obj, Sel, Obj, Obj) -> ()>
     @c_symbol("rolling_on_marks") fn on_marks_fn() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, Obj) -> ()>
     @c_symbol("rolling_on_end") fn on_end_fn() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>) -> ()>
     @c_symbol("rolling_on_done") fn on_done_fn() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, Obj) -> ()>
@@ -403,15 +405,28 @@ pub fn on_end(block: std.ffi.Ptr<u8>) {
     provide { std.Unsafe, C } { let _ = C.sem_signal(peek<Obj>(block.raw() + READY)) }
 }
 
-/// Speech arrives a piece at a time. The first piece opens the file its path names; an empty one ends it.
+/// Speech arrives a piece at a time. The first piece opens the file its path names. A long text is read in parts, and an
+/// empty piece ends each of them, not only the last: `on_spoken` hears when all of it is over.
 @c_fn("rolling_on_sound")
 pub fn on_sound(block: std.ffi.Ptr<u8>, piece: Obj) {
     provide { std.Unsafe, C } {
         let at = block.raw()
-        if C.get_u32(piece, C.sel(c"frameLength")) == 0 {
-            poke<u64>(at + ENDED, 1)
+        if peek<u64>(at + UNSAVED) != 0 { return }
+        // macOS ends the program that writes sound to a full disk, so it never comes to that.
+        let room = free(
+            text(C.get(C.get(peek<Obj>(at + PATH), C.sel(c"URLByDeletingLastPathComponent")), C.sel(c"path")))
+        )
+        if room >= 0.0 && room < SPARE {
+            poke<u64>(at + UNSAVED, 1)
             return
         }
+        let frames = C.get_u32(piece, C.sel(c"frameLength")).to_u64()
+        if frames == 0 {
+            poke<u64>(at + PARTED, 1)
+            poke<u64>(at + BEFORE, peek<u64>(at + LENGTH))
+            return
+        }
+        poke<u64>(at + PARTED, 0)
         let format = C.get(piece, C.sel(c"format"))
         if peek<u64>(at + VALUE) == 0 {
             let file = C.with_err(
@@ -424,12 +439,16 @@ pub fn on_sound(block: std.ffi.Ptr<u8>, piece: Obj) {
             poke<Obj>(at + VALUE, file)
             poke<f64>(at + RATE, C.get_f64(format, C.sel(c"sampleRate")))
         }
-        let _ = C.with_err1(peek<Obj>(at + VALUE), C.sel(c"writeFromBuffer:error:"), piece, 0)
-        poke<u64>(at + LENGTH, peek<u64>(at + LENGTH) + C.get_u32(piece, C.sel(c"frameLength")).to_u64())
+        let file = peek<Obj>(at + VALUE)
+        if file.raw == 0 || C.with_err1(file, C.sel(c"writeFromBuffer:error:"), piece, 0).raw & 0xFF == 0 {
+            poke<u64>(at + UNSAVED, 1)
+        }
+        poke<u64>(at + LENGTH, peek<u64>(at + LENGTH) + frames)
     }
 }
 
-/// Where each word starts, kept as (character, byte of sound) pairs.
+/// Where each word starts, kept as (character, byte of sound) pairs. macOS counts the bytes anew in each part of a
+/// long text, so those of the parts before are added.
 @c_fn("rolling_on_marks")
 pub fn on_marks(block: std.ffi.Ptr<u8>, marks: Obj) {
     provide { std.Unsafe, C } {
@@ -439,31 +458,68 @@ pub fn on_marks(block: std.ffi.Ptr<u8>, marks: Obj) {
             // 1 is a word.
             if C.get_i64(m, C.sel(c"mark")) != 1 { continue }
             let n = peek<u64>(at + LENGTH)
-            if n >= WORDS { return }
+            if n >= peek<u64>(at + ROOM) { return }
+            let byte = C.get_u64(m, C.sel(c"byteSampleOffset"))
+            let before = peek<u64>(peek<u64>(at + PATH) + BEFORE) * SAMPLE
+            if before > peek<u64>(at + BEFORE) && byte < before { poke<u64>(at + BEFORE, before) }
             poke<u64>(peek<u64>(at + VALUE) + n * 16, C.get_span(m, C.sel(c"textRange")).at)
-            poke<u64>(peek<u64>(at + VALUE) + n * 16 + 8, C.get_u64(m, C.sel(c"byteSampleOffset")))
+            poke<u64>(peek<u64>(at + VALUE) + n * 16 + 8, peek<u64>(at + BEFORE) + byte)
             poke<u64>(at + LENGTH, n + 1)
         }
     }
 }
 
+/// All of a text has been read, or macOS gave up on it. The delegate's own memory says whose it was.
+@c_fn("rolling_on_spoken")
+pub fn on_spoken(this: Obj, cmd: Sel, mouth: Obj, line: Obj) {
+    provide { std.Unsafe, C } { poke<u64>(peek<u64>(C.extra_bytes(this)) + ENDED, 1) }
+}
+
+// What the two handlers keep, after what every one has. For the sound: the file's path, samples a second, how many
+// there are, whether all of it is over, how many there were when the last part ended, whether nothing has come since,
+// and whether a piece couldn't be saved. For the words: the sound's handler, how many there is room for, how many there
+// are, and the bytes of the parts before.
 pub const PATH: u64 = 80
 pub const RATE: u64 = 88
+const ROOM: u64 = 88
 pub const LENGTH: u64 = 96
 pub const ENDED: u64 = 104
-pub const WORDS: u64 = 4000
+const BEFORE: u64 = 112
+pub const PARTED: u64 = 120
+pub const UNSAVED: u64 = 128
+/// Bytes that have to be free for the next piece of speech, which is a small part of that.
+const SPARE: f64 = 4_000_000.0
+/// Bytes in one sample of speech.
+pub const SAMPLE: u64 = 4
 
-/// The pair of handlers a synthesizer calls: one for sound, written to `path`, and one for words.
-pub fn listeners(path: Obj) -> (Obj, Obj) needs { C, std.Unsafe } {
+/// The pair of handlers a synthesizer calls, one for sound, written to `path`, and one for up to `most` words. Then who
+/// hears that it is over: `mouth` is told of them, and doesn't keep them.
+pub fn listeners(mouth: Obj, path: Obj, most: u64) -> (Obj, Obj, Obj) needs { C, std.Unsafe } {
     let sound = reply(C.on_sound_fn().raw())
     poke<Obj>(sound.block.raw + PATH, path)
     let marks = reply(C.on_marks_fn().raw())
-    poke<u64>(marks.block.raw + VALUE, C.calloc(WORDS, 16))
-    (sound.block, marks.block)
+    poke<u64>(marks.block.raw + VALUE, C.calloc(most, 16))
+    poke<u64>(marks.block.raw + ROOM, most)
+    poke<u64>(marks.block.raw + PATH, sound.block.raw)
+    let ear = C.create_instance(spoken_class(), 8)
+    poke<u64>(C.extra_bytes(ear), sound.block.raw)
+    let _ = C.with(mouth, C.sel(c"setDelegate:"), ear)
+    (sound.block, marks.block, ear)
+}
+
+fn spoken_class() -> Obj needs { C } {
+    let known = C.class(c"RollingSpoken")
+    if known.raw != 0 { return known }
+    let k = C.new_class(C.class(c"NSObject"), c"RollingSpoken", 0)
+    for s in [c"speechSynthesizer:didFinishSpeechUtterance:", c"speechSynthesizer:didCancelSpeechUtterance:"] {
+        let _ = C.add_method(k, C.sel(s), C.on_spoken_fn().raw(), c"v@:@@")
+    }
+    C.register_class(k)
+    k
 }
 
 fn reply(function: u64) -> Reply needs { C, std.Unsafe } {
-    let at = C.calloc(1, 128)
+    let at = C.calloc(1, 136)
     poke<u64>(at, C.block_isa().raw())
     poke<u64>(at + 8, 0x1000_0000)
     poke<u64>(at + 16, function)

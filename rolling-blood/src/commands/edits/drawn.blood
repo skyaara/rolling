@@ -133,7 +133,7 @@ fn Open.drawn(o: Open) -> Vec<str> {
 
 /// How many of the clicks in the video the camera goes in on without being asked. It goes by the first pointer alone.
 fn Open.zoomed_clicks(o: Open) -> u64 {
-    let own = o.edit.shots(o.track, o.look).filter { z => !o.edit.zooms.contains(z) }
+    let own = rolling.scene.shots(o.track, o.edit, o.look).filter { z => !o.edit.zooms.contains(z) }
     let n: u64 = 0
     for c in rolling.track.clicks(o.track) {
         if o.time.shows(c.t) && (own.any { z => c.t >= z.start && c.t <= z.end }) { n += 1 }

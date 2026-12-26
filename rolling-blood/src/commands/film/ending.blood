@@ -58,12 +58,27 @@ fn finish(
     let made = came_out(
         r.wide, r.tall, r.track.width / dense, r.pace(), r.fps, r.windows.len() == 1 && !r.track.whole
     )
+    let lost = r.skipped()
+    if lost > 0.1 {
+        made.push(
+            "About ${rolling.look.said(lost)} seconds of the sound are missing, since the Mac was too busy to save them. Close other apps and film it again.",
+        )
+    }
+    if r.partly {
+        made.push(
+            "The script was given only part of what is in a window: there was more in it than could be looked through in time.",
+        )
+    }
     let asked = std.mem.replace(mut r.asked, [])
     let chases = r.chases.clone()
     let track = rolling.capture.stop(move r)?
     for z in mut track.zooms { z.end = std.f64.min(z.end, track.seconds) }
     rolling.path.stop(mut track.cams, track.seconds)
-    track.heard = rolling.sound.audible(rolling.sound.wave(rolling.take.movie(dir), 0))
+    let (heard, broke) = rolling.rescue.sounds(dir, track.seconds)
+    track.heard = heard
+    if broke {
+        made.push("Part of the sound can't be read back, so no pause is cut or hurried for being silent.")
+    }
     rolling.take.save(dir, track)?
     // Lines asked for while filming are spoken now, so their sound isn't in the recording.
     for a in asked {

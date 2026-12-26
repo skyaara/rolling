@@ -55,6 +55,7 @@ pub fn open(
     dir: str
 ) -> Player needs { rolling.mac.C, std.sys.Fs, std.Unsafe } fails { rolling.take.Unreadable, rolling.reel.Unreadable } {
     let track = rolling.take.load(dir)?
+    rolling.take.readable(dir)?
     let shelf = rolling.reel.shelf(dir)?
     let speaker = rolling.mac.make(c"AVPlayer")
     rolling.mac.C.set_bool(speaker, rolling.mac.C.sel(c"setAutomaticallyWaitsToMinimizeStalling:"), false)
@@ -111,7 +112,14 @@ pub fn Player.change(mut p: Player, edit: rolling.edit.Edit) needs { rolling.mac
         but.clips[i].join_color = p.edit.clips[i].join_color
         but.clips[i].join_tuned = p.edit.clips[i].join_tuned.clone()
     }
-    if but == p.edit && p.scene.len() > 0 && p.scene[0].retouch(mut p.card, p.look, edit, p.track.paths) {
+    // The camera stays back for a label it would lose, and then all of its way is another.
+    let same_way = but != p.edit
+        || p.edit.notes == edit.notes
+        || rolling.scene.shots(p.track, p.edit, p.look) == rolling.scene.shots(p.track, edit, p.look)
+    if but == p.edit
+            && same_way
+            && p.scene.len() > 0
+            && p.scene[0].retouch(mut p.card, p.look, edit, p.track.paths) {
         p.edit = edit.clone()
         p.time.clips = p.scene[0].time.clips.clone()
         p.drawn = .None

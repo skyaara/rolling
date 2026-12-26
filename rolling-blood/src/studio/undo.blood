@@ -58,7 +58,7 @@ fn settle(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
     s.player[0].change(s.edit)
     s.seconds = s.player[0].time.seconds
     s.at = s.player[0].at
-    s.autos = s.edit.shots(s.player[0].track, s.look).filter { z => !s.edit.zooms.contains(z) }
+    s.autos = rolling.scene.shots(s.player[0].track, s.edit, s.look).filter { z => !s.edit.zooms.contains(z) }
     lay_out(mut s)
 }
 

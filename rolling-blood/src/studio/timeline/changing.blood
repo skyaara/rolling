@@ -144,6 +144,12 @@ fn add_file(mut s: State, path: str) needs { rolling.mac.C, std.sys.Fs, std.Unsa
         }
     }
     if b.kind is .Sound {
+        let sound = rolling.beat.samples(std.path.join(s.chosen, b.file)) catch {
+            rolling.sound.Unheard { after } => {
+                warn(mut s, rolling.sound.Unheard { after }.why(b.name))
+                return
+            }
+        }
         remember(mut s, "music ${s.now}")
         s.edit.music.push(rolling.edit.Music {
             file: b.file.clone()
@@ -152,7 +158,7 @@ fn add_file(mut s: State, path: str) needs { rolling.mac.C, std.sys.Fs, std.Unsa
             seconds: b.seconds
             long: b.seconds
         })
-        let b2 = rolling.beat.find(rolling.beat.samples(std.path.join(s.chosen, b.file)))
+        let b2 = rolling.beat.find(sound)
         let last = s.edit.music.len() - 1
         s.edit.music[last].beats = b2.at.clone()
         s.edit.music[last].bar = b2.bar

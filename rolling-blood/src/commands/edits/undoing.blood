@@ -81,7 +81,11 @@ fn leave(dir: str, mut all: Steps) needs { std.sys.Fs } {
 /// Puts a take back to how it was then.
 fn go_to(dir: str, s: Step) needs { std.sys.Fs } fails { std.sys.IoError } {
     for f in [(rolling.take.changes(dir), s.edit.clone()), (rolling.take.saved_look(dir), s.look.clone())] {
-        if f.1.is_empty() { std.sys.Fs.remove(f.0) ?? () } else { std.sys.write_text(f.0, f.1)? }
+        if f.1.is_empty() {
+            if std.sys.Fs.exists(f.0)? { std.sys.Fs.remove(f.0)? }
+        } else {
+            std.sys.write_text(f.0, f.1)?
+        }
     }
 }
 

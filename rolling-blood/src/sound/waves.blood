@@ -88,8 +88,17 @@ pub fn plainly(hz: u64, ears: i64 = 1) -> rolling.mac.Obj needs { rolling.mac.C 
     plain
 }
 
+/// Sound that breaks off, and after how many seconds of it: a file that is damaged or was only half copied.
+@derive(Copy, Show)
+pub struct Unheard { pub after: f64 }
+pub fn Unheard.why(u: Unheard, name: str) -> str {
+    "The sound of $name breaks off after ${rolling.numbers.clock(u.after)} and can't be read any further. The file may be damaged or only partly there."
+}
+
 /// Reads a sound file as so many numbers a second, from -1 to 1.
-pub fn wave(path: str, which: u64, hz: u64 = 8000) -> Vec<f32> needs { rolling.mac.C, std.Unsafe } {
+pub fn wave(
+    path: str, which: u64, hz: u64 = 8000
+) -> Vec<f32> needs { rolling.mac.C, std.Unsafe } fails { Unheard } {
     let pool = rolling.mac.C.pool_push()
     defer rolling.mac.C.pool_pop(pool)
     let asset = open(path)
@@ -104,7 +113,7 @@ pub fn wave(path: str, which: u64, hz: u64 = 8000) -> Vec<f32> needs { rolling.m
             plainly(hz),
         ),
         hz,
-    )
+    )?
 }
 
 /// What hands a mix out just as a player would play it, or nothing when no sound is in it.
@@ -122,33 +131,37 @@ pub fn Mix.output(m: Mix, as_what: rolling.mac.Obj) -> rolling.mac.Obj needs { r
 }
 
 /// A mix as plain numbers.
-pub fn Mix.wave(m: Mix) -> Vec<f32> needs { rolling.mac.C, std.Unsafe } {
+pub fn Mix.wave(m: Mix) -> Vec<f32> needs { rolling.mac.C, std.Unsafe } fails { Unheard } {
     let pool = rolling.mac.C.pool_push()
     defer rolling.mac.C.pool_pop(pool)
     let output = m.output(plainly(8000))
-    if output.raw == 0 { [] } else { drained(m.whole, output, 8000) }
+    if output.raw == 0 { [] } else { drained(m.whole, output, 8000)? }
 }
 
-fn drained(asset: rolling.mac.Obj, output: rolling.mac.Obj, hz: u64) -> Vec<f32> needs { rolling.mac.C, std.Unsafe } {
+fn drained(
+    asset: rolling.mac.Obj, output: rolling.mac.Obj, hz: u64
+) -> Vec<f32> needs { rolling.mac.C, std.Unsafe } fails { Unheard } {
     let out: Vec<f32> = []
-    poured(asset, output) { t, room, bytes =>
+    let whole = poured(asset, output) { t, room, bytes =>
         // Sound that starts late is padded, so a place in the list is a moment.
         let at = std.f64.round(t * hz.to_f64())
         while at > 0.0 && out.len().to_f64() < at { out.push(0.0) }
         for i in 0..bytes / 4 { out.push(rolling.mac.peek<f32>(room + i * 4)) }
     }
+    if !whole { fail Unheard { after: out.len().to_f64() / hz.to_f64() } }
     out
 }
 
 /// Reads sound to its end. `each` is told of every stretch of it: when it starts, where its numbers are for as long
-/// as that takes, and how many bytes they are.
+/// as that takes, and how many bytes they are. `false` when it broke off before its end.
 fn poured(
     asset: rolling.mac.Obj, output: rolling.mac.Obj, each: (f64, u64, u64) -> ()
-) needs { rolling.mac.C, std.Unsafe } {
+) -> bool needs { rolling.mac.C, std.Unsafe } {
     let reader = rolling.mac.C.with_err1(
         rolling.mac.alloc(c"AVAssetReader"), rolling.mac.C.sel(c"initWithAsset:error:"), asset, 0
     )
-    if reader.raw == 0 { return }
+    if reader.raw == 0 { return true }
+    let whole = true
     let _ = rolling.mac.C.with(reader, rolling.mac.C.sel(c"addOutput:"), output)
     if rolling.mac.C.get_bool(reader, rolling.mac.C.sel(c"startReading")) {
         loop {
@@ -164,9 +177,12 @@ fn poured(
             }
             rolling.mac.C.cf_release(s)
         }
+        // AVAssetReaderStatusFailed
+        whole = rolling.mac.C.get_i64(reader, rolling.mac.C.sel(c"status")) != 3
     }
     rolling.mac.C.release(output)
     rolling.mac.C.release(reader)
+    whole
 }
 
 /// The stretches of a wave that can be heard. Short silences between sounds count as part of them.

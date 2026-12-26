@@ -83,6 +83,18 @@ pub struct Spoken { pub seconds: f64, pub beats: Vec<f64> }
 pub fn speak(
     text: str, voice: Voice, pace: f64, path: str
 ) -> Spoken needs { std.sys.Fs, std.sys.Env, rolling.mac.C, std.Unsafe } fails { Mute } {
+    read_out(text, voice, pace, path) catch {
+        Mute { why } => {
+            // Half a line is no use to anyone.
+            std.sys.Fs.remove(path) ?? ()
+            fail Mute { why }
+        }
+    }
+}
+
+fn read_out(
+    text: str, voice: Voice, pace: f64, path: str
+) -> Spoken needs { std.sys.Fs, std.sys.Env, rolling.mac.C, std.Unsafe } fails { Mute } {
     if rolling.eleven.is_theirs(voice.id) { return rolling.eleven.speak(text, voice.id, pace, path)? }
     if rolling.kokoro.is_ours(voice.id) { return rolling.kokoro.speak(text, voice.id, pace, path)? }
     let pool = rolling.mac.C.pool_push()
@@ -102,33 +114,62 @@ pub fn speak(
     let rate = if pace > 1.0 { 0.5 + (pace - 1.0) * 0.14 } else { 0.5 * pace }
     rolling.mac.C.put_f32(line, rolling.mac.C.sel(c"setRate:"), rate.to_f32())
     let mouth = rolling.mac.make(c"AVSpeechSynthesizer")
-    let (sound, marks) = rolling.mac.listeners(rolling.mac.file_url(path))
+    // No text has more words than letters.
+    let (sound, marks, ear) = rolling.mac.listeners(mouth, rolling.mac.file_url(path), text.len() + 1)
     rolling.mac.C.speak(
         mouth, rolling.mac.C.sel(c"writeUtterance:toBufferCallback:toMarkerCallback:"), line, sound, marks
     )
-    // The answers come through this thread's run loop.
-    let until = rolling.mac.C.now() + 60.0
-    let mode = rolling.mac.string("kCFRunLoopDefaultMode")
-    while rolling.mac.peek<u64>(sound.raw + rolling.mac.ENDED) == 0 && rolling.mac.C.now() < until {
-        let _ = rolling.mac.C.turn(mode, 0.05, true)
-    }
+    let whole = heard_out(sound.raw)
     let hz = rolling.mac.peek<f64>(sound.raw + rolling.mac.RATE)
     let frames = rolling.mac.peek<u64>(sound.raw + rolling.mac.LENGTH)
     let file = rolling.mac.peek<rolling.mac.Obj>(sound.raw + 32)
+    if !whole {
+        // What is still to come has nowhere to go but where it is told to, so all of that stays.
+        fail Mute { why: "macOS stopped reading in ${voice.name}'s voice before the line was over. Try again." }
+    }
     // Letting go of the file is what finishes writing it.
     if file.raw != 0 { rolling.mac.C.release(file) }
     rolling.mac.C.release(mouth)
+    rolling.mac.C.release(ear)
+    if rolling.mac.peek<u64>(sound.raw + rolling.mac.UNSAVED) != 0 {
+        fail Mute { why: "Couldn't save all of the sound. Check there's room on the disk." }
+    }
     if frames == 0 || hz <= 0.0 { fail Mute { why: "${voice.name} couldn't say that line." } }
     let at = rolling.mac.peek<u64>(marks.raw + 32)
     let count = rolling.mac.peek<u64>(marks.raw + rolling.mac.LENGTH)
     let heard: Vec<(u64, f64)> = []
-    let each: f64 = 4.0
+    let each = rolling.mac.SAMPLE.to_f64()
     for i in 0..count {
         heard.push((rolling.mac.peek<u64>(at + i * 16), rolling.mac.peek<u64>(at + i * 16 + 8).to_f64() / each / hz))
     }
     rolling.mac.C.free(at)
     let seconds = frames.to_f64() / hz
     Spoken { seconds, beats: matched(text, heard, seconds) }
+}
+
+/// How long to wait for more of a line, in seconds. The first time, macOS may have to prepare the voice.
+const PATIENCE: f64 = 60.0
+/// How long nothing has to come after a part before that was the last one, should macOS not say so.
+const SETTLED: f64 = 5.0
+
+/// Waits until all of a line has been read, however long it is. `false` when macOS stopped partway.
+fn heard_out(sound: u64) -> bool needs { rolling.mac.C, std.Unsafe } {
+    let mode = rolling.mac.string("kCFRunLoopDefaultMode")
+    let had: u64 = 0
+    let since = rolling.mac.C.now()
+    loop {
+        // The answers come through this thread's run loop.
+        let _ = rolling.mac.C.turn(mode, 0.05, true)
+        if rolling.mac.peek<u64>(sound + rolling.mac.ENDED) != 0 { return true }
+        let now = rolling.mac.C.now()
+        let have = rolling.mac.peek<u64>(sound + rolling.mac.LENGTH)
+        if have != had {
+            had = have
+            since = now
+        }
+        if rolling.mac.peek<u64>(sound + rolling.mac.PARTED) != 0 && now - since > SETTLED { return true }
+        if now - since > PATIENCE { return false }
+    }
 }
 
 /// When each word of `text` starts, given where in the text (in UTF-16 units) the voice was at

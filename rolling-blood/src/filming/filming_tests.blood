@@ -143,6 +143,10 @@ test "a recording that goes quiet, or that macOS ends, is noticed" {
         let clock = r.clock()
         rolling.mac.poke<f64>(state + HEARD, now - SILENCE - 0.1)
         let quiet = r.cut()
+        // What sound was lost is added up while filming.
+        assert r.skipped() == 0.0
+        rolling.mac.poke<f64>(state + SKIPPED, 0.25)
+        assert r.skipped() == 0.25
         // Ended comes before quiet, which it always is by then.
         rolling.mac.poke<u64>(state + ENDED, 1)
         let ended = r.cut()
@@ -360,14 +364,18 @@ test "what isn't found is answered with what there is" {
             "Button", "Go"
         )
     ]
+    let there = Listed { things: all, whole: true }
     assert instead(
-        Wanted { text: "Sav as" }, all
+        Wanted { text: "Sav as" }, there
     ) == " The closest names there are \"Save as\" and \"Saved\"."
     // Of the kind that was asked for, when there are any.
-    assert instead(Wanted { text: "Shar", role: "button" }, all) == " The closest name there is \"Save as\"."
-    assert instead(Wanted { text: "Share", role: "button" }, all) == " There is one, but its role is MenuButton."
-    assert instead(Wanted { text: "Go", index: 1 }, all) == " There is only one."
-    assert instead(Wanted { text: "Go" }, []).is_empty() && instead(Wanted { role: "slider" }, all).is_empty()
+    assert instead(Wanted { text: "Shar", role: "button" }, there) == " The closest name there is \"Save as\"."
+    assert instead(Wanted { text: "Share", role: "button" }, there) == " There is one, but its role is MenuButton."
+    assert instead(Wanted { text: "Go", index: 1 }, there) == " There is only one."
+    assert instead(Wanted { text: "Go" }, Listed { things: [], whole: true }).is_empty()
+        && instead(Wanted { role: "slider" }, there).is_empty()
+    // What couldn't all be looked at isn't said to lack something for certain.
+    assert instead(Wanted { text: "Go" }, Listed { things: [], whole: false }) == UNSEEN
 }
 
 /// What is kept of a recording.

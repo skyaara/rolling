@@ -105,6 +105,11 @@ fn Words.shots(mut w: Words, to: str) -> Shots needs { std.sys.Env } fails { Usa
 fn Shots.shoot(
     s: Shots, dir: str, track: rolling.track.Track, edit: rolling.edit.Edit, look: rolling.look.Look
 ) -> Vec<str> needs { rolling.mac.C, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails { Usage, rolling.export.Failed } {
+    for f in [s.to.clone(), s.sheet.clone()] {
+        if rolling.take.is_part(f) {
+            fail Usage { why: "$f is part of a recording, so no picture is saved over it. Choose another name." }
+        }
+    }
     let long = rolling.clock.of(track, edit, look).seconds
     let made: Vec<str> = []
     let moment = if s.at.is_empty() { 0.0 } else { ranged(s.at, "--frame", 0.0, long)? }
@@ -150,7 +155,10 @@ pub fn render(
         return
     }
     // A video asked for by name never replaces one unasked; the take's own is made again.
-    if !to.is_empty() && !force { is_clear(to)? }
+    if !to.is_empty() {
+        spares(to)?
+        if !force { is_clear(to)? }
+    }
     rendered(dir, look, to, false, status, rolling.control.ears(!status.is_empty()))?
 }
 
@@ -172,7 +180,7 @@ fn lines_in_time(
             continue
         }
         n += 1
-        let (off, like) = rolling.sound.lag(whole, rolling.sound.wave(std.path.join(dir, l.file), 0), at)
+        let (off, like) = rolling.sound.lag(whole, rolling.sound.wave(std.path.join(dir, l.file), 0) ?? [], at)
         let ms = std.f64.round(off * 1000.0).to_i64()
         let good = like > 0.5 && std.f64.abs(off) <= IN_TIME
         if !good { bad += 1 }
@@ -215,9 +223,15 @@ pub fn sync(
     let whole: Vec<f32> = []
     if preview {
         let m = rolling.sound.arrange(dir, time, edit, look)
-        whole = m.wave()
-        rolling.mac.C.release(m.whole)
-    } else { whole = rolling.sound.wave(video, 0) }
+        defer rolling.mac.C.release(m.whole)
+        whole = m.wave() catch {
+            rolling.sound.Unheard { after } => fail Oops { why: rolling.sound.Unheard { after }.why("the recording") }
+        }
+    } else {
+        whole = rolling.sound.wave(video, 0) catch {
+            rolling.sound.Unheard { after } => fail Oops { why: rolling.sound.Unheard { after }.why("the video") }
+        }
+    }
     let (n, bad) = if look.voice { lines_in_time(dir, edit, time, whole) } else { (0u64, 0u64) }
     let cues = rolling.words.cues(track, edit, look)
     if preview {

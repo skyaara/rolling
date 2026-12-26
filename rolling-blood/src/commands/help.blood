@@ -430,7 +430,8 @@ rolling title TAKE "Text" --at S [--for 3] [--place 0.5,0.2 | random] [--size 0.
               they arrive and leave, blocks, torn edges, shaders in the letters, and depth
 rolling note TAKE "Text" --on "Share" --at S [--for 3]     a label with a line to what says that. It
               finds the button by its words, draws an outline round it, and stays on it when it
-              moves, zooms or turns. --on also takes a place, 240,300, or a box, 240,300,80,24
+              moves, zooms or turns. The camera doesn't go in on a click where that would lose it.
+              --on also takes a place, 240,300, or a box, 240,300,80,24
               --dim 0.5   darken all the rest, up to 0.95   --mark box|circle|none   what goes round it
               --place 0.8,0.2   where the label goes, else where there is room      --color --size
               Without a text there is only the outline
@@ -489,7 +490,8 @@ takes them too.
   --shadow 0.3 --beat 0.1     swell on each beat of the music
   --space on           it stands in the scene, and the 3D camera turns round it with the window
   --depth 0.2          how far in front of the window then, as a share of the video's height
-  --behind on          behind the window
+  --behind on          behind the window. That covers most of the picture, so make room for it with a camera
+                       move: --size 0.7 --y -0.14
 
 Words can differ inside one title: "made with {font=mono color=#DC1F3A size=1.3: blood}".
 

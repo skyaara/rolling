@@ -127,3 +127,54 @@ test "each word of a line is known by when it is said in the video" {
     assert rolling.clock.cut_out(mut e, 0.2, 3.0, track, look)
     assert spoken(e, rolling.clock.of(track, e, look), 0).is_empty()
 }
+
+test "what can't be read isn't taken for nothing, and is never saved over" {
+    provide { std.sys.Host } {
+        let room = std.r#test.TempDir.with_prefix("kept")?
+        defer room.close_quiet()
+        let dir = room.path()
+        rolling.take.readable(dir)?
+        assert rolling.take.said_in(rolling.take.changes(dir)) == .Some("")
+        // Something that is there and can't be read as a file, as one behind macOS's privacy settings.
+        std.sys.Fs.make_dir_all(rolling.take.changes(dir))?
+        assert rolling.take.said_in(rolling.take.changes(dir)).is_none()
+        let why = try {
+            rolling.take.readable(dir)?
+            ""
+        } catch { rolling.take.Unreadable { why } => why }
+        assert why.contains("won't let Rolling read them")
+    }
+}
+
+test "a look that isn't text is put aside once" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/r/One.take")?
+        let look = rolling.take.saved_look("/r/One.take")
+        std.sys.Fs.write(look, [0x66, 0xFF, 0xFE])?
+        let why = try {
+            rolling.take.readable("/r/One.take")?
+            ""
+        } catch { rolling.take.Unreadable { why } => why }
+        assert why.contains("look.damaged.txt")
+        assert !(std.sys.Fs.exists(look)?)
+        rolling.take.readable("/r/One.take")?
+    }
+}
+
+test "nothing made from a recording goes over what it is made of" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/r/One.take")?
+        for f in ["track.json", "recording.mov", "in-1.mp4", "say-2.caf", "sheet.png"] {
+            std.sys.write_text("/r/One.take/$f", "x")?
+        }
+        std.sys.write_text("/r/recording.mov", "x")?
+        for f in ["track.json", "recording.mov", "in-1.mp4", "say-2.caf"] {
+            assert rolling.take.is_part("/r/One.take/$f")
+        }
+        // What was made there before, what isn't there, and a file that only has the name.
+        assert !rolling.take.is_part("/r/One.take/sheet.png")
+        assert !rolling.take.is_part("/r/One.take/in-9.mp4")
+        assert !rolling.take.is_part("/r/recording.mov")
+        assert !rolling.take.is_part("")
+    }
+}

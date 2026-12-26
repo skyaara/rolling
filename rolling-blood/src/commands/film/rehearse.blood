@@ -197,7 +197,7 @@ fn rehearsed(
         let _ = rolling.mac.C.usleep(300_000)
     }
     // What there is, once for each app that lacks something.
-    let have: Vec<Option<Vec<rolling.ax.Thing>>> = [.None for _ in 0..hands.len()]
+    let have: Vec<Option<rolling.ax.Listed>> = [.None for _ in 0..hands.len()]
     let near: Vec<str> = []
     for i in 0..all.len() {
         let s = all[i].clone()
@@ -206,7 +206,7 @@ fn rehearsed(
             continue
         }
         if have[s.app].is_none() { have[s.app] = .Some(rolling.ax.list(hands[s.app].1, 2.0)) }
-        near.push(rolling.ax.instead(s.what, have[s.app].clone() ?? []))
+        near.push(if have[s.app] is .Some(there) { rolling.ax.instead(s.what, there) } else { "" })
     }
     let (wrong, later) = judged(all, there, near, [a.called() for a in setup.apps], resized)
     if !wrong.is_empty() {

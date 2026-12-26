@@ -148,7 +148,9 @@ fn reader(
     asset: rolling.mac.Obj, settings: rolling.mac.Obj, from: f64, only: f64 = 0.0
 ) -> (rolling.mac.Obj, rolling.mac.Obj) needs { rolling.mac.C, std.Unsafe } fails { Unreadable } {
     let tracks = rolling.mac.C.with(asset, rolling.mac.C.sel(c"tracksWithMediaType:"), rolling.mac.string("vide"))
-    if rolling.mac.count(tracks) == 0 { fail Unreadable { why: "The recording has no picture in it." } }
+    if rolling.mac.count(tracks) == 0 {
+        fail Unreadable { why: "The recording has no picture that can be read. Its file may be damaged." }
+    }
     let err = rolling.mac.C.calloc(1, 8)
     defer rolling.mac.C.free(err)
     let r = rolling.mac.C.with_err1(
@@ -514,7 +516,11 @@ pub fn Reel.picture(mut r: Reel, t: f64) -> rolling.mac.Obj needs { rolling.mac.
             // The last picture stays up when the recording runs out, but not when reading it failed.
             let why = broke(r.reader)
             if why.is_empty() { break }
-            if again { fail Unreadable { why } }
+            if again {
+                fail Unreadable {
+                    why: "The recording can't be read any further than ${rolling.numbers.clock(t)} ($why). Its file may be damaged."
+                }
+            }
             again = true
             r.read_from(want)?
             continue
@@ -648,13 +654,27 @@ pub fn Shelf.has_laid(mut s: Shelf, name: str, t: f64, playing: bool) -> bool ne
     true
 }
 
+/// What one of the movies shows at a moment. Which of them it was is said when it breaks off.
+fn Shelf.shown(
+    mut s: Shelf, at: u64, t: f64
+) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } fails { Unreadable } {
+    s.movies[at].1.picture(t) catch {
+        Unreadable { .. } => {
+            let own = s.movies[at].0[0..s.movies[at].0.find("#") ?? s.movies[at].0.len()].clone()
+            fail Unreadable {
+                why: "$own, which was put in this video, can't be read any further than ${rolling.numbers.clock(t)}. The file may be damaged or only partly there: take it out, and put it in again."
+            }
+        }
+    }
+}
+
 /// What an overlay shows `t` seconds into it, with its corner at 0. The caller holds the pool.
 pub fn Shelf.laid(
     mut s: Shelf, o: rolling.edit.Overlay, name: str, t: f64
 ) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } fails { Unreadable } {
     if o.kind is .Picture { return s.still(o.file)? }
     let at = s.movie(name)?
-    let b = s.movies[at].1.picture(t)?
+    let b = s.shown(at, t)?
     s.lend(b)
     rolling.image.turned(rolling.image.from_buffer(b), s.movies[at].1.turned)
 }
@@ -700,7 +720,7 @@ pub fn Shelf.guest(
 ) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } fails { Unreadable } {
     if c.kind is .Picture { return s.still(c.file)? }
     let at = s.movie(c.file)?
-    let b = s.movies[at].1.picture(rolling.edit.into(t))?
+    let b = s.shown(at, rolling.edit.into(t))?
     s.lend(b)
     rolling.image.turned(rolling.image.from_buffer(b), s.movies[at].1.turned)
 }
