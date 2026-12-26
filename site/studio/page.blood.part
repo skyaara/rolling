@@ -75,6 +75,7 @@ fn elsewhere(msg: Msg) -> str {
         .BrowseShade => "Your own shaders go in on your Mac"
         .BrowseScript => "Scripts run on your Mac"
         .BrowseFont => "Your own fonts go in on your Mac"
+        .Aim(how) => if how is .Nothing { "" } else { "Labels are put on things on your Mac" }
         .Dropper => "Picking a colour from the screen works on your Mac"
         .PickFolder => "Recordings are kept in a folder on your Mac"
         .AddLine => "Narration is spoken on your Mac"
@@ -107,6 +108,8 @@ fn ordered(what: str) -> str {
         "sample" => elsewhere(.Sample)
         "script" => elsewhere(.BrowseScript)
         "add media" => elsewhere(.Browse)
+        "add top" => elsewhere(.Browse)
+        "add label" => elsewhere(.Aim(.Fresh))
         "add recording" => "Recordings are joined on your Mac"
         "add sound" => "Music goes in on your Mac"
         "add line" => elsewhere(.AddLine)
@@ -153,6 +156,9 @@ fn web_do(mut o: Page, move msg: Msg) needs { std.Unsafe } {
         on(mut o.page, move msg)
         hold_clips(mut o.page)
     }
+    // A double click on a row that takes files has the Mac ask for one.
+    let file = std.mem.replace(mut o.page.asked_file, "")
+    if !file.is_empty() { tell(mut o.page, ordered(if file == "sound" { "add sound" } else { "add top" }), "Get the Mac app") }
     sync(mut o.page)
     web_menu(mut o)
 }
