@@ -187,3 +187,21 @@ test "hearing it again replaces what was heard, and leaves what was written or i
             && rolling.words.is_said(e.lines, e.captions[2])
     }
 }
+
+test "what is given the key knows nothing of what Rolling was started with" {
+    provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
+        let room = std.r#test.TempDir.with_prefix("alone")?
+        defer room.close_quiet()
+        for alone in [false, true] {
+            let to = std.path.join(room.path(), "$alone")
+            let .Some(job) = rolling.helper.launch(
+                "/bin/sh", ["-c", "echo \"[$$HOME]\" > '$to'"], true, alone
+            ) else {
+                assert false
+                return
+            }
+            while job.is_running() { let _ = rolling.mac.C.usleep(5_000) }
+            assert (std.sys.Fs.read_text(to)?.trim() == "[]") == alone
+        }
+    }
+}

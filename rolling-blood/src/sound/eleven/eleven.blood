@@ -60,7 +60,8 @@ pub fn has_key() -> bool needs { rolling.mac.C, std.Unsafe } {
     rolling.mac.C.find_secret(entry(), 0) == 0
 }
 
-/// Keeps a key in the Keychain, in place of the one before. What went wrong, or nothing.
+/// Keeps a key in the Keychain, in place of the one before, and takes it off the clipboard it was most likely pasted
+/// from. What went wrong, or nothing.
 pub fn keep(k: str) -> str needs { rolling.mac.C, std.Unsafe } {
     if !is_key(k) { return "That isn't an ElevenLabs key. Copy it again from your ElevenLabs settings." }
     let pool = rolling.mac.C.pool_push()
@@ -69,14 +70,14 @@ pub fn keep(k: str) -> str needs { rolling.mac.C, std.Unsafe } {
     let raw = std.bytes.of_str(k)
     let data = rolling.mac.C.cf_autorelease(rolling.mac.C.cf_data(0, raw, raw.len().to_i64()))
     let _ = rolling.mac.C.with2(d, rolling.mac.C.sel(c"setObject:forKey:"), data, word(rolling.mac.C.sec_value()))
+    // One that is changed where it is keeps who may read it, which another program could have set before.
+    let _ = rolling.mac.C.drop_secret(entry())
     let code = rolling.mac.C.keep_secret(d, 0)
-    // errSecDuplicateItem: there is one, which is changed where it is, so it is never lost to one that isn't kept.
-    if code == -25299 {
-        let to = rolling.mac.dict()
-        let _ = rolling.mac.C.with2(to, rolling.mac.C.sel(c"setObject:forKey:"), data, word(rolling.mac.C.sec_value()))
-        code = rolling.mac.C.change_secret(entry(), to)
-    }
     if code == 0 {
+        let board = rolling.mac.C.get(
+            rolling.mac.C.class(c"NSPasteboard"), rolling.mac.C.sel(c"generalPasteboard")
+        )
+        let _ = rolling.mac.C.get(board, rolling.mac.C.sel(c"clearContents"))
         ""
     } else {
         "The Keychain wouldn't keep the key (error $code). Unlock your Mac's login keychain and try again."
@@ -124,7 +125,7 @@ fn ask_at(
     for a in args { all.push(a.clone()) }
     all.push("--url")
     all.push("$at$what")
-    let .Some(job) = rolling.helper.launch("/usr/bin/curl", all, true) else {
+    let .Some(job) = rolling.helper.launch("/usr/bin/curl", all, true, true) else {
         fail rolling.voice.Mute { why: "Couldn't start asking ElevenLabs." }
     }
     let line = std.bytes.of_str("header = \"xi-api-key: $k\"\n")

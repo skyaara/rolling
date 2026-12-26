@@ -274,7 +274,6 @@ pub extern service C {
     fn keep_secret(what: Obj, out: u64) -> i32 = "SecItemAdd"
     fn find_secret(what: Obj, out: u64) -> i32 = "SecItemCopyMatching"
     fn drop_secret(what: Obj) -> i32 = "SecItemDelete"
-    fn change_secret(what: Obj, to: Obj) -> i32 = "SecItemUpdate"
     @c_symbol("kSecClass") fn sec_kind() -> std.ffi.Ptr<u8>
     @c_symbol("kSecClassGenericPassword") fn sec_password() -> std.ffi.Ptr<u8>
     @c_symbol("kSecAttrService") fn sec_service() -> std.ffi.Ptr<u8>

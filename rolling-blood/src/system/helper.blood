@@ -10,8 +10,11 @@ pub fn start(args: Vec<str>) -> Option<Job> needs { rolling.mac.C, std.sys.Proce
     if me.is_empty() { .None } else { launch(me, args, false) }
 }
 
-/// Runs any program that way. `hush` drops what it says.
-pub fn launch(me: str, args: Vec<str>, hush: bool) -> Option<Job> needs { rolling.mac.C, std.Unsafe } {
+/// Runs any program that way. `hush` drops what it says. `alone` tells it nothing of what Rolling was started with,
+/// for one that is given a secret: a proxy or a certificate named there could have it send that elsewhere.
+pub fn launch(
+    me: str, args: Vec<str>, hush: bool, alone: bool = false
+) -> Option<Job> needs { rolling.mac.C, std.Unsafe } {
     let list = rolling.mac.C.get(rolling.mac.C.class(c"NSMutableArray"), rolling.mac.C.sel(c"array"))
     for a in args { let _ = rolling.mac.C.with(list, rolling.mac.C.sel(c"addObject:"), rolling.mac.string(a)) }
     let task = rolling.mac.make(c"NSTask")
@@ -19,6 +22,7 @@ pub fn launch(me: str, args: Vec<str>, hush: bool) -> Option<Job> needs { rollin
     let _ = rolling.mac.C.with(task, rolling.mac.C.sel(c"setExecutableURL:"), rolling.mac.file_url(me))
     let _ = rolling.mac.C.with(task, rolling.mac.C.sel(c"setArguments:"), list)
     let _ = rolling.mac.C.with(task, rolling.mac.C.sel(c"setStandardInput:"), pipe)
+    if alone { let _ = rolling.mac.C.with(task, rolling.mac.C.sel(c"setEnvironment:"), rolling.mac.dict()) }
     if hush {
         let nowhere = rolling.mac.C.get(
             rolling.mac.C.class(c"NSFileHandle"), rolling.mac.C.sel(c"fileHandleWithNullDevice")

@@ -38,14 +38,14 @@ pub fn with_eleven(mut w: Words) -> bool fails { Usage } {
     true
 }
 
-/// Keeps the key to a service in the Keychain, or takes it out. It is read from what is piped in, or
-/// asked for without showing it, and never taken from the command line, where others could see it.
+/// Keeps the key to a service in the Keychain, or takes it out. It is asked for without showing it, of a person at a
+/// terminal. It is never taken from the command line or a pipe, since whoever wrote that, such as an agent, has it.
 pub fn key(
     mut w: Words
 ) needs { rolling.mac.C, std.sys.Stdio, std.sys.Tty, std.Unsafe } fails { Usage, Oops } {
     let gone = w.has("remove")
     w.done()?
-    let how = "Use it like this: rolling key elevenlabs [--remove]. It asks for the key, or reads it from what is piped in."
+    let how = "Use it like this: rolling key elevenlabs [--remove]. It asks for the key."
     if w.values.is_empty() || rolling.look.plain(w.values[0]) != "elevenlabs" { fail Usage { why: how } }
     if w.values.len() > 1 {
         fail Usage { why: "Leave the key off the command line, where other programs can see it. $how" }
@@ -60,18 +60,19 @@ pub fn key(
         )
         return
     }
-    let raw = if std.sys.Stdio.is_tty(0) {
-        std.sys.Tty.prompt_no_echo("ElevenLabs key: ", 1024) catch {
-            std.sys.IoError { .. } => fail Oops { why: "No key was given, so nothing changed." }
+    if !std.sys.Stdio.is_tty(0) {
+        fail Oops {
+            why: "A key is only taken from a person, so that no agent sees it. Add it yourself in Rolling's Settings, under Voices, or run `rolling key elevenlabs` in Terminal."
         }
-    } else {
-        std.sys.Stdio.read_all_bytes(4096) catch {
-            std.sys.IoError { .. } => fail Oops { why: "Couldn't read the key." }
-        }
+    }
+    let raw = std.sys.Tty.prompt_no_echo("ElevenLabs key: ", 1024) catch {
+        std.sys.IoError { .. } => fail Oops { why: "No key was given, so nothing changed." }
     }
     let why = rolling.eleven.keep(std.text.from_utf8_lossy(raw).trim())
     if !why.is_empty() { fail Oops { why } }
-    out("The ElevenLabs key is in your Keychain. Rolling sends ElevenLabs only the sound or the words you ask it to.")
+    out(
+        "The ElevenLabs key is in your Keychain, and off the clipboard. Rolling sends ElevenLabs only the sound or the words you ask it to.",
+    )
 }
 
 /// Lists the voices, or says something to hear how it goes.

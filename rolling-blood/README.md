@@ -157,9 +157,11 @@ when none has.
 
 ### ElevenLabs
 
-`./rolling key elevenlabs`, or Settings, keeps your key in the Keychain. Then captions can be made from
-the sound of a recording, and its voices can read narration. Only the sound or words you ask for are
-sent. So far this is tested against a stand-in, not the real service.
+Add your key in Settings, under Voices, or with `./rolling key elevenlabs` in Terminal. It is kept in the
+Keychain. Then captions can be made from the sound of a recording, and its voices can read narration. Only the
+sound or words you ask for are sent. Agents can use the key through Rolling, but aren't shown it, so never paste it
+in a chat. They do spend your credits: give Rolling a key of its own, with a credit limit, in your ElevenLabs
+settings. So far this is tested against a stand-in, not the real service.
 
 ### The whole window as a rectangle
 

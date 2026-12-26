@@ -51,7 +51,7 @@ fn ask_key(mut s: State) -> bool needs { rolling.mac.C, std.Unsafe } {
 /// Asks for the ElevenLabs key, or takes it out again.
 fn use_key(mut s: State, on: bool) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } {
     if on {
-        if ask_key(mut s) { tell(mut s, "The key is in your Keychain", "") }
+        if ask_key(mut s) { tell(mut s, "The key is in your Keychain, and off the clipboard", "") }
     } else {
         let _ = rolling.eleven.forget()
         s.theirs = false
