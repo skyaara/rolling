@@ -22,7 +22,7 @@ fn lay(
     put_overlay(mut p, mut trial)?
     trial.done()?
     let other = recording(w.values[1])?
-    let b = if other.is_empty() { o.bring(w.values[1])? } else { o.filmed(other)? }
+    let b = if other.is_empty() { o.bring(w.values[1])? } else { o.filmed(other, true)? }
     if b.kind is .Sound {
         let _ = std.sys.Fs.remove(std.path.join(o.dir, b.file)) ?? ()
         fail Usage { why: "That is a sound file. `rolling music` puts it under the video." }

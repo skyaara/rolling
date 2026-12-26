@@ -63,6 +63,21 @@ pub fn heard_at(e: rolling.edit.Edit, time: rolling.clock.Clock, i: u64) -> Opti
     if i < e.lines.len() && begins(time, e.lines[i].t) { .Some(time.video(e.lines[i].t)) } else { .None }
 }
 
+/// When each word of a line is said in the video, as its captions have it: what it is and when. None when that isn't
+/// known, or when the line isn't heard.
+pub fn spoken(e: rolling.edit.Edit, time: rolling.clock.Clock, i: u64) -> Vec<(str, f64)> {
+    let out: Vec<(str, f64)> = []
+    let .Some(at) = heard_at(e, time, i) else { return out }
+    let l = e.lines[i].clone()
+    for c in e.captions {
+        if !is_of(c, l) { continue }
+        let words = rolling.voice.words_of(c.text)
+        if words.len() != c.beats.len() { continue }
+        for k in 0..words.len() { out.push((words[k].clone(), at + c.start - l.t + c.beats[k])) }
+    }
+    out
+}
+
 /// The captions as they are in the video, in its own time. A line's own go with its voice, which is never
 /// hurried or cut; the rest are up while the moments they belong to are.
 pub fn shown(e: rolling.edit.Edit, time: rolling.clock.Clock) -> Vec<rolling.track.Caption> {

@@ -172,6 +172,7 @@ changed the same way:
     for (const c of video().clicks) zoom({ from: c.at - 0.3, to: c.at + 1, x: c.x, y: c.y, scale: 2 })
     const save = video().clicks.find(c => c.label === 'Save')     // each has its app, label and role too
     for (const t of video().titles) if (t.to - t.from < 1) t.change({ for: 1 })
+    const fast = video().lines[2].words.find(w => w.word === 'fast.').at     // when that word is said
 
 print(...) shows something in the terminal. A program can open only the scripts and .json files it
 imports, and never the network. It has no clock, and Math.random() gives the same numbers each time, so it

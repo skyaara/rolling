@@ -98,6 +98,7 @@ the app itself did the wrong thing, change the script and film again. Anything e
    `note` puts a label on what says `on`, with a line to it and an outline round it, and stays on it as it moves.
    If nothing says that, it lists what does; `on` can also be a place, `[240, 300]`. `add` with a `place` lays a
    picture, a video or another recording on top. Look at each: a label mustn't cover what matters.
+   Bring a label in as its word is said: `video().lines[0].words` has every `word` and when it comes, `at`.
 3. For one small fix there is a command: `rolling title TAKE "Hi" --at 2`, `rolling cut TAKE 0 1.2`. What is there
    goes by kind and number: `rolling change TAKE title 1 --size 0.1`, and `move`, `copy` and `remove` alike.
 4. A spoken line that starts in a part you cut goes with it, and Rolling says so. A title, zoom or camera move

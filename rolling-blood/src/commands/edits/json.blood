@@ -99,9 +99,12 @@ fn lines_json(o: Open, rows: Vec<Vec<u64>>) -> str {
     let some: Vec<str> = []
     for i in 0..e.lines.len() {
         let l = e.lines[i].clone()
+        let words = [
+            "{\"word\":${text_of(x.0)},\"at\":${round2(x.1)}}" for x in rolling.words.spoken(e, t, i)
+        ]
         let at = if rolling.words.heard_at(e, t, i) is .Some(x) { round2(x) } else { "null" }
         some.push(
-            "{\"say\":${i + 1}${o.tag(rows, .Line, i)},\"at\":$at,\"seconds\":${round2(l.seconds)},\"text\":${text_of(l.text)},\"voice\":${text_of(l.voice)}}",
+            "{\"say\":${i + 1}${o.tag(rows, .Line, i)},\"at\":$at,\"seconds\":${round2(l.seconds)},\"text\":${text_of(l.text)},\"voice\":${text_of(l.voice)},\"words\":${joined(words)}}",
         )
     }
     joined(some)

@@ -127,6 +127,7 @@ pub fn Scene.draw(
     }
     let drawn = s.joined(i, t, mut shelf)?
     drawn = s.finished(drawn, i, t)
+    drawn = s.darkened(i, at, drawn)
     drawn = s.covered(i, at, drawn, mut shelf)?
     drawn = s.labelled(i, at, drawn)
     drawn = s.titled(false, i, at, drawn)

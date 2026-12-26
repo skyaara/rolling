@@ -403,3 +403,16 @@ test "a place is the thing whose words are there, or a dot, or something to go r
         assert opened(dir)?.edit.notes.len() == 4 && opened(dir)?.edit.notes[3].start == 40.0
     }
 }
+
+fn a_word(x: f64, y: f64, w: f64) -> rolling.reading.Seen { rolling.reading.Seen { text: "word", x, y, w, h: 20.0 } }
+
+test "a label is told on which sides words are in its way" {
+    let n = rolling.edit.Note { start: 0.0, end: 1.0, text: "How fast", x: 400.0, y: 400.0, w: 40.0, h: 12.0 }
+    assert crowd(n, [], 1.0, 720.0) == [0.0, 0.0, 0.0, 0.0]
+    // The number right above the thing, which the line would strike out, and the thing's own words.
+    let above = crowd(n, [a_word(390.0, 366.0, 60.0), a_word(382.0, 390.0, 36.0)], 1.0, 720.0)
+    assert above[2] >= 0.5 && above[0] == 0.0 && above[1] == 0.0 && above[3] == 0.0
+    // A word the label would lie on, in a picture with two pixels to a point.
+    let left = crowd(n, [rolling.reading.Seen { text: "Time", x: 540.0, y: 790.0, w: 60.0, h: 20.0 }], 2.0, 720.0)
+    assert left[1] > 0.3 && left[1] < 0.5 && left[0] == 0.0 && left[2] == 0.0
+}

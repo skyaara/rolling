@@ -44,7 +44,18 @@ fn Note.is_kin(a: Note, b: Note) -> bool { a.at_place_of(b) == a || b.at_place_o
 
 /// A label with the time and the thing of another.
 fn Note.at_place_of(a: Note, b: Note) -> Note {
-    Note { start: b.start, end: b.end, x: b.x, y: b.y, w: b.w, h: b.h, on: b.on.clone(), path: b.path, ..a.clone() }
+    Note {
+        start: b.start
+        end: b.end
+        x: b.x
+        y: b.y
+        w: b.w
+        h: b.h
+        on: b.on.clone()
+        crowd: b.crowd.clone()
+        path: b.path
+        ..a.clone()
+    }
 }
 
 /// One label changed in two places since it was `was`. When and on what it is go together, and are ours where we
@@ -316,6 +327,9 @@ pub struct Note {
     pub h: f64 = 0.0
     /// What that says, when it was found by its words.
     pub on: str = ""
+    /// How much is written to the right of it, to its left, above and below, where a label and its line would go: from
+    /// 0 to 1 each, or empty when nobody looked.
+    pub crowd: Vec<f64> = []
     /// Which of the recording's paths it goes along with, counted from 1, or 0 when it keeps still.
     pub path: u64 = 0
     pub mark: Mark = .Box

@@ -103,7 +103,7 @@ fn clip(
     if w.take("fill") is .Some(f) { c.fill = is_on(f) }
     if w.has("refresh") {
         if c.take.is_empty() { fail Usage { why: "--refresh is for a clip that is another recording." } }
-        let b = o.filmed(take(c.take)?)?
+        let b = o.filmed(take(c.take)?, false)?
         // One that played to its end still does.
         if rolling.edit.into(c.to) >= c.long - 0.05 || rolling.edit.into(c.to) > b.seconds {
             c.to = c.from - rolling.edit.into(c.from) + b.seconds

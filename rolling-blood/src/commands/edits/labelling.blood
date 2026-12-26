@@ -116,7 +116,56 @@ fn Open.attach(
     n.h = found.h
     n.on = found.text.clone()
     n.path = 0
+    n.crowd = if n.text.is_empty() { [] } else { crowd(n, rolling.reading.words(v.image), v.scale, v.h) }
     if !(v.clip.kind is .Picture) && !v.turned { o.pursue(mut n, v, mut shelf)? }
+}
+
+/// How much is written on each side of a thing, where a label with its line would go. A word the line would run through
+/// counts for more than one the label would hide. `h` is how tall the window is.
+fn crowd(n: rolling.edit.Note, words: Vec<rolling.reading.Seen>, k: f64, h: f64) -> Vec<f64> {
+    // As large as they come out when all of the window is in the picture.
+    let gap = h * 0.07
+    let tall = h * (n.size + 0.03)
+    let long: u64 = 0
+    for l in n.text.lines() { long = std.num.max(long, l.len()) }
+    let wide = h * (n.size * 0.62 * long.to_f64() + 0.035)
+    let line = h * 0.006
+    let (left, right) = (n.x - n.w / 2.0, n.x + n.w / 2.0)
+    let (top, low) = (n.y - n.h / 2.0, n.y + n.h / 2.0)
+    // Each side's line, then its label: left, top, right and bottom.
+    let sides: [((f64, f64, f64, f64), (f64, f64, f64, f64)); 4] = [
+        (
+            (right, n.y - line, right + gap, n.y + line),
+            (right + gap, n.y - tall / 2.0, right + gap + wide, n.y + tall / 2.0),
+        )
+        (
+            (left - gap, n.y - line, left, n.y + line),
+            (left - gap - wide, n.y - tall / 2.0, left - gap, n.y + tall / 2.0),
+        )
+        ((n.x - line, top - gap, n.x + line, top), (n.x - wide / 2.0, top - gap - tall, n.x + wide / 2.0, top - gap))
+        ((n.x - line, low, n.x + line, low + gap), (n.x - wide / 2.0, low + gap, n.x + wide / 2.0, low + gap + tall))
+    ]
+    let out: Vec<f64> = []
+    for (run, tag) in sides {
+        let struck: f64 = 0.0
+        let hidden: f64 = 0.0
+        for s in words {
+            let w = in_points(s, k)
+            // Its own words are what the line comes to.
+            let mine = common(w, (left, top, right, low))
+            if mine > w.w * w.h * 0.3 { continue }
+            if common(w, run) > 0.0 { struck = 1.0 }
+            hidden += common(w, tag) / std.f64.max(1.0, w.w * w.h)
+        }
+        out.push(std.f64.min(1.0, 0.5 * struck + 0.35 * hidden))
+    }
+    out
+}
+
+/// How large a part some words and a box have in common.
+fn common(s: rolling.reading.Seen, b: (f64, f64, f64, f64)) -> f64 {
+    std.f64.max(0.0, std.f64.min(s.x + s.w, b.2) - std.f64.max(s.x, b.0))
+        * std.f64.max(0.0, std.f64.min(s.y + s.h, b.3) - std.f64.max(s.y, b.1))
 }
 
 /// The picture of what plays at a moment.

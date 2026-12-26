@@ -113,3 +113,17 @@ test "a film cut off while its window was drawn larger is known to be" {
     back.denser(back.drawn)
     assert back.width == 100.0 && back.dense == 3.0
 }
+
+test "each word of a line is known by when it is said in the video" {
+    let track = rolling.track.Track { app: "", width: 100.0, height: 80.0, seconds: 9.0, captions: [], samples: [] }
+    let look = rolling.look.Look {}
+    let e = before()
+    assert spoken(e, rolling.clock.of(track, e, look), 0) == [("Hello", 1.1), ("there", 1.5)]
+    // Half a second less before it, and it is said half a second earlier.
+    assert rolling.clock.cut_out(mut e, 0.0, 0.5, track, look)
+    let now = spoken(e, rolling.clock.of(track, e, look), 0)
+    assert now.len() == 2 && std.f64.abs(now[0].1 - 0.6) < 0.001 && std.f64.abs(now[1].1 - 1.0) < 0.001
+    // Cut out, it isn't said at all.
+    assert rolling.clock.cut_out(mut e, 0.2, 3.0, track, look)
+    assert spoken(e, rolling.clock.of(track, e, look), 0).is_empty()
+}

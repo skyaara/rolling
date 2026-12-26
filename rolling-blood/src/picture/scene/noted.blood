@@ -255,6 +255,8 @@ fn Scene.best_side(mut s: Scene, k: u64) -> u64 needs { rolling.mac.C } {
         let room = if sx > 0.0 { (s.w - q.right) / s.w } else if sx < 0.0 { q.left / s.w } else if sy > 0.0 {
             (s.h - q.high) / s.h
         } else { q.low / s.h }
+        // Nor should its line strike out a word, or the label hide one.
+        if side < n.crowd.len() { cost += 1.6 * n.crowd[side] }
         cost += 0.6 * (1.0 - room) + 0.04 * side.to_f64()
         if cost < least {
             least = cost
@@ -285,15 +287,10 @@ fn Scene.label_at(mut s: Scene, k: u64, q: Held) -> (f64, f64, f64, f64) needs {
     (x, y, w, h)
 }
 
-/// Lays the labels showing on frame `i` over it.
-fn Scene.labelled(
-    mut s: Scene, i: u64, at: f64, under: rolling.mac.Obj
-) -> rolling.mac.Obj needs { rolling.mac.C } {
-    if s.notes.is_empty() { return under }
+/// The labels up on frame `i`: which, how long each has been, how much of it is there, and where what it is on is.
+fn Scene.pointed(s: Scene, i: u64, at: f64) -> Vec<(u64, f64, f64, Held)> {
     let t = i.to_f64() / s.look.fps.to_f64()
-    // Which are up, how far each has come, and where what it is on is.
     let all: Vec<(u64, f64, f64, Held)> = []
-    let dark: f64 = 0.0
     for k in 0..s.notes.len() {
         let n = s.notes[k].clone()
         if at < n.start || at >= n.end { continue }
@@ -301,24 +298,44 @@ fn Scene.labelled(
         let .Some(q) = s.held(i, n, at) else { continue }
         let there = std.f64.smoothstep(0.0, NOTE_OUT, left) * s.in_sight(i, n, at, q)
         if there <= 0.003 { continue }
-        dark = std.f64.max(dark, n.dim * there * std.f64.smoothstep(0.0, 0.3, age))
         all.push((k, age, there, q))
     }
+    all
+}
+
+/// How dark a label makes the rest by now.
+fn darkness(n: rolling.edit.Note, age: f64, there: f64) -> f64 {
+    n.dim * there * std.f64.smoothstep(0.0, 0.3, age)
+}
+
+/// Darkens frame `i` but for what the labels on it are on. What is laid on top comes after, and stays as it is.
+fn Scene.darkened(s: Scene, i: u64, at: f64, under: rolling.mac.Obj) -> rolling.mac.Obj needs { rolling.mac.C } {
+    if !(s.notes.any { n => n.dim > 0.0 }) { return under }
+    let all = s.pointed(i, at)
+    let dark: f64 = 0.0
+    for (k, age, there, _) in all { dark = std.f64.max(dark, darkness(s.notes[k], age, there)) }
+    if dark <= 0.003 { return under }
+    let white = kit.rgb(0xFFFFFF)
+    let holes = rolling.image.empty()
+    for (k, age, there, q) in all {
+        let n = s.notes[k].clone()
+        if n.dim <= 0.0 { continue }
+        let open = std.f64.min(1.0, darkness(n, age, there) / dark)
+        let hole = q.turned(q.shape(n.mark is .Circle, 0.0, white, s.h), 4.0)
+        holes = rolling.image.over(if open < 0.99 { rolling.image.fade(hole, open) } else { hole }, holes)
+    }
+    rolling.image.over(rolling.image.outside(rolling.image.plain(0x050507, dark, s.w, s.h), holes), under)
+}
+
+/// Lays the labels showing on frame `i` over it.
+fn Scene.labelled(
+    mut s: Scene, i: u64, at: f64, under: rolling.mac.Obj
+) -> rolling.mac.Obj needs { rolling.mac.C } {
+    if s.notes.is_empty() { return under }
+    let all = s.pointed(i, at)
     if all.is_empty() { return under }
     let drawn = under
     let white = kit.rgb(0xFFFFFF)
-    if dark > 0.003 {
-        let holes = rolling.image.empty()
-        for (k, age, there, q) in all {
-            let n = s.notes[k].clone()
-            if n.dim <= 0.0 { continue }
-            let open = std.f64.min(1.0, n.dim * there * std.f64.smoothstep(0.0, 0.3, age) / dark)
-            let hole = q.turned(q.shape(n.mark is .Circle, 0.0, white, s.h), 4.0)
-            holes = rolling.image.over(if open < 0.99 { rolling.image.fade(hole, open) } else { hole }, holes)
-        }
-        let shade = rolling.image.plain(0x050507, dark, s.w, s.h)
-        drawn = rolling.image.over(rolling.image.outside(shade, holes), drawn)
-    }
     let thick = std.f64.max(1.5, s.scale() * 0.0034)
     for (k, age, there, q) in all {
         let n = s.notes[k].clone()
