@@ -43,8 +43,8 @@ fn slider_said<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, label: str, shown:
             if next == now { .None } else { .Some(send(next.to_f64())) }
         }
         v.on_input { move e =>
-            if e.kind is .Down { button: _, clicks } {
-                if clicks >= 2 { if s.usual is .Some(x) { return .Send(send(x)) } }
+            if e.kind is .Down { button, clicks } {
+                if button is .Left && clicks >= 2 { if s.usual is .Some(x) { return .Send(send(x)) } }
             }
             .Pass
         }

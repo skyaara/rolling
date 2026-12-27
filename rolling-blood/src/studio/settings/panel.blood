@@ -66,7 +66,7 @@ fn panel(s: State, mut v: ui.View<Msg>) {
                 style: v.style(ui.Style {
                     fade_enter: true
                     enter_dy: 8.0
-                    transition: .Curve(ui.motion.Spring { duration: 0.28, bounce: 0.0 })
+                    transition: .Curve(motion.Spring { duration: 0.28, bounce: 0.0 })
                 })
             }) { mut v =>
                 if alone(s) {

@@ -1,0 +1,57 @@
+/// What each button of the mouse does to the parts, pressed the way macOS says it is.
+namespace rolling.studio
+
+@derive(Copy, Eq, Show)
+enum Clicked { Value(f64), Usual, Pulled }
+
+fn slider_and_edge(_n: Vec<Clicked>, mut v: ui.View<Clicked>) {
+    v.col("all", ui.Box { h: .Fill }) { mut v =>
+        kit.slider(mut v, "glow", "Glow", kit.Slide { value: 0.7, usual: .Some(0.25), width: 200.0 }) { x => .Value(x) }
+        v.stack("edge", ui.Box { w: .Fixed(200.0), h: .Fixed(40.0) }) { mut v =>
+            kit.grip(mut v, "grip", "Resize", "", .Upright, false, .None, .None, .Usual) { _e => .Pulled }
+        }
+    }
+}
+
+/// What comes of clicking twice in the middle of the button called `name`, with this button of the mouse.
+fn twice_on(name: str, button: u32) -> Vec<Clicked> needs { ui.WindowHost } {
+    let window = ui.Window.headless(.Dark)
+    let got: Vec<Clicked> = []
+    let w = ui.Scene.open<Clicked>(256, 400.0, 300.0)
+    w.prefer(.Instant)
+    for _ in 0..2 { let _ = w.step_with(got, mut window, ui.OutlineText {}, slider_and_edge) }
+    let (x, y) = middle_of(w, name)
+    for i in 0u64..4 {
+        let kind = if i % 2 == 0 { ui.engine.EV_DOWN } else { ui.engine.EV_UP }
+        let e = ui.engine.HostEvent {
+            kind, mods: button << ui.engine.BUTTON_SHIFT, a: (x * 16.0).to_i32(), b: (y * 16.0).to_i32(), t_ns: 1_000_000 + i * 50_000_000
+        }
+        let _ = window.route_event_with(e, mut w, mut got, slider_and_edge, { mut got, move m, move c =>
+            got.push(m)
+            move c
+        })
+    }
+    got
+}
+
+fn middle_of(w: ui.Scene<Clicked>, name: str) -> (f32, f32) {
+    let d = w.slab.v.decl
+    for i in 0..d.len() {
+        let from = d.text_at[i].to_u64()
+        if !(d.kind[i] is .Button) || std.text.from_utf8_lossy(d.bytes[from..from + d.text_len[i].to_u64()]) != name {
+            continue
+        }
+        let r = w.slab.shown.presented[i]
+        return (r.x + r.w / 2.0, r.y + r.h / 2.0)
+    }
+    (-1.0, -1.0)
+}
+
+test "clicking twice puts a slider and an edge back, but only with the left button" {
+    provide { ui.WindowHost } {
+        assert twice_on("Glow", 0).contains(.Value(0.25)) && twice_on("Resize", 0).contains(.Usual)
+        for other in [1u32, 2] {
+            assert !twice_on("Glow", other).contains(.Value(0.25)) && !twice_on("Resize", other).contains(.Usual)
+        }
+    }
+}

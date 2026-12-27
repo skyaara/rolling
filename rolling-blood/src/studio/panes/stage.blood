@@ -152,8 +152,8 @@ fn screen(s: State, mut v: ui.View<Msg>, left: f32, right: f32) {
     let room_h = std.f32.max(80.0, deep(s) - BAR * 2.0 - s.low)
     let w = if there { fw } else { std.f32.min(room_w, room_h * to) }
     let h = if there { fh } else { std.f32.min(room_h, room_w / to) }
-    let k = v.spring("cross", s.fades.to_f32(), ui.motion.Token {
-        enter: ui.motion.Spring { duration: 0.32, bounce: 0.0 }, exit: ui.motion.Spring { duration: 0.32, bounce: 0.0 }
+    let k = v.spring("cross", s.fades.to_f32(), motion.Token {
+        enter: motion.Spring { duration: 0.32, bounce: 0.0 }, exit: motion.Spring { duration: 0.32, bounce: 0.0 }
     })
     let seen = ui.clamp01(1.0 - (s.fades.to_f32() - k))
     v.stack("frame", ui.Box { w: .Fixed(w), h: .Fixed(h), style: v.style(ui.Style { clip_children: true }) }) { mut v =>

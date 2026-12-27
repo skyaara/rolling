@@ -61,7 +61,7 @@ pub fn grip<Msg: std.Clone>(
         v.on_drag { e => .Some(pull(e)) }
         v.on_input { move e =>
             match e.kind {
-                .Down { button: _, clicks } => if clicks >= 2 { .Send(back.clone()) } else { .Pass }
+                .Down { button, clicks } => if button is .Left && clicks >= 2 { .Send(back.clone()) } else { .Pass }
                 .Move => if over is .Some(both) { .Send(both.0.clone()) } else { .Pass }
                 .Leave => if over is .Some(both) { .Send(both.1.clone()) } else { .Pass }
                 _ => .Pass
