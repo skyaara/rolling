@@ -102,3 +102,8 @@ test "the last video of a take is found wherever it went" {
         assert rolling.library.last_made(dir) == own
     }
 }
+
+test "a folder that macOS keeps us out of is told from one that isn't there" {
+    assert rolling.library.keeps_out(.NotPermitted) && rolling.library.keeps_out(.Denied)
+    assert !rolling.library.keeps_out(.NotFound) && !rolling.library.keeps_out(.NotDir)
+}

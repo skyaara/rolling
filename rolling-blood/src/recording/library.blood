@@ -21,9 +21,12 @@ pub fn is_shut(dir: str) -> bool needs { std.sys.Fs } {
         let _ = std.sys.Fs.list(dir)?
         false
     } catch {
-        std.sys.IoError { kind, .. } => kind is .Denied || kind is .Other { code: 1 }
+        std.sys.IoError { kind, .. } => keeps_out(kind)
     }
 }
+
+/// Whether a folder that can't be read is kept from us: by its own permissions, or by macOS.
+fn keeps_out(kind: std.sys.IoKind) -> bool { kind is .Denied || kind is .NotPermitted }
 
 pub fn root() -> str needs { std.sys.Env, std.sys.Fs } { rolling.settings.load().recordings() }
 
