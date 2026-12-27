@@ -5,7 +5,14 @@ namespace rolling.ahead
 pub extern service Behind {
     @c_symbol("rolling_prepare") fn on_prepare_fn() -> std.ffi.CFn<fn(u64) -> ()>
     @c_symbol("rolling_read_ahead") fn on_read_fn() -> std.ffi.CFn<fn(u64) -> ()>
+    @c_symbol("rolling_send_aside") fn on_send_fn() -> std.ffi.CFn<fn(u64) -> ()>
 }
+
+@c_fn("rolling_send_aside")
+pub fn on_send(at: u64) { provide { std.Unsafe, rolling.mac.C } { rolling.mac.send_parcel(at) } }
+
+/// Has what this thread draws sent to the graphics card from a queue of its own from now on. See `mac.send_aside`.
+pub fn send_aside() needs { rolling.mac.C, Behind } { rolling.mac.send_aside(Behind.on_send_fn().raw()) }
 
 @c_fn("rolling_prepare")
 pub fn on_prepare(nothing: u64) {

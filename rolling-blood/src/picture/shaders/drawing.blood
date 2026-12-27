@@ -212,6 +212,7 @@ pub fn Card.sample(
     } else {
         s.over(c.context, rolling.image.space(), subject(w.to_f64(), h.to_f64()), 0, 4.85)
     }
+    rolling.mac.settle()
     rolling.image.bytes(c.context, rolling.image.space(), shown, w.to_f64(), h.to_f64(), mut out)
     out
 }

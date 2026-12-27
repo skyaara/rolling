@@ -148,6 +148,8 @@ pub extern service C {
     // Which of some files have something to read, in a `struct pollfd` for each.
     fn files_ready(at: u64, n: u32, milliseconds: i32) -> i32 = "poll"
     fn queue_new(name: std.ffi.CStr, attr: u64) -> Obj = "dispatch_queue_create"
+    /// How soon a queue's work is due: 0x21 is as soon as what the window itself does.
+    fn queue_kind(attr: u64, class: u32, less: i32) -> u64 = "dispatch_queue_attr_make_with_qos_class"
 
     fn cf_data(alloc: u64, bytes: [u8], n: i64) -> Obj = "CFDataCreate"
     fn picture_of(o: Obj, s: Sel, data: Obj, row: u64, move size: Size, format: i32, space: Obj) -> Obj = "objc_msgSend"
@@ -381,9 +383,105 @@ pub fn put(d: Obj, key: str, value: Obj) needs { C } {
 pub fn file_url(path: str) -> Obj needs { C } { C.with(C.class(c"NSURL"), C.sel(c"fileURLWithPath:"), string(path)) }
 pub fn count(a: Obj) -> u64 needs { C } { if a.raw == 0 { 0 } else { C.get_u64(a, C.sel(c"count")) } }
 pub fn item(a: Obj, i: u64) -> Obj needs { C } { C.at(a, C.sel(c"objectAtIndex:"), i) }
+
+/// For a queue that the picture on screen waits for. Otherwise anything else the Mac does would go before it.
+pub const AT_ONCE: u32 = 0x21
+
+/// What the queue is to do with what it is given.
+const PASS: i64 = 0
+const IMAGE: i64 = 1
+const TELL: i64 = 2
+
+fn of_thread(key: str) -> Obj needs { C } {
+    let kept = C.get(C.get(C.class(c"NSThread"), C.sel(c"currentThread")), C.sel(c"threadDictionary"))
+    C.with(kept, C.sel(c"objectForKey:"), string(key))
+}
+
+/// Has all that this thread sends to the graphics card from now on sent from a queue of its own, in the same order.
+/// Core Image can take longer over that than a frame lasts, and has whoever asks wait for its other work. `work` is
+/// a C function that calls `send_parcel`.
+pub fn send_aside(work: u64) needs { C } {
+    let kept = C.get(C.get(C.class(c"NSThread"), C.sel(c"currentThread")), C.sel(c"threadDictionary"))
+    if C.with(kept, C.sel(c"objectForKey:"), string("rolling-sender")).raw != 0 { return }
+    let queue = C.queue_new(c"video.rolling.sending", C.queue_kind(0, AT_ONCE, 0))
+    put(kept, "rolling-sender", queue)
+    C.release(queue)
+    put(kept, "rolling-sends", int(work.to_i64()))
+}
+
+/// Hands something over to that queue. `false` when this thread has none.
+fn hand_over(task: i64, about: Vec<Obj>) -> bool needs { C } {
+    let queue = of_thread("rolling-sender")
+    if queue.raw == 0 { return false }
+    let all = C.get(C.class(c"NSMutableArray"), C.sel(c"array"))
+    let _ = C.with(all, C.sel(c"addObject:"), int(task))
+    for o in about { let _ = C.with(all, C.sel(c"addObject:"), o) }
+    C.async(queue, C.retain(all).raw, C.get_u64(of_thread("rolling-sends"), C.sel(c"unsignedLongLongValue")))
+    true
+}
+
+/// Sends one of those, on the queue.
+pub fn send_parcel(at: u64) needs { C } {
+    let pool = C.pool_push()
+    let all = Obj { raw: at }
+    let task = C.get_u64(item(all, 0), C.sel(c"unsignedLongLongValue")).to_i64()
+    if task == PASS { let _ = C.get(item(all, 1), C.sel(c"commit")) }
+    if task == IMAGE {
+        let _ = render(item(all, 1), item(all, 2), item(all, 3), number(item(all, 4)), number(item(all, 5)))
+    }
+    if task == TELL { let _ = C.sem_signal(item(all, 1)) }
+    C.release(all)
+    C.pool_pop(pool)
+}
+
+fn number(o: Obj) -> f64 needs { C } { C.get_f64(o, C.sel(c"doubleValue")) }
+
+fn render(context: Obj, image: Obj, place: Obj, w: f64, h: f64) -> Obj needs { C } {
+    C.begin(
+        context,
+        C.sel(c"startTaskToRender:fromRect:toDestination:atPoint:error:"),
+        image,
+        Rect { x: 0.0, y: 0.0, w, h },
+        place,
+        Point { x: 0.0, y: 0.0 },
+        0,
+    )
+}
+
+/// Whether what this thread sends goes by way of a queue.
+pub fn is_aside() -> bool needs { C } { of_thread("rolling-sender").raw != 0 }
+
+/// Has Core Image start drawing into a `CIRenderDestination`. The answer is its task, or nothing when that is
+/// started on the queue.
+pub fn draw_into(context: Obj, image: Obj, place: Obj, w: f64, h: f64) -> Obj needs { C } {
+    if hand_over(IMAGE, [context, image, place, real(w), real(h)]) { NIL } else { render(context, image, place, w, h) }
+}
+
+/// Sends off a command buffer.
+pub fn commit(work: Obj) needs { C } {
+    if !hand_over(PASS, [work]) { let _ = C.get(work, C.sel(c"commit")) }
+}
+
+/// Something that is signalled once all that this thread handed over so far has been sent, which the caller
+/// releases, or nothing when there is no queue.
+pub fn all_sent() -> Obj needs { C } {
+    if !is_aside() { return NIL }
+    let flag = C.sem_new(0)
+    let _ = hand_over(TELL, [flag])
+    flag
+}
+
+/// Waits for that. Needed before anything is read back or drawn at once from what was handed over.
+pub fn settle() needs { C } {
+    let flag = all_sent()
+    if flag.raw == 0 { return }
+    let _ = C.sem_wait(flag, std.u64.MAX)
+    C.release(flag)
+}
+
 /// Sends a pass to the graphics card, and keeps it until `sent` is asked for, so that one that fails is seen.
 pub fn send(work: Obj) needs { C } {
-    let _ = C.get(work, C.sel(c"commit"))
+    commit(work)
     let kept = C.get(C.get(C.class(c"NSThread"), C.sel(c"currentThread")), C.sel(c"threadDictionary"))
     let all = C.with(kept, C.sel(c"objectForKey:"), string("rolling-passes"))
     if all.raw == 0 {

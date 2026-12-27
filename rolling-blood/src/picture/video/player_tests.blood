@@ -207,3 +207,195 @@ test "it is seen to play where a reader starts too slowly to keep up with it" {
         p.close()
     }
 }
+
+test "what comes before a cut, or before where the video was sent, does for nothing after it" {
+    provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
+        let p = open("app/sample.take")?
+        let edit = p.edit.clone()
+        // The first two go on from one another in the recording, and then ten seconds are left out.
+        edit.clips = [
+            rolling.edit.Clip { from: 0.0, to: 5.0 }
+            rolling.edit.Clip { from: 5.0, to: 10.0 }
+            rolling.edit.Clip { from: 20.0, to: 30.0 }
+        ]
+        p.change(edit)
+        p.dress(rolling.look.Look {}, 640, 360)
+        assert p.wanted(0.0).is_some()
+        let fps = p.look.fps.to_f64()
+        let n = p.scene[0].frames()
+        for i in 0..n {
+            let from = p.scene[0].unbroken(i, 0)
+            let now = p.scene[0].moment(i)
+            assert from <= now + 0.001
+            // Never across what was left out.
+            assert !(from < 19.9 && now > 10.1)
+        }
+        let late = (12.0 * fps).to_u64()
+        assert std.f64.abs(p.scene[0].unbroken(late, 0) - 20.0) < 0.01
+        assert std.f64.abs(p.scene[0].unbroken(late, (11.0 * fps).to_u64()) - 21.0) < 0.05
+        // Sent back since: that is further on than what is due, and says nothing about it.
+        assert std.f64.abs(p.scene[0].unbroken(late, (15.0 * fps).to_u64()) - 20.0) < 0.01
+        p.close()
+    }
+}
+
+/// Whether two pictures are the same, but for how a part is rounded: that can differ between the first time a program
+/// draws something and the next.
+fn is_same(a: Vec<u8>, b: Vec<u8>) -> bool {
+    if a == b { return true }
+    for i in 0..a.len() { if std.num.max(a[i], b[i]) - std.num.min(a[i], b[i]) > 1 { return false } }
+    true
+}
+
+/// Frames of a video with everything in it that the graphics card does, begun two at a time as the Studio does.
+fn drawn_in_twos(mut p: Player, all: Vec<u64>) -> Vec<Vec<u8>> needs {
+    rolling.mac.C, std.sys.Fs, std.Unsafe
+} fails { rolling.reel.Unreadable } {
+    let buffers = [rolling.scene.new_buffer(640, 360) for _ in 0..2u64]
+    let out: Vec<Vec<u8>> = []
+    for i in 0..all.len() / 2 {
+        let jobs: Vec<rolling.scene.Job> = []
+        for k in 0..2u64 {
+            p.at = (all[i * 2 + k].to_f64() + 0.5) / p.look.fps.to_f64()
+            p.drawn = .None
+            if p.start(buffers[k])? is .Some(j) { jobs.push(j) }
+        }
+        assert jobs.len() == 2
+        for j in jobs {
+            assert j.wait() && j.is_done()
+            j.close()
+        }
+        for b in buffers {
+            let pool = rolling.mac.C.pool_push()
+            let one = Vec.zeroed_u8(640 * 360 * 4)
+            rolling.image.bytes(
+                p.scene[0].context, p.scene[0].space, rolling.image.from_buffer(b), 640.0, 360.0, mut one
+            )
+            rolling.mac.C.pool_pop(pool)
+            out.push(one)
+        }
+    }
+    for b in buffers { rolling.mac.C.cf_release(b) }
+    out
+}
+
+test "what is sent from a queue of its own is drawn as it is when sent at once" {
+    provide { std.sys.Host, rolling.mac.C, rolling.ahead.Behind, std.Unsafe } {
+        let looks = [
+            rolling.look.Look {}
+            rolling.look.Look { smear: 1.0, bloom: 0.6, vignette: 0.5, grain: 0.4, edge_blur: 0.5, sweep: 0.5 }
+            rolling.look.Look { ground: .Shader, smear: 1.0, effect: "glitch" }
+        ]
+        let frames: Vec<u64> = []
+        // Across zooms, titles and both joins, forwards and then somewhere else.
+        for n in 0..20u64 { frames.push(100 + n * 26) }
+        for n in 0..4u64 { frames.push(400 - n * 71) }
+        let was: Vec<Vec<Vec<u8>>> = []
+        for aside in [false, true] {
+            if aside { rolling.ahead.send_aside() }
+            assert rolling.mac.is_aside() == aside
+            for k in 0..looks.len() {
+                let p = open("app/sample.take")?
+                let edit = p.edit.clone()
+                edit.clips = [
+                    rolling.edit.Clip { from: 0.0, to: 4.0 }
+                    rolling.edit.Clip { from: 10.0, to: 14.0, join: .Dissolve, join_time: 1.0 }
+                    rolling.edit.Clip { from: 20.0, to: 26.0, join: .Liquid, join_time: 1.0 }
+                ]
+                edit.titles = [
+                    rolling.edit.Title { start: 1.0, end: 13.0, text: "In order" }
+                    rolling.edit.Title { start: 1.0, end: 13.0, text: "Behind", behind: true, y: 0.2 }
+                ]
+                p.change(edit)
+                p.dress(looks[k], 640, 360)
+                let got = drawn_in_twos(mut p, frames)?
+                if aside {
+                    for i in 0..got.len() { assert is_same(got[i], was[k][i]) }
+                    // Not all the same picture.
+                    assert !is_same(got[0], got[10]) && !is_same(got[10], got[19])
+                } else { was.push(got) }
+                p.close()
+            }
+        }
+        rolling.mac.settle()
+    }
+}
+
+/// Goes on as the Studio does for so many ticks: a frame is begun when it is due and there, two at a time at most.
+fn go_on(mut p: Player, mut jobs: Vec<rolling.scene.Job>, into: Vec<rolling.mac.Obj>, ticks: u64) needs {
+    rolling.mac.C, std.sys.Fs, std.Unsafe
+} fails { rolling.reel.Unreadable } {
+    for _ in 0..ticks {
+        p.tick()
+        while !jobs.is_empty() && jobs[0].is_done() {
+            jobs[0].close()
+            jobs = jobs.slice(1, jobs.len())
+        }
+        if jobs.len() < 2 && p.is_behind() && p.is_ready() {
+            if p.start(into[jobs.len()])? is .Some(j) { jobs.push(j) }
+        }
+        let _ = rolling.mac.C.usleep(3000)
+    }
+}
+
+test "whatever is done to a video while it plays, it stops at the right picture" {
+    provide { std.sys.Host, rolling.mac.C, rolling.ahead.Behind, std.Unsafe } {
+        rolling.ahead.send_aside()
+        let into = [rolling.scene.new_buffer(320, 180) for _ in 0..2u64]
+        let dice: u64 = 20261227
+        for round in 0..4u64 {
+            let p = open("app/sample.take")?
+            p.read_behind(rolling.ahead.Behind.on_read_fn().raw())
+            p.silent = true
+            let edit = p.edit.clone()
+            edit.clips = [
+                rolling.edit.Clip { from: 0.0, to: 6.0 }
+                rolling.edit.Clip { from: 30.0, to: 36.0, speed: 2.0 }
+                rolling.edit.Clip { from: 12.0, to: 20.0 }
+                rolling.edit.Clip { from: 2.0, to: 5.0 }
+            ]
+            p.change(edit)
+            p.dress(rolling.look.Look {}, 320, 180)
+            let jobs: Vec<rolling.scene.Job> = []
+            for step in 1..41u64 {
+                dice = (dice * 1103515245 + 12345) % 2147483648
+                let long = p.time.seconds
+                let some = (dice / 64 % 1000).to_f64() / 1000.0
+                match dice / 65536 % 7 {
+                    0 => p.play()
+                    1 => p.pause()
+                    // Somewhere else, a little back, a little on, and just before the end.
+                    2 => p.seek(some * long)
+                    3 => p.seek(p.at - some)
+                    4 => p.seek(p.at + some * 3.0)
+                    5 => {
+                        p.seek(long - some * 0.3)
+                        p.play()
+                    }
+                    // Dragged along, back and forth.
+                    _ => for k in 0..12u64 {
+                        p.seek(p.at + if step % 2 == 0 { 0.11 } else { -0.13 })
+                        go_on(mut p, mut jobs, into, 1 + k % 3)?
+                    }
+                }
+                go_on(mut p, mut jobs, into, 4 + dice % 23)?
+                if step % 5 != 0 { continue }
+                p.pause()
+                let since = rolling.mac.C.now()
+                while p.is_behind() || !jobs.is_empty() {
+                    assert rolling.mac.C.now() - since < 20.0
+                    go_on(mut p, mut jobs, into, 1)?
+                }
+                assert !p.unsure
+                let n = p.drawn ?? 0
+                assert p.shelf.number() == rolling.reel.showing(p.shelf.film.starts, p.scene[0].moment(n))
+            }
+            // Closed in the middle of it all.
+            p.play()
+            go_on(mut p, mut jobs, into, 9 + round * 5)?
+            for j in jobs { j.close() }
+            p.close()
+        }
+        for b in into { rolling.mac.C.cf_release(b) }
+    }
+}
