@@ -161,3 +161,66 @@ test "a picture that isn't there yet is waited for from outside, and then it is 
         s.close()
     }
 }
+
+/// Asks for one moment until it is there, for `most` seconds.
+fn comes(mut s: Shelf, t: f64, most: f64) -> bool needs { rolling.mac.C, std.Unsafe } {
+    let film = rolling.edit.Clip { from: 0.0, to: 1.0 }
+    let begun = rolling.mac.C.now()
+    while !s.is_there(film, t, true) {
+        if rolling.mac.C.now() - begun > most { return false }
+        let _ = rolling.mac.C.usleep(2000)
+    }
+    true
+}
+
+test "while playing, a moment that stands still comes too, a little back from the last" {
+    provide { std.sys.Host, rolling.mac.C, rolling.ahead.Behind, std.Unsafe } {
+        let s = shelf("app/sample.take")?
+        s.read_behind(rolling.ahead.Behind.on_read_fn().raw())
+        for back in 1..BACK + 1 {
+            assert comes(mut s, s.film.starts[400], 20.0)
+            checked(mut s.film, s.film.starts[400])?
+            assert comes(mut s, s.film.starts[400 - back], 20.0)
+            checked(mut s.film, s.film.starts[400 - back])?
+            checked(mut s.film, s.film.starts[900])?
+        }
+        s.close()
+    }
+}
+
+test "a reader that waits further on is given up when the video doesn't get there" {
+    provide { std.sys.Host, rolling.mac.C, rolling.ahead.Behind, std.Unsafe } {
+        let s = shelf("app/sample.take")?
+        s.read_behind(rolling.ahead.Behind.on_read_fn().raw())
+        let film = rolling.edit.Clip { from: 0.0, to: 1.0 }
+        // The video goes on quickly while two of them start, and then stands still just before the second.
+        assert !s.is_there(film, s.film.starts[100], true)
+        s.film.collect(true)
+        assert !s.is_there(film, s.film.starts[300], true)
+        assert s.film.lead > 0.0
+        s.film.collect(true)
+        let to = s.film.spare_at - 10
+        assert to > 300 + STRIDE
+        assert comes(mut s, s.film.starts[to], 20.0)
+        checked(mut s.film, s.film.starts[to])?
+        s.close()
+    }
+}
+
+test "how long a reader takes is measured only from when it was sent for" {
+    provide { std.sys.Host, rolling.mac.C, rolling.ahead.Behind, std.Unsafe } {
+        let s = shelf("app/sample.take")?
+        s.read_behind(rolling.ahead.Behind.on_read_fn().raw())
+        let film = rolling.edit.Clip { from: 0.0, to: 1.0 }
+        assert comes(mut s, s.film.starts[100], 20.0)
+        checked(mut s.film, s.film.starts[100])?
+        assert !s.is_there(film, s.film.starts[600], true)
+        // Back where it was, that one isn't wanted after all, and says nothing about the next.
+        assert s.is_there(film, s.film.starts[101], true)
+        s.film.collect(true)
+        let _ = rolling.mac.C.usleep(1_000_000)
+        assert !s.is_there(film, s.film.starts[1200], true)
+        assert s.film.lead == 0.0 && s.film.coming_at == 1200
+        s.close()
+    }
+}

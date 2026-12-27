@@ -33,6 +33,13 @@ pub struct Reel {
     coming_at: u64 = 0
     /// Whether the last one couldn't be started.
     failed: bool = false
+    /// Where the video was when a reader was sent for while playing, and when that was, or 0.
+    asked: f64 = 0.0
+    asked_when: f64 = 0.0
+    /// How many seconds of the recording go by while a reader starts, when that is too many to read on over.
+    lead: f64 = 0.0
+    /// Until when one that was started ahead is waited for.
+    patience: f64 = 0.0
     /// Whether a picture that is to be shown now is waited for, so that nothing for later gets in its way.
     awaited: bool = false
     /// The pictures just before `now` while going back through it, each by its number.
@@ -459,10 +466,21 @@ fn Reel.drop_spare(mut r: Reel) needs { rolling.mac.C } {
     r.spare = rolling.mac.NIL
 }
 
+/// Notes how far the video went while a reader started that has just come, now that it is at `t`. Where that is too
+/// far, a reader sent for where the video is would always come too late, and nothing would ever be shown.
+fn Reel.learn(mut r: Reel, t: f64) needs { rolling.mac.C } {
+    if r.asked_when == 0.0 || r.coming != 0 { return }
+    let now = rolling.mac.C.now()
+    r.lead = if t > r.asked && showing(r.starts, t) - showing(r.starts, r.asked) > STRIDE { t - r.asked } else { 0.0 }
+    r.patience = now + (now - r.asked_when)
+    r.asked_when = 0.0
+}
+
 /// Whether the picture for `t` can be had without anything waiting for it. When it can't, a reader is on its way
 /// to it, or to where it was wanted before, and this is asked again. Always so for one that reads while others wait.
 pub fn Reel.is_there(mut r: Reel, t: f64, playing: bool) -> bool needs { rolling.mac.C, std.Unsafe } {
     r.awaited = !(r.work == 0 || r.has(t, playing))
+    if !r.awaited { r.asked_when = 0.0 }
     !r.awaited
 }
 
@@ -470,9 +488,14 @@ fn Reel.has(mut r: Reel, t: f64, playing: bool) -> bool needs { rolling.mac.C, s
     let want = showing(r.starts, t)
     if r.now.raw != 0 && want == r.at || r.kept.any({ k => k.0 == want }) { return true }
     r.hops = !playing
+    if !playing {
+        r.lead = 0.0
+        r.asked_when = 0.0
+    }
     if r.now.raw != 0 && r.reader.raw != 0 && r.leads_to(r.at, want) { return true }
     let from = r.first_for(want)
     r.collect(false)
+    r.learn(t)
     if r.caught.any({ c => c.0 == want }) || r.spare.raw != 0 && r.leads_to(r.spare_at, from) { return true }
     if r.coming != 0 { return false }
     // Reading it the other way says what is wrong.
@@ -480,7 +503,21 @@ fn Reel.has(mut r: Reel, t: f64, playing: bool) -> bool needs { rolling.mac.C, s
         r.failed = false
         return true
     }
-    r.send_for(from, if playing { .None } else { .Some(want) })
+    if !playing {
+        r.send_for(from, .Some(want))
+        return false
+    }
+    let aim = if r.lead > 0.0 { std.num.max(from, showing(r.starts, t + r.lead)) } else { from }
+    if r.spare.raw != 0 && r.spare_at > from && r.spare_at <= aim {
+        // It is there when the video is. But that may have slowed down, or gone on from somewhere else. Then one is
+        // started where the video is after all, once that would have been there by now.
+        if rolling.mac.C.now() < r.patience { return false }
+        r.lead = 0.0
+        aim = from
+    }
+    r.asked = t
+    r.asked_when = rolling.mac.C.now()
+    r.send_for(aim, .None)
     false
 }
 
