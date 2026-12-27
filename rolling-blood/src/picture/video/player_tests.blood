@@ -191,7 +191,7 @@ test "it is seen to play where a reader starts too slowly to keep up with it" {
         let shown: u64 = 0
         while shown < 3 {
             let went = rolling.mac.C.now() - begun
-            // Two that come too late, and what a busy Mac adds to that.
+            // One that comes too late, one that is started ahead, and what a busy Mac adds to that.
             assert went < 20.0
             p.at = 10.0 + went
             if p.is_behind() && p.is_ready() {
