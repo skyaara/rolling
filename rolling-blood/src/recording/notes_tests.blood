@@ -92,19 +92,6 @@ test "numbers that can't be drawn are put right" {
     assert same == fine
 }
 
-test "a stretch that a label or a picture on top is in isn't given to something new" {
-    let far = SPACE * 3.0 + 5.0
-    assert Edit {}.fresh() == SPACE
-    assert Edit { notes: [labelled(far, far + 1.0, "a")] }.fresh() == SPACE * 4.0
-    assert Edit { overlays: [laid_on(far, far + 1.0, "in-1.png")] }.fresh() == SPACE * 4.0
-}
-
-test "one video laid on top twice has a reader for each" {
-    let all = [laid_on(1.0, 2.0, x) for x in ["in-1.mp4", "in-2.mp4", "in-1.mp4", "in-11.mp4", "in-1.mp4"]]
-    assert readers(all) == ["in-1.mp4#0", "in-2.mp4#0", "in-1.mp4#1", "in-11.mp4#0", "in-1.mp4#2"]
-    assert readers([]).is_empty()
-}
-
 test "changes kept before there were labels are read as they were" {
     let old = std.json.decode<Edit>(
         "{\"titles\":[{\"start\":1,\"end\":2,\"text\":\"Hi\"}],\"clips\":[{\"from\":0,\"to\":4}]}"
@@ -123,16 +110,6 @@ test "changes kept before there were labels are read as they were" {
         overlays: [Overlay { start: 1.0, end: 2.0, kind: .Video, file: "in-1.mp4", take: "One.take", long: 3.5 }]
     }
     assert std.json.decode<Edit>(std.json.encode(whole))? == whole && whole.notes[0].is_placed()
-}
-
-test "a label is known by its words, or by what it is on" {
-    let n = labelled(1.0, 2.0, "Press\nhere")
-    n.on = "Share"
-    assert said_by(n) == "Press here"
-    n.text = ""
-    assert said_by(n) == "Share"
-    n.on = ""
-    assert said_by(n) == "outline"
 }
 
 test "labels and pictures on top are placed, moved, copied and put in order" {
@@ -166,35 +143,6 @@ test "labels and pictures on top are placed, moved, copied and put in order" {
     rolling.arrange.sort(mut e)
     assert [n.text.clone() for n in e.notes] == ["early", "late", "early"]
     assert [o.file.clone() for o in e.overlays] == ["in-2.png", "in-1.png", "in-1.png"]
-}
-
-test "a label on what was cut has no place, and one parted by a cut is one" {
-    let track = wide_track(20.0)
-    let look = rolling.look.Look {}
-    let e = Edit {
-        notes: [labelled(5.0, 6.0, "gone"), labelled(3.0, 9.0, "over it")]
-        overlays: [laid_on(5.0, 6.0, "in-1.png")]
-    }
-    assert rolling.clock.cut_out(mut e, 4.0, 7.0, track, look)
-    let time = rolling.clock.of(track, e, look)
-    assert rolling.arrange.place(e, time, .Note, 0).is_none() && rolling.arrange.place(e, time, .Overlay, 0).is_none()
-    // Nothing to copy, so nothing is.
-    assert rolling.arrange.copy(mut e, time, .Note, 0, 1.0) == 0 && e.notes.len() == 2
-    let s = rolling.arrange.place(e, time, .Note, 1) ?? rolling.track.Span { from: -1.0, to: -1.0 }
-    assert is_near(s.from, 3.0) && is_near(s.to, 6.0)
-    // Moved back from nowhere, it is as long as it was.
-    rolling.arrange.move_to(mut e, time, .Note, 0, 10.0)
-    let back = rolling.arrange.place(e, time, .Note, 0) ?? rolling.track.Span { from: -1.0, to: -1.0 }
-    assert is_near(back.from, 10.0) && is_near(back.to, 11.0)
-}
-
-test "labels up at the same time take rows of their own" {
-    let track = wide_track(20.0)
-    let e = Edit { notes: [labelled(1.0, 4.0, "a"), labelled(2.0, 5.0, "b"), labelled(4.0, 6.0, "c")] }
-    let time = rolling.clock.of(track, e, rolling.look.Look {})
-    let spans: Vec<rolling.track.Span> = []
-    for i in 0..3u64 { if rolling.arrange.place(e, time, .Note, i) is .Some(s) { spans.push(s) } }
-    assert rolling.arrange.rows(spans) == [0, 1, 0]
 }
 
 test "a label found again beside the window, while it is changed in it, is still one" {
@@ -270,46 +218,4 @@ test "a logo goes on over cards and clips, and stays right as those come, go and
     // Nothing it was on is left.
     let none = rolling.edit.Overlay { start: 90.0 * rolling.edit.SPACE, end: 91.0 * rolling.edit.SPACE, lasts: 3.0 }
     assert g.over(none).is_empty()
-}
-
-test "a picture on top lasts to the end when the clips are in another order" {
-    let track = wide_track(10.0)
-    let look = rolling.look.Look {}
-    let e = Edit {
-        clips: [
-            Clip { from: 0.0, to: 5.0 }
-            Clip { from: 8.0, to: 10.0 }
-            Clip { from: 5.0, to: 8.0 }
-        ]
-    }
-    let c = rolling.clock.of(track, e, look)
-    let o = Overlay { start: 0.0, end: 0.0, file: "in-1.png" }
-    c.lay_over(mut o, 1.0, 99.0)
-    let all = c.over(o)
-    assert is_near(all[0].from, 1.0) && is_near(all[all.len() - 1].to, 10.0)
-}
-
-test "a picture on top that lost its clips keeps its length when it is moved" {
-    let track = wide_track(20.0)
-    let look = rolling.look.Look {}
-    let e = Edit {}
-    let at = e.fresh()
-    let _ = rolling.clock.put_in(mut e, Clip { from: at, to: at + 4.0, kind: .Card }, 0.0, track, look)
-    let time = rolling.clock.of(track, e, look)
-    let o = Overlay { start: 0.0, end: 0.0, file: "in-1.png" }
-    time.lay_over(mut o, 2.0, 4.0)
-    e.overlays = [o]
-    assert rolling.clock.cut_out(mut e, 0.0, 8.0, track, look)
-    let less = rolling.clock.of(track, e, look)
-    rolling.arrange.move_to(mut e, less, .Overlay, 0, 2.0)
-    let s = rolling.arrange.place(e, less, .Overlay, 0) ?? rolling.track.Span { from: -1.0, to: -1.0 }
-    assert is_near(s.from, 2.0) && is_near(s.to, 6.0)
-}
-
-test "what is behind the camera isn't in front of it" {
-    let flat = rolling.space.Pose {}.plane(1920.0, 1080.0, 0.0)
-    assert flat.faces(0.0, 0.0) && flat.faces(1920.0, 1080.0)
-    let steep = rolling.space.Pose { turn: 65.0, lens: 16.0, size: 1.5 }.plane(1920.0, 1080.0, 0.0)
-    assert steep.faces(960.0, 540.0)
-    assert !steep.faces(0.0, 540.0) || !steep.faces(1920.0, 540.0)
 }

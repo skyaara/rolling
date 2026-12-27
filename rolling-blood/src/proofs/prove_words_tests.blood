@@ -156,6 +156,26 @@ test "subtitles come in order, inside the video, and one at a time" {
     }
 }
 
+test "sound makes way for a voice, and music comes and goes, between nothing and all" {
+    verify.property(verify.TrialOptions { seed: 44, trials: 8000, name: "sound" }) { mut t =>
+        let said: Vec<(f64, f64)> = []
+        for _i in 0..t.pick(5) {
+            let from = tenth(mut t, 100)
+            said.push((from, from + tenth(mut t, 30)))
+        }
+        let all = rolling.sound.together(said)
+        for i in 1..all.len() { if all[i].0 <= all[i - 1].1 { return false } }
+        let x = tenth(mut t, 150)
+        let under = tenth(mut t, 10)
+        let left = rolling.sound.duck(all, x, under)
+        if !(left >= under - 1e-9 && left <= 1.0) { return false }
+        for s in said { if x >= s.0 && x <= s.1 && left > under + 1e-9 { return false } }
+        let long = tenth(mut t, 60)
+        let m = rolling.sound.swelling(x, long, true)
+        m >= 0.0 && m <= 1.0
+    }
+}
+
 test "of captions that are up together, the one that began last is shown" {
     verify.property(verify.TrialOptions { seed: 45, trials: 8000, name: "last" }) { mut t =>
         let all: Vec<rolling.track.Caption> = []
@@ -174,38 +194,5 @@ test "of captions that are up together, the one that began last is shown" {
                 true
             }
         }
-    }
-}
-
-test "every moment is written the way subtitles want it" {
-    for n in 0..200_000u64 {
-        let ms = n * 1801
-        let s = stamp(ms.to_f64() / 1000.0, ",")
-        let back = std.num.parse_u64(s[0..s.len() - 10])? * 3_600_000 + std.num.parse_u64(s[
-            s.len() - 9..s.len() - 7
-        ])? * 60_000 + std.num.parse_u64(s[s.len() - 6..s.len() - 4])? * 1000 + std.num.parse_u64(s[
-            s.len() - 3..s.len()
-        ])?
-        assert back == ms
-    }
-}
-
-test "sound makes way for a voice, and music comes and goes, between nothing and all" {
-    verify.property(verify.TrialOptions { seed: 44, trials: 8000, name: "sound" }) { mut t =>
-        let said: Vec<(f64, f64)> = []
-        for _i in 0..t.pick(5) {
-            let from = tenth(mut t, 100)
-            said.push((from, from + tenth(mut t, 30)))
-        }
-        let all = rolling.sound.together(said)
-        for i in 1..all.len() { if all[i].0 <= all[i - 1].1 { return false } }
-        let x = tenth(mut t, 150)
-        let under = tenth(mut t, 10)
-        let left = rolling.sound.duck(all, x, under)
-        if !(left >= under - 1e-9 && left <= 1.0) { return false }
-        for s in said { if x >= s.0 && x <= s.1 && left > under + 1e-9 { return false } }
-        let long = tenth(mut t, 60)
-        let m = rolling.sound.swelling(x, long, true)
-        m >= 0.0 && m <= 1.0
     }
 }

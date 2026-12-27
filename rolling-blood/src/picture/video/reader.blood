@@ -1,0 +1,199 @@
+/// Starts what reads a recording's pictures, and has it read on a queue of its own while the window goes on.
+namespace rolling.reel
+
+@derive(Show)
+pub struct Unreadable { pub why: str }
+
+/// What is handed to the queue, by its place in the memory they share. What to read, how the pictures should come
+/// out, and from when. Until when, for a hop, which wants only the pictures up to there; 0 for reading on. Then what
+/// tells that it is done, and the reader with its output, which a hop is given to use again when there is one. At
+/// last how many pictures there are, and those.
+const ASSET: u64 = 0
+const SETTINGS: u64 = 8
+const FROM: u64 = 16
+const UNTIL: u64 = 24
+const FLAG: u64 = 32
+const READER: u64 = 40
+const OUTPUT: u64 = 48
+const COUNT: u64 = 56
+const PICTURES: u64 = 64
+const TASK: u64 = 112
+const BEFORE: u64 = 120
+const BYTES: u64 = 128
+
+/// What the queue is to do: start a reader or send it somewhere, read on with one that is under way, or be done with
+/// one. For a reader that is to read on, `BEFORE` is how many pictures it is to come with, one at least. Reading on,
+/// `COUNT` is how many are wanted, and each is told of as it comes. To be done with one,
+/// `BEFORE` is where the last of its pictures were put, or 0, and `COUNT` how many of those were taken.
+const START: u64 = 0
+const READ_ON: u64 = 1
+const BE_DONE: u64 = 2
+
+/// Does what takes long: starts a reader and unpacks its first pictures, or sends one somewhere else. Runs on the
+/// queue. What can't be read is left out, and why is said when its pictures are needed.
+@c_fn("rolling_read_ahead")
+pub fn on_read(at: u64) {
+    provide { std.Unsafe, rolling.mac.C } {
+        let pool = rolling.mac.C.pool_push()
+        let task = rolling.mac.peek<u64>(at + TASK)
+        if task == READ_ON { read_on(at) } else if task == BE_DONE { be_done(at) } else { fetch(at) }
+        rolling.mac.C.pool_pop(pool)
+        // The others have told of all they did, and their memory may be gone by now.
+        if task == START { let _ = rolling.mac.C.sem_signal(rolling.mac.peek<rolling.mac.Obj>(at + FLAG)) }
+    }
+}
+
+/// Unpacks the next few pictures, and tells of each. One that is missing says there are no more.
+fn read_on(at: u64) needs { rolling.mac.C, std.Unsafe } {
+    let flag = rolling.mac.peek<rolling.mac.Obj>(at + FLAG)
+    let output = rolling.mac.peek<rolling.mac.Obj>(at + OUTPUT)
+    let most = rolling.mac.peek<u64>(at + COUNT)
+    for i in 0..most {
+        let s = next(output)
+        while s.raw != 0 && rolling.mac.C.sample_image(s).raw == 0 {
+            rolling.mac.C.cf_release(s)
+            s = next(output)
+        }
+        rolling.mac.poke<rolling.mac.Obj>(at + PICTURES + i * 8, s)
+        // After the last of these the memory is no longer this queue's.
+        let _ = rolling.mac.C.sem_signal(flag)
+        if s.raw == 0 { return }
+    }
+}
+
+/// Lets go of a reader and of what it had read that nobody took.
+fn be_done(at: u64) needs { rolling.mac.C, std.Unsafe } {
+    let before = rolling.mac.peek<u64>(at + BEFORE)
+    if before != 0 {
+        for i in rolling.mac.peek<u64>(at + COUNT)..rolling.mac.peek<u64>(before + COUNT) {
+            let s = rolling.mac.peek<rolling.mac.Obj>(before + PICTURES + i * 8)
+            if s.raw != 0 { rolling.mac.C.cf_release(s) }
+        }
+        rolling.mac.C.release(rolling.mac.peek<rolling.mac.Obj>(before + FLAG))
+        rolling.mac.C.free(before)
+    }
+    end(rolling.mac.peek<rolling.mac.Obj>(at + READER), rolling.mac.peek<rolling.mac.Obj>(at + OUTPUT))
+    rolling.mac.C.free(at)
+}
+
+fn fetch(at: u64) needs { rolling.mac.C, std.Unsafe } {
+    let until = rolling.mac.peek<f64>(at + UNTIL)
+    let from = rolling.mac.peek<f64>(at + FROM)
+    let r = rolling.mac.peek<rolling.mac.Obj>(at + READER)
+    let output = rolling.mac.peek<rolling.mac.Obj>(at + OUTPUT)
+    // Not one that macOS has stopped since, as it does when the Mac sleeps.
+    if r.raw != 0 && rolling.mac.C.get_i64(r, rolling.mac.C.sel(c"status")) != 1 {
+        end(r, output)
+        r = rolling.mac.NIL
+        rolling.mac.poke<rolling.mac.Obj>(at + READER, r)
+    }
+    let long = if until > 0.0 { until - from + 0.001 } else { 0.0 }
+    if r.raw == 0 {
+        try {
+            let made = reader(
+                rolling.mac.peek<rolling.mac.Obj>(at + ASSET),
+                rolling.mac.peek<rolling.mac.Obj>(at + SETTINGS),
+                from,
+                long,
+            )?
+            output = made.1
+            rolling.mac.poke<rolling.mac.Obj>(at + READER, made.0)
+            rolling.mac.poke<rolling.mac.Obj>(at + OUTPUT, output)
+        } catch { Unreadable { .. } => return }
+    } else {
+        let where_to = rolling.mac.C.boxed_span(
+            rolling.mac.C.class(c"NSValue"), rolling.mac.C.sel(c"valueWithCMTimeRange:"), span(from, long)
+        )
+        let _ = rolling.mac.C.with(
+            output,
+            rolling.mac.C.sel(c"resetForReadingTimeRanges:"),
+            rolling.mac.C.with(rolling.mac.C.class(c"NSArray"), rolling.mac.C.sel(c"arrayWithObject:"), where_to),
+        )
+    }
+    // It can only be sent somewhere else once all it was sent for has been read.
+    let n: u64 = 0
+    loop {
+        let s = next(output)
+        if s.raw == 0 { break }
+        if n == BACK || rolling.mac.C.sample_image(s).raw == 0 || until > 0.0 && started(s) > until + 0.0005 {
+            rolling.mac.C.cf_release(s)
+            continue
+        }
+        rolling.mac.poke<rolling.mac.Obj>(at + PICTURES + n * 8, s)
+        n += 1
+        if until <= 0.0 && n >= rolling.mac.peek<u64>(at + BEFORE) { break }
+    }
+    rolling.mac.poke<u64>(at + COUNT, n)
+}
+
+/// How many are kept for going back a little at a time. To read any of them, the ones since the last
+/// whole picture are read as well, so a few at once take no longer than one.
+const BACK: u64 = 6
+
+/// The stretch of a recording from the picture at `from` on, for `long` seconds. It begins a little inside that
+/// picture, since a moment that is rounded down would begin with the end of the one before.
+fn span(from: f64, long: f64) -> rolling.mac.Span needs { rolling.mac.C } {
+    rolling.mac.Span {
+        start: rolling.mac.C.time_from(from + 0.0001, 60000), length: rolling.mac.C.time_from(long, 60000)
+    }
+}
+
+/// Reads a recording from a moment on, or only a stretch of it, after which it can be sent to another.
+fn reader(
+    asset: rolling.mac.Obj, settings: rolling.mac.Obj, from: f64, only: f64 = 0.0
+) -> (rolling.mac.Obj, rolling.mac.Obj) needs { rolling.mac.C, std.Unsafe } fails { Unreadable } {
+    let tracks = rolling.mac.C.with(asset, rolling.mac.C.sel(c"tracksWithMediaType:"), rolling.mac.string("vide"))
+    if rolling.mac.count(tracks) == 0 {
+        fail Unreadable { why: "The recording has no picture that can be read. Its file may be damaged." }
+    }
+    let err = rolling.mac.C.calloc(1, 8)
+    defer rolling.mac.C.free(err)
+    let r = rolling.mac.C.with_err1(
+        rolling.mac.alloc(c"AVAssetReader"), rolling.mac.C.sel(c"initWithAsset:error:"), asset, err
+    )
+    if r.raw == 0 {
+        fail Unreadable { why: rolling.mac.why(rolling.mac.peek<rolling.mac.Obj>(err), "Couldn't read the recording.") }
+    }
+    let output = rolling.mac.C.with2(
+        rolling.mac.alloc(c"AVAssetReaderTrackOutput"),
+        rolling.mac.C.sel(c"initWithTrack:outputSettings:"),
+        rolling.mac.item(tracks, 0),
+        settings,
+    )
+    rolling.mac.C.set_bool(output, rolling.mac.C.sel(c"setAlwaysCopiesSampleData:"), false)
+    if only > 0.0 { rolling.mac.C.set_bool(output, rolling.mac.C.sel(c"setSupportsRandomAccess:"), true) }
+    let _ = rolling.mac.C.with(r, rolling.mac.C.sel(c"addOutput:"), output)
+    if only > 0.0 {
+        rolling.mac.C.set_span(r, rolling.mac.C.sel(c"setTimeRange:"), span(from, only))
+    } else if from > 0.0 {
+        rolling.mac.C.set_span(r, rolling.mac.C.sel(c"setTimeRange:"), span(from, 1_000_000.0))
+    }
+    if !rolling.mac.C.get_bool(r, rolling.mac.C.sel(c"startReading")) {
+        fail Unreadable {
+            why: rolling.mac.why(rolling.mac.C.get(r, rolling.mac.C.sel(c"error")), "Couldn't read the recording.")
+        }
+    }
+    (r, output)
+}
+
+/// Stops a reader and lets it go.
+fn end(reader: rolling.mac.Obj, output: rolling.mac.Obj) needs { rolling.mac.C } {
+    let _ = rolling.mac.C.get(reader, rolling.mac.C.sel(c"cancelReading"))
+    rolling.mac.C.release(output)
+    rolling.mac.C.release(reader)
+}
+
+fn next(output: rolling.mac.Obj) -> rolling.mac.Obj needs { rolling.mac.C } {
+    rolling.mac.C.get(output, rolling.mac.C.sel(c"copyNextSampleBuffer"))
+}
+
+/// Why reading stopped, when it was not at the end: macOS drops readers as it sleeps, say.
+fn broke(reader: rolling.mac.Obj) -> str needs { rolling.mac.C, std.Unsafe } {
+    // AVAssetReaderStatusFailed
+    if rolling.mac.C.get_i64(reader, rolling.mac.C.sel(c"status")) != 3 { return "" }
+    rolling.mac.why(rolling.mac.C.get(reader, rolling.mac.C.sel(c"error")), "macOS stopped reading the recording.")
+}
+
+fn started(sample: rolling.mac.Obj) -> f64 needs { rolling.mac.C } {
+    rolling.mac.C.time_seconds(rolling.mac.C.sample_pts(sample))
+}

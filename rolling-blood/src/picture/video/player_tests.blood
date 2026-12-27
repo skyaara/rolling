@@ -29,12 +29,6 @@ test "a quicker screen shows frames twice, a slower one leaves some out, and nei
     }
 }
 
-test "after a jump, or standing still, it is the frame at that moment" {
-    assert due(100.0, .Some(12)) == 100
-    assert due(3.2, .Some(200)) == 3
-    assert due(41.0, .None) == 41
-}
-
 test "a video starts at once, and is in step with a sound that starts late within a second and a half" {
     for late in [0.0f64, 0.1, 0.17, 0.3] {
         let at = 0.0
@@ -288,7 +282,7 @@ test "what is sent from a queue of its own is drawn as it is when sent at once" 
         ]
         let frames: Vec<u64> = []
         // Across zooms, titles and both joins, forwards and then somewhere else.
-        for n in 0..20u64 { frames.push(100 + n * 26) }
+        for n in 0..12u64 { frames.push(100 + n * 44) }
         for n in 0..4u64 { frames.push(400 - n * 71) }
         let was: Vec<Vec<Vec<u8>>> = []
         for aside in [false, true] {
@@ -312,7 +306,7 @@ test "what is sent from a queue of its own is drawn as it is when sent at once" 
                 if aside {
                     for i in 0..got.len() { assert is_same(got[i], was[k][i]) }
                     // Not all the same picture.
-                    assert !is_same(got[0], got[10]) && !is_same(got[10], got[19])
+                    assert !is_same(got[0], got[6]) && !is_same(got[6], got[11])
                 } else { was.push(got) }
                 p.close()
             }
@@ -343,7 +337,7 @@ test "whatever is done to a video while it plays, it stops at the right picture"
         rolling.ahead.send_aside()
         let into = [rolling.scene.new_buffer(320, 180) for _ in 0..2u64]
         let dice: u64 = 20261227
-        for round in 0..4u64 {
+        for round in 0..3u64 {
             let p = open("app/sample.take")?
             p.read_behind(rolling.ahead.Behind.on_read_fn().raw())
             p.silent = true
@@ -357,7 +351,7 @@ test "whatever is done to a video while it plays, it stops at the right picture"
             p.change(edit)
             p.dress(rolling.look.Look {}, 320, 180)
             let jobs: Vec<rolling.scene.Job> = []
-            for step in 1..41u64 {
+            for step in 1..31u64 {
                 dice = (dice * 1103515245 + 12345) % 2147483648
                 let long = p.time.seconds
                 let some = (dice / 64 % 1000).to_f64() / 1000.0

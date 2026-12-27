@@ -32,6 +32,8 @@ a token, and `blood test --replay TOKEN` runs that same case again.
 | What a camera step takes | `prove_looks_tests` | Every hundredth part of each range, and just past both ends: 1,563 | All of the range is taken, and nothing past it |
 | Looks, camera paths, times, colours | `prove_looks_tests` | Random | What is written reads back the same |
 | Update addresses and answers | `prove_updates_tests` | Random | Only something newer, whole and from a safe address is offered |
+| From a recording to its video | `flows_tests` | One copy of the sample, for real | A recording that is cut and labelled gives a video with a picture for every moment, which shows what the Studio draws then, with its narration and subtitles in time. A stopped or failed one leaves the last video as it was. Every kind of file is made and opens |
+| The Studio and a command at once | `together_tests` | One copy of the sample, for real | What each changed is kept, in the window and in the files |
 
 ## What goes over the picture
 
@@ -54,8 +56,10 @@ a token, and `blood test --replay TOKEN` runs that same case again.
 Mistakes were put into a copy of the real code, one at a time, to see whether anything noticed. Four
 of the first nineteen went unnoticed, so those checks were made stricter, and they now catch them.
 Of the first 30, two still got past: how fast the pointer fades, and the shortest time
-`for` takes on a camera path. Both now have a check of their own. All 35 mistakes planted so far are
+`for` takes on a camera path. Both now have a check of their own. All 35 mistakes planted then were
 caught.
+When the tests were cut from 703 to 385, the ones that still fit the code were planted again beside new ones, 57 in all.
+55 are caught. Left are a second guard on a file that is already taken away, and a limit in dragging that no test gets to.
 `.build/tools/mine/mutate.py` does this. Some files also hold planted mistakes that run every time.
 
 ## Bugs this found, all fixed
@@ -93,7 +97,7 @@ happening. Pulling a disk out while a video was being made gave a plain error bo
   hidden 2x display. These are only tested.
 - **The app while it films**: the order of its programs is proved, not its timing on a busy Mac.
 - **The pixels**: where things go is checked, but not what the graphics card draws there.
-- **Making the video file**, and the voices and the timing they give.
+- **The voices**, and the timing they give.
 - **The Studio's buttons and panels**, beyond the timeline, undo and gliding.
 - **Fetching and unpacking a real update.** The trade of the two apps was run on a real disk.
 - **Larger sizes.** Nothing suggests that ten clips behave differently from four, but only the random

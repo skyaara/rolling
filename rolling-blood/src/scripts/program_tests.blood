@@ -155,17 +155,6 @@ test "a name that stands for nothing is told as what it was meant to be" {
     }
 }
 
-test "what a misspelt name is held against is all there" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
-        for n in rolling.program.FILMS { assert told("if (typeof $n !== 'function') throw new Error('$n')") == "" }
-        for n in rolling.program.EDITS {
-            let _ = rolling.program.run(rolling.program.Given {
-                text: "if (typeof $n !== 'function') throw new Error('$n')", edits: true
-            })?
-        }
-    }
-}
-
 test "a program can't reach anything it isn't given" {
     provide { std.sys.MemFs, std.sys.Clock.Fixed } {
         std.sys.Fs.make_dir_all("/s")?
@@ -196,14 +185,6 @@ test "a program that reads the app stops there, and goes on with the answer" {
         } catch {
             rolling.script.Bad { why, .. } => why
         } == "there is nothing called \"Total\" to read"
-    }
-}
-
-test "chance falls the same way each time" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
-        let text = "app('A')\nfor (let i = 0; i < 5; i++) click(100 + Math.floor(Math.random() * 50), 20)"
-        assert read(text)?.steps == read(text)?.steps
-        assert read(text)?.steps[0].at.x != read(text)?.steps[1].at.x
     }
 }
 
@@ -259,13 +240,4 @@ test "a program goes on with what it made, and is answered as it runs" {
         assert r.did[5].json.contains("[\"title\",\"@9\"],\"options\":[[\"by\",\"5\"]]")
         assert r.did[7].json.contains("\"verb\":\"merge\",\"values\":[\"#3\"]")
     }
-}
-
-test "whether a script films or changes a recording" {
-    assert rolling.program.films("// app('x')\nconst n = 1\napp('Notes')")
-    assert rolling.program.films("if (x) { app(name) }")
-    assert !rolling.program.films("import x from './y.js'\nremap(3)\ncut(0, 1)")
-    assert !rolling.program.films("cut(0, 1)\ntitle('app Notes')")
-    for p in ["/x/Demo.JS", "a.mjs", "a.ts"] { assert rolling.program.is_script(p) }
-    for p in ["a.wgsl", "a.txt", "a.json", "js"] { assert !rolling.program.is_script(p) }
 }

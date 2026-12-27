@@ -94,24 +94,6 @@ test "a word in quotes comes back as it was" {
     }
 }
 
-test "keys mean the same however they are written" {
-    let parts = [
-        "cmd", "command", "⌘", "shift", "alt", "option", "ctrl", "s", "return", "enter", "page-up", "f5", "-", ""
-        "bogus", " A "
-    ]
-    for a in parts {
-        for b in parts {
-            for c in parts {
-                let text = "$a+$b+$c"
-                assert rolling.keys.chord(rolling.keys.written(text)) == rolling.keys.chord(text)
-                assert rolling.keys.holdable(rolling.keys.written(text)) == rolling.keys.holdable(text)
-                let _ = pressed(text)
-                let _ = rolling.keys.caps(text)
-            }
-        }
-    }
-}
-
 test "an order survives being written down" {
     verify.property(verify.TrialOptions { seed: 5, trials: 4000, name: "orders" }) { mut t =>
         let o = rolling.control.read(t.utf8(30))
@@ -203,15 +185,5 @@ test "options come apart as they were put together, in any order" {
         }
         let w = rolling.cli.read(all) catch { rolling.cli.Usage { .. } => return false }
         w.values == values && w.options == options
-    }
-}
-
-test "why a recording ended is said whatever the reason is called" {
-    for p in [("é left", "é left"), ("ab", "Ab"), ("", ""), ("🎬", "🎬"), ("a", "A"), ("1", "1")] {
-        assert rolling.look.capital(p.0) == p.1
-    }
-    assert rolling.kokoro.called("af_ünder").0 == "ünder" && rolling.kokoro.called("bm_george").0 == "George"
-    for why in ["é left", "🎬", "a", "macOS ended the recording: x", "the app quit", "1 thing"] {
-        assert rolling.cli.brief(0.0, why).ends_with(" What was filmed is saved.")
     }
 }

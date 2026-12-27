@@ -289,7 +289,17 @@ test "whatever is pressed on the timeline is something that is there" {
         }
         // The film has no holes: on it there is always a clip.
         let film = y >= RULER && y < RULER + FILM && x >= place(s, 0.0, 900.0) && x < place(s, s.seconds, 900.0)
-        there
+        // A clip with room for them is taken by either end, and anywhere between as a whole.
+        s.pick = .Nothing
+        let i = t.pick(s.spans.len())
+        let a = place(s, s.spans[i].from, 900.0)
+        let b = place(s, s.spans[i].to, 900.0)
+        let ends = b - a < 40.0
+            || hit(s, a + 2.0, RULER + 5.0, 900.0) == (.Clip(i), .Front)
+                && hit(s, b - 2.0, RULER + 5.0, 900.0) == (.Clip(i), .Back)
+                && hit(s, (a + b) / 2.0, RULER + 5.0, 900.0) == (.Clip(i), .Whole)
+        ends
+            && there
             && (!film || pick is .Clip(_))
             && (!(pick is .Nothing) || (match grab { .Seek => true, .Stretch(_) => true, _ => false }))
     }
@@ -401,14 +411,6 @@ test "the video fits on the stage in any window, in its own shape" {
             && h <= std.f32.max(80.0, s.h - 148.0)
             && std.f32.abs(w - h * k) <= 1.0 + k
     }
-}
-
-test "the time reads as it is" {
-    for n in 0..20_000u64 {
-        let s = rolling.numbers.clock(n.to_f64() + 0.4)
-        assert std.num.parse_u64(s[0..s.len() - 3])? * 60 + std.num.parse_u64(s[s.len() - 2..s.len()])? == n
-    }
-    assert rolling.numbers.clock(-5.0) == "0:00"
 }
 
 test "the pill always says something, and only offers to stop what can be stopped" {

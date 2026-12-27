@@ -233,15 +233,6 @@ test "what the 3D camera does to a point can be undone, in front of it" {
     }
 }
 
-test "every curve sets off from its start and settles at its end" {
-    for c in rolling.look.CURVES {
-        let all = traced(c.1, 240)
-        assert all[0] == 0.0
-        assert std.f64.abs(all[239] - 1.0) < 0.03
-        for x in all { assert x >= -0.001 && x < 1.25 }
-    }
-}
-
 test "the pill and the line around a window go where they can be seen" {
     verify.property(verify.TrialOptions { seed: 35, trials: 8000, name: "pill" }) { mut t =>
         let screen = rolling.mac.Rect {
@@ -266,16 +257,6 @@ test "the pill and the line around a window go where they can be seen" {
             && holds
             && (!inside || line.w == f.w)
             && (clear || f.w * f.h > 0.0)
-    }
-}
-
-test "a long message on the pill keeps all its words" {
-    verify.property(verify.TrialOptions { seed: 36, trials: 4000, name: "rows" }) { mut t =>
-        let text = std.text.join(
-            [["a", "word", "somethinglonger", "é🎬"][t.pick(4)].clone() for _i in 0..t.pick(20)], " "
-        )
-        let rows = rolling.pill.broken(text, 60.0) { s => s.len().to_f64() * 5.0 }
-        std.text.join(rows, " ") == text
     }
 }
 

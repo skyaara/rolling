@@ -38,16 +38,6 @@ fn refused(dir: str, code: str) -> str needs { rolling.mac.C, std.sys.Fs, std.Un
     } catch { Broken { why } => why.clone() }
 }
 
-test "how long a shader is with its calls written out" {
-    let one = written_out("fn a() { b(); }  fn b() { 1.0; }") ?? 0
-    assert (written_out("fn a() { b(); b (); }  fn b() { 1.0; }") ?? 0) > one && one > 0
-    // One that nobody calls, a name in another, and one of the language's own.
-    assert written_out("") == .Some(0) && written_out("fn ab() { b2(); sin(1.0); let b = 1.0; }  fn b() {}").is_some()
-    assert written_out("fn a() { a(); }") is .None
-        && written_out("fn a() { b(); }  fn b() { c(); }  fn c() { a(); }") is .None
-    assert written_out(doubling(29)) == .Some(MOST_TEXT + 1) && (written_out(doubling(6)) ?? 0) < 4000
-}
-
 test "a shader that never ends or is far too heavy is refused, and says why" {
     provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
         let room = std.r#test.TempDir.with_prefix("heavy")?

@@ -2,9 +2,6 @@
 /// so what shows at a moment is the newest one that had started by then.
 namespace rolling.reel
 
-@derive(Show)
-pub struct Unreadable { pub why: str }
-
 pub struct Reel {
     asset: rolling.mac.Obj
     /// When each picture starts, in order.
@@ -79,128 +76,6 @@ pub struct Reel {
     pub turned: i32
 }
 
-/// What is handed to the queue, by its place in the memory they share. What to read, how the pictures should come
-/// out, and from when. Until when, for a hop, which wants only the pictures up to there; 0 for reading on. Then what
-/// tells that it is done, and the reader with its output, which a hop is given to use again when there is one. At
-/// last how many pictures there are, and those.
-const ASSET: u64 = 0
-const SETTINGS: u64 = 8
-const FROM: u64 = 16
-const UNTIL: u64 = 24
-const FLAG: u64 = 32
-const READER: u64 = 40
-const OUTPUT: u64 = 48
-const COUNT: u64 = 56
-const PICTURES: u64 = 64
-const TASK: u64 = 112
-const BEFORE: u64 = 120
-const BYTES: u64 = 128
-
-/// What the queue is to do: start a reader or send it somewhere, read on with one that is under way, or be done with
-/// one. For a reader that is to read on, `BEFORE` is how many pictures it is to come with, one at least. Reading on,
-/// `COUNT` is how many are wanted, and each is told of as it comes. To be done with one,
-/// `BEFORE` is where the last of its pictures were put, or 0, and `COUNT` how many of those were taken.
-const START: u64 = 0
-const READ_ON: u64 = 1
-const BE_DONE: u64 = 2
-
-/// Does what takes long: starts a reader and unpacks its first pictures, or sends one somewhere else. Runs on the
-/// queue. What can't be read is left out, and why is said when its pictures are needed.
-@c_fn("rolling_read_ahead")
-pub fn on_read(at: u64) {
-    provide { std.Unsafe, rolling.mac.C } {
-        let pool = rolling.mac.C.pool_push()
-        let task = rolling.mac.peek<u64>(at + TASK)
-        if task == READ_ON { read_on(at) } else if task == BE_DONE { be_done(at) } else { fetch(at) }
-        rolling.mac.C.pool_pop(pool)
-        // The others have told of all they did, and their memory may be gone by now.
-        if task == START { let _ = rolling.mac.C.sem_signal(rolling.mac.peek<rolling.mac.Obj>(at + FLAG)) }
-    }
-}
-
-/// Unpacks the next few pictures, and tells of each. One that is missing says there are no more.
-fn read_on(at: u64) needs { rolling.mac.C, std.Unsafe } {
-    let flag = rolling.mac.peek<rolling.mac.Obj>(at + FLAG)
-    let output = rolling.mac.peek<rolling.mac.Obj>(at + OUTPUT)
-    let most = rolling.mac.peek<u64>(at + COUNT)
-    for i in 0..most {
-        let s = next(output)
-        while s.raw != 0 && rolling.mac.C.sample_image(s).raw == 0 {
-            rolling.mac.C.cf_release(s)
-            s = next(output)
-        }
-        rolling.mac.poke<rolling.mac.Obj>(at + PICTURES + i * 8, s)
-        // After the last of these the memory is no longer this queue's.
-        let _ = rolling.mac.C.sem_signal(flag)
-        if s.raw == 0 { return }
-    }
-}
-
-/// Lets go of a reader and of what it had read that nobody took.
-fn be_done(at: u64) needs { rolling.mac.C, std.Unsafe } {
-    let before = rolling.mac.peek<u64>(at + BEFORE)
-    if before != 0 {
-        for i in rolling.mac.peek<u64>(at + COUNT)..rolling.mac.peek<u64>(before + COUNT) {
-            let s = rolling.mac.peek<rolling.mac.Obj>(before + PICTURES + i * 8)
-            if s.raw != 0 { rolling.mac.C.cf_release(s) }
-        }
-        rolling.mac.C.release(rolling.mac.peek<rolling.mac.Obj>(before + FLAG))
-        rolling.mac.C.free(before)
-    }
-    end(rolling.mac.peek<rolling.mac.Obj>(at + READER), rolling.mac.peek<rolling.mac.Obj>(at + OUTPUT))
-    rolling.mac.C.free(at)
-}
-
-fn fetch(at: u64) needs { rolling.mac.C, std.Unsafe } {
-    let until = rolling.mac.peek<f64>(at + UNTIL)
-    let from = rolling.mac.peek<f64>(at + FROM)
-    let r = rolling.mac.peek<rolling.mac.Obj>(at + READER)
-    let output = rolling.mac.peek<rolling.mac.Obj>(at + OUTPUT)
-    // Not one that macOS has stopped since, as it does when the Mac sleeps.
-    if r.raw != 0 && rolling.mac.C.get_i64(r, rolling.mac.C.sel(c"status")) != 1 {
-        end(r, output)
-        r = rolling.mac.NIL
-        rolling.mac.poke<rolling.mac.Obj>(at + READER, r)
-    }
-    let long = if until > 0.0 { until - from + 0.001 } else { 0.0 }
-    if r.raw == 0 {
-        try {
-            let made = reader(
-                rolling.mac.peek<rolling.mac.Obj>(at + ASSET),
-                rolling.mac.peek<rolling.mac.Obj>(at + SETTINGS),
-                from,
-                long,
-            )?
-            output = made.1
-            rolling.mac.poke<rolling.mac.Obj>(at + READER, made.0)
-            rolling.mac.poke<rolling.mac.Obj>(at + OUTPUT, output)
-        } catch { Unreadable { .. } => return }
-    } else {
-        let where_to = rolling.mac.C.boxed_span(
-            rolling.mac.C.class(c"NSValue"), rolling.mac.C.sel(c"valueWithCMTimeRange:"), span(from, long)
-        )
-        let _ = rolling.mac.C.with(
-            output,
-            rolling.mac.C.sel(c"resetForReadingTimeRanges:"),
-            rolling.mac.C.with(rolling.mac.C.class(c"NSArray"), rolling.mac.C.sel(c"arrayWithObject:"), where_to),
-        )
-    }
-    // It can only be sent somewhere else once all it was sent for has been read.
-    let n: u64 = 0
-    loop {
-        let s = next(output)
-        if s.raw == 0 { break }
-        if n == BACK || rolling.mac.C.sample_image(s).raw == 0 || until > 0.0 && started(s) > until + 0.0005 {
-            rolling.mac.C.cf_release(s)
-            continue
-        }
-        rolling.mac.poke<rolling.mac.Obj>(at + PICTURES + n * 8, s)
-        n += 1
-        if until <= 0.0 && n >= rolling.mac.peek<u64>(at + BEFORE) { break }
-    }
-    rolling.mac.poke<u64>(at + COUNT, n)
-}
-
 /// Reading this many pictures forward is quicker than starting again from a key frame.
 const STRIDE: u64 = 45
 /// The same while it hops about.
@@ -216,9 +91,6 @@ const GRACE: f64 = 1.0
 /// thousand times both let go of the same thing, and the whole app goes down. When none has rested, one is started.
 const REST: f64 = 0.15
 const RESTING: u64 = 5
-/// How many are kept for going back a little at a time. To read any of them, the ones since the last
-/// whole picture are read as well, so a few at once take no longer than one.
-const BACK: u64 = 6
 /// How many pictures are unpacked ahead while playing, and how many of them at once at most: that is how many there is
 /// room for at `PICTURES`. They see it through moments when the Mac is busy, and each takes as much memory as the
 /// recording is large.
@@ -229,74 +101,6 @@ const EARLY: u64 = 4
 /// How many seconds one that is due may be missing. Then the newest there is does instead, and the video goes on.
 /// Waiting for it, and for all those before it, would hold up the window and leave the next one later still.
 const MISSING: f64 = 0.012
-
-/// The stretch of a recording from the picture at `from` on, for `long` seconds. It begins a little inside that
-/// picture, since a moment that is rounded down would begin with the end of the one before.
-fn span(from: f64, long: f64) -> rolling.mac.Span needs { rolling.mac.C } {
-    rolling.mac.Span {
-        start: rolling.mac.C.time_from(from + 0.0001, 60000), length: rolling.mac.C.time_from(long, 60000)
-    }
-}
-
-/// Reads a recording from a moment on, or only a stretch of it, after which it can be sent to another.
-fn reader(
-    asset: rolling.mac.Obj, settings: rolling.mac.Obj, from: f64, only: f64 = 0.0
-) -> (rolling.mac.Obj, rolling.mac.Obj) needs { rolling.mac.C, std.Unsafe } fails { Unreadable } {
-    let tracks = rolling.mac.C.with(asset, rolling.mac.C.sel(c"tracksWithMediaType:"), rolling.mac.string("vide"))
-    if rolling.mac.count(tracks) == 0 {
-        fail Unreadable { why: "The recording has no picture that can be read. Its file may be damaged." }
-    }
-    let err = rolling.mac.C.calloc(1, 8)
-    defer rolling.mac.C.free(err)
-    let r = rolling.mac.C.with_err1(
-        rolling.mac.alloc(c"AVAssetReader"), rolling.mac.C.sel(c"initWithAsset:error:"), asset, err
-    )
-    if r.raw == 0 {
-        fail Unreadable { why: rolling.mac.why(rolling.mac.peek<rolling.mac.Obj>(err), "Couldn't read the recording.") }
-    }
-    let output = rolling.mac.C.with2(
-        rolling.mac.alloc(c"AVAssetReaderTrackOutput"),
-        rolling.mac.C.sel(c"initWithTrack:outputSettings:"),
-        rolling.mac.item(tracks, 0),
-        settings,
-    )
-    rolling.mac.C.set_bool(output, rolling.mac.C.sel(c"setAlwaysCopiesSampleData:"), false)
-    if only > 0.0 { rolling.mac.C.set_bool(output, rolling.mac.C.sel(c"setSupportsRandomAccess:"), true) }
-    let _ = rolling.mac.C.with(r, rolling.mac.C.sel(c"addOutput:"), output)
-    if only > 0.0 {
-        rolling.mac.C.set_span(r, rolling.mac.C.sel(c"setTimeRange:"), span(from, only))
-    } else if from > 0.0 {
-        rolling.mac.C.set_span(r, rolling.mac.C.sel(c"setTimeRange:"), span(from, 1_000_000.0))
-    }
-    if !rolling.mac.C.get_bool(r, rolling.mac.C.sel(c"startReading")) {
-        fail Unreadable {
-            why: rolling.mac.why(rolling.mac.C.get(r, rolling.mac.C.sel(c"error")), "Couldn't read the recording.")
-        }
-    }
-    (r, output)
-}
-
-/// Stops a reader and lets it go.
-fn end(reader: rolling.mac.Obj, output: rolling.mac.Obj) needs { rolling.mac.C } {
-    let _ = rolling.mac.C.get(reader, rolling.mac.C.sel(c"cancelReading"))
-    rolling.mac.C.release(output)
-    rolling.mac.C.release(reader)
-}
-
-fn next(output: rolling.mac.Obj) -> rolling.mac.Obj needs { rolling.mac.C } {
-    rolling.mac.C.get(output, rolling.mac.C.sel(c"copyNextSampleBuffer"))
-}
-
-/// Why reading stopped, when it was not at the end: macOS drops readers as it sleeps, say.
-fn broke(reader: rolling.mac.Obj) -> str needs { rolling.mac.C, std.Unsafe } {
-    // AVAssetReaderStatusFailed
-    if rolling.mac.C.get_i64(reader, rolling.mac.C.sel(c"status")) != 3 { return "" }
-    rolling.mac.why(rolling.mac.C.get(reader, rolling.mac.C.sel(c"error")), "macOS stopped reading the recording.")
-}
-
-fn started(sample: rolling.mac.Obj) -> f64 needs { rolling.mac.C } {
-    rolling.mac.C.time_seconds(rolling.mac.C.sample_pts(sample))
-}
 
 pub fn open(path: str) -> Reel needs { rolling.mac.C, std.Unsafe } fails { Unreadable } {
     let pool = rolling.mac.C.pool_push()
@@ -316,7 +120,11 @@ pub fn open(path: str) -> Reel needs { rolling.mac.C, std.Unsafe } fails { Unrea
     let cut = broke(r)
     rolling.mac.C.release(output)
     rolling.mac.C.release(r)
-    if !cut.is_empty() { fail Unreadable { why: cut } }
+    if !cut.is_empty() {
+        fail Unreadable {
+            why: "The recording couldn't be read to its end. Its file may be damaged or only partly there. macOS says: $cut"
+        }
+    }
     if starts.is_empty() { fail Unreadable { why: "The recording is empty." } }
     // They are stored in the order they are unpacked in, where one can come before those it follows.
     starts.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
@@ -636,8 +444,7 @@ fn Reel.take_over(mut r: Reel) needs { rolling.mac.C, std.Unsafe } {
     r.output = r.spare_output
     r.now = r.spare_first
     r.at = r.spare_at
-    r.ready = r.spare_more.clone()
-    r.spare_more.clear()
+    r.ready = std.mem.take(mut r.spare_more)
     r.spare = rolling.mac.NIL
     r.spare_first = rolling.mac.NIL
 }
@@ -888,207 +695,4 @@ pub fn Reel.close(mut r: Reel) needs { rolling.mac.C, std.Unsafe } {
     r.drop_caught()
     r.keep_resting(0)
     rolling.mac.C.release(r.asset)
-}
-
-/// Every picture a take's video can need: its recording, and what was put in beside it.
-pub struct Shelf {
-    dir: str
-    film: Reel
-    movies: Vec<(str, Reel)>
-    /// The movies `welcome` has tried to open.
-    welcomed: Vec<str> = []
-    /// Pictures, which stay in memory.
-    stills: Vec<(str, rolling.mac.Obj)>
-    /// The pictures given out that something may still be drawn from. macOS reads later ones into the same
-    /// memory as soon as nobody has hold of them, and an image made from one doesn't count as holding it.
-    lent: rolling.mac.Obj = rolling.mac.NIL
-    /// What starts readers behind the window's back, or 0. See `Reel.work`.
-    work: u64 = 0
-}
-
-/// Has readers started on a queue from now on, by `on_read_fn`.
-pub fn Shelf.read_behind(mut s: Shelf, work: u64) {
-    s.work = work
-    s.film.work = work
-    for m in mut s.movies { m.1.work = work }
-}
-
-fn Shelf.lend(mut s: Shelf, picture: rolling.mac.Obj) needs { rolling.mac.C } {
-    if s.lent.raw == 0 { s.lent = rolling.mac.make(c"NSMutableArray") }
-    let _ = rolling.mac.C.with(s.lent, rolling.mac.C.sel(c"addObject:"), picture)
-}
-
-/// The recorded pictures given out since the last time, to let go of once what was drawn from them is finished.
-pub fn Shelf.lending(mut s: Shelf) -> rolling.mac.Obj {
-    let all = s.lent
-    s.lent = rolling.mac.NIL
-    all
-}
-
-pub fn shelf(dir: str) -> Shelf needs { rolling.mac.C, std.Unsafe } fails { Unreadable } {
-    let film = open(rolling.take.movie(dir))?
-    // Rolling's own recordings have nothing see-through in them.
-    film.stored = true
-    Shelf { dir: dir.clone(), film, movies: [], stills: [] }
-}
-
-/// The recording's picture at a moment. It stays valid until the next call.
-pub fn Shelf.frame(mut s: Shelf, t: f64) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } fails { Unreadable } {
-    let picture = s.film.picture(t)?
-    s.lend(picture)
-    picture
-}
-
-/// The recording's picture at a moment will be wanted soon.
-pub fn Shelf.expect(mut s: Shelf, t: f64) needs { rolling.mac.C, std.Unsafe } { s.film.expect(t) }
-
-/// Whether what it is asked for next may be anywhere, rather than what comes after.
-pub fn Shelf.hop(mut s: Shelf, on: bool) {
-    s.film.hops = on
-    for m in mut s.movies { m.1.hops = on }
-}
-
-/// Has the recording ready to go on from the picture that is shown.
-pub fn Shelf.settle(mut s: Shelf) needs { rolling.mac.C, std.Unsafe } { s.film.settle() }
-
-/// Whether anything given out since the last time was from a little before what was asked for. See `Reel.picture`.
-pub fn Shelf.fell_short(mut s: Shelf) -> bool {
-    let some = s.film.short
-    s.film.short = false
-    for m in mut s.movies {
-        if m.1.short { some = true }
-        m.1.short = false
-    }
-    some
-}
-
-/// Which of the recording's pictures that was.
-pub fn Shelf.number(s: Shelf) -> u64 { s.film.back }
-
-/// Which of the movies a file is, opening it the first time. That takes longer than a frame may.
-fn Shelf.movie(mut s: Shelf, file: str) -> u64 needs { rolling.mac.C, std.Unsafe } fails { Unreadable } {
-    for i in 0..s.movies.len() { if s.movies[i].0 == file { return i } }
-    // One laid on top goes by its file and a number, so as to be read apart from any other of that file.
-    let own = file[0..file.find("#") ?? file.len()].clone()
-    let r = open(std.path.join(s.dir, own)) catch {
-        Unreadable { .. } => fail Unreadable { why: "Couldn't open $own, which was put in this video." }
-    }
-    r.work = s.work
-    s.movies.push((file.clone(), move r))
-    s.movies.len() - 1
-}
-
-/// Opens one of the movies in these clips that isn't open yet, so that playing doesn't stop for it.
-pub fn Shelf.welcome(mut s: Shelf, clips: Vec<rolling.edit.Clip>) needs { rolling.mac.C, std.Unsafe } {
-    for c in clips {
-        if !(c.kind is .Video) || s.welcomed.contains(c.file) { continue }
-        s.welcomed.push(c.file.clone())
-        // What can't be opened is said when it is to be shown.
-        let _ = s.movie(c.file) ?? 0
-        return
-    }
-}
-
-/// The same for the videos laid on top.
-pub fn Shelf.welcome_over(mut s: Shelf, all: Vec<rolling.edit.Overlay>) needs { rolling.mac.C, std.Unsafe } {
-    let names = rolling.edit.readers(all)
-    for k in 0..all.len() {
-        if !(all[k].kind is .Video) || s.welcomed.contains(names[k]) { continue }
-        s.welcomed.push(names[k].clone())
-        let _ = s.movie(names[k]) ?? 0
-        return
-    }
-}
-
-/// Whether one of those can be had without waiting, `t` seconds into it.
-pub fn Shelf.has_laid(
-    mut s: Shelf, name: str, t: f64, playing: bool, floor: f64 = 0.0
-) -> bool needs { rolling.mac.C, std.Unsafe } {
-    for m in mut s.movies { if m.0 == name { return m.1.is_there(t, playing, floor) } }
-    true
-}
-
-/// What one of the movies shows at a moment. Which of them it was is said when it breaks off.
-fn Shelf.shown(
-    mut s: Shelf, at: u64, t: f64
-) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } fails { Unreadable } {
-    s.movies[at].1.picture(t) catch {
-        Unreadable { .. } => {
-            let own = s.movies[at].0[0..s.movies[at].0.find("#") ?? s.movies[at].0.len()].clone()
-            fail Unreadable {
-                why: "$own, which was put in this video, can't be read any further than ${rolling.numbers.clock(t)}. The file may be damaged or only partly there: take it out, and put it in again."
-            }
-        }
-    }
-}
-
-/// What an overlay shows `t` seconds into it, with its corner at 0. The caller holds the pool.
-pub fn Shelf.laid(
-    mut s: Shelf, o: rolling.edit.Overlay, name: str, t: f64
-) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } fails { Unreadable } {
-    if o.kind is .Picture { return s.still(o.file)? }
-    let at = s.movie(name)?
-    let b = s.shown(at, t)?
-    s.lend(b)
-    rolling.image.turned(rolling.image.from_buffer(b), s.movies[at].1.turned)
-}
-
-/// Whether what a clip shows was filmed on its side, as phones do.
-pub fn Shelf.is_turned(s: Shelf, c: rolling.edit.Clip) -> bool {
-    for m in s.movies { if m.0 == c.file { return m.1.turned != 1 } }
-    false
-}
-
-/// A picture, opened the first time.
-fn Shelf.still(mut s: Shelf, file: str) -> rolling.mac.Obj needs { rolling.mac.C } fails { Unreadable } {
-    for i in s.stills { if i.0 == file { return i.1 } }
-    let i = rolling.image.upright(std.path.join(s.dir, file))
-    if i.raw == 0 { fail Unreadable { why: "Couldn't open $file, which was put in this video." } }
-    s.stills.push((file.clone(), rolling.mac.C.retain(i)))
-    i
-}
-
-/// Whether what a clip shows at `t` can be had without waiting. See `Reel.is_there`.
-pub fn Shelf.is_there(
-    mut s: Shelf, c: rolling.edit.Clip, t: f64, playing: bool, floor: f64 = 0.0
-) -> bool needs { rolling.mac.C, std.Unsafe } {
-    if c.kind is .Film { return s.film.is_there(t, playing, floor) }
-    if c.kind is .Video {
-        for m in mut s.movies {
-            if m.0 == c.file {
-                return m.1.is_there(
-                    rolling.edit.into(t), playing, if floor < t { rolling.edit.into(floor) } else { floor }
-                )
-            }
-        }
-    }
-    true
-}
-
-/// A moment of one of these clips will be wanted soon.
-pub fn Shelf.expect_of(
-    mut s: Shelf, c: rolling.edit.Clip, t: f64
-) needs { rolling.mac.C, std.Unsafe } {
-    if c.kind is .Film { s.film.expect(t) } else if c.kind is .Video {
-        for m in mut s.movies { if m.0 == c.file { m.1.expect(rolling.edit.into(t)) } }
-    }
-}
-
-/// What a clip from elsewhere shows at a moment, with its corner at 0. The caller holds the pool.
-pub fn Shelf.guest(
-    mut s: Shelf, c: rolling.edit.Clip, t: f64
-) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } fails { Unreadable } {
-    if c.kind is .Picture { return s.still(c.file)? }
-    let at = s.movie(c.file)?
-    let b = s.shown(at, rolling.edit.into(t))?
-    s.lend(b)
-    rolling.image.turned(rolling.image.from_buffer(b), s.movies[at].1.turned)
-}
-
-pub fn Shelf.close(mut s: Shelf) needs { rolling.mac.C, std.Unsafe } {
-    let lent = s.lending()
-    if lent.raw != 0 { rolling.mac.C.release(lent) }
-    s.film.close()
-    for m in mut s.movies { m.1.close() }
-    for i in s.stills { rolling.mac.C.release(i.1) }
 }

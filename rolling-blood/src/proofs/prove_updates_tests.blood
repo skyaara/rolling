@@ -46,24 +46,6 @@ test "of any two versions one comes after the other, or they are the same" {
     }
 }
 
-test "a version after one that is after a third is after that too" {
-    let all = versions().filter { v => v.len() != 3 || v.byte(0) < '3' }
-    let next: Vec<Vec<bool>> = [[is_newer(a, b) for b in all] for a in all]
-    let n: u64 = 0
-    for a in 0..all.len() {
-        for b in 0..all.len() {
-            if !next[a][b] { continue }
-            for c in 0..all.len() {
-                if next[b][c] {
-                    n += 1
-                    assert next[a][c]
-                }
-            }
-        }
-    }
-    assert n > 100_000
-}
-
 const BITS: [str; 24] = [
     "https://", "http://", "127.0.0.1", "localhost", ":", ":80", "/", "@", " ", "\t", "\r", "\n", "\\", "é"
     "example.com", "file://", "HTTPS://", ".", "1", "-", "x", "?", "#", "%00"

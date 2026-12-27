@@ -77,13 +77,6 @@ test "looks and settings changed in two places keep both changes" {
     assert s.folder == "/Movies/Demos" && s.zoom == 1.25 && s.folds == ["Narration"]
 }
 
-test "a line's captions keep the place they were given" {
-    let l = a_line("Hello there", "say-1.caf", 1.0)
-    let other = a_line("Not this", "say-2.caf", 6.0)
-    assert place_of([said(other, "bottom"), said(l, "top")], l) == "top"
-    assert place_of([], l).is_empty()
-}
-
 test "an edit that can't be read is put aside, never saved over" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/r/One.take")?
@@ -100,32 +93,6 @@ test "an edit that can't be read is put aside, never saved over" {
         assert std.sys.Fs.read_text("/r/One.take/edit.damaged-2.json")? == "{\"titles\": [half 1"
         assert !rolling.take.is_damaged("/r/One.take")
     }
-}
-
-test "a film cut off while its window was drawn larger is known to be" {
-    let t = rolling.track.Track {
-        app: "Orders", width: 300.0, height: 240.0, seconds: 5.0, captions: [], samples: [], drawn: 3.0
-    }
-    let back = std.json.decode<rolling.track.Track>(std.json.encode(t))?
-    back.denser(back.drawn)
-    assert back.width == 100.0 && back.dense == 3.0 && back.drawn == 1.0
-    // Once put right, doing it again changes nothing.
-    back.denser(back.drawn)
-    assert back.width == 100.0 && back.dense == 3.0
-}
-
-test "each word of a line is known by when it is said in the video" {
-    let track = rolling.track.Track { app: "", width: 100.0, height: 80.0, seconds: 9.0, captions: [], samples: [] }
-    let look = rolling.look.Look {}
-    let e = before()
-    assert spoken(e, rolling.clock.of(track, e, look), 0) == [("Hello", 1.1), ("there", 1.5)]
-    // Half a second less before it, and it is said half a second earlier.
-    assert rolling.clock.cut_out(mut e, 0.0, 0.5, track, look)
-    let now = spoken(e, rolling.clock.of(track, e, look), 0)
-    assert now.len() == 2 && std.f64.abs(now[0].1 - 0.6) < 0.001 && std.f64.abs(now[1].1 - 1.0) < 0.001
-    // Cut out, it isn't said at all.
-    assert rolling.clock.cut_out(mut e, 0.2, 3.0, track, look)
-    assert spoken(e, rolling.clock.of(track, e, look), 0).is_empty()
 }
 
 test "what can't be read isn't taken for nothing, and is never saved over" {

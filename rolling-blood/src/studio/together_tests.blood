@@ -1,0 +1,31 @@
+/// The Studio and a command that change one recording at the same time, on a copy of the sample.
+namespace rolling.studio
+
+test "what a command changes while something is changed in the Studio is kept, and so is that" {
+    provide { std.sys.Host, rolling.mac.C, rolling.control.Signals, rolling.follow.Pixels, std.Unsafe } {
+        let room = std.r#test.TempDir.with_prefix("together")?
+        defer room.close() ?? ()
+        let dir = "${room.path()}/One.take"
+        let s = sampled(dir, 6.0)?
+        let before = s.edit.clone()
+        // Not saved yet when the command comes.
+        s.edit.titles[0].text = "Changed in the Studio"
+        s.look.captions = !s.look.captions
+        let shown = s.look.captions
+        let w = rolling.cli.read([dir.clone(), "From a command", "--at", "8", "--for", "2"])?
+        rolling.cli.change_one("title", mut w)?
+        keep(mut s)
+        // Both are in the window, and in the files for whoever opens them next.
+        for e in [s.edit.clone(), rolling.take.edit(dir, s.player[0].track)] {
+            assert e.titles.len() == before.titles.len() + 1
+            assert e.titles.any { t => t.text == "Changed in the Studio" }
+            assert e.titles.any { t => t.text == "From a command" }
+            assert e.clips == before.clips && e.lines == before.lines
+        }
+        assert s.look.captions == shown && rolling.take.look(dir).captions == shown
+        // It is drawn like that too.
+        see(mut s, 8.5)?
+        assert s.player[0].edit.titles.any { t => t.text == "From a command" }
+        close_take(mut s)
+    }
+}

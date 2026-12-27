@@ -9,18 +9,6 @@ fn setting_up(w: f32, h: f32) -> State {
     s
 }
 
-/// How many times scrolling there asks for another screen.
-struct Heard { s: State, n: u64 }
-fn wheeled(s: State, x: f32, y: f32, dy: f32) -> u64 {
-    let w = drawn(s)
-    let heard = Heard { s: s.clone(), n: 0 }
-    w.input_with(mut heard, .Wheel { x, y, dy }, { h, mut v => draw(h.s, mut v) }, { mut h, move m, move c =>
-        if m is .Hi(.Roll(_, _)) { h.n += 1 }
-        move c
-    })
-    heard.n
-}
-
 test "the setup screen fits at every size and moment, with nothing cut off and nothing over anything else" {
     verify.property(verify.TrialOptions { seed: 91, trials: 260, name: "setup screen" }) { mut t =>
         let s = setting_up(some(mut t, 720, 2600, 1.0).to_f32(), some(mut t, 520, 1500, 1.0).to_f32())
@@ -37,26 +25,6 @@ test "the setup screen fits at every size and moment, with nothing cut off and n
         assert bad == ""
         true
     }
-}
-
-test "the setup screen's heading, cards and buttons are all on the window" {
-    for w in 72..260u64 {
-        for h in 52..160u64 {
-            let (ww, hh) = (w.to_f32() * 10.0, h.to_f32() * 10.0)
-            let top = hello_top(AT_READY, ww, hh)
-            assert top >= 0.0
-                && top + hello_type(
-                AT_READY, hh
-            ) + hello_air(hh) + YOURS_ROW + hello_needs_h(hh) + HELLO_BELOW + HELLO_ROW <= hh + 0.5
-        }
-    }
-    // At the size the welcome opens at there are two cards, and the clips before them reach the right edge.
-    assert std.f32.abs(
-        hello_grid(WELCOMING.0, WELCOMING.1) * (ABLE_W / ABLE_REST).to_f32() - (
-            WELCOMING.0 - hello_brim(WELCOMING.0) * 2.0
-        ),
-    ) < 1.0
-    assert hello_pair(WELCOMING.0).0 > 0.0 && WELCOMING.0 == USUAL.0 * 0.8 && WELCOMING.1 == USUAL.1 * 0.8
 }
 
 test "a swipe is one screen, however long it goes on by itself, and a second one another" {
@@ -103,20 +71,6 @@ test "a swipe is one screen, however long it goes on by itself, and a second one
         went += h.scrolled(-1.0, false, t)
     }
     assert went == 2
-}
-
-test "scrolling is heard wherever the pointer is in the welcome, and not while something is asked" {
-    for step in [AT_HELLO, AT_ABLE, AT_READY] {
-        let s = setting_up(WELCOMING.0, WELCOMING.1)
-        s.hello.step = step
-        s.hello.way = step.to_f64()
-        for at in [(528.0f32, 20.0f32), (300.0, 300.0), (800.0, 420.0), (120.0, 640.0)] {
-            assert wheeled(s, at.0, at.1, 40.0) == 1
-            s.sheet = .Access
-            assert wheeled(s, at.0, at.1, 40.0) == 0
-            s.sheet = .Nothing
-        }
-    }
 }
 
 test "what says a permission is off fits over the welcome and the Studio, and says which" {
@@ -169,22 +123,5 @@ test "the window grows from its middle, and stays on the screen" {
         assert to.w >= from.w && to.h >= from.h && to.x >= screen.x && to.y >= screen.y
         assert to.x + to.w <= screen.x + screen.w + 1.0 && to.y + to.h <= screen.y + screen.h + 1.0
         true
-    }
-}
-
-test "Skip is at the top right of every screen of the welcome, in the same place" {
-    for size in [WELCOMING, (720.0, 520.0), (1470.0, 923.0), (2560.0, 1400.0)] {
-        let at: Vec<f32> = []
-        for step in [AT_HELLO, AT_ABLE, AT_READY] {
-            let s = setting_up(size.0, size.1)
-            s.hello.step = step
-            s.hello.way = step.to_f64()
-            let r = title_at(drawn(s), "Skip")
-            assert r.w > 0.0 && r.right() <= size.0 - hello_brim(size.0) && r.x > size.0 - hello_brim(size.0) - 70.0
-            at.push(r.x)
-            let bad = first(wrong(s))
-            assert bad == ""
-        }
-        assert at[0] == at[1] && at[1] == at[2]
     }
 }

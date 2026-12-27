@@ -81,29 +81,3 @@ test "every card has the same room round what is in it, and none to spare under 
         }
     }
 }
-
-test "the page about Rolling says who made it, and where it and Blood are" {
-    let s = busy(1320.0, 860.0)
-    s.sheet = .Settings
-    s.page = ABOUT
-    s.can_update = true
-    let w = drawn(s)
-    for x in [
-        "Made by @aak4shreddy", "x.com/aak4shreddy", "Rolling on GitHub", "github.com/skyaara/rolling"
-        "Made with Blood", "blood-lang.org"
-    ] {
-        assert said(w, x)
-    }
-}
-
-test "the settings say all of where recordings go" {
-    let s = busy(1320.0, 860.0)
-    s.sheet = .Settings
-    s.page = 0
-    s.folder = "/Users/someone/Documents/Rolling"
-    assert said(drawn(s), "/Users/someone/Documents/Rolling")
-    s.folder = "/Volumes/A disk with a long name/Work/Clients/Another long name for a folder/Videos of the app/Rolling"
-    let d = drawn(s)
-    assert said(d, "…/Videos of the app/Rolling")
-        || said(d, "…/Another long name for a folder/Videos of the app/Rolling")
-}

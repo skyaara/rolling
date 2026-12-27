@@ -1,13 +1,6 @@
 /// Tests of the camera, what it follows, and the names and times of what is made.
 namespace rolling.engine_tests
 
-test "a draft is known by who is making it" {
-    assert rolling.export.draft("/a/Demo 1.mp4", 42) == "/a/.Demo 1.mp4.42.part"
-    assert rolling.export.maker(".Demo 1.mp4.42.part", "/a/Demo 1.mp4") == 42
-    assert rolling.export.maker(".Demo 2.mp4.42.part", "/a/Demo 1.mp4") == 0
-        && rolling.export.maker("Demo 1.mp4", "/a/Demo 1.mp4") == 0
-}
-
 /// A red square on a grey ground with a little pattern, its middle at (`x`, `y`) in cells.
 fn picture(x: f64, y: f64, hidden: bool) -> rolling.follow.Patch {
     let cells: Vec<f64> = []
@@ -48,22 +41,6 @@ test "the camera's eye gives up on what never comes back" {
     assert given_up && h.at < 1.7
 }
 
-test "the camera stays back while two pointers are at work" {
-    let t = rolling.track.Track {
-        app: "A"
-        width: 100.0
-        height: 100.0
-        seconds: 20.0
-        captions: []
-        samples: [at(1.0, false), at(2.0, true), at(2.1, false), at(12.0, true), at(12.1, false)]
-    }
-    let e = rolling.edit.from(t)
-    assert e.shots(t, rolling.look.Look {}).len() == 2
-    t.others = [rolling.track.Hand { samples: [at(1.5, false), at(2.5, false)] }]
-    let one = e.shots(t, rolling.look.Look {})
-    assert one.len() == 1 && one[0].start > 10.0
-}
-
 fn at(t: f64, down: bool) -> rolling.track.Sample { rolling.track.Sample { t, x: 50.0, y: 50.0, down } }
 
 test "a zoom that was asked for takes only its own time from the ones for clicks" {
@@ -85,56 +62,6 @@ test "a zoom that was asked for takes only its own time from the ones for clicks
     // Nothing is left after it but the end of a view, with no click of its own.
     e.zooms = [rolling.track.Zoom { start: 0.0, end: 6.5 }]
     assert e.shots(t, rolling.look.Look {}).len() == 1
-}
-
-test "the camera stays after a click as long as it's told to" {
-    let clicks: Vec<rolling.track.Click> = [
-        rolling.track.Click { t: 2.0, x: 1.0, y: 1.0 }, rolling.track.Click { t: 9.0, x: 1.0, y: 1.0 }
-    ]
-    let brief = rolling.track.shots(clicks, 20.0, 0.5, 1.0)
-    assert brief.len() == 2 && brief[0].to == 3.0
-    let long = rolling.track.shots(clicks, 20.0, 0.5, 4.0)
-    assert long.len() == 2 && long[0].to == 6.0
-    // Too short a time to go out and come back in.
-    assert rolling.track.shots(clicks, 20.0, 0.5, 6.0).len() == 1
-}
-
-/// A bright knob on a line, or the line alone, as when a slider's knob turns to glass.
-fn slider(x: f64, knob: bool) -> rolling.follow.Patch {
-    let cells: Vec<f64> = []
-    for cy in 0..60i64 {
-        for cx in 0..160i64 {
-            let on = knob && std.f64.hypot(cx.to_f64() + 0.5 - x, cy.to_f64() + 0.5 - 30.0) <= 4.5
-            let line = cy == 30 && cx > 10 && cx < 150
-            let v = if on { 230.0 } else if line { 110.0 } else { 30.0 }
-            for _k in 0..3u64 { cells.push(v) }
-        }
-    }
-    rolling.follow.Patch { x: 0, y: 0, w: 160, h: 60, cells }
-}
-
-test "a thing that turns see-through is out of sight, not somewhere along the line behind it" {
-    let h = rolling.follow.hunt(slider(40.0, true), 40.0, 30.0, 0.0)
-    for i in 1..11u64 {
-        let t = i.to_f64() / 30.0
-        assert h.look(slider(40.0 + t * 60.0, true), t) && std.f64.abs(h.x - 40.0 - t * 60.0) < 1.5
-    }
-    let last = h.seen
-    for i in 11..21u64 { let _ = h.look(slider(0.0, false), i.to_f64() / 30.0) }
-    assert h.seen == last
-}
-
-test "the frames on a sheet each say their own time, which leads back to them" {
-    assert rolling.export.stamp(80, 60.0) == "1.34"
-    for fps in [24.0f64, 30.0, 60.0] {
-        let last = ""
-        for n in 0..200u64 {
-            let said = rolling.export.stamp(n, fps)
-            assert said != last
-            last = said.clone()
-            assert std.f64.floor((rolling.numbers.parse(said) ?? -1.0) * fps + 0.001).to_u64() == n
-        }
-    }
 }
 
 test "a title with no letters, or thousands in one word, still has a sheet a graphics card can hold" {

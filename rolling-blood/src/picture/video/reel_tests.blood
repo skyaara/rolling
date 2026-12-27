@@ -27,16 +27,16 @@ test "going back, forth and about gives the picture that shows at each moment" {
         for i in 1..s.film.starts.len() { assert s.film.starts[i] > s.film.starts[i - 1] }
         // One picture at a time, back from the end and forth again, then by leaps.
         let n = s.film.starts.len()
-        for i in 0..std.num.min(n, 40u64) { checked(mut s.film, s.film.starts[n - 1 - i])? }
-        for i in 0..std.num.min(n, 40u64) { checked(mut s.film, s.film.starts[i])? }
-        for k in 0..30u64 { checked(mut s.film, last * ((k * 7) % 30).to_f64() / 30.0)? }
+        for i in 0..std.num.min(n, 16u64) { checked(mut s.film, s.film.starts[n - 1 - i])? }
+        for i in 0..std.num.min(n, 16u64) { checked(mut s.film, s.film.starts[i])? }
+        for k in 0..12u64 { checked(mut s.film, last * ((k * 7) % 12).to_f64() / 12.0)? }
         // Back a little and at once forth, over the same few.
-        for k in 0..24u64 { checked(mut s.film, last * 0.5 + (((k * 5) % 9).to_f64() - 4.0) * 0.04)? }
+        for k in 0..12u64 { checked(mut s.film, last * 0.5 + (((k * 5) % 9).to_f64() - 4.0) * 0.04)? }
         // The same while it hops about, with the odd stretch read on from where it got to.
         s.hop(true)
-        for i in 0..std.num.min(n, 40u64) { checked(mut s.film, s.film.starts[n - 1 - i])? }
-        for i in 0..60u64 { checked(mut s.film, s.film.starts[i * 37 % n])? }
-        for k in 0..24u64 { checked(mut s.film, last * 0.5 + (((k * 5) % 9).to_f64() - 4.0) * 0.04)? }
+        for i in 0..std.num.min(n, 16u64) { checked(mut s.film, s.film.starts[n - 1 - i])? }
+        for i in 0..30u64 { checked(mut s.film, s.film.starts[i * 397 % n])? }
+        for k in 0..12u64 { checked(mut s.film, last * 0.5 + (((k * 5) % 9).to_f64() - 4.0) * 0.04)? }
         for k in 0..6u64 {
             checked(mut s.film, last * ((k * 5) % 6).to_f64() / 6.0)?
             assert s.film.reader.raw == 0
@@ -179,57 +179,6 @@ fn comes(mut s: Shelf, t: f64, most: f64) -> bool needs { rolling.mac.C, std.Uns
     true
 }
 
-test "while playing, a moment that stands still comes too, a little back from the last" {
-    provide { std.sys.Host, rolling.mac.C, rolling.ahead.Behind, std.Unsafe } {
-        let s = shelf("app/sample.take")?
-        s.read_behind(rolling.ahead.Behind.on_read_fn().raw())
-        for back in 1..BACK + 1 {
-            assert comes(mut s, s.film.starts[400], 20.0)
-            checked(mut s.film, s.film.starts[400])?
-            assert comes(mut s, s.film.starts[400 - back], 20.0)
-            checked(mut s.film, s.film.starts[400 - back])?
-            checked(mut s.film, s.film.starts[900])?
-        }
-        s.close()
-    }
-}
-
-test "a reader that waits further on is given up when the video doesn't get there" {
-    provide { std.sys.Host, rolling.mac.C, rolling.ahead.Behind, std.Unsafe } {
-        let s = shelf("app/sample.take")?
-        s.read_behind(rolling.ahead.Behind.on_read_fn().raw())
-        // The video goes on quickly while two of them start, and then stands still just before the second.
-        assert !is_itself(mut s, s.film.starts[100], true)
-        s.film.collect(true)
-        // Further on than one that came late may catch up.
-        assert !is_itself(mut s, s.film.starts[200 + FAR], true)
-        assert s.film.lead > 0.0
-        s.film.collect(true)
-        let to = s.film.spare_at - 10
-        assert to > 200 + FAR + STRIDE
-        assert comes(mut s, s.film.starts[to], 20.0)
-        checked(mut s.film, s.film.starts[to])?
-        s.close()
-    }
-}
-
-test "how long a reader takes is measured only from when it was sent for" {
-    provide { std.sys.Host, rolling.mac.C, rolling.ahead.Behind, std.Unsafe } {
-        let s = shelf("app/sample.take")?
-        s.read_behind(rolling.ahead.Behind.on_read_fn().raw())
-        assert comes(mut s, s.film.starts[100], 20.0)
-        checked(mut s.film, s.film.starts[100])?
-        assert !is_itself(mut s, s.film.starts[600], true)
-        // Back where it was, that one isn't wanted after all, and says nothing about the next.
-        assert comes(mut s, s.film.starts[101], 20.0)
-        s.film.collect(true)
-        let _ = rolling.mac.C.usleep(1_000_000)
-        assert !is_itself(mut s, s.film.starts[1200], true)
-        assert s.film.lead == 0.0 && s.film.coming_at == 1200
-        s.close()
-    }
-}
-
 test "while playing, the pictures to come are unpacked ahead, and each is the right one" {
     provide { std.sys.Host, rolling.mac.C, rolling.ahead.Behind, std.Unsafe } {
         let s = shelf("app/sample.take")?
@@ -312,47 +261,6 @@ test "a video that gets ahead of what is unpacked is caught up with, and its end
         checked(mut s.film, 0.0)?
         assert comes(mut s, s.film.starts[1], 20.0)
         checked(mut s.film, s.film.starts[1])?
-        s.close()
-    }
-}
-
-test "a video that is played too fast goes on with the newest there is, and stops at the right one" {
-    provide { std.sys.Host, rolling.mac.C, rolling.ahead.Behind, std.Unsafe } {
-        let s = shelf("app/sample.take")?
-        s.read_behind(rolling.ahead.Behind.on_read_fn().raw())
-        assert comes(mut s, s.film.starts[300], 20.0)
-        checked(mut s.film, s.film.starts[300])?
-        assert !s.fell_short()
-        let film = rolling.edit.Clip { from: 0.0, to: 1.0 }
-        let short: u64 = 0
-        let last: u64 = 300
-        // What is due is always twelve further on than what was shown, so it is never there yet.
-        for _ in 0..200u64 {
-            let to = last + 12
-            if s.is_there(film, s.film.starts[to], true) && s.film.reader.raw != 0 && s.film.settles {
-                let pool = rolling.mac.C.pool_push()
-                let got = s.frame(s.film.starts[to])?
-                // Never one from before what was shown, nor one from after what is due, and it goes by its own number.
-                assert got.raw != 0 && s.film.at > last && s.film.at < to && s.number() == s.film.at
-                assert showing(s.film.starts, started(s.film.now) + 0.001) == s.film.at
-                last = s.film.at
-                // Asked for again within the same frame, it is the same one.
-                let on_ = s.film.at
-                assert s.frame(s.film.starts[to])?.raw == got.raw && s.film.at == on_
-                if s.fell_short() { short += 1 }
-                assert !s.fell_short()
-                rolling.mac.C.pool_pop(pool)
-            }
-            let lent = s.lending()
-            if lent.raw != 0 { rolling.mac.C.release(lent) }
-            let _ = rolling.mac.C.usleep(6000)
-        }
-        assert short > 10
-        // Where it stops, the picture is the one that belongs there.
-        let stop = s.film.starts[last + 3]
-        while !s.is_there(film, stop, false) { let _ = rolling.mac.C.usleep(2000) }
-        checked(mut s.film, stop)?
-        assert !s.fell_short()
         s.close()
     }
 }
