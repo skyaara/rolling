@@ -244,31 +244,33 @@ test "a place on the timeline is a moment, both ways, and always one in the vide
 }
 
 test "however it is swiped and pinched, the timeline comes to rest showing part of the video" {
-    verify.property(verify.TrialOptions { seed: 54, trials: 3000, name: "glide" }) { mut t =>
-        let (s, _c) = a_state(mut t)
-        for _i in 0..t.pick(8) {
-            swipe(
-                mut s,
-                some(mut t, -3000, 3000, 1.0).to_f32(),
-                some(mut t, -3000, 3000, 1.0).to_f32(),
-                some(mut t, 0, 900, 1.0).to_f32(),
-                900.0,
-                t.bool(),
-            )
-            s.was = s.now
-            s.now += some(mut t, 0, 100, 1000.0)
-            let _ = glide(mut s)
-            if !(s.close >= 1.0 && s.close <= CLOSEST) || !(s.view_long > 0.0) { return false }
+    provide { std.Unsafe, rolling.mac.C, std.sys.Host } {
+        verify.property(verify.TrialOptions { seed: 54, trials: 3000, name: "glide" }) { mut t =>
+            let (s, _c) = a_state(mut t)
+            for _i in 0..t.pick(8) {
+                swipe(
+                    mut s,
+                    some(mut t, -3000, 3000, 1.0).to_f32(),
+                    some(mut t, -3000, 3000, 1.0).to_f32(),
+                    some(mut t, 0, 900, 1.0).to_f32(),
+                    900.0,
+                    t.bool(),
+                )
+                s.was = s.now
+                s.now += some(mut t, 0, 100, 1000.0)
+                let _ = glide(mut s)
+                if !(s.close >= 1.0 && s.close <= CLOSEST) || !(s.view_long > 0.0) { return false }
+            }
+            let n: u64 = 0
+            loop {
+                s.was = s.now
+                s.now += 1.0 / 60.0
+                n += 1
+                if !glide(mut s) { break }
+                if n > 600 { return false }
+            }
+            s.view_from >= 0.0 && s.view_from + s.view_long <= std.f64.max(0.1, s.seconds) + 0.001
         }
-        let n: u64 = 0
-        loop {
-            s.was = s.now
-            s.now += 1.0 / 60.0
-            n += 1
-            if !glide(mut s) { break }
-            if n > 600 { return false }
-        }
-        s.view_from >= 0.0 && s.view_from + s.view_long <= std.f64.max(0.1, s.seconds) + 0.001
     }
 }
 

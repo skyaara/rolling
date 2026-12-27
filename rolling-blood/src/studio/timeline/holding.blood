@@ -200,9 +200,16 @@ fn drop_place(s: State, i: u64, t: f64) -> u64 {
     n
 }
 
+/// Another app came to the front while something was held. The needle stays held for as long as the button is
+/// down, and whatever else was held is let go where it is.
+fn broken_off(mut s: State, pressed: bool) needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    if s.grab is .Seek && pressed { s.loose = true } else { let_go(mut s) }
+}
+
 fn let_go(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.Unsafe } {
     let was = s.grab
     s.grab = .Nothing
+    s.loose = false
     if !s.asked_file.is_empty() {
         let kind = std.mem.replace(mut s.asked_file, "")
         let path = rolling.bar.choose(kind)
