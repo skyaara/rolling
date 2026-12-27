@@ -350,6 +350,19 @@ test "a swipe goes through the video while all of it shows, and along the timeli
         assert std.f64.abs(s.at - 3.0) < 0.0001
         swipe(mut s, -900.0, 0.0, 50.0, 100.0, false)
         assert s.at == 0.0 && s.view_from == 0.0
+        // A touch that goes nowhere doesn't stop it, and neither does the rest of a swipe from before it was started.
+        s.playing = true
+        s.now += 1.0
+        swipe(mut s, 0.0, 0.0, 50.0, 100.0, false)
+        assert s.swiped < s.now
+        s.swiped = s.now - 0.02
+        swipe(mut s, 20.0, 0.0, 50.0, 100.0, false)
+        assert s.at == 0.0 && s.swiped == s.now
+        s.now += 1.0
+        swipe(mut s, 20.0, 0.0, 50.0, 100.0, false)
+        assert std.f64.abs(s.at - 2.0) < 0.0001
+        s.playing = false
+        s.at = 0.0
         s.close = 2.0
         s.view_long = 5.0
         swipe(mut s, 20.0, 0.0, 50.0, 100.0, false)

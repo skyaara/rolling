@@ -309,6 +309,8 @@ struct State {
     grab: Grab = .Nothing
     /// Whether the window lost the pointer while the needle was held, as when another app comes to the front.
     loose: bool = false
+    /// When a swipe last went through the video.
+    swiped: f64 = -1.0
     /// Where a drag began, and what it moves as it was then.
     grab_x: f32 = 0.0
     grab_t: f64 = 0.0

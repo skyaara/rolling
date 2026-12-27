@@ -447,8 +447,11 @@ fn Reel.following(mut r: Reel) -> rolling.mac.Obj needs { rolling.mac.C, std.Uns
 /// Whether the reader has got to a picture that is due while playing, or to one that does. It goes on meanwhile.
 fn Reel.is_reached(mut r: Reel, want: u64) -> bool needs { rolling.mac.C, std.Unsafe } {
     r.gather(false)
-    // So far behind that there is no room for it: those before it won't be shown any more.
-    while r.ready.len() >= AHEAD && r.ready[r.ready.len() - 1].0 < want {
+    // So far behind that there is no room for it, or they were all cut out: apart from the newest, those before it won't
+    // be shown any more.
+    let newest = if r.ready.is_empty() { want } else { r.ready[r.ready.len() - 1].0 }
+    let past = newest < want && (r.ready.len() >= AHEAD || newest < r.floor)
+    while past && r.ready.len() > 1 {
         r.let_go()
         r.at = r.ready[0].0
         let s = r.following()
@@ -639,6 +642,14 @@ fn Reel.take_over(mut r: Reel) needs { rolling.mac.C, std.Unsafe } {
     r.spare_first = rolling.mac.NIL
 }
 
+/// The same while playing. The video may be further on by now, and this one catches up on its queue, not while the
+/// window waits.
+fn Reel.go_over(mut r: Reel, want: u64) -> bool needs { rolling.mac.C, std.Unsafe } {
+    r.take_over()
+    r.grace = rolling.mac.C.now() + GRACE
+    want == r.at || r.is_reached(want)
+}
+
 /// What the pictures should be like when they come out.
 fn Reel.wants(r: Reel) -> rolling.mac.Obj needs { rolling.mac.C } {
     let settings = rolling.mac.dict()
@@ -758,7 +769,16 @@ fn Reel.has(mut r: Reel, t: f64, playing: bool) -> bool needs { rolling.mac.C, s
     if r.now.raw != 0 && r.reader.raw != 0 {
         let near = r.leads_to(r.at, want)
         if !playing && near { return true }
-        if playing && (near || rolling.mac.C.now() < r.grace && r.catches_up(r.at, want)) { return r.is_reached(want) }
+        if playing && (near || rolling.mac.C.now() < r.grace && r.catches_up(r.at, want)) {
+            r.gather(false)
+            r.collect(false)
+            // One that waits behind a cut is there at once. This one would read all that was left out first.
+            let over = r.spare_first.raw != 0
+                && r.leads_to(r.spare_at, want)
+                && r.spare_at > r.at
+                && !r.ready.any({ k => k.0 >= r.spare_at })
+            return if over { r.go_over(want) } else { r.is_reached(want) }
+        }
     }
     let from = r.first_for(want)
     r.collect(false)
@@ -766,10 +786,7 @@ fn Reel.has(mut r: Reel, t: f64, playing: bool) -> bool needs { rolling.mac.C, s
     if r.caught.any({ c => c.0 == want }) { return true }
     if r.spare.raw != 0 && (r.leads_to(r.spare_at, from) || playing && r.catches_up(r.spare_at, from)) {
         if !playing || r.spare_first.raw == 0 { return true }
-        // The video may be further on by now. This one catches up on its queue, and not while the window waits.
-        r.take_over()
-        r.grace = rolling.mac.C.now() + GRACE
-        return want == r.at || r.is_reached(want)
+        return r.go_over(want)
     }
     if r.coming != 0 { return false }
     // Reading it the other way says what is wrong.

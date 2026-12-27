@@ -83,8 +83,14 @@ fn swipe(mut s: State, dx: f32, dy: f32, x: f32, wide: f32, near: bool) needs { 
         return
     }
     let by = if std.f32.abs(dx) > std.f32.abs(dy) { dx } else { dy }
+    // Fingers that only touch the trackpad send one too.
+    if by == 0.0 { return }
     let gone = (by / std.f32.max(1.0, wide)).to_f64() * s.view_long
     if s.close <= 1.0 {
+        // What is left of a swipe doesn't stop a video that was started since.
+        let same = s.now - s.swiped < 0.15
+        s.swiped = s.now
+        if s.playing && same { return }
         if s.playing && s.player.len() > 0 {
             s.player[0].pause()
             s.playing = false

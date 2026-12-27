@@ -490,3 +490,50 @@ test "a reader is only sent somewhere else once it has rested, and another is st
         assert s.film.resting.is_empty()
     }
 }
+
+test "at a short cut the reader that waits behind it goes on, not the one that would read what was cut out" {
+    provide { std.sys.Host, rolling.mac.C, rolling.ahead.Behind, std.Unsafe } {
+        let r = open("app/sample.take/recording.mov")?
+        r.stored = true
+        r.work = rolling.ahead.Behind.on_read_fn().raw()
+        // Near enough to be read on to, and more than is unpacked ahead.
+        for gap in [15u64, 30, STRIDE - 2] {
+            let last: u64 = 200
+            let to = last + gap
+            let _ = r.picture(r.starts[last])?
+            r.awaited = false
+            r.expect(r.starts[to])
+            r.collect(true)
+            assert r.spare.raw != 0 && r.spare_at == to
+            assert r.is_there(r.starts[to], true, r.starts[to])
+            assert r.spare.raw == 0
+            let _ = r.picture(r.starts[to])?
+            assert r.at == to && !r.short
+            // It goes on from there.
+            let _ = r.picture(r.starts[to + 1])?
+            assert r.at == to + 1
+        }
+        r.close()
+    }
+}
+
+test "with no other reader at a short cut, what was cut out is gone through several pictures at a time" {
+    provide { std.sys.Host, rolling.mac.C, rolling.ahead.Behind, std.Unsafe } {
+        let r = open("app/sample.take/recording.mov")?
+        r.stored = true
+        r.work = rolling.ahead.Behind.on_read_fn().raw()
+        let to: u64 = 200 + STRIDE - 3
+        let _ = r.picture(r.starts[200])?
+        let asked: u64 = 1
+        while !r.is_there(r.starts[to], true, r.starts[to]) {
+            asked += 1
+            assert asked < 40
+            // All that was asked for is there by the next time.
+            while r.running != 0 { r.gather(true) }
+        }
+        assert asked <= STRIDE / ROOM + 3
+        let _ = r.picture(r.starts[to])?
+        assert r.at == to && !r.short
+        r.close()
+    }
+}
