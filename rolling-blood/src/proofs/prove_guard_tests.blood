@@ -114,6 +114,8 @@ fn copied(g: Guard) -> Guard {
         wall: g.wall
         odd: g.odd
         warned: g.warned
+        uses: g.uses.clone()
+        asked: g.asked
         driven: g.driven
     }
 }

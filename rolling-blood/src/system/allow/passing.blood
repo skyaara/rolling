@@ -5,9 +5,16 @@ namespace rolling.allow
 pub struct Refused { pub why: str }
 
 const CLEARED: str = "rolling.allow.cleared "
+const LASTS: str = "rolling.allow.lasts "
 
 fn clear(ids: Vec<str>) needs { rolling.mac.C } {
     for id in ids { rolling.mac.put(memory(), "$CLEARED$id", rolling.mac.yes()) }
+}
+
+/// Clears an app for as long as what is written down about it stands, and no longer.
+fn clear_while_kept(id: str) needs { rolling.mac.C } {
+    clear([id.clone()])
+    rolling.mac.put(memory(), "$LASTS$id", rolling.mac.yes())
 }
 
 fn is_clear(id: str) -> bool needs { rolling.mac.C } {
@@ -19,6 +26,31 @@ pub fn may_use(pid: i32) -> bool needs { rolling.mac.C, std.sys.Process, std.Uns
     if !is_lending() { return true }
     let .Some(a) = running(pid) else { return false }
     is_clear(a.id)
+}
+
+/// What is wrong with going on using these, or nothing. An hour ends, an answer can be taken back, and one program can
+/// become another without its number changing.
+pub fn barred(pids: Vec<i32>) -> str needs { rolling.mac.C, std.sys.Process, std.Unsafe } {
+    if !is_lending() { return "" }
+    let text = ""
+    for pid in pids {
+        // Whoever uses it notices by themselves when it has quit.
+        let .Some(a) = running(pid) else { continue }
+        if !is_clear(a.id) { return "${a.name} isn't the app any more that Rolling was allowed to use" }
+        if rolling.mac.C.with(
+            memory(), rolling.mac.C.sel(c"objectForKey:"), rolling.mac.string("$LASTS${a.id}")
+        ).raw == 0 {
+            continue
+        }
+        if text.is_empty() { text = kept() }
+        // The Keychain can be locked for a while, and that says nothing about the answers.
+        if text.is_empty() { return "" }
+        let b = std.json.decode<Book>(text) catch { std.json.Bad { .. } => Book {} }
+        if b.said_of(a, is_asker_of(a), rolling.mac.C.wall(0)) != .Yes {
+            return "Rolling is no longer allowed to use ${a.name}"
+        }
+    }
+    ""
 }
 
 /// Whether this program may film the whole screen, or take the Studio's small pictures.
@@ -111,23 +143,31 @@ fn asker() -> Option<App> needs { rolling.mac.C, std.Unsafe } {
 }
 
 const ABOVE: str = "rolling.allow.above "
+const NOBODY: str = "rolling.allow.nobody above"
 
 /// Whether what runs this was started from that app, however many programs are in between. They are looked at once,
-/// as none can come in between later.
+/// as none can come in between later. When no app is found above this, it could be any of them: a command can cut
+/// itself off from what started it.
 fn is_asker_of(a: App) -> bool needs { rolling.mac.C, std.Unsafe } {
     let has = rolling.mac.C.sel(c"objectForKey:")
     if rolling.mac.C.with(memory(), has, rolling.mac.string(ABOVE)).raw == 0 {
         rolling.mac.put(memory(), ABOVE, rolling.mac.yes())
         let pid = rolling.mac.C.parent_pid()
+        let found = false
         for _ in 0..64u64 {
             if pid <= 1 { break }
             for one in [pid, rolling.mac.C.answers_for(pid)] {
-                if running(one) is .Some(by) { rolling.mac.put(memory(), "$ABOVE${by.id}", rolling.mac.yes()) }
+                if running(one) is .Some(by) {
+                    if by.path.ends_with(".app") { found = true }
+                    rolling.mac.put(memory(), "$ABOVE${by.id}", rolling.mac.yes())
+                }
             }
             pid = rolling.mac.parent_of(pid)
         }
+        if !found { rolling.mac.put(memory(), NOBODY, rolling.mac.yes()) }
     }
     rolling.mac.C.with(memory(), has, rolling.mac.string("$ABOVE${a.id}")).raw != 0
+        || rolling.mac.C.with(memory(), has, rolling.mac.string(NOBODY)).raw != 0
 }
 
 fn mutter(line: str) needs { rolling.mac.C } {
@@ -234,12 +274,12 @@ fn called(apps: Vec<App>, screen: bool) -> str {
 fn settled(mut left: Vec<App>, whole: bool) -> bool needs { rolling.mac.C, std.Unsafe } fails { Refused } {
     let b = book()
     let now = rolling.mac.C.wall(0)
-    if whole && b.standing(SCREEN, now) == .No { fail Refused { why: refusal(deed([], true)) } }
+    if whole && b.standing(SCREEN, now) == .No { fail Refused { why: refusal(deed([], true), true) } }
     let open: Vec<App> = []
     for a in left {
         match b.said_of(a, is_asker_of(a), now) {
-            .Yes => clear([a.id.clone()])
-            .No => fail Refused { why: refusal(deed([a.name.clone()], false)) }
+            .Yes => clear_while_kept(a.id)
+            .No => fail Refused { why: refusal(deed([a.name.clone()], false), true) }
             _ => open.push(a.clone())
         }
     }
@@ -247,8 +287,10 @@ fn settled(mut left: Vec<App>, whole: bool) -> bool needs { rolling.mac.C, std.U
     left.is_empty()
 }
 
-fn refusal(what: str) -> str {
-    "Whoever is at this Mac said no when Rolling asked to $what. Leave it at that, and ask them before you try again. Rolling won't ask them again for five minutes."
+/// What to say to a no. `stands` when it could be written down.
+fn refusal(what: str, stands: bool) -> str {
+    let no = "Whoever is at this Mac said no when Rolling asked to $what. Leave it at that, and ask them before you try again."
+    if stands { "$no Rolling won't ask them again for five minutes." } else { no }
 }
 
 fn ask(
@@ -261,7 +303,16 @@ fn ask(
     std.sys.write_text(topic(), called(left, whole)) ?? ()
     defer std.sys.Fs.remove(topic()) ?? ()
     let q = worded(left, whole, if asker() is .Some(by) { by.name } else { "" }, is_provable())
-    let said = put_up(q, left)
+    let (said, over) = put_up(q, left)
+    if (said == .Once || said == .Hour) && !over.is_empty() {
+        // What they read may not have been the question, so macOS says what it is about where nothing can cover it.
+        mutter("$over was in front of the question. Waiting up to a minute for Touch ID or their password.")
+        if !is_owner("get permission to $what${if said == .Hour { " for an hour" } else { " this once" }}") {
+            fail Refused {
+                why: "$over was in front of Rolling's question whether it may $what, so the answer had to be confirmed with Touch ID or a password, and it wasn't. Have that out of the way, then try again."
+            }
+        }
+    }
     if said == .Always {
         mutter("They chose to always allow that. Waiting up to a minute for Touch ID or their password.")
     }
@@ -275,9 +326,10 @@ fn ask(
             why: "Nobody answered whether Rolling may $what, and that counts as a no. Tell whoever is at the Mac that Rolling asks on the screen, then try again."
         }
         .No => {
-            for a in left { let _ = note(a, .No) }
-            if whole { let _ = note(App { id: SCREEN.clone(), name: "The whole screen", path: "" }, .No) }
-            fail Refused { why: refusal(what) }
+            let stands = true
+            for a in left { if !note(a, .No) { stands = false } }
+            if whole && !note(App { id: SCREEN.clone(), name: "The whole screen", path: "" }, .No) { stands = false }
+            fail Refused { why: refusal(what, stands) }
         }
         _ => {
             clear([a.id.clone() for a in left])
@@ -287,7 +339,7 @@ fn ask(
                 return
             }
             let good = true
-            for a in left { if !note(a, said) { good = false } }
+            for a in left { if note(a, said) { clear_while_kept(a.id) } else { good = false } }
             mutter(
                 if !good {
                     "They let Rolling $what, but the Keychain couldn't keep that, so Rolling will ask again next time."

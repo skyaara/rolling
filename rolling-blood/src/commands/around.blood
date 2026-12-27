@@ -137,13 +137,13 @@ pub fn check(w: Words) needs { rolling.mac.C, std.sys.Process, std.sys.Stdio, st
     out("Screen Recording   ${if films { "on" } else { "off: needed to film anything" }}")
     out("Accessibility      ${if works { "on" } else { "off: needed for scripts, and to size or place windows" }}")
     if films && works { return }
-    rolling.allow.lead_on()
+    let shown = rolling.allow.lead_on()
     // An app's own command counts as the app, whatever it is run from. Any other counts as what runs it.
     fail Oops {
         why: if rolling.update.home().is_empty() {
             "Turn on what is off in System Settings, Privacy & Security, for the app you run rolling from. Then open that app again."
         } else {
-            "Turn on Rolling for what is off, in System Settings, Privacy & Security. A window on the screen shows how. Then run this again."
+            "Turn on Rolling for what is off, in System Settings, Privacy & Security. ${if shown { "A window on the screen shows how. " } else { "" }}Then run this again."
         }
     }
 }

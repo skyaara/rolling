@@ -25,6 +25,11 @@ test "it goes beside System Settings where there is room, and never off the scre
     }
 }
 
+test "once closed it stays away for a few minutes, and never for longer" {
+    assert is_recent(1000, 1000) && is_recent(1000, 1000 + REST - 1)
+    assert !is_recent(1000, 1000 + REST) && !is_recent(2000, 1000) && !is_recent(0, 1000)
+}
+
 test "each permission has its own page" {
     assert page(FILMS).ends_with("Privacy_ScreenCapture")
     assert page(WORKS).ends_with("Privacy_Accessibility")

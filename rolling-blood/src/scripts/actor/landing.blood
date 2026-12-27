@@ -7,8 +7,20 @@ fn Stage.is_cast(s: Stage, pid: i32) -> bool needs { rolling.mac.C } {
     if pid <= 0 { return false }
     for p in s.cast { if p.pid == pid { return true } }
     let whose = rolling.mac.C.answers_for(pid)
-    for p in s.cast { if whose > 0 && p.pid == whose { return true } }
+    for p in s.cast {
+        if whose > 0 && p.pid == whose && is_part(rolling.mac.program_of(pid), rolling.mac.program_of(whose)) {
+            return true
+        }
+    }
     false
+}
+
+/// Whether the program at `path` is a part of the app that `of` is the program of, or of macOS itself. Any other that
+/// was started from there, as from a terminal, is an app of its own that nobody was asked about.
+pub fn is_part(path: str, of: str) -> bool {
+    if path.starts_with("/System/") { return path.contains(".xpc/") || path.contains(".appex/") }
+    let end = of.find(".app/Contents/") ?? 0
+    end > 0 && path.starts_with(of[0..end + 14])
 }
 
 /// The program whose window a click at a place would go to, or 0.

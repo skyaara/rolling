@@ -394,6 +394,7 @@ fn hello_do(
 
 /// Leaves the welcome for the Studio.
 fn hello_end(mut s: State) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    no_guide(mut s)
     s.settings.welcomed = true
     s.settings.welcome_at = 0
     s.roomier = true

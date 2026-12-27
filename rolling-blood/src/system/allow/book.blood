@@ -10,7 +10,7 @@ pub const REST: i64 = 300
 const MOMENT: i64 = 60
 
 /// Stand among the apps for the whole screen, and for the small pictures the Studio shows of what can be filmed.
-/// No app is known by these: theirs start with `signed ` or `at `.
+/// No app is known by these: theirs start with `signed `, `changed ` or `at `.
 pub const SCREEN: str = "screen"
 pub const LOOKS: str = "looks"
 

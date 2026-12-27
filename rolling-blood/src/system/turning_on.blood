@@ -38,6 +38,8 @@ const APART: f64 = 12.0
 /// Seconds it waits for that window before it shows by itself, and how long it stays up at most.
 const COMES: f64 = 3.0
 const PATIENCE: f64 = 600.0
+/// Seconds it isn't brought up again by itself once somebody has closed it.
+const REST: i64 = 300
 
 /// The permissions, as they are named to this program.
 pub const FILMS: str = "films"
@@ -259,10 +261,28 @@ pub fn run(args: Vec<str>) needs {
 } {
     let home = rolling.update.home()
     if home.is_empty() { return }
-    let .Some(turn) = alone() else { return }
-    lead(home, args)
+    let .Some(turn) = alone() else {
+        // Another is up, and shows how. Whoever pressed something in the Studio still gets to where it is done.
+        if !args.contains(STAYS) && args.len() > 0 { rolling.helper.open_link(page(args[0])) }
+        return
+    }
+    let away = lead(home, args)
+    if away && args.contains(STAYS) { std.sys.write_text(shut(), "${rolling.mac.C.wall(0)}") ?? () }
     turn.release()
 }
+
+/// Where it is kept when somebody last closed it.
+fn shut() -> str needs { std.sys.Env } { std.path.join(rolling.settings.home(), "turning-on") }
+
+/// Whether somebody closed it in the last few minutes. An agent that tries again and again would otherwise bring
+/// System Settings up each time.
+pub fn is_unwanted() -> bool needs { rolling.mac.C, std.sys.Env, std.sys.Fs } {
+    let at = std.num.parse_i64((std.sys.Fs.read_text(shut()) ?? "").trim()) ?? 0
+    is_recent(at, rolling.mac.C.wall(0))
+}
+
+/// One that is still to come was written while the clock was ahead, and counts for nothing.
+pub fn is_recent(at: i64, now: i64) -> bool { at <= now && now - at < REST }
 
 /// Sees to it that there is one at a time. The one before may be on its way out.
 fn alone() -> Option<std.sys.Fs.Lock> needs { rolling.mac.C, std.sys.Env, std.sys.Fs } {
@@ -277,9 +297,10 @@ fn alone() -> Option<std.sys.Fs.Lock> needs { rolling.mac.C, std.sys.Env, std.sy
     } catch { std.sys.IoError { .. } => .None }
 }
 
+/// Answers whether somebody closed it, or System Settings, before all was on.
 fn lead(
     home: str, args: Vec<str>
-) needs { rolling.mac.C, Native, std.sys.Process, std.Unsafe } {
+) -> bool needs { rolling.mac.C, Native, std.sys.Process, std.Unsafe } {
     let app = rolling.mac.C.get(rolling.mac.C.class(c"NSApplication"), rolling.mac.C.sel(c"sharedApplication"))
     // An accessory: no Dock icon and no menu bar.
     let _ = rolling.mac.C.set_i64(app, rolling.mac.C.sel(c"setActivationPolicy:"), 1)
@@ -338,10 +359,12 @@ fn lead(
             match l.turn(mode) {
                 .Waiting => {}
                 .On => break
-                .Closed => return
+                .Closed => return true
+                .Late => return false
             }
         }
     }
+    false
 }
 
 fn is_on_now(which: str) -> bool needs { rolling.mac.C } {
@@ -349,7 +372,7 @@ fn is_on_now(which: str) -> bool needs { rolling.mac.C } {
 }
 
 @derive(Copy, Eq)
-enum Came { Waiting, On, Closed }
+enum Came { Waiting, On, Closed, Late }
 
 /// Turns to a permission, and opens the page where it is.
 fn Lead.about(mut l: Lead, which: str) needs { rolling.mac.C } {
@@ -387,7 +410,7 @@ fn Lead.turn(
     if now - l.looked < 0.1 { return .Waiting }
     l.looked = now
     if l.shown && !rolling.mac.C.get_bool(l.panel, rolling.mac.C.sel(c"isVisible")) { return .Closed }
-    if now - l.since > PATIENCE || !l.stays && rolling.control.input_closed() { return .Closed }
+    if now - l.since > PATIENCE || !l.stays && rolling.control.input_closed() { return .Late }
     if l.is_on(now) { return .On }
     let pid = settings_pid()
     // Whoever quits System Settings is done with it.

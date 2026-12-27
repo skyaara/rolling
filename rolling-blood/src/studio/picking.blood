@@ -7,8 +7,8 @@ const PEEK_H: u64 = (CARD_H - 24.0).to_u64() * 2
 
 /// Has pictures taken of the windows that have none yet.
 fn look_in(mut s: State) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Process, std.Unsafe } {
-    if s.looker is .Some(j) { if j.is_running() { return } }
-    let args: Vec<str> = ["glimpses", s.peeks.clone(), "$PEEK_W", "$PEEK_H"]
+    if s.looker.is_some() { return }
+    let args: Vec<str> = ["glimpses", "$PEEK_W", "$PEEK_H"]
     let all: Vec<u32> = [w.id for w in s.windows]
     all.push(WHOLE)
     for id in all {
@@ -17,23 +17,24 @@ fn look_in(mut s: State) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys
             args.push("$id")
         }
     }
-    if args.len() == 4 { return }
-    std.sys.Fs.make_dir_all(s.peeks) ?? ()
-    s.looker = rolling.helper.start(args)
+    if args.len() == 3 { return }
+    s.heard = []
+    s.looker = rolling.helper.confide(args)
     if s.looker is .Some(j) { rolling.allow.hand(j.pid(), [rolling.allow.LOOKS.clone()]) }
 }
 
-/// Stops the taking of pictures, and clears away those not used.
-fn look_away(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+/// Stops the taking of pictures.
+fn look_away(mut s: State) needs { rolling.mac.C } {
     if s.looker is .Some(j) {
         if j.is_running() { j.kill() }
         for _ in 0..40u64 {
             if !j.is_running() { break }
             let _ = rolling.mac.C.usleep(5000)
         }
+        j.done()
     }
     s.looker = .None
-    for id in s.asked { std.sys.Fs.remove(std.path.join(s.peeks, "$id")) ?? () }
+    s.heard = []
     s.asked = []
 }
 

@@ -117,12 +117,17 @@ test "only what a maker signed goes by its signature" {
     assert good.signed && good.id.starts_with("signed ")
     // One that was changed since, or only says that it is Notes.
     let bad = told(real, false, "Notes", "/tmp/Notes.app", "com.apple.Notes")
-    assert !bad.signed && bad.id == "at /tmp/Notes.app"
+    assert !bad.signed && bad.id == "changed /tmp/Notes.app"
+    // It isn't taken for one that nobody signed and that was allowed at the same place.
+    assert told(Signed {}, false, "Mine", "/tmp/Notes.app", "").id == "at /tmp/Notes.app"
 }
 
 test "a name can't write a question of its own" {
     assert plain("Notes\n\nClick Always") == "NotesClick Always"
     assert plain("a\u{202e}b") == "ab"
+    let blank = told(Signed {}, false, "\u{3164}\u{200b} ", "/Applications/Some thing.app", "")
+    assert blank.name == "Some thing"
+    assert told(Signed {}, false, "", "/Applications/\u{ad}.app", "").name == "an app without a name"
     let long = ""
     for _ in 0..200u64 { long.push("x") }
     assert plain(long).len() < 50
@@ -175,4 +180,22 @@ test "names are listed as they are said" {
     assert listed(["A"]) == "A"
     assert listed(["A", "B"]) == "A and B"
     assert listed(["A", "B", "C"]) == "A, B and C"
+}
+
+test "a no that couldn't be written down doesn't promise to last" {
+    assert refusal("record and control Notes", true).ends_with("Rolling won't ask them again for five minutes.")
+    assert !refusal("record and control Notes", false).contains("five minutes")
+}
+
+test "something is in front of the question only where they overlap" {
+    let q = rolling.mac.Rect { x: 100.0, y: 100.0, w: 200.0, h: 100.0 }
+    assert overlap(q, rolling.mac.Rect { x: 250.0, y: 150.0, w: 500.0, h: 500.0 })
+    assert overlap(q, rolling.mac.Rect { x: 0.0, y: 0.0, w: 2000.0, h: 2000.0 })
+    // Only an edge, such as that of the menu bar.
+    assert !overlap(q, rolling.mac.Rect { x: 0.0, y: 0.0, w: 2000.0, h: 100.0 })
+    assert !overlap(q, rolling.mac.Rect { x: 300.0, y: 100.0, w: 50.0, h: 50.0 })
+}
+
+test "one that macOS knows nothing of isn't taken for one that was just built" {
+    provide { rolling.mac.C, std.Unsafe } { assert !is_just_built(-1) && !is_just_built(0x7FFF_FFF0) }
 }

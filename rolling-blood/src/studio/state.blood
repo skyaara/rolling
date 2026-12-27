@@ -341,8 +341,10 @@ struct State {
 
     windows: Vec<rolling.capture.Window> = []
     glimpses: Vec<(u32, ui.ImageId)> = []
-    /// Who is taking them, where they are put, and which were asked for.
+    /// Who is taking them, what was heard of the next one, and which were asked for.
     looker: Option<rolling.helper.Job> = .None
+    heard: Vec<u8> = []
+    /// Where the small pictures of recordings are put.
     peeks: str = ""
     asked: Vec<u32> = []
     /// The windows chosen to be filmed, in the order they were chosen, or `WHOLE` alone.

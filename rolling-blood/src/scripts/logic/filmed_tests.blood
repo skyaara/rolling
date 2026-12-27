@@ -127,3 +127,20 @@ test "a video ends where its window was last there" {
     let _ = g.judge(gone, mut warning)
     assert g.lasted() == 0.0
 }
+
+test "filming stops once an app may no longer be used, and says so" {
+    let g = rolling.guard.fresh(rolling.settings.Settings {}, 100.0, 5000, 1, true)
+    let warning = ""
+    let f = rolling.guard.Facts { now: 105.0, wall: 5005, open: [true], free: 90_000_000_000.0 }
+    assert g.judge(f, mut warning) == ""
+    f.now = 110.0
+    f.wall = 5010
+    f.barred = "Rolling is no longer allowed to use Notes"
+    assert g.judge(f, mut warning) == f.barred
+}
+
+test "a small picture says whose it is" {
+    assert rolling.capture.whose([1, 2, 0, 0, 0, 0, 0, 0, 255]) == 513
+    // The whole screen's number takes all of four bytes.
+    assert rolling.capture.whose([0, 40, 107, 238, 0, 0, 0, 0]) == rolling.capture.SCREEN
+}

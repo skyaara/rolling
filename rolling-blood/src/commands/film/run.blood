@@ -223,14 +223,15 @@ fn perform_script(
     early: Vec<Early>,
     dir: str,
 ) -> (str, bool) needs {
-    std.sys.Clock
     rolling.mac.C
     rolling.board.Native
     rolling.control.Signals
+    std.Unsafe
+    std.sys.Clock
     std.sys.Env
     std.sys.Fs
+    std.sys.Process
     std.sys.Stdio
-    std.Unsafe
 } {
     let whole = false
     let trouble = try {
@@ -355,6 +356,7 @@ pub fn run(
     let r = roll(plan, dir, look, setup.dense)?
     kept = true
     let guard = rolling.guard.over(limits, r, dir, true)
+    guard.uses = [p.pid for p in cast]
     rolling.control.report(status, "started $dir")
     let stage = rolling.actor.stage(move r, move cast, setup.clone(), move ready, move guard, dir)
     stage.ears = ears

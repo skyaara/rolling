@@ -247,3 +247,38 @@ test "a program in the background goes on until its input is closed" {
         assert before && !after && j.worked()
     }
 }
+
+test "what a program in the background says is heard to its end, without a file and without waiting" {
+    provide { rolling.mac.C, std.Unsafe } {
+        let pool = rolling.mac.C.pool_push()
+        defer rolling.mac.C.pool_pop(pool)
+        // More than fits on the way at once.
+        let .Some(j) = launch("/usr/bin/head", ["-c", "300000", "/dev/zero"], false, false, true) else {
+            assert false
+            return
+        }
+        let heard: u64 = 0
+        let over = false
+        for _i in 0..6000u64 {
+            match j.hear(100_000) {
+                .Some(more) => {
+                    heard += more.len()
+                    if more.is_empty() { let _ = rolling.mac.C.usleep(5000) }
+                }
+                .None => {
+                    over = true
+                    break
+                }
+            }
+        }
+        j.done()
+        assert over && heard == 300_000
+        // One that nobody asked to hear has nothing to say.
+        let .Some(quiet) = launch("/bin/cat", [], true) else {
+            assert false
+            return
+        }
+        assert quiet.hear(10).is_none()
+        quiet.done()
+    }
+}

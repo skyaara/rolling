@@ -10,3 +10,28 @@ test "how long a drag takes says nothing of the way to where it starts" {
     step.does = .Click
     assert given(step, false) == 4.0
 }
+
+test "a real click only lands in an app's own parts, not in what was started from it" {
+    let term = "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal"
+    assert !is_part("/Applications/Slack.app/Contents/MacOS/Slack", term)
+    assert !is_part("/System/Applications/Notes.app/Contents/MacOS/Notes", term)
+    assert !is_part("/Applications/Rolling.app/Contents/MacOS/rolling", term)
+    assert !is_part("", term)
+    // What draws an app's open panel is macOS's.
+    assert is_part(
+        "/System/Library/Frameworks/AppKit.framework/Versions/C/XPCServices/com.apple.appkit.xpc.openAndSavePanelService.xpc/Contents/MacOS/com.apple.appkit.xpc.openAndSavePanelService",
+        term,
+    )
+    let code = "/Applications/Code.app/Contents/MacOS/Electron"
+    assert is_part("/Applications/Code.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper", code)
+    assert !is_part("/Applications/Code.app.other/Contents/MacOS/x", code)
+    // A program that isn't in an app has no parts.
+    assert !is_part("/usr/local/bin/other", "/usr/local/bin/one")
+}
+
+test "the same shortcut is told by what is held, whatever else is noted with it" {
+    // Command and shift, as a keyboard and as Rolling write them.
+    assert same_held(0x12_0000, 0x12_0108)
+    assert !same_held(0x12_0000, 0x10_0000)
+    assert !same_held(0x12_0000, 0x16_0000)
+}

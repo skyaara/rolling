@@ -59,6 +59,7 @@ pub extern service C {
     fn get_ptr(o: Obj, s: Sel) -> std.ffi.Ptr<u8> = "objc_msgSend"
     fn get_u64(o: Obj, s: Sel) -> u64 = "objc_msgSend"
     fn get_i64(o: Obj, s: Sel) -> i64 = "objc_msgSend"
+    fn with_i64(o: Obj, s: Sel, a: Obj) -> i64 = "objc_msgSend"
     fn get_u32(o: Obj, s: Sel) -> u32 = "objc_msgSend"
     fn get_i32(o: Obj, s: Sel) -> i32 = "objc_msgSend"
     fn get_f64(o: Obj, s: Sel) -> f64 = "objc_msgSend"
@@ -143,6 +144,9 @@ pub extern service C {
     /// Millionths of a second this program has worked for, all its threads together.
     fn worked() -> u64 = "clock"
     fn write_to(file: i32, bytes: [u8], n: u64) -> i64 = "write"
+    fn read_from(file: i32, @ptr mut into: [u8], n: u64) -> i64 = "read"
+    // Which of some files have something to read, in a `struct pollfd` for each.
+    fn files_ready(at: u64, n: u32, milliseconds: i32) -> i32 = "poll"
     fn queue_new(name: std.ffi.CStr, attr: u64) -> Obj = "dispatch_queue_create"
 
     fn cf_data(alloc: u64, bytes: [u8], n: i64) -> Obj = "CFDataCreate"
@@ -180,6 +184,11 @@ pub extern service C {
     fn window_info(option: u32, id: u32) -> Obj = "CGWindowListCopyWindowInfo"
     fn rect_from(dict: Obj, out: u64) -> bool = "CGRectMakeWithDictionaryRepresentation"
     fn my_pid() -> i32 = "getpid"
+    // What macOS itself noted about a program's signature when it started it.
+    fn signed_how(pid: i32, what: u32, into: u64, n: u64) -> i32 = "csops"
+    // The shortcuts of macOS itself, by its numbers for them.
+    fn own_shortcut(id: i32, character: u64, code: u64, flags: u64) -> i32 = "CGSGetSymbolicHotKeyValue"
+    fn has_shortcut(id: i32) -> bool = "CGSIsSymbolicHotKeyEnabled"
     fn parent_pid() -> i32 = "getppid"
     fn may_record() -> bool = "CGPreflightScreenCaptureAccess"
     fn ask_record() -> bool = "CGRequestScreenCaptureAccess"

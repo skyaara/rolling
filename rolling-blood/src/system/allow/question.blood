@@ -142,8 +142,60 @@ fn is_owner(to: str) -> bool needs { rolling.mac.C, std.Unsafe } {
     loop { if p.heard(PROOF) is .Some(yes) { return yes } }
 }
 
-/// Puts the question up and waits for the answer.
-fn put_up(q: Question, apps: Vec<App>) -> Said needs { rolling.mac.C, std.Unsafe } {
+/// What macOS says while nobody has answered.
+const STILL_UP: i64 = -1002
+
+/// How long after something was in front of the question an answer still counts as given to that.
+const COVERED: f64 = 3.0
+
+/// The name of a program with something in front of a window that is at `f`, `level` high, or empty. What is macOS's
+/// own can't be made to say something else.
+fn in_front_of(f: rolling.mac.Rect, level: i64) -> str needs { rolling.mac.C, std.Unsafe } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    // On screen only, without the desktop.
+    let all = rolling.mac.C.window_info(17, 0)
+    if all.raw == 0 { return "" }
+    defer rolling.mac.C.cf_release(all)
+    let key = rolling.mac.C.sel(c"objectForKey:")
+    let out = rolling.mac.C.calloc(1, 32)
+    defer rolling.mac.C.free(out)
+    for i in 0..rolling.mac.count(all) {
+        let w = rolling.mac.item(all, i)
+        let pid = number_in(w, "kCGWindowOwnerPID").to_i32()
+        if number_in(w, "kCGWindowLayer") < level || pid == rolling.mac.C.my_pid() { continue }
+        let bounds = rolling.mac.C.with(w, key, rolling.mac.string("kCGWindowBounds"))
+        if bounds.raw == 0 || !rolling.mac.C.rect_from(bounds, out) { continue }
+        if !overlap(rolling.mac.peek<rolling.mac.Rect>(out), f) { continue }
+        if rolling.mac.program_of(pid).starts_with("/System/") { continue }
+        let name = plain(rolling.mac.text(rolling.mac.C.with(w, key, rolling.mac.string("kCGWindowOwnerName"))))
+        return if name.is_empty() { "Another program" } else { name }
+    }
+    ""
+}
+
+fn number_in(facts: rolling.mac.Obj, name: str) -> i64 needs { rolling.mac.C } {
+    let v = rolling.mac.C.with(facts, rolling.mac.C.sel(c"objectForKey:"), rolling.mac.string(name))
+    if v.raw == 0 { 0 } else { rolling.mac.C.get_i64(v, rolling.mac.C.sel(c"longLongValue")) }
+}
+
+/// Where a window is, from the top left of the main display. AppKit counts up from the bottom of it.
+fn place_of(window: rolling.mac.Obj) -> rolling.mac.Rect needs { rolling.mac.C } {
+    let f = rolling.mac.C.get_rect(window, rolling.mac.C.sel(c"frame"))
+    let screens = rolling.mac.C.get(rolling.mac.C.class(c"NSScreen"), rolling.mac.C.sel(c"screens"))
+    if rolling.mac.count(screens) == 0 { return f }
+    let high = rolling.mac.C.get_rect(rolling.mac.item(screens, 0), rolling.mac.C.sel(c"frame")).h
+    rolling.mac.Rect { x: f.x, y: high - f.y - f.h, w: f.w, h: f.h }
+}
+
+/// Whether two places have more in common than an edge.
+fn overlap(a: rolling.mac.Rect, b: rolling.mac.Rect) -> bool {
+    std.f64.min(a.x + a.w, b.x + b.w) - std.f64.max(a.x, b.x) > 1.0
+        && std.f64.min(a.y + a.h, b.y + b.h) - std.f64.max(a.y, b.y) > 1.0
+}
+
+/// Puts the question up and waits for the answer. Also answers what was in front of it around then, or empty.
+fn put_up(q: Question, apps: Vec<App>) -> (Said, str) needs { rolling.mac.C, std.Unsafe } {
     let pool = rolling.mac.C.pool_push()
     defer rolling.mac.C.pool_pop(pool)
     let app = rolling.mac.C.get(rolling.mac.C.class(c"NSApplication"), rolling.mac.C.sel(c"sharedApplication"))
@@ -172,34 +224,40 @@ fn put_up(q: Question, apps: Vec<App>) -> Said needs { rolling.mac.C, std.Unsafe
     // On whichever desktop is in front, and in nobody's film. macOS puts it over other windows by itself.
     let _ = rolling.mac.C.set_i64(window, rolling.mac.C.sel(c"setCollectionBehavior:"), 257)
     let _ = rolling.mac.C.set_i64(window, rolling.mac.C.sel(c"setSharingType:"), 0)
-    let modes = rolling.mac.C.with(
-        rolling.mac.C.class(c"NSArray"),
-        rolling.mac.C.sel(c"arrayWithObject:"),
-        rolling.mac.string("NSModalPanelRunLoopMode"),
-    )
-    rolling.mac.C.later(
-        app,
-        rolling.mac.C.sel(c"performSelector:withObject:afterDelay:inModes:"),
-        rolling.mac.C.sel(c"abortModal"),
-        rolling.mac.NIL,
-        PATIENCE,
-        modes,
-    )
+    let _ = rolling.mac.C.get(box, rolling.mac.C.sel(c"layout"))
+    let _ = rolling.mac.C.get(window, rolling.mac.C.sel(c"center"))
     rolling.mac.C.set_bool(app, rolling.mac.C.sel(c"activateIgnoringOtherApps:"), true)
-    // A yes that comes at once was meant for whatever was there before, so the question stays.
+    let over = ""
+    let covered = -COVERED
     let shown = rolling.mac.C.now()
-    let said = rolling.mac.C.get_i64(box, rolling.mac.C.sel(c"runModal"))
-    while said > 1000 && rolling.mac.C.now() - shown < TOO_SOON {
-        said = rolling.mac.C.get_i64(box, rolling.mac.C.sel(c"runModal"))
+    let said = STILL_UP
+    // A yes that comes at once was meant for whatever was there before, so the question stays.
+    while said == STILL_UP || said > 1000 && rolling.mac.C.now() - shown < TOO_SOON {
+        said = STILL_UP
+        let turn = rolling.mac.C.with(app, rolling.mac.C.sel(c"beginModalSessionForWindow:"), window)
+        while said == STILL_UP && rolling.mac.C.now() - shown < PATIENCE {
+            let each = rolling.mac.C.pool_push()
+            said = rolling.mac.C.with_i64(app, rolling.mac.C.sel(c"runModalSession:"), turn)
+            let level = rolling.mac.C.get_i64(window, rolling.mac.C.sel(c"level"))
+            let by = in_front_of(place_of(window), level)
+            if !by.is_empty() {
+                over = by
+                covered = rolling.mac.C.now()
+            }
+            if said == STILL_UP {
+                let _ = rolling.mac.C.turn(rolling.mac.string("NSModalPanelRunLoopMode"), 0.03, true)
+            }
+            rolling.mac.C.pool_pop(each)
+        }
+        let _ = rolling.mac.C.with(app, rolling.mac.C.sel(c"endModalSession:"), turn)
+        if rolling.mac.C.now() - shown >= PATIENCE { break }
     }
-    let _ = rolling.mac.C.with(
-        rolling.mac.C.class(c"NSObject"), rolling.mac.C.sel(c"cancelPreviousPerformRequestsWithTarget:"), app
-    )
+    if rolling.mac.C.now() - covered > COVERED { over = "" }
     let _ = rolling.mac.C.with(window, rolling.mac.C.sel(c"orderOut:"), rolling.mac.NIL)
     // The window goes once macOS is given a turn.
     for _ in 0..5u64 { let _ = rolling.mac.C.turn(rolling.mac.string("kCFRunLoopDefaultMode"), 0.02, false) }
     // 1000 is the first button, which is no, and those after it count up.
-    if said == 1000 { return .No }
-    if said > 1000 && (said - 1001).to_u64() < q.yes.len() { return q.yes[(said - 1001).to_u64()].1 }
-    .Nothing
+    if said == 1000 { return (.No, over) }
+    if said > 1000 && (said - 1001).to_u64() < q.yes.len() { return (q.yes[(said - 1001).to_u64()].1, over) }
+    (.Nothing, over)
 }

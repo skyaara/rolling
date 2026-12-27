@@ -111,7 +111,7 @@ fn split(s: rolling.script.Step) -> Vec<Part> {
 /// Moves a list of steps on by a moment.
 fn Act.turn(
     mut a: Act, mut s: Stage, t: f64
-) needs { rolling.mac.C, rolling.board.Native, std.Unsafe } fails { Stuck } {
+) needs { rolling.mac.C, rolling.board.Native, std.Unsafe, std.sys.Process } fails { Stuck } {
     // Several short parts can finish in one go.
     loop {
         if a.done { return }
@@ -146,7 +146,7 @@ fn Act.turn(
 /// Works on the current part. `true` when it's finished.
 fn work(
     mut s: Stage, mut a: Act, p: Part, t: f64
-) -> bool needs { rolling.mac.C, rolling.board.Native, std.Unsafe } fails { Stuck } {
+) -> bool needs { rolling.mac.C, rolling.board.Native, std.Unsafe, std.sys.Process } fails { Stuck } {
     let fresh = a.began < 0.0
     if fresh {
         a.began = t

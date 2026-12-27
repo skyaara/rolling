@@ -2,7 +2,10 @@
 ///
 /// macOS notes with each entry who put it there, and lets nobody else read it unasked. One that another program put
 /// there or changed can't be read without a question, and Rolling has macOS ask none, so to Rolling there is nothing
-/// there. The worst that can be done to the answers from outside is to lose them.
+/// there. What is written into it from outside is lost, and Rolling asks again.
+///
+/// It can't tell when the whole Keychain file was exchanged for another while it wasn't looking, by a program of the
+/// same person. Only the Keychain that goes with an app's own provisioning profile is out of reach of that.
 ///
 /// It is always the login Keychain, where macOS says this person's is. Whoever starts Rolling can have macOS look in
 /// others as well, or say that home is elsewhere, and could write anything into a Keychain of their own.
@@ -21,15 +24,22 @@ fn word(at: std.ffi.Ptr<u8>) -> rolling.mac.Obj needs { std.Unsafe } { rolling.m
 /// Where in `struct passwd` the home is.
 const HOME: u64 = 48
 
+/// This person's home as macOS knows it, or empty.
+fn real_home() -> str needs { rolling.mac.C, std.Unsafe } {
+    let who = rolling.mac.C.person(rolling.mac.C.my_number())
+    if who == 0 { return "" }
+    let home = std.ffi.Ptr.from_raw<u8>(rolling.mac.peek<u64>(who + HOME))
+    if home.is_null() { return "" }
+    let raw: Vec<u8> = []
+    for i in 0..rolling.mac.C.strlen(home) { raw.push(home.read_at(i)) }
+    std.text.from_utf8(raw) ?? ""
+}
+
 /// The login Keychain, or nil.
 fn chain() -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } {
-    let who = rolling.mac.C.person(rolling.mac.C.my_number())
-    if who == 0 { return rolling.mac.NIL }
-    let home = std.ffi.Ptr.from_raw<u8>(rolling.mac.peek<u64>(who + HOME))
-    if home.is_null() { return rolling.mac.NIL }
-    let raw_home: Vec<u8> = []
-    for i in 0..rolling.mac.C.strlen(home) { raw_home.push(home.read_at(i)) }
-    let path = rolling.mac.string("${std.text.from_utf8(raw_home) ?? ""}/Library/Keychains/login.keychain-db")
+    let home = real_home()
+    if home.is_empty() { return rolling.mac.NIL }
+    let path = rolling.mac.string("$home/Library/Keychains/login.keychain-db")
     let out = rolling.mac.C.calloc(1, 8)
     defer rolling.mac.C.free(out)
     let raw = rolling.mac.C.get_ptr(path, rolling.mac.C.sel(c"UTF8String")).raw()
@@ -104,9 +114,13 @@ pub fn book() -> Book needs { rolling.mac.C, std.Unsafe } {
 
 /// Changes the answers, one program at a time. `false` when they couldn't be kept.
 fn change(how: |Book, i64| -> Book) -> bool needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } {
+    // There is one Keychain wherever a program is told that home is, so there is one place to wait for a turn as well.
+    let home = real_home()
+    if home.is_empty() { return false }
+    let folder = std.path.join(home, "Library/Application Support/Rolling")
     try {
-        std.sys.Fs.make_dir_all(rolling.settings.home())?
-        let file = std.path.join(rolling.settings.home(), "allowed.lock")
+        std.sys.Fs.make_dir_all(folder)?
+        let file = std.path.join(folder, "allowed.lock")
         for _ in 0..60u64 {
             if std.sys.Fs.try_lock_path(file)? is .Some(lock) {
                 let good = put(std.json.encode(how(book(), rolling.mac.C.wall(0))))

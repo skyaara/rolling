@@ -110,6 +110,13 @@ fn plain(name: str) -> str {
             || c >= 0x2028 && c <= 0x202E
             || c >= 0x2060 && c <= 0x206F
             || c == 0xFEFF
+            || c == 0xAD
+            || c == 0x61C
+            || c == 0x115F
+            || c == 0x1160
+            || c == 0x3164
+            || c == 0xFFA0
+            || c >= 0xE0000 && c < 0xE0200
         if odd { continue }
         if n == 40 {
             out.push("…")
@@ -123,9 +130,15 @@ fn plain(name: str) -> str {
 
 fn told(signed: Signed, holds: bool, name: str, path: str, bundle: str) -> App {
     let good = holds && vouches(signed.mark)
+    // One that can't be seen would leave a question about nothing.
+    let called = plain(name)
+    if called.is_empty() { called = plain(rolling.library.file_name(path).replace(".app", "")) }
+    if called.is_empty() { called = "an app without a name" }
+    // One that isn't as its maker signed it can't pass for one that never was signed and stood at the same place.
+    let changed = !holds && vouches(signed.mark)
     App {
-        id: if good { "signed ${signed.mark}" } else { "at $path" }
-        name: plain(if name.is_empty() { rolling.library.file_name(path).replace(".app", "") } else { name })
+        id: if good { "signed ${signed.mark}" } else if changed { "changed $path" } else { "at $path" }
+        name: called
         path: path.clone()
         bundle: if good && !signed.bundle.is_empty() { signed.bundle.clone() } else { bundle.clone() }
         signed: good
@@ -204,13 +217,22 @@ fn ourselves() -> Signed needs { rolling.mac.C, std.Unsafe } {
     read_mark(disk, out).1
 }
 
+/// Whether a program was only just built, and nobody put their name to it. macOS noted that when it started it, so
+/// whatever is done to the file since makes no difference. When it doesn't say, nobody can be sure.
+fn is_just_built(pid: i32) -> bool needs { rolling.mac.C, std.Unsafe } {
+    let out = rolling.mac.C.calloc(1, 1024)
+    defer rolling.mac.C.free(out)
+    // 11: what it is called, which every program has an answer for, and 14: whose team signed it.
+    rolling.mac.C.signed_how(pid, 11, out, 1024) == 0 && rolling.mac.C.signed_how(pid, 14, out, 1024) != 0
+}
+
 /// Whether this Rolling lends out permissions of its own, and so has to ask. A program that was just built has only
 /// those of whatever runs it. It goes by the signature too, since the app's program can be copied out of the app.
 pub fn is_lending() -> bool needs { rolling.mac.C, std.sys.Process, std.Unsafe } {
     let key = "rolling.allow.lending"
     let known = rolling.mac.C.with(memory(), rolling.mac.C.sel(c"objectForKey:"), rolling.mac.string(key))
     if known.raw != 0 { return rolling.mac.C.get_bool(known, rolling.mac.C.sel(c"boolValue")) }
-    let yes = !rolling.update.home().is_empty() || !ourselves().team.is_empty()
+    let yes = !rolling.update.home().is_empty() || !is_just_built(rolling.mac.C.my_pid())
     rolling.mac.put(memory(), key, rolling.mac.C.flag(
         rolling.mac.C.class(c"NSNumber"), rolling.mac.C.sel(c"numberWithBool:"), yes
     ))

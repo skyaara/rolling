@@ -26,19 +26,24 @@ fn load_one(
 /// A window that can be filmed.
 fn load_glimpse(
     mut s: State, mut r: ui.app.Runner<ui.app.Main, Msg>
-) -> bool needs { ui.WindowHost, std.sys.Fs } {
-    for id in s.asked {
-        let known = false
-        for g in s.glimpses { if g.0 == id { known = true } }
-        if known { continue }
-        let file = std.path.join(s.peeks, "$id")
-        let pixels = std.sys.Fs.read(file) ?? []
-        if pixels.len() != PEEK_W * PEEK_H * 4 { continue }
-        std.sys.Fs.remove(file) ?? ()
-        s.glimpses.push((id, picture_of(mut r, ui.ImageId.none(), pixels, PEEK_W, PEEK_H)))
-        return true
+) -> bool needs { ui.WindowHost, rolling.mac.C, std.Unsafe } {
+    let .Some(job) = s.looker else { return false }
+    // Its number goes before each picture.
+    let whole = PEEK_W * PEEK_H * 4 + 8
+    while s.heard.len() < whole {
+        let .Some(more) = job.hear(whole - s.heard.len()) else {
+            job.done()
+            s.looker = .None
+            s.heard = []
+            return false
+        }
+        if more.is_empty() { return false }
+        for b in more { s.heard.push(b) }
     }
-    false
+    let id = rolling.capture.whose(s.heard).to_u32()
+    s.glimpses.push((id, picture_of(mut r, ui.ImageId.none(), s.heard.slice(8, whole), PEEK_W, PEEK_H)))
+    s.heard = []
+    true
 }
 
 /// The icon of an agent's app, for the welcome.

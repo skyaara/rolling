@@ -83,7 +83,7 @@ fn film_until_over(
     dir: str,
     status: str,
 ) -> (str, bool) needs {
-    rolling.mac.C, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
+    rolling.mac.C, rolling.control.Signals, std.Unsafe, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio
 } {
     let ended = ""
     let quit = false
