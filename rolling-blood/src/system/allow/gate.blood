@@ -180,16 +180,16 @@ fn topic() -> str needs { std.sys.Env } { std.path.join(rolling.settings.home(),
 
 /// What Rolling is asking about on the screen right now, for whoever wonders why a command stands still. Nothing when
 /// no question is open: what one that was cut short left behind doesn't count.
-pub fn asking_about() -> str needs { std.sys.Env, std.sys.Fs } {
-    try {
-        if !std.sys.Fs.exists(topic())? { return "" }
-        // Whoever asks holds this for as long as the question is up.
-        if std.sys.Fs.try_lock_path(std.path.join(rolling.settings.home(), "asking.lock"))? is .Some(l) {
-            l.release()
-            return ""
-        }
-        std.sys.Fs.read_text(topic())?
-    } catch { std.sys.IoError { .. } | std.Malformed { .. } => "" }
+pub fn asking_about() -> str needs { std.sys.Env, std.sys.Fs } { open_question() ?? "" }
+
+fn open_question() -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    if !std.sys.Fs.exists(topic())? { return "" }
+    // Whoever asks holds this for as long as the question is up.
+    if std.sys.Fs.try_lock_path(std.path.join(rolling.settings.home(), "asking.lock"))? is .Some(l) {
+        l.release()
+        return ""
+    }
+    std.sys.Fs.read_text(topic())?
 }
 
 /// Waits for a turn to ask, so that two questions are never up at once.
