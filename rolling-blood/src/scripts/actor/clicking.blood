@@ -122,6 +122,7 @@ fn press_down(mut s: Stage, mut a: Act, fresh: bool) -> bool needs { rolling.mac
     }
     click(s, a, MOVED, 0)
     let _ = rolling.mac.C.usleep(12_000)
+    if a.straight.is_none() { must_land(s, a)? }
     click(s, a, if a.step.right { RIGHT_DOWN } else { LEFT_DOWN }, a.presses)
     a.quiet = false
     a.down = true
@@ -147,13 +148,17 @@ fn takes_press(e: rolling.mac.Obj) -> bool needs { rolling.mac.C } {
 }
 
 /// Lets the button go.
-fn let_go(mut s: Stage, mut a: Act) -> bool needs { rolling.mac.C } {
+fn let_go(mut s: Stage, mut a: Act) -> bool needs { rolling.mac.C, std.Unsafe } fails { Stuck } {
     a.down = false
     if a.quiet {
         a.quiet = false
         return true
     }
-    click(s, a, if a.step.right { RIGHT_UP } else { LEFT_UP }, a.presses)
+    if !release(s, mut a, a.presses) {
+        fail Stuck {
+            why: "What was dragged in ${s.cast[a.who].name} would have been dropped on something that isn't in the script, so it was put back. Name that app in the script too."
+        }
+    }
     if a.straight.is_some() { return true }
     let last = a.presses >= if a.step.twice { 2 } else { 1 }
     // The app has to see it before the mouse goes home.
@@ -162,6 +167,20 @@ fn let_go(mut s: Stage, mut a: Act) -> bool needs { rolling.mac.C } {
         give_back(mut s, a.lane)
     }
     true
+}
+
+/// Lets the button go where the hand is. Over anything that isn't in the script it goes back first, to where what is
+/// dragged came from, and answers `false`: the button can't stay down, and nothing may be dropped there.
+fn release(s: Stage, mut a: Act, presses: i64) -> bool needs { rolling.mac.C, std.Unsafe } {
+    let kind = if a.step.right { RIGHT_UP } else { LEFT_UP }
+    let good = a.straight.is_some() || !(a.step.does is .Drag) || lands(s, a.hand)
+    if !good {
+        a.hand = a.from
+        click(s, a, DRAGGED, 0)
+        let _ = rolling.mac.C.usleep(12_000)
+    }
+    click(s, a, kind, presses)
+    good
 }
 
 /// Turns the wheel a little further.
@@ -177,6 +196,7 @@ fn scroll(
             }
             come_forward(s, a.who)?
             mouse(s, a.hand, MOVED, 0)
+            must_land(s, a)?
         }
         a.scrolled = Hand { x: 0.0, y: 0.0 }
         a.long = if a.step.seconds > 0.0 { a.step.seconds } else { 0.7 }
@@ -191,7 +211,7 @@ fn scroll(
         let ev = rolling.mac.C.scroll_event(0, 0, 2, (0.0 - dy).to_i32(), (0.0 - dx).to_i32(), 0)
         if a.straight is .Some(to) {
             send(s, a.who, to, a.hand, ev)
-        } else if s.setup.mouse != "quiet" {
+        } else if s.setup.mouse != "quiet" && lands(s, a.hand) {
             rolling.mac.C.post(0, ev)
         }
         rolling.mac.C.cf_release(ev)

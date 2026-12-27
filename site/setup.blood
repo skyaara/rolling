@@ -73,8 +73,12 @@ rolling check
 ```
 
 Rolling needs Screen Recording to record and Accessibility to click and type. If either is off, ask the user to turn
-it on for Rolling in System Settings, Privacy & Security. The permission must be given to Rolling, not to Terminal or
+it on for Rolling in System Settings, Privacy & Security. The command opens a small window with Rolling's icon, which they
+drag into the list there. The permission must be given to Rolling, not to Terminal or
 the app you are running in. Wait for the user, then run the command again. You cannot turn these on yourself.
+
+The first time you use an app, Rolling asks the user on their screen whether it may. Tell them, and wait: the
+command goes on once they answer. Never answer for them.
 
 ## 6. Record a video
 

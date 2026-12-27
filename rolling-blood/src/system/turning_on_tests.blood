@@ -1,0 +1,36 @@
+/// Where the window that shows how Rolling is turned on goes.
+namespace rolling.turning
+
+const SCREEN: rolling.mac.Rect = rolling.mac.Rect { x: 0.0, y: 0.0, w: 1440.0, h: 875.0 }
+
+fn at(x: f64, y: f64) -> rolling.mac.Rect { rolling.mac.Rect { x, y, w: 720.0, h: 620.0 } }
+
+fn is_clear(settings: rolling.mac.Rect) -> bool {
+    let p = beside(SCREEN, settings)
+    p.x + WIDE <= settings.x || p.x >= settings.x + settings.w
+}
+
+fn is_inside(settings: rolling.mac.Rect) -> bool {
+    let p = beside(SCREEN, settings)
+    p.x >= SCREEN.x && p.y >= SCREEN.y && p.x + WIDE <= SCREEN.x + SCREEN.w && p.y + TALL <= SCREEN.y + SCREEN.h
+}
+
+test "it goes beside System Settings where there is room, and never off the screen" {
+    for x in [0.0f64, 200.0, 340.0, 720.0] { assert is_clear(at(x, 100.0)) && is_inside(at(x, 100.0)) }
+    // In the middle of a small screen there is room on neither side.
+    assert is_inside(rolling.mac.Rect { x: 200.0, y: 0.0, w: 1040.0, h: 875.0 })
+    // Partly off the screen, or not there.
+    for r in [at(-300.0, -400.0), at(1200.0, 700.0), rolling.mac.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }] {
+        assert is_inside(r)
+    }
+}
+
+test "once closed it stays away for a few minutes, and never for longer" {
+    assert is_recent(1000, 1000) && is_recent(1000, 1000 + REST - 1)
+    assert !is_recent(1000, 1000 + REST) && !is_recent(2000, 1000) && !is_recent(0, 1000)
+}
+
+test "each permission has its own page" {
+    assert page(FILMS).ends_with("Privacy_ScreenCapture")
+    assert page(WORKS).ends_with("Privacy_Accessibility")
+}

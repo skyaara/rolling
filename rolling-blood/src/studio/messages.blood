@@ -140,6 +140,7 @@ fn on(
         .Page(i) => {
             s.page = i
             if i == FILES { list_fonts(mut s) }
+            if i == ALLOWED { see_allowed(mut s) }
         }
         .Type(what) => type_in(mut s, what)
         .Typed(change) => typed(mut s, change)
@@ -271,6 +272,7 @@ fn on(
         .Order(what) => obey(mut s, what)
         .Open_sheet(k) => {
             if k is .Settings && s.page == FILES { list_fonts(mut s) }
+            if k is .Settings && s.page == ALLOWED { see_allowed(mut s) }
             s.sheet = k
             shut(mut s)
             s.typing = .Nothing
@@ -289,7 +291,7 @@ fn on(
             keep_settings(mut s)
         }
         .Allow(which) => {
-            allow(which)
+            allow(mut s, which, false)
         }
         .Hi(what) => hello_do(mut s, what)
         .Mixing => {
@@ -329,6 +331,14 @@ fn on(
             s.settings.asks = on_
             keep_settings(mut s)
         }
+        .Disallow(id) => {
+            if !rolling.allow.take_back(id) {
+                warn(mut s, "The Keychain couldn't be changed, so that app is still allowed.")
+            }
+            see_allowed(mut s)
+        }
+        .Every(on_) => use_every(mut s, on_)
+        .AddApps => add_apps(mut s)
         .Border(on_) => {
             s.settings.border = on_
             keep_settings(mut s)

@@ -255,7 +255,7 @@ priv fn afloat(
 fn roll(
     plan: rolling.capture.Plan, dir: str, look: rolling.look.Look, dense: f64
 ) -> rolling.capture.Recorder needs {
-    rolling.mac.C, rolling.capture.Callbacks, std.sys.Env, std.sys.Fs, std.Unsafe
+    rolling.mac.C, rolling.capture.Callbacks, std.sys.Env, std.sys.Fs, std.sys.Process, std.Unsafe
 } fails { rolling.capture.Failed, std.sys.IoError } {
     rolling.take.started(dir)?
     if look != (rolling.look.Look {}) { std.sys.write_text(rolling.take.saved_look(dir), look.write())? }

@@ -22,6 +22,12 @@ video you haven't looked at.
 1. Run `rolling check`. If something is off, ask the user to turn it on: you can't. If there is no `rolling`,
    use `~/.local/bin/rolling` or `/Applications/Rolling.app/Contents/MacOS/rolling`.
    A command that says macOS is asking something waits for the user: tell them, and don't start it again.
+   The first time you use an app, Rolling asks the user on their screen whether it may record and control it, unless they chose to
+   allow every app. That choice is theirs: don't bring it up to save yourself a question. The command waits for
+   up to two minutes: tell them, and don't start it again. It says what they answered, and `rolling status --json`
+   has what is being asked about in `asking`. They can add apps ahead of time in Rolling's settings, under App
+   access. If they say no, leave it at that. Never answer that
+   question for them, or look for a way round it.
 2. Know which app, what it should show, and where the video will be seen. 15 to 40 seconds is enough for most
    things, and one idea to a video. Ask only for what you can't work out.
 3. Everything in the window ends up in the video. Use made-up data, and keep passwords, messages and other
@@ -52,7 +58,7 @@ its video.
 - A script can loop and decide by what the app shows: `for (const n of names) type(n)`,
   `if (has('Error')) click('OK')`, `read('Total')`.
 - To do the clicking yourself: `rolling record APP`, act, then `rolling stop`. `--capture display` films
-  everything on the screen, so tell the user first.
+  everything on the screen, which Rolling asks the user about each time.
 - When a step can't be done, it says which line, what in the app comes closest, and where a picture of that moment
   is. Read that picture before you film again.
 - It says how sharp and how smooth the film came out. When it warns you, do what it says and film again.

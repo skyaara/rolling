@@ -1,0 +1,97 @@
+/// Where a real click or key would land. Those go to whatever is there, and not to an app, so each is looked into
+/// first: only the apps in the script may get any.
+namespace rolling.actor
+
+/// Whether a program is one of the script's apps, or works for one, as what draws its open panel does.
+fn Stage.is_cast(s: Stage, pid: i32) -> bool needs { rolling.mac.C } {
+    if pid <= 0 { return false }
+    for p in s.cast { if p.pid == pid { return true } }
+    let whose = rolling.mac.C.answers_for(pid)
+    for p in s.cast {
+        if whose > 0 && p.pid == whose && is_part(rolling.mac.program_of(pid), rolling.mac.program_of(whose)) {
+            return true
+        }
+    }
+    false
+}
+
+/// Whether the program at `path` is a part of the app that `of` is the program of, or of macOS itself. Any other that
+/// was started from there, as from a terminal, is an app of its own that nobody was asked about.
+pub fn is_part(path: str, of: str) -> bool {
+    if path.starts_with("/System/") { return path.contains(".xpc/") || path.contains(".appex/") }
+    let end = of.find(".app/Contents/") ?? 0
+    end > 0 && path.starts_with(of[0..end + 14])
+}
+
+/// The program whose window a click at a place would go to, or 0.
+fn owner_at(x: f64, y: f64) -> i32 needs { rolling.mac.C, std.Unsafe } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    // It only knows once there is an app to ask for.
+    let _ = rolling.mac.C.get(rolling.mac.C.class(c"NSApplication"), rolling.mac.C.sel(c"sharedApplication"))
+    let screens = rolling.mac.C.get(rolling.mac.C.class(c"NSScreen"), rolling.mac.C.sel(c"screens"))
+    if rolling.mac.count(screens) == 0 { return 0 }
+    // AppKit counts up from the bottom of the first screen.
+    let high = rolling.mac.C.get_rect(rolling.mac.item(screens, 0), rolling.mac.C.sel(c"frame")).h
+    let id = rolling.mac.C.window_hit(
+        rolling.mac.C.class(c"NSWindow"),
+        rolling.mac.C.sel(c"windowNumberAtPoint:belowWindowWithWindowNumber:"),
+        rolling.mac.Point { x, y: high - y },
+        0,
+    )
+    if id <= 0 { return 0 }
+    // 8: that one window.
+    let all = rolling.mac.C.window_info(8, id.to_u32())
+    if all.raw == 0 { return 0 }
+    defer rolling.mac.C.cf_release(all)
+    if rolling.mac.count(all) == 0 { return 0 }
+    let w = rolling.mac.item(all, 0)
+    let key = rolling.mac.C.sel(c"objectForKey:")
+    let name = rolling.mac.text(rolling.mac.C.with(w, key, rolling.mac.string("kCGWindowOwnerName")))
+    if name != "Window Server" {
+        let number = rolling.mac.C.with(w, key, rolling.mac.string("kCGWindowOwnerPID"))
+        return if number.raw == 0 { 0 } else { rolling.mac.C.get_i32(number, rolling.mac.C.sel(c"intValue")) }
+    }
+    // The menu bar is macOS's own, and what is in it is of many apps.
+    let mac = rolling.mac.C.ax_all()
+    defer rolling.mac.C.cf_release(mac)
+    let _ = rolling.mac.C.ax_patience(mac, 1.0)
+    let it = rolling.ax.at(mac, x, y)
+    if it.raw == 0 { return 0 }
+    defer rolling.mac.C.cf_release(it)
+    of(it)
+}
+
+/// The program that something is in, or 0.
+fn of(e: rolling.mac.Obj) -> i32 needs { rolling.mac.C, std.Unsafe } {
+    let out = rolling.mac.C.calloc(1, 8)
+    defer rolling.mac.C.free(out)
+    if rolling.mac.C.ax_pid(e, out) != 0 { 0 } else { rolling.mac.peek<i32>(out) }
+}
+
+/// Whether a click where a hand is would land in one of the script's apps.
+fn lands(s: Stage, h: Hand) -> bool needs { rolling.mac.C, std.Unsafe } {
+    s.is_cast(owner_at(h.x + s.r.origin.x, h.y + s.r.origin.y))
+}
+
+/// Stops a script before the real mouse is used on something that isn't in it.
+fn must_land(s: Stage, a: Act) needs { rolling.mac.C, std.Unsafe } fails { Stuck } {
+    if lands(s, a.hand) { return }
+    fail Stuck {
+        why: "Something that isn't in the script is where ${s.cast[a.who].name} would be clicked, so nothing was pressed. Move it out of the way, or name its app in the script too."
+    }
+}
+
+/// Whether what has the keyboard is one of the script's apps. A panel can have it while another app stays in front.
+fn has_keys(s: Stage, who: u64) -> bool needs { rolling.mac.C, std.Unsafe } {
+    if rolling.allow.is_macos_asking() || !in_front(s.cast[who]) { return false }
+    let mac = rolling.mac.C.ax_all()
+    defer rolling.mac.C.cf_release(mac)
+    let _ = rolling.mac.C.ax_patience(mac, 1.0)
+    let app = rolling.ax.attribute(mac, "AXFocusedApplication")
+    // Not every app tells, and then being in front has to do.
+    if app.raw == 0 { return true }
+    defer rolling.mac.C.cf_release(app)
+    let pid = of(app)
+    pid == 0 || s.is_cast(pid)
+}

@@ -28,6 +28,20 @@ for coding agents. From there you can open a sample in the Studio, or hand a fir
 Claude, Codex or Cursor, which open with it typed in but not sent. For OpenCode it is copied. The video
 your agent makes then opens in the Studio.
 
+The first time a command films an app, lists what is in it or works it, Rolling asks on the screen whether it may
+record and control that app: for an hour, always, or not at all. Always takes Touch ID or your password. The whole screen, System
+Settings and password managers are asked about every time. Settings > App access lists what is allowed and takes it back,
+and **Add apps** there allows the ones you choose before anything asks. It can also allow every app at once: any command
+on the Mac can then film and work your apps through Rolling unasked, but for those asked about every time and the app the
+command is run from. When Rolling can't tell which app that is, it asks. Both take Touch ID or your password. While a question is open, `rolling status` says what it is about.
+Versions from before this asked nothing, so the first time this one runs it has macOS forget what it allowed Rolling, and you
+turn on Screen Recording and Accessibility once more: a small window beside System Settings has Rolling's icon to drag into the
+list. macOS then no longer lets the older versions in.
+When the hour is over or you take an app back, filming it stops, and what was filmed is saved.
+The answers are in your login Keychain. If another program changes the entry there, Rolling asks again. It can't tell when a
+program of yours exchanges the whole Keychain file, so this keeps agents in line, and doesn't make harmful software harmless. A Rolling you built
+yourself without the app asks nothing, since it only has the permissions of whatever runs it.
+
 The `rolling` command needs no step of its own. The first time the app opens from an Applications folder
 it puts the command in `~/.local/bin`, and adds a line to your shell's settings if new terminal windows
 wouldn't look there. `rolling uninstall-cli` takes it out again, and it then stays out.

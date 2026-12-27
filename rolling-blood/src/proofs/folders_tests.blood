@@ -64,3 +64,19 @@ test "no folder uses one that is over it" {
         }
     }
 }
+
+test "no two files have the same name" {
+    // The site has the Studio in one folder, and couldn't be built.
+    provide { std.sys.Host } {
+        let files: Vec<File> = []
+        for i in 0..FOLDERS.len() { gather("src/${FOLDERS[i]}", i, mut files)? }
+        gather("packages/mac/src", 0, mut files)?
+        let seen: Set<str> = Set.new()
+        for f in files {
+            if !seen.insert(f.name.clone()) {
+                let _ = dbg("two files are called ${f.name}")
+                assert false
+            }
+        }
+    }
+}

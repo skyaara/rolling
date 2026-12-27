@@ -19,6 +19,7 @@ pub fn main() -> u8 {
         rolling.ring.Native
         rolling.display.Native
         rolling.board.Native
+        rolling.turning.Native
         std.Unsafe
     } {
         let status = ""
@@ -44,6 +45,9 @@ pub fn main() -> u8 {
             filmed = verb == "record" || verb == "run"
             // What would be left half done if it ended there and then.
             if filmed || verb == "render" || verb == "export" || verb == "update" { rolling.mac.talk_on() }
+            // Only what goes by macOS's permissions, and before it does.
+            let works: Vec<str> = ["windows", "elements", "record", "run", "check"]
+            if works.contains(verb) { rolling.allow.shut_out_here() }
             let asks = rest.len() > 0 && (rest[0] == "--help" || rest[0] == "-h")
             if verb == "studio" && !asks {
                 return rolling.studio.open(if rest.len() > 0 { rolling.cli.opening(rest[0])? } else { "" }, "")
@@ -105,6 +109,7 @@ pub fn main() -> u8 {
             std.sys.IoError { .. } => why = "Couldn't read or write a file. Check the paths and free space."
         }
         if !why.is_empty() {
+            why = rolling.allow.lead_from(why)
             rolling.control.report(status, "!$why")
             std.sys.Stdio.eprintln(why)
             if filmed { rolling.control.gave_up(why) }
@@ -119,6 +124,7 @@ fn for_itself(verb: str, rest: Vec<str>) -> Option<u8> needs {
     rolling.pill.Native
     rolling.ring.Native
     rolling.display.Native
+    rolling.turning.Native
     std.sys.Env
     std.sys.Fs
     std.sys.Process
@@ -127,6 +133,8 @@ fn for_itself(verb: str, rest: Vec<str>) -> Option<u8> needs {
     match verb {
         // Whether macOS lets Rolling film now, for a copy of it that was told when it opened.
         "allowed" => return .Some(if rolling.mac.C.may_record() { 0 } else { 1 })
+        // Shows how to turn on what macOS doesn't allow yet.
+        "turn-on" => rolling.turning.run(rest)
         "glimpses" => rolling.capture.glimpses(rest)
         "faces" => rolling.stills.save(rest)
         // What floats on the screen while something is filmed.

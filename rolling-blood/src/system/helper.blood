@@ -3,7 +3,14 @@ namespace rolling.helper
 
 /// A running copy of the program. Closing `input` asks it to stop.
 @derive(Copy)
-pub struct Job { task: rolling.mac.Obj, input: rolling.mac.Obj }
+pub struct Job { task: rolling.mac.Obj, input: rolling.mac.Obj, says: rolling.mac.Obj = rolling.mac.NIL }
+
+/// Runs this program for something only the two of them may see. What it says goes straight to `hear`, and there is
+/// no file on the way for others to read.
+pub fn confide(args: Vec<str>) -> Option<Job> needs { rolling.mac.C, std.sys.Process, std.Unsafe } {
+    let me = std.sys.Process.self_path() ?? ""
+    if me.is_empty() { .None } else { launch(me, args, false, false, true) }
+}
 
 pub fn start(args: Vec<str>) -> Option<Job> needs { rolling.mac.C, std.sys.Process, std.Unsafe } {
     let me = std.sys.Process.self_path() ?? ""
@@ -11,9 +18,10 @@ pub fn start(args: Vec<str>) -> Option<Job> needs { rolling.mac.C, std.sys.Proce
 }
 
 /// Runs any program that way. `hush` drops what it says. `alone` tells it nothing of what Rolling was started with,
-/// for one that is given a secret: a proxy or a certificate named there could have it send that elsewhere.
+/// for one that is given a secret: a proxy or a certificate named there could have it send that elsewhere. `heard`
+/// keeps what it says for `hear`.
 pub fn launch(
-    me: str, args: Vec<str>, hush: bool, alone: bool = false
+    me: str, args: Vec<str>, hush: bool, alone: bool = false, heard: bool = false
 ) -> Option<Job> needs { rolling.mac.C, std.Unsafe } {
     let list = rolling.mac.C.get(rolling.mac.C.class(c"NSMutableArray"), rolling.mac.C.sel(c"array"))
     for a in args { let _ = rolling.mac.C.with(list, rolling.mac.C.sel(c"addObject:"), rolling.mac.string(a)) }
@@ -30,8 +38,36 @@ pub fn launch(
         let _ = rolling.mac.C.with(task, rolling.mac.C.sel(c"setStandardOutput:"), nowhere)
         let _ = rolling.mac.C.with(task, rolling.mac.C.sel(c"setStandardError:"), nowhere)
     }
+    let says = rolling.mac.NIL
+    if heard {
+        let out = rolling.mac.C.retain(rolling.mac.C.get(rolling.mac.C.class(c"NSPipe"), rolling.mac.C.sel(c"pipe")))
+        let _ = rolling.mac.C.with(task, rolling.mac.C.sel(c"setStandardOutput:"), out)
+        says = rolling.mac.C.get(out, rolling.mac.C.sel(c"fileHandleForReading"))
+    }
     if !rolling.mac.C.try_do(task, rolling.mac.C.sel(c"launchAndReturnError:"), 0) { return .None }
-    .Some(Job { task, input: rolling.mac.C.get(pipe, rolling.mac.C.sel(c"fileHandleForWriting")) })
+    .Some(Job { task, input: rolling.mac.C.get(pipe, rolling.mac.C.sel(c"fileHandleForWriting")), says })
+}
+
+/// Takes what has been said since, up to `most` bytes, and doesn't wait for more. `None` once all of it was heard.
+pub fn Job.hear(j: Job, most: u64) -> Option<Vec<u8>> needs { rolling.mac.C, std.Unsafe } {
+    if j.says.raw == 0 { return .None }
+    let file = rolling.mac.C.get_i32(j.says, rolling.mac.C.sel(c"fileDescriptor"))
+    let at = rolling.mac.C.calloc(1, 8)
+    defer rolling.mac.C.free(at)
+    rolling.mac.poke<i32>(at, file)
+    // POLLIN
+    rolling.mac.poke<u16>(at + 4, 1)
+    if rolling.mac.C.files_ready(at, 1, 0) <= 0 { return .Some([]) }
+    let out: Vec<u8> = Vec.zeroed_u8(most)
+    let n = rolling.mac.C.read_from(file, mut out.items.slice_mut(0, most), most)
+    if n <= 0 { return .None }
+    .Some(out.slice(0, n.to_u64()))
+}
+
+/// Closes both ends to it.
+pub fn Job.done(j: Job) needs { rolling.mac.C } {
+    j.stop()
+    if j.says.raw != 0 { let _ = rolling.mac.C.get(j.says, rolling.mac.C.sel(c"closeFile")) }
 }
 
 pub fn Job.is_running(j: Job) -> bool needs { rolling.mac.C } {

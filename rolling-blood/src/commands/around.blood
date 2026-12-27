@@ -3,20 +3,38 @@ namespace rolling.cli
 
 pub fn windows(
     mut w: Words
-) needs { rolling.mac.C, std.sys.Stdio, std.Unsafe } fails { Usage, rolling.capture.Failed } {
+) needs { rolling.mac.C, std.sys.Process, std.sys.Stdio, std.Unsafe } fails { Usage, rolling.capture.Failed } {
     let json = w.has("json")
     w.done()?
     let parts: Vec<str> = []
+    // A title can say as much as a window does, so it waits until its app is allowed.
+    let book = rolling.allow.book()
+    let known: Vec<(i32, bool)> = []
+    let held = false
     for x in rolling.capture.windows()? {
+        let may: Option<bool> = .None
+        for k in known { if k.0 == x.pid { may = .Some(k.1) } }
+        if may.is_none() {
+            may = .Some(rolling.allow.is_known(book, x.pid))
+            known.push((x.pid, may ?? false))
+        }
+        let allowed = may ?? false
+        let title = if allowed { x.title.clone() } else { "" }
+        if !allowed { held = true }
         if json {
             parts.push(
-                "{\"id\":${x.id},\"app\":${std.json.encode(x.app)},\"title\":${std.json.encode(x.title)},\"width\":${x.width},\"height\":${x.height}}",
+                "{\"id\":${x.id},\"app\":${std.json.encode(x.app)},\"allowed\":$allowed,\"title\":${std.json.encode(title)},\"width\":${x.width},\"height\":${x.height}}",
             )
         } else {
-            out("${x.id}\t${x.app}\t${x.title}\t${x.width.to_u64()}x${x.height.to_u64()}")
+            out("${x.id}\t${x.app}\t$title\t${x.width.to_u64()}x${x.height.to_u64()}")
         }
     }
     if json { out("[${std.text.join(parts, ",")}]") }
+    if held {
+        say(
+            "Titles are left out for apps Rolling isn't allowed to record yet. It asks about an app the first time a command needs it.",
+        )
+    }
 }
 
 pub fn displays(mut w: Words) needs { rolling.mac.C, std.sys.Stdio, std.Unsafe } fails { Usage } {
@@ -44,7 +62,9 @@ const PLACES: str = "Places are counted from the window's top left. For a script
 /// Lists what a script can name in an app.
 pub fn elements(
     mut w: Words
-) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } fails {
+) needs {
+    rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Unsafe
+} fails {
     Usage, Oops, rolling.capture.Failed, rolling.direct.Lost
 } {
     let role = w.take("role") ?? ""
@@ -117,24 +137,13 @@ pub fn check(w: Words) needs { rolling.mac.C, std.sys.Process, std.sys.Stdio, st
     out("Screen Recording   ${if films { "on" } else { "off: needed to film anything" }}")
     out("Accessibility      ${if works { "on" } else { "off: needed for scripts, and to size or place windows" }}")
     if films && works { return }
-    // Asking is also what puts Rolling on the list there.
-    if !films { let _ = rolling.mac.C.ask_record() }
-    if !works {
-        let _ = rolling.mac.C.ax_ask(
-            rolling.mac.C.with2(
-                rolling.mac.C.class(c"NSDictionary"),
-                rolling.mac.C.sel(c"dictionaryWithObject:forKey:"),
-                rolling.mac.yes(),
-                rolling.mac.string("AXTrustedCheckOptionPrompt"),
-            ),
-        )
-    }
+    let shown = rolling.allow.lead_on()
     // An app's own command counts as the app, whatever it is run from. Any other counts as what runs it.
     fail Oops {
         why: if rolling.update.home().is_empty() {
             "Turn on what is off in System Settings, Privacy & Security, for the app you run rolling from. Then open that app again."
         } else {
-            "Turn on Rolling for what is off, in System Settings, Privacy & Security. Then run this again."
+            "Turn on Rolling for what is off, in System Settings, Privacy & Security. ${if shown { "A window on the screen shows how. " } else { "" }}Then run this again."
         }
     }
 }

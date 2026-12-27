@@ -131,6 +131,8 @@ struct Hello {
     presses: bool = false
     asked_film: bool = false
     asked_press: bool = false
+    /// The window beside System Settings that Rolling is dragged out of.
+    guide: Option<rolling.helper.Job> = .None
     /// Which of the two were off when that was last said.
     lacks_film: bool = false
     lacks_press: bool = false
@@ -341,13 +343,14 @@ fn hello_do(
             }
         }
         .Ask(k) => {
+            let first = !(if k == 0 { s.hello.asked_film } else { s.hello.asked_press })
             if k == 0 { s.hello.asked_film = true } else { s.hello.asked_press = true }
             // macOS may open Rolling again by itself for this, which should come back here.
             if s.screen is .Hello {
                 s.settings.welcome_at = AT_READY
                 keep_settings(mut s)
             }
-            allow(k)
+            allow(mut s, k, first)
         }
         .Reopen => {
             if s.screen is .Hello {
@@ -377,6 +380,7 @@ fn hello_do(
         }
         .Done => if !ask_access(mut s) { hello_end(mut s) }
         .Skip => {
+            no_guide(mut s)
             s.sheet = .Nothing
             if s.screen is .Hello { hello_end(mut s) }
         }
@@ -390,6 +394,7 @@ fn hello_do(
 
 /// Leaves the welcome for the Studio.
 fn hello_end(mut s: State) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    no_guide(mut s)
     s.settings.welcomed = true
     s.settings.welcome_at = 0
     s.roomier = true

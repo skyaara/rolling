@@ -1,0 +1,58 @@
+/// Has whoever is at the Mac asked about the apps that are named, before anything of them is seen.
+namespace rolling.direct
+
+/// Whether a window is of the app that is meant, by either of its names.
+fn is_of(w: rolling.capture.Window, name: str, own: str) -> bool {
+    std.text.eq_ignore_ascii_case(w.app, name) || !own.is_empty() && std.text.eq_ignore_ascii_case(w.app, own)
+}
+
+/// The app somebody means by a name, a bundle id, a path or a window's number, and whether it is open. Nothing when
+/// there is no such app.
+fn who(
+    name: str
+) -> Option<(rolling.allow.App, bool)> needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } fails {
+    rolling.capture.Failed
+} {
+    let id = std.num.parse_u64(name) ?? 0
+    let all = rolling.capture.windows()?
+    if id > 0 {
+        for w in all { if w.id.to_u64() == id && rolling.allow.running(w.pid) is .Some(a) { return .Some((a, true)) } }
+    }
+    for w in all { if is_of(w, name, "") && rolling.allow.running(w.pid) is .Some(a) { return .Some((a, true)) } }
+    let (pid, _) = running(name)
+    if pid > 0 && rolling.allow.running(pid) is .Some(a) { return .Some((a, true)) }
+    let path = bundle(name)
+    if path.is_empty() || !(std.sys.Fs.exists(path) ?? false) { return .None }
+    .Some((rolling.allow.at(path), false))
+}
+
+/// Goes on only when agents may use all the apps named, hear those in `heard`, and film the whole `screen` if that is
+/// wanted. With `open` only those that are open are asked about. What isn't there is left for `find` to tell.
+pub fn let_in(
+    apps: Vec<rolling.script.App>, heard: Vec<str> = [], screen: bool = false, open: bool = false
+) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Process, std.Unsafe } fails { Lost, rolling.capture.Failed } {
+    if !rolling.allow.is_lending() { return }
+    let names = [a.app.clone() for a in apps]
+    for h in heard { names.push(h.clone()) }
+    let all: Vec<rolling.allow.App> = []
+    for n in names { if who(n)? is .Some(found) { if found.1 || !open { all.push(found.0.clone()) } } }
+    allowed(all, screen)?
+}
+
+fn allowed(
+    all: Vec<rolling.allow.App>, screen: bool
+) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Process, std.Unsafe } fails { Lost } {
+    rolling.allow.pass(all, screen) catch { rolling.allow.Refused { why } => fail Lost { why } }
+}
+
+/// The window that is meant among those of apps agents may use. No other is told of, not even that it isn't there.
+fn pick_allowed(
+    all: Vec<rolling.capture.Window>, a: rolling.script.App, own: str
+) -> Option<rolling.capture.Window> needs { rolling.mac.C, std.sys.Process, std.Unsafe } {
+    pick(all.filter { w => is_of(w, a.app, own) && rolling.allow.may_use(w.pid) }, a, own)
+}
+
+/// Stops where Accessibility is off, before anybody is asked for nothing.
+pub fn has_hands() needs { rolling.mac.C } fails { Lost } {
+    if !rolling.mac.C.ax_trusted() { fail Lost { why: rolling.turning.off(rolling.turning.WORKS) } }
+}

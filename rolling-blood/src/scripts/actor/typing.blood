@@ -60,6 +60,36 @@ fn press(pid: i32, code: u16, flags: u64) needs { rolling.mac.C } {
     key_up(pid, c)
 }
 
+/// The shortcuts macOS takes pictures of the screen with, by its numbers for them: of all of it, of a part, of the
+/// Touch Bar, and the window to choose from.
+const SHOOTS: [i32; 10] = [28, 29, 30, 31, 181, 182, 184, 185, 261, 262]
+
+/// Whether macOS takes a picture of the screen when these are pressed, wherever this Mac has those shortcuts.
+fn is_shot(c: rolling.keys.Chord) -> bool needs { rolling.mac.C, std.Unsafe } {
+    let out = rolling.mac.C.calloc(1, 16)
+    defer rolling.mac.C.free(out)
+    for id in SHOOTS {
+        if !rolling.mac.C.has_shortcut(id) || rolling.mac.C.own_shortcut(id, out, out + 4, out + 8) != 0 { continue }
+        if rolling.mac.peek<u16>(out + 4) == c.code && same_held(rolling.mac.peek<u32>(out + 8).to_u64(), c.flags) {
+            return true
+        }
+    }
+    false
+}
+
+/// Whether the same of shift, control, option and command are held.
+fn same_held(a: u64, b: u64) -> bool { a & 0x1E_0000 == b & 0x1E_0000 }
+
+/// Stops a script before it has macOS take a picture of everything there is, unless it may film all of that.
+fn must_not_shoot(
+    c: rolling.keys.Chord
+) needs { rolling.mac.C, std.sys.Process, std.Unsafe } fails { Stuck } {
+    if !is_shot(c) || rolling.allow.may(rolling.allow.SCREEN) { return }
+    fail Stuck {
+        why: "macOS takes a picture of the whole screen with that shortcut, so a script only gets to press it with real keys while it films the whole screen."
+    }
+}
+
 /// A shortcut as it is on this Mac's keyboard.
 fn chord_here(
     mut s: Stage, text: str
@@ -70,7 +100,9 @@ fn chord_here(
 
 /// Types one character: with its own key when real keys are asked for and there is one, or else as
 /// text, whatever the keyboard.
-fn letter(mut s: Stage, pid: i32, c: u32) needs { rolling.mac.C, rolling.board.Native, std.Unsafe } {
+fn letter(
+    mut s: Stage, pid: i32, c: u32
+) needs { rolling.mac.C, rolling.board.Native, std.sys.Process, std.Unsafe } fails { Stuck } {
     if c == 10 {
         press(pid, 36, 0)
         return
@@ -82,6 +114,7 @@ fn letter(mut s: Stage, pid: i32, c: u32) needs { rolling.mac.C, rolling.board.N
     if pid == WHOLE_MAC {
         if s.board.is_empty() { s.board = rolling.board.read() }
         if rolling.board.find(s.board, c) is .Some(k) {
+            must_not_shoot(rolling.keys.Chord { code: k.code, flags: k.flags })?
             press(pid, k.code, k.flags)
             return
         }
@@ -141,7 +174,7 @@ fn before_typing(
 /// Types the next letter once it is due.
 fn type_on(
     mut s: Stage, mut a: Act, t: f64, fresh: bool, age: f64
-) -> bool needs { rolling.mac.C, rolling.board.Native, std.Unsafe } fails { Stuck } {
+) -> bool needs { rolling.mac.C, rolling.board.Native, std.Unsafe, std.sys.Process } fails { Stuck } {
     if fresh {
         a.letters = letters(a.step.text)
         a.typed = 0
@@ -154,7 +187,7 @@ fn type_on(
     if age < a.long { return false }
     still_front(s, a.who)?
     let c = a.letters[a.typed]
-    letter(mut s, s.reach(a.who), c)
+    letter(mut s, s.reach(a.who), c)?
     s.r.track.typing.push(t)
     a.typed += 1
     let slow = c == ' ' || c == ',' || c == '.'
@@ -165,12 +198,13 @@ fn type_on(
 /// Presses a shortcut, and lets it go again unless it is to be `kept` down.
 fn strike(
     mut s: Stage, mut a: Act, kept: bool, t: f64
-) -> bool needs { rolling.mac.C, rolling.board.Native, std.Unsafe } fails { Stuck } {
+) -> bool needs { rolling.mac.C, rolling.board.Native, std.Unsafe, std.sys.Process } fails { Stuck } {
     let .Some(c) = chord_here(mut s, a.step.text) else {
         fail Stuck { why: "There's no key called ${a.step.text}." }
     }
     let pid = s.reach(a.who)
     still_front(s, a.who)?
+    if pid == WHOLE_MAC { must_not_shoot(c)? }
     s.r.track.keys.push(rolling.track.Key { t, text: rolling.keys.written(a.step.text) })
     key_down(pid, c)
     if kept {

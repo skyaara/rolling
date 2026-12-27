@@ -26,6 +26,7 @@ test "the setup screen fits at every size and moment, with nothing cut off and n
         let s = setting_up(some(mut t, 720, 2600, 1.0).to_f32(), some(mut t, 520, 1500, 1.0).to_f32())
         if t.bool() { s.takes = [] }
         some_agents(mut s, mut t)
+        s.renewed = t.bool()
         s.hello.films = t.bool()
         s.may_film = t.bool()
         s.hello.presses = t.bool()
@@ -46,7 +47,7 @@ test "the setup screen's heading, cards and buttons are all on the window" {
             assert top >= 0.0
                 && top + hello_type(
                 AT_READY, hh
-            ) + hello_air(hh) + hello_needs_h(hh) + HELLO_BELOW + HELLO_ROW <= hh + 0.5
+            ) + hello_air(hh) + YOURS_ROW + hello_needs_h(hh) + HELLO_BELOW + HELLO_ROW <= hh + 0.5
         }
     }
     // At the size the welcome opens at there are two cards, and the clips before them reach the right edge.

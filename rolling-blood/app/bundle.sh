@@ -80,6 +80,11 @@ if [ -z "$identity" ] || [ "$identity" = "-" ]; then
   echo "signed for this Mac only" >&2
 else
   codesign --force --options runtime --timestamp=none --sign "$identity" "$made"
+  # macOS keeps this with what it allows, so that it allows no copy from before Rolling asked about each app.
+  # The mark is in Info.plist, which the signature seals. Should a later flaw need the same, give it another.
+  maker=$(codesign -d -r- "$made" 2>/dev/null | sed -n 's/^.*designated => //p')
+  codesign --force --options runtime --timestamp=none --sign "$identity" \
+    -r="designated => ($maker) and info [RollingAsks] exists" "$made"
   echo "signed by $identity" >&2
 fi
 codesign --verify --strict "$made"

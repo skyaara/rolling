@@ -120,18 +120,43 @@ fn centred(
     out
 }
 
-/// Saves a small still of each window as `FOLDER/ID`, for `rolling glimpses FOLDER WIDE TALL ID…`.
-/// The app window asks for them this way because a program that has taken stills keeps hold of
+/// Says a small still of each window, for `rolling glimpses WIDE TALL ID…`: its number in eight bytes, the last first,
+/// and then its pixels. They are of every window there is, so they are never put in a file, where any program could
+/// read them. The app window asks for them this way because a program that has taken stills keeps hold of
 /// macOS's recorder, and one it then starts to film gets no answer.
-pub fn glimpses(args: Vec<str>) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
-    if args.len() < 4 { return }
-    let wide = std.num.parse_u64(args[1]) ?? 0
-    let tall = std.num.parse_u64(args[2]) ?? 0
-    for i in 3..args.len() {
+pub fn glimpses(args: Vec<str>) needs {
+    rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Process, std.Unsafe
+} {
+    // For the app window alone.
+    if args.len() < 3 || !rolling.allow.is_handed([rolling.allow.LOOKS.clone()]) { return }
+    let wide = std.num.parse_u64(args[0]) ?? 0
+    let tall = std.num.parse_u64(args[1]) ?? 0
+    for i in 2..args.len() {
         let id = std.num.parse_u64(args[i]) ?? 0
         let seen = glimpse(if id >= SCREEN { 0 } else { id.to_u32() }, 0, wide, tall)
-        std.sys.Fs.write_atomic(std.path.join(args[0], args[i]), seen) ?? ()
+        if seen.is_empty() { continue }
+        let whose: Vec<u8> = []
+        for k in 0..8u64 { whose.push(((id >> (k * 8)) & 255).to_u8()) }
+        if !say_all(whose) || !say_all(seen) { return }
     }
+}
+
+/// Whether all of it was taken.
+fn say_all(bytes: Vec<u8>) -> bool needs { rolling.mac.C } {
+    let at: u64 = 0
+    while at < bytes.len() {
+        let n = rolling.mac.C.write_to(1, bytes[at..bytes.len()], bytes.len() - at)
+        if n <= 0 { return false }
+        at += n.to_u64()
+    }
+    true
+}
+
+/// The number in the first eight bytes of what `glimpses` says.
+pub fn whose(bytes: Vec<u8>) -> u64 {
+    let out: u64 = 0
+    for k in 0..8u64 { out |= bytes[k].to_u64() << (k * 8) }
+    out
 }
 /// Stands for the whole screen among windows' numbers.
 pub const SCREEN: u64 = 4_000_000_000

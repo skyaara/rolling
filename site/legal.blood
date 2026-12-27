@@ -3,7 +3,7 @@ namespace site
 
 const TERMS: str = "These are the terms for using Rolling and this site. No signature or account is required."
 const PRIVACY: str = "Rolling works on your Mac and keeps your recordings there. It has no account and no analytics, and neither does this site."
-const DATED: str = "Last changed on 24 December 2026."
+const DATED: str = "Last changed on 27 December 2026."
 
 fn terms() -> Vec<Section> {
     [
@@ -19,9 +19,10 @@ fn terms() -> Vec<Section> {
 fn privacy() -> Vec<Section> {
     [
         Section { name: "On your Mac", about: "Rolling keeps your recordings, scripts and settings on your Mac, with the recordings in the Rolling folder in Documents. If you have Desktop & Documents turned on in iCloud, macOS uploads that folder to your iCloud as well, and you can choose another one in Settings. Nobody else can see your recordings unless you share them. We hold no copies, so a recording you delete cannot be recovered from us.", rows: [] }
-        Section { name: "What Rolling asks for", about: "macOS asks you to allow two permissions, and you can withdraw either of them in System Settings.", rows: [
+        Section { name: "What Rolling asks for", about: "macOS asks you to allow two permissions, and you can withdraw either of them in System Settings. Rolling itself asks you about each app.", rows: [
             ("Screen Recording", "Allows Rolling to record the window you choose, and only when you or your agent start a recording.")
             ("Accessibility", "Allows a script to find controls, click them and type on your behalf.")
+            ("Your apps", "Before a command or an agent uses an app, Rolling asks whether it may record and control it. In Settings, under App access, you can see what you allowed, take it back, or allow every app. Your answers are kept in your Keychain, on your Mac.")
         ] }
         Section { name: "When it goes online", about: "Rolling connects to the internet only for the following.", rows: [
             ("Updates", "Rolling checks GitHub once a day for a newer version. You can turn this off in Settings.")

@@ -1,0 +1,145 @@
+/// Which apps agents may use through Rolling. Its command has permissions of its own, so whatever runs it would see
+/// and work every app there is: each has to be allowed first, by whoever is at the Mac. Here is what was allowed and
+/// for how long. It decides nothing about who an app is, and asks nobody.
+namespace rolling.allow
+
+/// How long an app is allowed for when it isn't for good, how long a no stands, and how long the Studio's word for
+/// what it starts does.
+pub const HOUR: i64 = 3600
+pub const REST: i64 = 300
+const MOMENT: i64 = 60
+
+/// Stand among the apps for the whole screen, and for the small pictures the Studio shows of what can be filmed.
+/// No app is known by these: theirs start with `signed `, `changed ` or `at `.
+pub const SCREEN: str = "screen"
+pub const LOOKS: str = "looks"
+
+/// An app somebody has answered about.
+@derive(Eq, Show, std.Json)
+pub struct Answer {
+    /// What macOS knows it by, and what people call it.
+    pub id: str
+    pub name: str
+    /// Whether it was a no.
+    pub no: bool = false
+    pub always: bool = false
+    /// Until when it stands, in seconds since 1970, unless it is always.
+    pub until: i64 = 0
+}
+
+/// The Studio's word that somebody chose these there, for the one program it started to film them.
+@derive(Eq, Show, std.Json)
+pub struct Pass { pub pid: i64, pub until: i64, pub ids: Vec<str> }
+
+@derive(Eq, Show, std.Json)
+pub struct Book {
+    pub answers: Vec<Answer> = []
+    pub passes: Vec<Pass> = []
+    /// Which of macOS's permissions were taken from the copies that ask nobody.
+    pub shut: Vec<str> = []
+    /// Whether every app is allowed, but for those that are asked about each time.
+    pub every: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum Standing { Yes, No, Unknown }
+
+/// Whether something that lasts `long` from when it is said still stands. One that ends later than it could was said
+/// while the clock was ahead.
+fn stands(until: i64, now: i64, long: i64) -> bool { now < until && until - now <= long }
+
+fn Answer.holds(a: Answer, now: i64) -> bool {
+    if a.no { return stands(a.until, now, REST) }
+    a.always || stands(a.until, now, HOUR)
+}
+
+pub fn Book.standing(b: Book, id: str, now: i64) -> Standing {
+    for a in b.answers { if a.id == id && a.holds(now) { return if a.no { .No } else { .Yes } } }
+    .Unknown
+}
+
+/// What was said of an app, or of every app. Guarded ones are asked about each time, whatever is written down. The one
+/// that asks, `own`, takes an answer of its own: where an agent works is also where it is told what it may do.
+fn Book.said_of(b: Book, a: App, own: bool, now: i64) -> Standing {
+    let one = b.standing(a.id, now)
+    if a.is_guarded() { return if one == .No { .No } else { .Unknown } }
+    if b.every && !own && !a.is_asking() { .Yes } else { one }
+}
+
+/// Whether the Studio started this program for all of these.
+pub fn Book.passes_for(b: Book, pid: i64, ids: Vec<str>, now: i64) -> bool {
+    for p in b.passes {
+        if p.pid != pid || !stands(p.until, now, MOMENT) { continue }
+        let all = !ids.is_empty()
+        for id in ids { if !p.ids.contains(id) { all = false } }
+        if all { return true }
+    }
+    false
+}
+
+/// Drops what no longer stands.
+fn Book.tidied(b: Book, now: i64) -> Book {
+    Book {
+        answers: b.answers.filter { a => a.holds(now) }, passes: b.passes.filter { p => stands(p.until, now, MOMENT) }
+        shut: b.shut.clone(), every: b.every
+    }
+}
+
+/// Writes an answer down in the place of the one before.
+pub fn Book.with(b: Book, a: Answer, now: i64) -> Book {
+    let out = b.tidied(now)
+    out.answers = out.answers.filter { x => x.id != a.id }
+    out.answers.push(a.clone())
+    out
+}
+
+pub fn Book.without(b: Book, id: str, now: i64) -> Book {
+    let out = b.tidied(now)
+    out.answers = out.answers.filter { x => x.id != id }
+    out
+}
+
+pub fn Book.passing(b: Book, pid: i64, ids: Vec<str>, now: i64) -> Book {
+    let out = b.tidied(now)
+    out.passes = out.passes.filter { p => p.pid != pid }
+    out.passes.push(Pass { pid, until: now + MOMENT, ids: ids.clone() })
+    out
+}
+
+/// Takes back the word for a program that has made use of it.
+pub fn Book.passed(b: Book, pid: i64, now: i64) -> Book {
+    let out = b.tidied(now)
+    out.passes = out.passes.filter { p => p.pid != pid }
+    out
+}
+
+/// Allows these for good. Those that are asked about each time stay out.
+fn Book.adding(b: Book, apps: Vec<App>, now: i64) -> Book {
+    let out = b.tidied(now)
+    for a in apps {
+        if a.is_guarded() || a.is_asking() { continue }
+        out = out.with(Answer { id: a.id.clone(), name: a.name.clone(), always: true }, now)
+    }
+    out
+}
+
+/// Allows every app from now on, or only those that were allowed by themselves.
+fn Book.opened(b: Book, every: bool, now: i64) -> Book {
+    let out = b.tidied(now)
+    out.every = every
+    out
+}
+
+/// Notes that a permission was taken from the older copies.
+fn Book.shutting(b: Book, which: str, now: i64) -> Book {
+    let out = b.tidied(now)
+    if !out.shut.contains(which) { out.shut.push(which.clone()) }
+    out
+}
+
+/// The apps that are allowed now, by name.
+pub fn Book.allowed(b: Book, now: i64) -> Vec<Answer> {
+    let out = b.answers.filter { a => !a.no && a.holds(now) }
+    out.sort_by() { x, y => std.text.ascii_lower_str(x.name).cmp(std.text.ascii_lower_str(y.name)) }
+    out
+}

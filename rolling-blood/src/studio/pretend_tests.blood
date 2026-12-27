@@ -199,7 +199,7 @@ fn wrong(s: State) -> Vec<str> {
 }
 
 /// Everything the settings can be showing.
-const SHOWN: u64 = 25
+const SHOWN: u64 = 26
 fn showing(mut s: State, n: u64) {
     if n < 5 {
         s.tab = TABS[n % 4].1
@@ -238,9 +238,18 @@ fn showing(mut s: State, n: u64) {
                 s.edit.notes[0].at_y = 0.3
                 s.well = "note-color"
             }
+            25 => {
+                s.sheet = .Settings
+                s.page = ABOUT
+            }
             _ => {
                 s.sheet = .Settings
                 s.page = n - 16
+                s.allowed = [
+                    rolling.allow.Answer { id: "a", name: "Notes", always: true }
+                    rolling.allow.Answer { id: "b", name: "Calculator", until: 1800 }
+                ]
+                s.every = s.w > 1000.0
             }
         }
     }

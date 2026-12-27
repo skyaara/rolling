@@ -60,25 +60,34 @@ fn running(name: str) -> (i32, str) needs { rolling.mac.C, std.Unsafe } {
 /// Waits for an app's window to be seen, and settles for a floating panel if that's all it has.
 fn seen(
     a: rolling.script.App, own: str, long: f64
-) -> Option<rolling.capture.Window> needs { rolling.mac.C, std.Unsafe } fails { rolling.capture.Failed } {
+) -> Option<rolling.capture.Window> needs { rolling.mac.C, std.sys.Process, std.Unsafe } fails {
+    rolling.capture.Failed
+} {
     let until = rolling.mac.C.now() + long
     while rolling.mac.C.now() < until {
-        if pick(rolling.capture.windows()?, a, own) is .Some(w) { return .Some(w) }
+        if pick_allowed(rolling.capture.windows()?, a, own) is .Some(w) { return .Some(w) }
         let _ = rolling.mac.C.usleep(200_000)
     }
-    pick(rolling.capture.panels()?, a, own)
+    pick_allowed(rolling.capture.panels()?, a, own)
 }
 
 /// Opens an app if it isn't open, and waits for its window.
 pub fn find(
     a: rolling.script.App
-) -> rolling.capture.Window needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } fails {
+) -> rolling.capture.Window needs {
+    rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Process, std.Unsafe
+} fails {
     Lost, rolling.capture.Failed
 } {
+    let_in([a.clone()])?
     // A window's own number does too.
     let id = std.num.parse_u64(a.app) ?? 0
-    if id > 0 { for w in rolling.capture.windows()? { if w.id.to_u64() == id { return w.clone() } } }
-    if pick(rolling.capture.windows()?, a, "") is .Some(w) { return w }
+    if id > 0 {
+        for w in rolling.capture.windows()? {
+            if w.id.to_u64() == id && rolling.allow.may_use(w.pid) { return w.clone() }
+        }
+    }
+    if pick_allowed(rolling.capture.windows()?, a, "") is .Some(w) { return w }
     // It may be running on another desktop, or under a name its windows don't have.
     let (pid, called) = running(a.app)
     if pid > 0 {
@@ -109,6 +118,10 @@ pub fn find(
         r.block,
     )
     if !r.wait(20) || r.got().raw == 0 { fail Lost { why: "Couldn't open ${a.app}." } }
+    // What opened may not be what was looked at on the disk.
+    if rolling.allow.running(rolling.mac.C.get_i32(r.got(), rolling.mac.C.sel(c"processIdentifier"))) is .Some(opened) {
+        allowed([opened], false)?
+    }
     let own = rolling.mac.text(rolling.mac.C.get(r.got(), rolling.mac.C.sel(c"localizedName")))
     if seen(a, own, 10.0)? is .Some(w) { return w }
     fail Lost {
@@ -289,11 +302,11 @@ pub fn place(
 pub fn gather(
     setup: rolling.script.Setup
 ) -> (Vec<rolling.capture.Window>, Vec<rolling.actor.Player>) needs {
-    rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe
+    rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Process, std.Unsafe
 } fails { Lost, rolling.capture.Failed } {
-    if !rolling.mac.C.ax_trusted() {
-        fail Lost { why: "Accessibility is off. Turn it on in System Settings, Privacy & Security, then try again." }
-    }
+    has_hands()?
+    // All of them in one question.
+    let_in(setup.apps)?
     let windows: Vec<rolling.capture.Window> = []
     let cast: Vec<rolling.actor.Player> = []
     for a in setup.apps {

@@ -198,7 +198,7 @@ fn come_forward(s: Stage, who: u64) needs { rolling.mac.C, std.Unsafe } fails { 
 
 /// Stops a script whose app has lost its place in front, before a real key goes somewhere else.
 fn still_front(s: Stage, who: u64) needs { rolling.mac.C, std.Unsafe } fails { Stuck } {
-    if s.real_keys() && !in_front(s.cast[who]) {
-        fail Stuck { why: "${s.cast[who].name} was no longer in front, so the keys stopped there." }
+    if s.real_keys() && !has_keys(s, who) {
+        fail Stuck { why: "${s.cast[who].name} no longer had the keyboard, so the keys stopped there." }
     }
 }

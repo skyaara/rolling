@@ -197,7 +197,9 @@ fn shade(uv: vec2f, px: vec2f) -> vec4f {
         Section { name: "For agents", about: "These make Rolling's output easy for a program to read. Errors go to standard error, so they are never mixed with the results.", rows: [
             ("--json", "Returns the output as JSON. It is available for windows, displays, elements, status, list, edit, settings, voices, preset list, preset show and shader list.")
             ("Exit 0, 1 or 2", "The exit code is 0 for success, 1 if the command could not be completed and 2 if the command was invalid.")
-            ("rolling status --json", "Run this first, because only one recording can be made at a time.")
+            ("rolling status --json", "Run this first, because only one recording can be made at a time. It also says when Rolling is waiting for an answer about an app.")
+            ("Asked first", "The first time a command uses an app, Rolling asks you on the screen: allow it for an hour, always, or not at all. The command waits up to two minutes. The whole screen, System Settings and password managers are asked about every time.")
+            ("App access", "This page of the Studio's settings lists the apps you allowed. There you can take one back, add apps ahead of being asked, or allow every app.")
             ("rolling skill show", "Prints the page that teaches an agent how to use Rolling.")
         ] }
     ]
@@ -380,7 +382,7 @@ together(
         ] }
         Section { name: "Mouse and keys", about: "Keys normally go straight to the app being recorded, so you can continue typing elsewhere in the meantime.", rows: [
             ("set({ mouse: 'quiet' })", "Leaves your own pointer free and does not bring the app to the front. Other windows can cover it, as long as it is on the current desktop.")
-            ("set({ keys: 'real' })", "Presses keys the way a real keyboard does, which you need for Mac-wide shortcuts like cmd+space. Avoid typing while it runs.")
+            ("set({ keys: 'real' })", "Presses keys the way a real keyboard does, which you need for Mac-wide shortcuts like cmd+space. Avoid typing while it runs. The shortcuts that take a picture of the screen only work in a script that films the whole screen.")
         ] }
         Section { name: "Edit with a script", about: "Psychoscript can also edit a video. Every edit command has a function with the same name and options, and the file is run with rolling edit TAKE changes.js.", rows: [
             (r#"cut(0, 1.2)

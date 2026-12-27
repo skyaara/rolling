@@ -15,6 +15,9 @@ pub struct Guard {
     /// Both clocks at the last look. The Mac's own stops while it sleeps, and the wall's doesn't.
     wall: i64
     warned: bool
+    /// The programs that have to be allowed all the while, and when that was last looked into.
+    pub uses: Vec<i32>
+    asked: f64
     /// Whether it was said that the window isn't as it was.
     odd: bool
     /// Whether a script is doing the work, so nobody touching the Mac isn't idleness.
@@ -32,6 +35,7 @@ pub fn over(
     if !r.track.whole {
         for w in r.windows {
             g.pids.push(w.pid)
+            g.uses.push(w.pid)
             g.windows.push(w.id)
         }
     }
@@ -51,10 +55,15 @@ pub fn fresh(limits: rolling.settings.Settings, now: f64, wall: i64, windows: u6
         looked: now
         wall
         warned: false
+        uses: []
+        asked: now
         odd: false
         driven
     }
 }
+
+/// How many seconds between looks at whether the apps are still allowed.
+const ASK_EACH: f64 = 5.0
 
 const GB: f64 = 1_000_000_000.0
 
@@ -92,6 +101,8 @@ pub struct Facts {
     pub untouched: f64 = 0.0
     pub sounded: f64 = 0.0
     pub quit: bool = false
+    /// Why the apps can't be used any more, or empty.
+    pub barred: str = ""
     /// Which of the windows are still open, in the guard's order.
     pub open: Vec<bool> = []
     /// Bytes free, or below 0 when that can't be told.
@@ -102,17 +113,22 @@ pub struct Facts {
 /// the time runs out.
 pub fn Guard.check(
     mut g: Guard, r: rolling.capture.Recorder, mut warning: str
-) -> str needs { rolling.mac.C, std.Unsafe } {
+) -> str needs { rolling.mac.C, std.sys.Process, std.Unsafe } {
     let now = rolling.mac.C.now()
     if now - g.looked < 0.5 { return "" }
     let pool = rolling.mac.C.pool_push()
     defer rolling.mac.C.pool_pop(pool)
     let quit = false
     for p in g.pids { if rolling.mac.C.kill(p, 0) != 0 { quit = true } }
+    let barred = ""
+    if now - g.asked >= ASK_EACH {
+        g.asked = now
+        barred = rolling.allow.barred(g.uses)
+    }
     let f = Facts {
         now, wall: rolling.mac.C.wall(0), cut: r.cut(), locked: locked(), untouched: rolling.mac.C.quiet_for(
             0, 0xFFFF_FFFF
-        ), sounded: r.sounded(), quit
+        ), sounded: r.sounded(), quit, barred
         open: [rolling.capture.exists(w) for w in g.windows], free: rolling.mac.free(g.folder)
     }
     let why = g.judge(f, mut warning)
@@ -141,6 +157,7 @@ pub fn Guard.judge(mut g: Guard, f: Facts, mut warning: str) -> str {
         let whole = if f.cut.ends_with(".") { f.cut[0..f.cut.len() - 1].clone() } else { f.cut.clone() }
         return "macOS ended the recording: $whole"
     }
+    if !f.barred.is_empty() { return f.barred.clone() }
     let l = g.limits.max_length
     if l > 0.0 {
         if f.now - g.began >= l { return "it reached ${rolling.settings.spoken(l)}, the longest a recording may be" }

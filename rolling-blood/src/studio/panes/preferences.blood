@@ -2,12 +2,13 @@
 namespace rolling.studio
 
 /// The pages of the settings, and a symbol for each.
-const SETS: [(str, str); 5] = [
+const SETS: [(str, str); 6] = [
     ("General", "gearshape"), ("Recording", "record.circle"), ("Your files", "folder"), ("Voices", "waveform")
-    ("About", "info.circle")
+    ("App access", "hand.raised"), ("About", "info.circle")
 ]
 const FILES: u64 = 2
-const ABOUT: u64 = 4
+const ALLOWED: u64 = 4
+const ABOUT: u64 = 5
 /// How wide the card is in this window, and what is left for a page once the names of the pages are
 /// beside it. A narrow card has them over it.
 const SETS_W: f32 = 156.0
@@ -51,13 +52,16 @@ fn settings(s: State, mut v: ui.View<Msg>) {
                     }) { mut v => kit.pages(mut v, "pages", all, s.page, page_w(s) - EDGE * 2.0) { i => .Page(i) } }
                 }
                 kit.rule(mut v, "head edge")
-                if s.page == FILES && no_files(s) { no_files_page(mut v) } else {
+                if s.page == FILES && no_files(s) {
+                    no_files_page(mut v)
+                } else {
                     v.scroll("page ${s.page}", ui.Box { h: .Fill }) { mut v => v.col("all", ui.Box {}) { mut v =>
                         match s.page {
                             0 => general_page(s, mut v)
                             1 => recording_page(s, mut v)
                             2 => files_page(s, mut v)
                             3 => voices_page(s, mut v)
+                            ALLOWED => allowed_page(s, mut v)
                             _ => about_page(s, mut v)
                         }
                     } }
@@ -270,6 +274,41 @@ fn voices_page(s: State, mut v: ui.View<Msg>) {
             kit.SOFT,
         )
     }
+}
+
+/// Whether Rolling asks at all, and the apps it may use when a command asks, each with a button that takes that back.
+fn allowed_page(s: State, mut v: ui.View<Msg>) {
+    v.col("aside", ui.Box { style: v.style(ui.Style { pad: ui.Insets.all(EDGE) }) }) { mut v =>
+        kit.prose(
+            mut v,
+            "say",
+            if s.every {
+                "Commands and AI agents on this Mac can record, click and type in almost any app without asking you. Rolling still asks about the whole screen, System Settings, password managers and the app the command is run from."
+            } else {
+                "Commands and AI agents can use Rolling to record your apps, and to click and type in them. Rolling asks you first, except for the apps you allow here."
+            },
+            kit.SOFT,
+        )
+    }
+    kit.rule(mut v, "aside edge")
+    kit.asked(mut v, "Allow every app", "") { mut v =>
+        kit.flick(mut v, "Allow every app", s.every, .Every(!s.every))
+    }
+    kit.asked(mut v, "Always allow an app", "") { mut v =>
+        kit.button(mut v, "add", "Add apps", .Soft, .Hug, s.proof.is_some(), .AddApps)
+    }
+    for a in s.allowed {
+        kit.asked(mut v, a.name, how_long(a, s.allowed_at)) { mut v =>
+            kit.button(mut v, "away ${a.id}", "Remove", .Bare, .Hug, false, .Disallow(a.id.clone()))
+        }
+    }
+}
+
+/// How much longer an app is allowed.
+fn how_long(a: rolling.allow.Answer, now: i64) -> str {
+    if a.always { return "Always" }
+    let left = (a.until - now + 59) / 60
+    if left <= 1 { "For another minute" } else { "For another $left minutes" }
 }
 
 /// Who made it, and where it and what it is made with are. The last is the logo it goes by, or none.

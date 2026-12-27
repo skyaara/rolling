@@ -5,7 +5,14 @@ namespace rolling.actor
 pub fn begin(
     mut s: Stage
 ) needs {
-    rolling.mac.C, rolling.board.Native, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
+    rolling.mac.C
+    rolling.board.Native
+    rolling.control.Signals
+    std.Unsafe
+    std.sys.Env
+    std.sys.Fs
+    std.sys.Process
+    std.sys.Stdio
 } fails { Stuck } {
     let c = corner(s, 0)
     s.x = c.x + s.r.windows[0].width * 0.62
@@ -17,7 +24,14 @@ pub fn begin(
 pub fn finish(
     mut s: Stage
 ) needs {
-    rolling.mac.C, rolling.board.Native, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
+    rolling.mac.C
+    rolling.board.Native
+    rolling.control.Signals
+    std.Unsafe
+    std.sys.Env
+    std.sys.Fs
+    std.sys.Process
+    std.sys.Stdio
 } fails { Stuck } {
     rest(mut s, std.f64.max(0.0, s.quiet_at - s.r.clock()) + s.setup.postroll)?
 }
@@ -26,7 +40,14 @@ pub fn finish(
 fn rest(
     mut s: Stage, seconds: f64
 ) needs {
-    rolling.mac.C, rolling.board.Native, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
+    rolling.mac.C
+    rolling.board.Native
+    rolling.control.Signals
+    std.Unsafe
+    std.sys.Env
+    std.sys.Fs
+    std.sys.Process
+    std.sys.Stdio
 } fails { Stuck } {
     if seconds <= 0.0 { return }
     let one: Vec<Act> = [
@@ -39,7 +60,14 @@ fn rest(
 pub fn perform(
     mut s: Stage, steps: Vec<rolling.script.Step>
 ) needs {
-    rolling.mac.C, rolling.board.Native, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
+    rolling.mac.C
+    rolling.board.Native
+    rolling.control.Signals
+    std.Unsafe
+    std.sys.Env
+    std.sys.Fs
+    std.sys.Process
+    std.sys.Stdio
 } fails { Stuck } {
     // A script that only asks, such as one that waits in a loop of its own, can be stopped as well.
     if steps.is_empty() {
@@ -75,7 +103,14 @@ struct Spot { at: Hand, who: u64 }
 fn in_turn(
     mut s: Stage, steps: Vec<rolling.script.Step>, from: Spot
 ) -> Spot needs {
-    rolling.mac.C, rolling.board.Native, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
+    rolling.mac.C
+    rolling.board.Native
+    rolling.control.Signals
+    std.Unsafe
+    std.sys.Env
+    std.sys.Fs
+    std.sys.Process
+    std.sys.Stdio
 } fails { Stuck } {
     let one: Vec<Act> = [act(steps, 0, from.who, from.at.x, from.at.y)]
     play(mut s, mut one)?
@@ -87,7 +122,14 @@ fn in_turn(
 fn together(
     mut s: Stage, lists: Vec<Vec<rolling.script.Step>>, from: Spot
 ) -> Spot needs {
-    rolling.mac.C, rolling.board.Native, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
+    rolling.mac.C
+    rolling.board.Native
+    rolling.control.Signals
+    std.Unsafe
+    std.sys.Env
+    std.sys.Fs
+    std.sys.Process
+    std.sys.Stdio
 } fails { Stuck } {
     let many: Vec<Act> = []
     for i in 0..lists.len() {
@@ -111,7 +153,14 @@ fn together(
 pub fn play(
     mut s: Stage, mut acts: Vec<Act>
 ) needs {
-    rolling.mac.C, rolling.board.Native, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
+    rolling.mac.C
+    rolling.board.Native
+    rolling.control.Signals
+    std.Unsafe
+    std.sys.Env
+    std.sys.Fs
+    std.sys.Process
+    std.sys.Stdio
 } fails { Stuck } {
     let trouble = try {
         played(mut s, mut acts)?
@@ -121,7 +170,7 @@ pub fn play(
     }
     // Stopped half way through a click or a drag, the button would stay down.
     for a in mut acts {
-        if a.down && !a.quiet { click(s, a, if a.step.right { RIGHT_UP } else { LEFT_UP }, 1) }
+        if a.down && !a.quiet { let _ = release(s, mut a, 1) }
         a.down = false
         if a.holding is .Some(c) { key_up(s.reach(a.who), c) }
         a.holding = .None
@@ -132,7 +181,14 @@ pub fn play(
 fn played(
     mut s: Stage, mut acts: Vec<Act>
 ) needs {
-    rolling.mac.C, rolling.board.Native, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe
+    rolling.mac.C
+    rolling.board.Native
+    rolling.control.Signals
+    std.Unsafe
+    std.sys.Env
+    std.sys.Fs
+    std.sys.Process
+    std.sys.Stdio
 } fails { Stuck } {
     while s.ended.is_empty() {
         let pool = rolling.mac.C.pool_push()
@@ -164,7 +220,9 @@ fn played(
 /// Stops filming when it has to end or is asked to, and saves the notes so far.
 pub fn heed(
     mut s: Stage
-) needs { rolling.mac.C, rolling.control.Signals, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Unsafe } {
+) needs {
+    rolling.mac.C, rolling.control.Signals, std.Unsafe, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio
+} {
     let warning = ""
     s.ended = s.guard.check(s.r, mut warning)
     if !warning.is_empty() {

@@ -1,0 +1,248 @@
+/// Who an app is. Its name proves nothing, since any app can have any, so it goes by what its maker signed it as, and
+/// only while it is still as they signed it.
+namespace rolling.allow
+
+/// An app agents want to use.
+@derive(Eq, Show)
+pub struct App {
+    /// What an answer about it is kept under.
+    pub id: str
+    /// What people call it, and where it is.
+    pub name: str
+    pub path: str
+    /// What it says it is, such as `com.apple.Notes`.
+    pub bundle: str = ""
+    /// Whether a maker vouches for it. Without one it goes by where it is.
+    pub signed: bool = true
+}
+
+/// What macOS asks its own questions with. An answer there allows something, so it is always given by a person.
+const ASKING: [str; 13] = [
+    "com.apple.UserNotificationCenter", "com.apple.SecurityAgent", "com.apple.accessibility.universalAccessAuthWarn"
+    "com.apple.LocalAuthentication.UIAgent", "com.apple.coreservices.uiagent", "com.apple.CoreLocationAgent"
+    "com.apple.loginwindow", "com.apple.AuthenticationServicesAgent", "com.apple.tcc.AuthorizationPromptService"
+    "com.apple.LocalAuthenticationRemoteService", "com.apple.NetAuthAgent", "com.apple.EscrowSecurityAlert"
+    "com.apple.security.Keychain-Circle-Notification"
+]
+/// The same by their programs' names, for those that aren't apps.
+const ASKERS: [str; 13] = [
+    "UserNotificationCenter", "SecurityAgent", "universalAccessAuthWarn", "coreautha", "CoreServicesUIAgent"
+    "CoreLocationAgent", "loginwindow", "authorizationhost", "AuthorizationPromptService"
+    "LocalAuthenticationRemoteService", "NetAuthAgent", "EscrowSecurityAlert", "Keychain Circle Notification"
+]
+
+/// Where passwords and the Mac's own permissions are. These are allowed once at a time, and never for longer.
+const GUARDED: [str; 15] = [
+    "com.apple.systempreferences", "com.apple.keychainaccess", "com.apple.Passwords", "com.1password.1password"
+    "com.agilebits.onepassword7", "com.bitwarden.desktop", "com.lastpass.LastPass", "com.lastpass.lastpassmacdesktop"
+    "com.dashlane.Dashlane", "org.keepassxc.keepassxc", "me.proton.pass.electron", "com.nordpass.macos.NordPass"
+    "in.sinew.Enpass-Desktop", "com.markmcguill.strongbox.mac", "com.apple.Passwords.MenuBarExtra"
+]
+
+fn among(all: [str], one: str) -> bool {
+    for a in all { if std.text.eq_ignore_ascii_case(a, one) { return true } }
+    false
+}
+
+/// Whether a program of this name is one macOS asks people things with. Nobody means to film those.
+pub fn is_asker(name: str) -> bool { among(ASKERS, name) }
+
+/// Whether macOS has a question open on any screen. Keys can go to that, whatever is in front.
+pub fn is_macos_asking() -> bool needs { rolling.mac.C, std.Unsafe } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    // On screen only, without the desktop.
+    let all = rolling.mac.C.window_info(17, 0)
+    if all.raw == 0 { return false }
+    defer rolling.mac.C.cf_release(all)
+    let key = rolling.mac.C.sel(c"objectForKey:")
+    for i in 0..rolling.mac.count(all) {
+        let w = rolling.mac.item(all, i)
+        if is_asker(rolling.mac.text(rolling.mac.C.with(w, key, rolling.mac.string("kCGWindowOwnerName")))) {
+            return true
+        }
+    }
+    false
+}
+
+pub fn App.is_guarded(a: App) -> bool { among(GUARDED, a.bundle) }
+
+/// Whether macOS asks people things with it.
+pub fn App.is_asking(a: App) -> bool { among(ASKING, a.bundle) || is_asker(rolling.library.file_name(a.path)) }
+
+/// Takes what macOS left at `out`, if `code` says that it did.
+fn taken(code: i32, out: u64) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } {
+    let v = rolling.mac.peek<rolling.mac.Obj>(out)
+    rolling.mac.poke<u64>(out, 0)
+    if code != 0 || v.raw == 0 { rolling.mac.NIL } else { rolling.mac.C.cf_autorelease(v) }
+}
+
+/// What a program on the disk is signed as: how macOS would know it again, what it is called there, and who signed it.
+struct Signed { mark: str = "", bundle: str = "", team: str = "" }
+
+fn read_mark(disk: rolling.mac.Obj, out: u64) -> (rolling.mac.Obj, Signed) needs { rolling.mac.C, std.Unsafe } {
+    let s = Signed {}
+    let mark = taken(rolling.mac.C.code_mark(disk, 0, out), out)
+    if mark.raw == 0 { return (mark, s) }
+    s.mark = rolling.mac.text(taken(rolling.mac.C.code_mark_text(mark, 0, out), out))
+    // 2: who signed it.
+    let facts = taken(rolling.mac.C.code_facts(disk, 2, out), out)
+    if facts.raw != 0 {
+        let key = rolling.mac.C.sel(c"objectForKey:")
+        s.bundle = rolling.mac.text(rolling.mac.C.with(facts, key, rolling.mac.string("identifier")))
+        s.team = rolling.mac.text(rolling.mac.C.with(facts, key, rolling.mac.string("teamid")))
+    }
+    (mark, s)
+}
+
+/// Whether what macOS would know a program by names whoever signed it, and not only this very copy.
+fn vouches(mark: str) -> bool { mark.contains("anchor ") && mark.contains("identifier ") && !mark.contains("cdhash") }
+
+/// A name as it can be put in a question: one line of it, and not too long.
+fn plain(name: str) -> str {
+    let out = ""
+    let n: u64 = 0
+    for c in name.chars() {
+        // Signs that turn the line around or can't be seen could make it read as another.
+        let odd = c < 32
+            || c >= 0x7F && c < 0xA0
+            || c >= 0x200B && c <= 0x200F
+            || c >= 0x2028 && c <= 0x202E
+            || c >= 0x2060 && c <= 0x206F
+            || c == 0xFEFF
+            || c == 0xAD
+            || c == 0x61C
+            || c == 0x115F
+            || c == 0x1160
+            || c == 0x3164
+            || c == 0xFFA0
+            || c >= 0xE0000 && c < 0xE0200
+        if odd { continue }
+        if n == 40 {
+            out.push("…")
+            break
+        }
+        out.push_char(c)
+        n += 1
+    }
+    out.trim().clone()
+}
+
+fn told(signed: Signed, holds: bool, name: str, path: str, bundle: str) -> App {
+    let good = holds && vouches(signed.mark)
+    // One that can't be seen would leave a question about nothing.
+    let called = plain(name)
+    if called.is_empty() { called = plain(rolling.library.file_name(path).replace(".app", "")) }
+    if called.is_empty() { called = "an app without a name" }
+    // One that isn't as its maker signed it can't pass for one that never was signed and stood at the same place.
+    let changed = !holds && vouches(signed.mark)
+    App {
+        id: if good { "signed ${signed.mark}" } else if changed { "changed $path" } else { "at $path" }
+        name: called
+        path: path.clone()
+        bundle: if good && !signed.bundle.is_empty() { signed.bundle.clone() } else { bundle.clone() }
+        signed: good
+    }
+}
+
+/// The app that is running as `pid`, or nothing when it has gone.
+pub fn running(pid: i32) -> Option<App> needs { rolling.mac.C, std.Unsafe } {
+    if pid <= 0 { return .None }
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let program = rolling.mac.program_of(pid)
+    let app = rolling.mac.C.for_pid(
+        rolling.mac.C.class(c"NSRunningApplication"),
+        rolling.mac.C.sel(c"runningApplicationWithProcessIdentifier:"),
+        pid,
+    )
+    let path = program.clone()
+    let name = ""
+    let bundle = ""
+    if app.raw != 0 {
+        name = rolling.mac.text(rolling.mac.C.get(app, rolling.mac.C.sel(c"localizedName")))
+        bundle = rolling.mac.text(rolling.mac.C.get(app, rolling.mac.C.sel(c"bundleIdentifier")))
+        let url = rolling.mac.C.get(app, rolling.mac.C.sel(c"bundleURL"))
+        if url.raw != 0 { path = rolling.mac.text(rolling.mac.C.get(url, rolling.mac.C.sel(c"path"))) }
+    }
+    if path.is_empty() { return .None }
+    let out = rolling.mac.C.calloc(1, 8)
+    defer rolling.mac.C.free(out)
+    let which = rolling.mac.dict()
+    let _ = rolling.mac.C.with2(
+        which, rolling.mac.C.sel(c"setObject:forKey:"), rolling.mac.int(pid.to_i64()), rolling.mac.string("pid")
+    )
+    let code = taken(rolling.mac.C.code_of(rolling.mac.NIL, which, 0, out), out)
+    if code.raw == 0 { return .Some(told(Signed {}, false, name, path, bundle)) }
+    let disk = taken(rolling.mac.C.code_on_disk(code, 0, out), out)
+    if disk.raw == 0 { return .Some(told(Signed {}, false, name, path, bundle)) }
+    let (mark, signed) = read_mark(disk, out)
+    // Anyone can write anything into their own signature, so what runs has to live up to it.
+    let holds = mark.raw != 0 && rolling.mac.C.code_holds(code, 0, mark) == 0
+    .Some(told(signed, holds, name, path, bundle))
+}
+
+/// The app at `path`, which needn't be open.
+pub fn at(path: str) -> App needs { rolling.mac.C, std.Unsafe } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let url = rolling.mac.file_url(path)
+    let bundle = ""
+    let b = rolling.mac.C.with(rolling.mac.C.class(c"NSBundle"), rolling.mac.C.sel(c"bundleWithURL:"), url)
+    if b.raw != 0 { bundle = rolling.mac.text(rolling.mac.C.get(b, rolling.mac.C.sel(c"bundleIdentifier"))) }
+    let files = rolling.mac.C.get(rolling.mac.C.class(c"NSFileManager"), rolling.mac.C.sel(c"defaultManager"))
+    let name = rolling.mac.text(
+        rolling.mac.C.with(files, rolling.mac.C.sel(c"displayNameAtPath:"), rolling.mac.string(path))
+    )
+    let out = rolling.mac.C.calloc(1, 8)
+    defer rolling.mac.C.free(out)
+    let disk = taken(rolling.mac.C.code_at(url, 0, out), out)
+    if disk.raw == 0 { return told(Signed {}, false, name, path, bundle) }
+    let (mark, signed) = read_mark(disk, out)
+    // Only the program itself is looked through: once it is open it is looked at again.
+    let holds = mark.raw != 0 && rolling.mac.C.code_holds_at(disk, 4, mark) == 0
+    told(signed, holds, name.replace(".app", ""), path, bundle)
+}
+
+/// What this program is signed as.
+fn ourselves() -> Signed needs { rolling.mac.C, std.Unsafe } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let out = rolling.mac.C.calloc(1, 8)
+    defer rolling.mac.C.free(out)
+    let code = taken(rolling.mac.C.code_self(0, out), out)
+    if code.raw == 0 { return Signed {} }
+    let disk = taken(rolling.mac.C.code_on_disk(code, 0, out), out)
+    if disk.raw == 0 { return Signed {} }
+    read_mark(disk, out).1
+}
+
+/// Whether a program was only just built, and nobody put their name to it. macOS noted that when it started it, so
+/// whatever is done to the file since makes no difference. When it doesn't say, nobody can be sure.
+fn is_just_built(pid: i32) -> bool needs { rolling.mac.C, std.Unsafe } {
+    let out = rolling.mac.C.calloc(1, 1024)
+    defer rolling.mac.C.free(out)
+    // 11: what it is called, which every program has an answer for, and 14: whose team signed it.
+    rolling.mac.C.signed_how(pid, 11, out, 1024) == 0 && rolling.mac.C.signed_how(pid, 14, out, 1024) != 0
+}
+
+/// Whether this Rolling lends out permissions of its own, and so has to ask. A program that was just built has only
+/// those of whatever runs it. It goes by the signature too, since the app's program can be copied out of the app.
+pub fn is_lending() -> bool needs { rolling.mac.C, std.sys.Process, std.Unsafe } {
+    let key = "rolling.allow.lending"
+    let known = rolling.mac.C.with(memory(), rolling.mac.C.sel(c"objectForKey:"), rolling.mac.string(key))
+    if known.raw != 0 { return rolling.mac.C.get_bool(known, rolling.mac.C.sel(c"boolValue")) }
+    let yes = !rolling.update.home().is_empty() || !is_just_built(rolling.mac.C.my_pid())
+    rolling.mac.put(memory(), key, rolling.mac.C.flag(
+        rolling.mac.C.class(c"NSNumber"), rolling.mac.C.sel(c"numberWithBool:"), yes
+    ))
+    yes
+}
+
+/// What this program remembers for as long as it runs.
+fn memory() -> rolling.mac.Obj needs { rolling.mac.C } {
+    rolling.mac.C.get(
+        rolling.mac.C.get(rolling.mac.C.class(c"NSThread"), rolling.mac.C.sel(c"mainThread")),
+        rolling.mac.C.sel(c"threadDictionary"),
+    )
+}

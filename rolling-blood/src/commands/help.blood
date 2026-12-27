@@ -137,7 +137,8 @@ may cover it. If an app ignores a click that way, use `mouse: 'auto'` for that s
 Keys usually go straight to the app, so it can be behind others and you can type elsewhere.
 `keys: 'real'` presses them as a keyboard does. Use it for shortcuts that belong to the whole Mac,
 such as cmd+space, and for apps that ignore the usual way. The app is kept in front, so leave the
-keyboard alone. If another app comes to the front, the script stops instead of typing into it.
+keyboard alone. If another app comes to the front, the script stops instead of typing into it. The
+shortcuts that take a picture of the screen only work in a script that films the whole screen.
 
 It can look at the app while it is filmed, and decide by what is there:
   read(target)      what it says or holds; an error when it isn't there
@@ -565,6 +566,15 @@ rolling skill show                      the page that teaches an agent to use Ro
 rolling skill install [--claude] [--agents] [--dir DIR]
                                         one you have changed is left alone: --force replaces it, and
                                         --keep goes on to the next
+
+The first time an app is filmed, listed or used by a script, Rolling asks on the screen whether it may. The
+command waits up to two minutes for the answer, which is no, yes for an hour, or always, and always takes Touch ID
+or the password. The whole screen, System Settings and password managers are asked about each time. Until an app is
+allowed, `rolling windows` leaves out its titles. What is allowed is in the Studio's settings, under App access,
+where you can add apps ahead of being asked. While a question is open, `rolling status` says what it is about. What
+you pick in the Studio yourself isn't asked about. Those settings can allow every app at once, but for those asked
+about each time and the app the command is run from. No command can. Filming an app stops when the hour is over or
+it is taken back.
 
 windows, displays, elements, status, list, edit, settings, voices, preset list, preset show and shader list
 take --json. What went wrong is said on the error output. One recording is made at a time, so look at

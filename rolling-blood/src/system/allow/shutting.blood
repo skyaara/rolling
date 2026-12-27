@@ -1,0 +1,125 @@
+/// Shuts out the copies of Rolling that ask nobody. What macOS allows, it allows whoever the same maker signed under
+/// the same name, and the copies from before Rolling asked are that too. So this one is signed as one that asks, which
+/// no copy can add to itself. What macOS allowed before that still fits the others, and is dropped once: from then on
+/// it has only been allowed for copies that ask.
+namespace rolling.allow
+
+/// What a copy that asks has in its signature. app/bundle.sh puts it there.
+const ASKS: str = "RollingAsks"
+
+/// What macOS calls the two permissions.
+const FILMS: str = "ScreenCapture"
+const WORKS: str = "Accessibility"
+
+/// What macOS knows this program by, if it is the app and signed as one that asks. Otherwise empty.
+fn marked() -> str needs { rolling.mac.C, std.sys.Process, std.Unsafe } {
+    if rolling.update.home().is_empty() { return "" }
+    let mine = ourselves()
+    if !mine.team.is_empty() && mine.mark.contains(ASKS) { mine.bundle } else { "" }
+}
+
+/// Has macOS forget that it allowed `which` to anything of this name.
+fn drop_grant(which: str, name: str) -> bool needs { std.sys.Process } {
+    let c = std.sys.command("/usr/bin/tccutil")
+    c.args = ["reset", which.clone(), name.clone()]
+    let o = std.sys.Process.run_status(c) catch { std.sys.IoError { .. } => return false }
+    match o.status { .Code { code } => code == 0, _ => false }
+}
+
+/// Drops what macOS allowed before, once on each Mac. Answers whether it just did. That it was done is kept where the
+/// answers are, so nobody else can say it was.
+pub fn shut_out() -> bool needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    let name = marked()
+    if name.is_empty() { return false }
+    let did = false
+    for which in [FILMS, WORKS] {
+        if book().shut.contains(which) { continue }
+        // Where it can't be written down, what is allowed since would be dropped each time.
+        let keeps = change() { b, now => b.tidied(now) }
+        if !keeps || !drop_grant(which, name) { continue }
+        // Only now, or whoever ended this in between would have the older copies stay allowed for good.
+        let _ = change() { b, now => b.shutting(which, now) }
+        did = true
+    }
+    did
+}
+
+/// The same for a command, which has macOS ask at once.
+pub fn shut_out_here() needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    if !shut_out() {
+        if marked().is_empty() { return }
+        let b = book()
+        if !b.shut.contains(FILMS) || !b.shut.contains(WORKS) {
+            mutter(
+                "Copies of Rolling from before it asked can film and click unasked, and they couldn't be shut out just now. Rolling tries again with the next command. Opening the app once can help.",
+            )
+        }
+        return
+    }
+    mutter(
+        "Copies of Rolling from before it asked could film and click unasked, so macOS no longer lets any of those in. It has to allow this one, even if it did before: turn Rolling on under Screen Recording and Accessibility in System Settings, Privacy & Security.",
+    )
+    if lead_on() { mutter("A window on the screen shows how.") }
+}
+
+/// Shows how to turn on whatever is off, in a window that stays when this command is done. Answers whether it did.
+pub fn lead_on() -> bool needs { rolling.mac.C, std.sys.Process, std.Unsafe } {
+    if is_alone() { return false }
+    let off: Vec<str> = []
+    if !rolling.mac.C.may_record() { off.push(rolling.turning.FILMS.clone()) }
+    if !rolling.mac.C.ax_trusted() { off.push(rolling.turning.WORKS.clone()) }
+    !off.is_empty() && show_how(off, true, false).is_some()
+}
+
+/// Shows how to turn on what a command stopped for, if that is `why` it did. Answers what to say then. `rolling check`
+/// always shows it, and this only while nobody has just closed it.
+pub fn lead_from(why: str) -> str needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    for which in [rolling.turning.FILMS, rolling.turning.WORKS] {
+        if why != rolling.turning.off(which) { continue }
+        if is_alone() { return "$why Someone has to be at the Mac for that." }
+        if rolling.turning.is_unwanted() { return "$why `rolling check` shows how." }
+        if show_how([which.clone()], true, false).is_some() { return "$why A window on the screen shows how." }
+    }
+    why.clone()
+}
+
+/// Opens System Settings where `which` are turned on, with a window beside it that Rolling can be dragged out of. With
+/// `anew` whatever is on the lists there goes first, as an older copy could have put itself there. A program that isn't
+/// in an app can't be dragged, so for that macOS asks.
+pub fn show_how(
+    which: Vec<str>, stays: bool, anew: bool
+) -> Option<rolling.helper.Job> needs { rolling.mac.C, std.sys.Process, std.Unsafe } {
+    let name = if anew { marked() } else { "" }
+    if !name.is_empty() {
+        for w in which { let _ = drop_grant(if w == rolling.turning.FILMS { FILMS } else { WORKS }, name) }
+    }
+    if !rolling.update.home().is_empty() {
+        let args: Vec<str> = ["turn-on"]
+        for w in which { args.push(w.clone()) }
+        if stays { args.push(rolling.turning.STAYS.clone()) }
+        let me = std.sys.Process.self_path() ?? ""
+        // It says nothing, and must not hold on to where a command's words go once that is done.
+        if rolling.helper.launch(me, args, true) is .Some(j) { return .Some(j) }
+    }
+    for w in which {
+        ask_macos(w == rolling.turning.FILMS)
+        rolling.helper.open_link(rolling.turning.page(w))
+    }
+    .None
+}
+
+/// Has macOS ask whether this program may film, or else work other apps, which also puts it on the list there.
+fn ask_macos(films: bool) needs { rolling.mac.C } {
+    if films {
+        let _ = rolling.mac.C.ask_record()
+        return
+    }
+    let _ = rolling.mac.C.ax_ask(
+        rolling.mac.C.with2(
+            rolling.mac.C.class(c"NSDictionary"),
+            rolling.mac.C.sel(c"dictionaryWithObject:forKey:"),
+            rolling.mac.yes(),
+            rolling.mac.string("AXTrustedCheckOptionPrompt"),
+        ),
+    )
+}

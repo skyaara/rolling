@@ -15,6 +15,8 @@
   <key>CFBundleVersion</key><string>0</string>
   <!-- Where the app looks for a newer version. app/release.sh makes the file. -->
   <key>RollingUpdates</key><string>https://github.com/skyaara/rolling/releases/latest/download/rolling.json</string>
+  <!-- Copies from before Rolling asked about each app lack this, and macOS goes by it. See bundle.sh. -->
+  <key>RollingAsks</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.video</string>
   <key>NSPrincipalClass</key><string>NSApplication</string>
@@ -22,7 +24,7 @@
   <key>NSDocumentsFolderUsageDescription</key>
   <string>Rolling keeps your recordings in the Rolling folder in Documents. You can choose another folder in its settings.</string>
   <key>NSScreenCaptureUsageDescription</key>
-  <string>Rolling films the window you pick. Nothing is filmed until you press Film.</string>
+  <string>Rolling films the window you pick. Before a command films an app, Rolling asks you, unless you allowed it.</string>
   <key>NSAccessibilityUsageDescription</key>
   <string>Rolling presses buttons and types for you when you film with a script.</string>
 

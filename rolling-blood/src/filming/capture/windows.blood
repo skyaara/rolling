@@ -51,11 +51,6 @@ pub fn under(pid: i32, x: f64, y: f64) -> Option<Under> needs { rolling.mac.C, s
     .None
 }
 
-/// What macOS asks its own questions with. Nobody means to film those.
-const ASKING: [str; 5] = [
-    "universalAccessAuthWarn", "UserNotificationCenter", "CoreServicesUIAgent", "SecurityAgent", "loginwindow"
-]
-
 /// Floating panels on screen, such as a small player, for an app that has no ordinary window.
 pub fn panels() -> Vec<Window> needs { rolling.mac.C, std.Unsafe } fails { Failed } { listed(true)? }
 
@@ -84,9 +79,7 @@ fn listed(floating: bool) -> Vec<Window> needs { rolling.mac.C, std.Unsafe } fai
         // The line round a window another copy of Rolling is filming.
         if rolling.mac.text(field(w, "kCGWindowName")) == "Rolling's border" { continue }
         let app = rolling.mac.text(field(w, "kCGWindowOwnerName"))
-        let asks = false
-        for x in ASKING { if x == app { asks = true } }
-        if asks { continue }
+        if rolling.allow.is_asker(app) { continue }
         out.push(Window {
             id: whole(w, "kCGWindowNumber").to_u32()
             pid: pid.to_i32()

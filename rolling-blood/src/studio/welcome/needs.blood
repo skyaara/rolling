@@ -53,7 +53,7 @@ fn needs_list(s: State, mut v: ui.View<Msg>, each: f32, row: f32, card: ui.Style
             } else if h.films {
                 "Allowed"
             } else if h.asked_film {
-                "Turn on Rolling in the list"
+                "Drag Rolling into the list"
             } else {
                 "To film the windows you choose"
             },
@@ -72,7 +72,7 @@ fn needs_list(s: State, mut v: ui.View<Msg>, each: f32, row: f32, card: ui.Style
             if h.presses {
                 "Allowed"
             } else if h.asked_press {
-                "Turn on Rolling in the list"
+                "Drag Rolling into the list"
             } else {
                 "For scripts that click and type"
             },

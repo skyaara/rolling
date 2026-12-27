@@ -178,6 +178,8 @@ fn wake(
         for x in s.settings.rows
     ]
     see_key(mut s)
+    // Before anything looks at what macOS allows.
+    s.renewed = rolling.allow.shut_out()
     s.folder = s.settings.recordings()
     s.peeks = std.path.join(rolling.settings.home(), "glimpses")
     s.now = rolling.mac.C.now()

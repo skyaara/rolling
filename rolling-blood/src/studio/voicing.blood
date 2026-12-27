@@ -30,6 +30,68 @@ fn speak(
     true
 }
 
+/// Looks up which apps agents may use.
+fn see_allowed(mut s: State) needs { rolling.mac.C, std.Unsafe } {
+    s.allowed_at = rolling.mac.C.wall(0)
+    let b = rolling.allow.book()
+    s.allowed = b.allowed(s.allowed_at)
+    s.every = b.every
+}
+
+/// Allows every app once macOS has heard from this Mac's owner, or stops that at once.
+fn use_every(mut s: State, on: bool) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } {
+    if !on {
+        if !rolling.allow.open_up(false) {
+            warn(mut s, "The Keychain couldn't be changed, so every app is still allowed.")
+        }
+        see_allowed(mut s)
+    } else if s.proof.is_none() {
+        have_proved(mut s, rolling.allow.lasting("record and control almost every app"), .Every)
+    }
+}
+
+/// Has macOS ask whose Mac this is before Rolling does what it is `to`.
+fn have_proved(mut s: State, to: str, wanted: Wanted) needs { rolling.mac.C, std.Unsafe } {
+    s.wanted = wanted.clone()
+    s.proof = rolling.allow.prove(to)
+    if s.proof.is_none() { warn(mut s, "This takes Touch ID or a password, and this Mac has neither set up.") }
+}
+
+/// Has apps chosen that commands may use from now on, all of them at once.
+fn add_apps(mut s: State) needs { rolling.mac.C, std.sys.Process, std.Unsafe } {
+    if s.proof.is_some() { return }
+    let apps: Vec<rolling.allow.App> = []
+    let picked = rolling.bar.choose_apps()
+    // Time went on while that was open, and what is said now would be over before it is seen.
+    s.now = rolling.mac.C.now()
+    for path in picked {
+        let a = rolling.allow.at(path)
+        let why = rolling.allow.why_not(a)
+        if why.is_empty() { apps.push(a) } else { warn(mut s, why) }
+    }
+    if apps.is_empty() { return }
+    let names = [a.name.clone() for a in apps]
+    // A long list would be cut off somewhere.
+    let shown = if names.len() <= 5 { names.clone() } else { names.slice(0, 4) }
+    if names.len() > 5 { shown.push("${names.len() - 4} more") }
+    have_proved(mut s, rolling.allow.lasting(rolling.allow.deed(shown, false)), .Apps(apps))
+}
+
+/// Hears whether it was the owner. Any other answer leaves everything as it was.
+fn hear_proof(mut s: State) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } {
+    let .Some(p) = s.proof else { return }
+    let .Some(yes) = p.heard(0) else { return }
+    s.proof = .None
+    let kept = !yes || match s.wanted {
+        .Every => rolling.allow.open_up(true)
+        .Apps(apps) => rolling.allow.allow_always(apps)
+        .Nothing => true
+    }
+    s.wanted = .Nothing
+    if !kept { warn(mut s, "The Keychain couldn't keep that, so Rolling still asks about each app.") }
+    see_allowed(mut s)
+}
+
 fn see_key(mut s: State) needs { rolling.mac.C, std.Unsafe } { s.eleven = rolling.eleven.has_key() }
 
 /// Asks for the ElevenLabs key and keeps it. Whether there is one now.
