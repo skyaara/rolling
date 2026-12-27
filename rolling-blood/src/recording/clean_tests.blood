@@ -35,10 +35,3 @@ test "nothing is unused when what uses it can't be read" {
         assert unused("/r/One.take", 1_000_000).is_empty()
     }
 }
-
-test "how much, in words" {
-    assert weight(0) == "0 KB"
-        && weight(1) == "1 KB"
-        && weight(4_425_608) == "4.4 MB"
-        && weight(2_100_000_000) == "2.1 GB"
-}

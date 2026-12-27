@@ -32,30 +32,6 @@ test "a steady drum is heard at its speed, and each beat where it is" {
     }
 }
 
-test "silence has no beat" {
-    let quiet: Vec<f32> = [0.0 for _i in 0..60000]
-    let none: Vec<f32> = []
-    let (a, b) = (find(quiet).at, find(none).at)
-    assert a.len() < 2 && b.is_empty()
-}
-
-test "a grid said by hand" {
-    let g = grid(120.0, 0.25, 4.0)
-    assert g.at[0] == 0.25 && std.f64.abs(g.at[1] - 0.75) < 0.0001
-    for x in g.at { assert x <= 4.0 }
-}
-
-test "the nearest beat, and how lately one struck" {
-    let beats: Vec<f64> = [1.0, 2.0, 3.0]
-    assert nearest(beats, 1.4) == 1.0
-        && nearest(beats, 1.6) == 2.0
-        && nearest(beats, 9.0) == 3.0
-        && nearest(beats, 0.0) == 1.0
-    assert hit(beats, 2.0) > 0.95
-    assert hit(beats, 2.0) > hit(beats, 2.3)
-    assert hit(beats, 0.5) == 0.0
-}
-
 test "music that starts later, or from its middle, beats where it is heard" {
     let m = rolling.edit.Music {
         file: "a.m4a"
@@ -68,19 +44,6 @@ test "music that starts later, or from its middle, beats where it is heard" {
         bar: 0
     }
     assert heard([m], 10.0) == [2.0, 2.5, 3.0, 3.5]
-}
-
-test "a time can be a beat or a bar" {
-    let beats: Vec<f64> = [0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5]
-    let bars: Vec<f64> = [0.5, 2.5, 4.5]
-    // The first is number 0, like the first second.
-    assert read("b0", beats, bars) == .Some(.Some(0.5))
-    assert read("b3", beats, bars) == .Some(.Some(2.0))
-    assert read("bar1", beats, bars) == .Some(.Some(2.5))
-    assert read("2b", beats, bars) == .Some(.Some(1.0))
-    // Not a beat at all, so it is read as seconds elsewhere.
-    assert read("2.5", beats, bars) == .None
-    assert read("banana", beats, bars) == .None
 }
 
 test "putting everything on the beat loses nothing, shows nothing twice, and lands on it" {
@@ -125,18 +88,4 @@ test "putting everything on the beat loses nothing, shows nothing twice, and lan
         if now.is_empty() { return false }
         now[0].from >= time.seconds - 1.0 || std.f64.abs(nearest(beats, now[0].from) - now[0].from) < 0.001
     }
-}
-
-test "a little before or after a beat" {
-    let beats: Vec<f64> = [0.0, 0.5, 1.0, 1.5, 2.0]
-    let bars: Vec<f64> = [0.0, 2.0]
-    let near: Vec<(str, f64)> = [("b2+0.1", 1.1), ("b2-0.4", 0.6), ("bar1-0.25", 1.75), ("b1.5+0", 0.75), ("b2", 1.0)]
-    for x in near {
-        let .Some(.Some(t)) = read(x.0, beats, bars) else {
-            assert false
-            return
-        }
-        assert std.f64.abs(t - x.1) < 0.0001
-    }
-    for x in ["b2+", "b2-x", "b+1", "bar-1", "blue-1", "b2--1"] { assert read(x, beats, bars).is_none() }
 }

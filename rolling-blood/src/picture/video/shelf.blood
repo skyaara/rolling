@@ -1,0 +1,204 @@
+namespace rolling.reel
+
+/// Every picture a take's video can need: its recording, and what was put in beside it.
+pub struct Shelf {
+    dir: str
+    film: Reel
+    movies: Vec<(str, Reel)>
+    /// The movies `welcome` has tried to open.
+    welcomed: Vec<str> = []
+    /// Pictures, which stay in memory.
+    stills: Vec<(str, rolling.mac.Obj)>
+    /// The pictures given out that something may still be drawn from. macOS reads later ones into the same
+    /// memory as soon as nobody has hold of them, and an image made from one doesn't count as holding it.
+    lent: rolling.mac.Obj = rolling.mac.NIL
+    /// What starts readers behind the window's back, or 0. See `Reel.work`.
+    work: u64 = 0
+}
+
+/// Has readers started on a queue from now on, by `on_read_fn`.
+pub fn Shelf.read_behind(mut s: Shelf, work: u64) {
+    s.work = work
+    s.film.work = work
+    for m in mut s.movies { m.1.work = work }
+}
+
+fn Shelf.lend(mut s: Shelf, picture: rolling.mac.Obj) needs { rolling.mac.C } {
+    if s.lent.raw == 0 { s.lent = rolling.mac.make(c"NSMutableArray") }
+    let _ = rolling.mac.C.with(s.lent, rolling.mac.C.sel(c"addObject:"), picture)
+}
+
+/// The recorded pictures given out since the last time, to let go of once what was drawn from them is finished.
+pub fn Shelf.lending(mut s: Shelf) -> rolling.mac.Obj {
+    let all = s.lent
+    s.lent = rolling.mac.NIL
+    all
+}
+
+pub fn shelf(dir: str) -> Shelf needs { rolling.mac.C, std.Unsafe } fails { Unreadable } {
+    let film = open(rolling.take.movie(dir))?
+    // Rolling's own recordings have nothing see-through in them.
+    film.stored = true
+    Shelf { dir: dir.clone(), film, movies: [], stills: [] }
+}
+
+/// The recording's picture at a moment. It stays valid until the next call.
+pub fn Shelf.frame(mut s: Shelf, t: f64) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } fails { Unreadable } {
+    let picture = s.film.picture(t)?
+    s.lend(picture)
+    picture
+}
+
+/// The recording's picture at a moment will be wanted soon.
+pub fn Shelf.expect(mut s: Shelf, t: f64) needs { rolling.mac.C, std.Unsafe } { s.film.expect(t) }
+
+/// Whether what it is asked for next may be anywhere, rather than what comes after.
+pub fn Shelf.hop(mut s: Shelf, on: bool) {
+    s.film.hops = on
+    for m in mut s.movies { m.1.hops = on }
+}
+
+/// Has the recording ready to go on from the picture that is shown.
+pub fn Shelf.settle(mut s: Shelf) needs { rolling.mac.C, std.Unsafe } { s.film.settle() }
+
+/// Whether anything given out since the last time was from a little before what was asked for. See `Reel.picture`.
+pub fn Shelf.fell_short(mut s: Shelf) -> bool {
+    let some = s.film.short
+    s.film.short = false
+    for m in mut s.movies {
+        if m.1.short { some = true }
+        m.1.short = false
+    }
+    some
+}
+
+/// Which of the recording's pictures that was.
+pub fn Shelf.number(s: Shelf) -> u64 { s.film.back }
+
+/// Which of the movies a file is, opening it the first time. That takes longer than a frame may.
+fn Shelf.movie(mut s: Shelf, file: str) -> u64 needs { rolling.mac.C, std.Unsafe } fails { Unreadable } {
+    for i in 0..s.movies.len() { if s.movies[i].0 == file { return i } }
+    // One laid on top goes by its file and a number, so as to be read apart from any other of that file.
+    let own = file[0..file.find("#") ?? file.len()].clone()
+    let r = open(std.path.join(s.dir, own)) catch {
+        Unreadable { .. } => fail Unreadable { why: "Couldn't open $own, which was put in this video." }
+    }
+    r.work = s.work
+    s.movies.push((file.clone(), move r))
+    s.movies.len() - 1
+}
+
+/// Opens one of the movies in these clips that isn't open yet, so that playing doesn't stop for it.
+pub fn Shelf.welcome(mut s: Shelf, clips: Vec<rolling.edit.Clip>) needs { rolling.mac.C, std.Unsafe } {
+    for c in clips {
+        if !(c.kind is .Video) || s.welcomed.contains(c.file) { continue }
+        s.welcomed.push(c.file.clone())
+        // What can't be opened is said when it is to be shown.
+        let _ = s.movie(c.file) ?? 0
+        return
+    }
+}
+
+/// The same for the videos laid on top.
+pub fn Shelf.welcome_over(mut s: Shelf, all: Vec<rolling.edit.Overlay>) needs { rolling.mac.C, std.Unsafe } {
+    let names = rolling.edit.readers(all)
+    for k in 0..all.len() {
+        if !(all[k].kind is .Video) || s.welcomed.contains(names[k]) { continue }
+        s.welcomed.push(names[k].clone())
+        let _ = s.movie(names[k]) ?? 0
+        return
+    }
+}
+
+/// Whether one of those can be had without waiting, `t` seconds into it.
+pub fn Shelf.has_laid(
+    mut s: Shelf, name: str, t: f64, playing: bool, floor: f64 = 0.0
+) -> bool needs { rolling.mac.C, std.Unsafe } {
+    for m in mut s.movies { if m.0 == name { return m.1.is_there(t, playing, floor) } }
+    true
+}
+
+/// What one of the movies shows at a moment. Which of them it was is said when it breaks off.
+fn Shelf.shown(
+    mut s: Shelf, at: u64, t: f64
+) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } fails { Unreadable } {
+    s.movies[at].1.picture(t) catch {
+        Unreadable { .. } => {
+            let own = s.movies[at].0[0..s.movies[at].0.find("#") ?? s.movies[at].0.len()].clone()
+            fail Unreadable {
+                why: "$own, which was put in this video, can't be read any further than ${rolling.numbers.clock(t)}. The file may be damaged or only partly there: take it out, and put it in again."
+            }
+        }
+    }
+}
+
+/// What an overlay shows `t` seconds into it, with its corner at 0. The caller holds the pool.
+pub fn Shelf.laid(
+    mut s: Shelf, o: rolling.edit.Overlay, name: str, t: f64
+) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } fails { Unreadable } {
+    if o.kind is .Picture { return s.still(o.file)? }
+    let at = s.movie(name)?
+    let b = s.shown(at, t)?
+    s.lend(b)
+    rolling.image.turned(rolling.image.from_buffer(b), s.movies[at].1.turned)
+}
+
+/// Whether what a clip shows was filmed on its side, as phones do.
+pub fn Shelf.is_turned(s: Shelf, c: rolling.edit.Clip) -> bool {
+    for m in s.movies { if m.0 == c.file { return m.1.turned != 1 } }
+    false
+}
+
+/// A picture, opened the first time.
+fn Shelf.still(mut s: Shelf, file: str) -> rolling.mac.Obj needs { rolling.mac.C } fails { Unreadable } {
+    for i in s.stills { if i.0 == file { return i.1 } }
+    let i = rolling.image.upright(std.path.join(s.dir, file))
+    if i.raw == 0 { fail Unreadable { why: "Couldn't open $file, which was put in this video." } }
+    s.stills.push((file.clone(), rolling.mac.C.retain(i)))
+    i
+}
+
+/// Whether what a clip shows at `t` can be had without waiting. See `Reel.is_there`.
+pub fn Shelf.is_there(
+    mut s: Shelf, c: rolling.edit.Clip, t: f64, playing: bool, floor: f64 = 0.0
+) -> bool needs { rolling.mac.C, std.Unsafe } {
+    if c.kind is .Film { return s.film.is_there(t, playing, floor) }
+    if c.kind is .Video {
+        for m in mut s.movies {
+            if m.0 == c.file {
+                return m.1.is_there(
+                    rolling.edit.into(t), playing, if floor < t { rolling.edit.into(floor) } else { floor }
+                )
+            }
+        }
+    }
+    true
+}
+
+/// A moment of one of these clips will be wanted soon.
+pub fn Shelf.expect_of(
+    mut s: Shelf, c: rolling.edit.Clip, t: f64
+) needs { rolling.mac.C, std.Unsafe } {
+    if c.kind is .Film { s.film.expect(t) } else if c.kind is .Video {
+        for m in mut s.movies { if m.0 == c.file { m.1.expect(rolling.edit.into(t)) } }
+    }
+}
+
+/// What a clip from elsewhere shows at a moment, with its corner at 0. The caller holds the pool.
+pub fn Shelf.guest(
+    mut s: Shelf, c: rolling.edit.Clip, t: f64
+) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } fails { Unreadable } {
+    if c.kind is .Picture { return s.still(c.file)? }
+    let at = s.movie(c.file)?
+    let b = s.shown(at, rolling.edit.into(t))?
+    s.lend(b)
+    rolling.image.turned(rolling.image.from_buffer(b), s.movies[at].1.turned)
+}
+
+pub fn Shelf.close(mut s: Shelf) needs { rolling.mac.C, std.Unsafe } {
+    let lent = s.lending()
+    if lent.raw != 0 { rolling.mac.C.release(lent) }
+    s.film.close()
+    for m in mut s.movies { m.1.close() }
+    for i in s.stills { rolling.mac.C.release(i.1) }
+}

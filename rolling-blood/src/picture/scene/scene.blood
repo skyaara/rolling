@@ -309,8 +309,13 @@ pub fn Scene.lay(
     )
     if !jobs.is_empty() { s.press[0].lay(pen, jobs, s.signs, at, flow, rolling.shade.lit(s.look, flow)) }
     let _ = rolling.mac.C.get(pen, rolling.mac.C.sel(c"endEncoding"))
-    let _ = rolling.mac.C.get(work, rolling.mac.C.sel(c"commit"))
-    Job { task: rolling.mac.NIL, mark: rolling.mac.C.retain(work), held: shelf.lending() }
+    rolling.mac.commit(work)
+    Job {
+        task: rolling.mac.NIL
+        mark: rolling.mac.C.retain(work)
+        held: shelf.lending()
+        gone: rolling.mac.all_sent()
+    }
 }
 
 /// A part of the frame grown by `by` on every side, and no further out than anything could be seen.

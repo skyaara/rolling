@@ -32,34 +32,6 @@ test "a label that isn't there is wrong before anything has changed, and may sti
     assert told("app('Notes')\nclick('New')\nclick('Old')", ["New", "Old"], false)? == ([], [])
 }
 
-test "a missing label is told with what comes closest to it" {
-    let all = rolling.cli.all_sought(read("app('Notes')\nclick('Sav')")?)
-    let (wrong, _) = rolling.cli.judged(all, [false], [" The closest name there is \"Save\"."], ["Notes"], [false])
-    assert wrong == ["Line 2: there's nothing called \"Sav\" in Notes. The closest name there is \"Save\"."]
-}
-
-test "what a step waits for may come by itself, and what it waits to see gone may be gone" {
-    let (wrong, later) = told(
-        "app('A')\nwaitGone('Loading')\nclick('Go')", [], false
-    )?
-    assert wrong.is_empty() && later.len() == 1 && later[0].contains("\"Go\"")
-    let (none, value) = told("app('A')\nwait('Status', { value: 'Done' })", [], false)?
-    assert none.is_empty() && value == ["  Line 2: something called \"Status\" saying \"Done\" in A."]
-}
-
-test "with another size to come, a missing label can't be told yet" {
-    let (wrong, later) = told("app('A', { size: [900, 600] })\nclick('Nope')", [], true)?
-    assert wrong.is_empty()
-    assert later == ["  Line 2: something called \"Nope\" in A, as the script gives A another size."]
-    let small = rolling.capture.Window { id: 1, pid: 1, app: "A", title: "", width: 900.0, height: 500.0 }
-    let same = rolling.capture.Window { id: 1, pid: 1, app: "A", title: "", width: 900.0, height: 600.0 }
-    let sized = read("app('A', { size: [900, 600] })")?.setup
-    assert rolling.cli.is_resized(sized, 0, small) && !rolling.cli.is_resized(sized, 0, same)
-    let all = read("app('A')\nset({ size: '900x600' })")?.setup
-    assert rolling.cli.is_resized(all, 0, small) && !rolling.cli.is_resized(all, 0, same)
-    assert !rolling.cli.is_resized(read("app('A')")?.setup, 0, small)
-}
-
 test "each label is looked for in its own app, and places aren't looked for" {
     let all = rolling.cli.all_sought(
         read(

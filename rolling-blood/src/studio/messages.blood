@@ -151,6 +151,7 @@ fn on(
         .Press(x, y, clicks, wide) => press(mut s, x, y, clicks, wide)
         .Slip(x, y, wide) => slip(mut s, x, y, wide)
         .Let_go => let_go(mut s)
+        .Broken_off => broken_off(mut s, rolling.bar.is_pressed())
         .Away => {
             s.over = -1.0
             s.near = .Nothing

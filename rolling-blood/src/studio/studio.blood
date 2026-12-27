@@ -72,6 +72,7 @@ pub fn open(
     std.Unsafe
 } {
     let s = State { reads: rolling.ahead.prepare() }
+    rolling.ahead.send_aside()
     wake(mut s, take, first)
     see_version(mut s)
     let still = calm()

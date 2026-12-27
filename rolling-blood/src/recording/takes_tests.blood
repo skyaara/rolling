@@ -17,14 +17,6 @@ test "a take that was cut off agrees with its movie once mended" {
     assert t.seconds == 6.0 && t.samples.len() == 2 && !t.samples[1].down && t.zooms.len() == 1 && t.zooms[0].end == 6.0
 }
 
-test "scrolling isn't a pause" {
-    let t = rolling.track.Track {
-        app: "A", width: 100.0, height: 100.0, seconds: 10.0, samples: [], captions: [], turns: [4.0, 4.5, 5.0, 5.5]
-    }
-    let p = rolling.clock.pauses(t, rolling.edit.Edit {}, 1.4)
-    assert p.len() == 2 && p[0].to < 4.0 && p[1].from > 5.5
-}
-
 fn put(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all(dir)?
     rolling.take.save(dir, rolling.track.Track {

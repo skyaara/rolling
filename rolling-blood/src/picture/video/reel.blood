@@ -2,9 +2,6 @@
 /// so what shows at a moment is the newest one that had started by then.
 namespace rolling.reel
 
-@derive(Show)
-pub struct Unreadable { pub why: str }
-
 pub struct Reel {
     asset: rolling.mac.Obj
     /// When each picture starts, in order.
@@ -22,6 +19,8 @@ pub struct Reel {
     spare_at: u64 = 0
     /// The first picture of that one, when it has been read already.
     spare_first: rolling.mac.Obj = rolling.mac.NIL
+    /// The pictures after that one which came with it, each by its number.
+    spare_more: Vec<(u64, rolling.mac.Obj)> = []
     /// The pictures a hop came back with, each by its number.
     caught: Vec<(u64, rolling.mac.Obj)> = []
     /// What reads on a queue of its own, `on_read_fn`, or 0 to do it while everything waits. Then what is being
@@ -45,11 +44,31 @@ pub struct Reel {
     /// The pictures just before `now` while going back through it, each by its number.
     kept: Vec<(u64, rolling.mac.Obj)> = []
     /// Whether what is asked for next is likely to be somewhere else, as in a sheet of frames or while the
-    /// playhead is dragged about, and the reader for that. Going somewhere with it takes less than half as
-    /// long as starting one that reads on from there.
+    /// playhead is dragged about. Going somewhere with a reader that has been there before takes about half as long
+    /// as starting one.
     hops: bool = false
-    glance: rolling.mac.Obj = rolling.mac.NIL
-    glance_output: rolling.mac.Obj = rolling.mac.NIL
+    /// The readers for that which are resting, each with its output and since when. See `REST`.
+    resting: Vec<(rolling.mac.Obj, rolling.mac.Obj, f64)> = []
+    /// The pictures after `now` that were unpacked ahead of time while playing, each by its number, and the queue that
+    /// does it. Then what is being done there, by its memory, how many of its pictures were taken over, and whether
+    /// the reader has no more to give.
+    ready: Vec<(u64, rolling.mac.Obj)> = []
+    runner: rolling.mac.Obj = rolling.mac.NIL
+    running: u64 = 0
+    taken: u64 = 0
+    ran_out: bool = false
+    /// Since when the picture that is due has been missing from those, or 0.
+    late: f64 = 0.0
+    /// Until when one that came late may be catching up.
+    grace: f64 = 0.0
+    /// Whether the newest of them does for the one that is due. Whether one was given out that way since that was last
+    /// asked, and for which.
+    settles: bool = false
+    short: bool = false
+    stood_for: u64 = 0
+    /// From which picture on one does for a later one. Those before it were cut out, or belong to where the video was
+    /// before it was sent somewhere else.
+    floor: u64 = 0
     /// Whether its pictures come as they were stored, apart from being unpacked. That is far quicker
     /// than having each pixel turned into red, green and blue first, but loses what is see-through.
     stored: bool = false
@@ -57,158 +76,31 @@ pub struct Reel {
     pub turned: i32
 }
 
-/// What is handed to the queue, by its place in the memory they share. What to read, how the pictures should come
-/// out, and from when. Until when, for a hop, which wants only the pictures up to there; 0 for reading on. Then what
-/// tells that it is done, and the reader with its output, which a hop is given to use again when there is one. At
-/// last how many pictures there are, and those.
-const ASSET: u64 = 0
-const SETTINGS: u64 = 8
-const FROM: u64 = 16
-const UNTIL: u64 = 24
-const FLAG: u64 = 32
-const READER: u64 = 40
-const OUTPUT: u64 = 48
-const COUNT: u64 = 56
-const PICTURES: u64 = 64
-const BYTES: u64 = 112
-
-/// Does what takes long: starts a reader and unpacks its first picture, or sends one somewhere else. Runs on the
-/// queue. What can't be read is left out, and why is said when its pictures are needed.
-@c_fn("rolling_read_ahead")
-pub fn on_read(at: u64) {
-    provide { std.Unsafe, rolling.mac.C } {
-        let pool = rolling.mac.C.pool_push()
-        fetch(at)
-        rolling.mac.C.pool_pop(pool)
-        let _ = rolling.mac.C.sem_signal(rolling.mac.peek<rolling.mac.Obj>(at + FLAG))
-    }
-}
-
-fn fetch(at: u64) needs { rolling.mac.C, std.Unsafe } {
-    let until = rolling.mac.peek<f64>(at + UNTIL)
-    let from = rolling.mac.peek<f64>(at + FROM)
-    let r = rolling.mac.peek<rolling.mac.Obj>(at + READER)
-    let output = rolling.mac.peek<rolling.mac.Obj>(at + OUTPUT)
-    // Not one that macOS has stopped since, as it does when the Mac sleeps.
-    if r.raw != 0 && rolling.mac.C.get_i64(r, rolling.mac.C.sel(c"status")) != 1 {
-        end(r, output)
-        r = rolling.mac.NIL
-        rolling.mac.poke<rolling.mac.Obj>(at + READER, r)
-    }
-    let long = if until > 0.0 { until - from + 0.001 } else { 0.0 }
-    if r.raw == 0 {
-        try {
-            let made = reader(
-                rolling.mac.peek<rolling.mac.Obj>(at + ASSET),
-                rolling.mac.peek<rolling.mac.Obj>(at + SETTINGS),
-                from,
-                long,
-            )?
-            output = made.1
-            rolling.mac.poke<rolling.mac.Obj>(at + READER, made.0)
-            rolling.mac.poke<rolling.mac.Obj>(at + OUTPUT, output)
-        } catch { Unreadable { .. } => return }
-    } else {
-        let where_to = rolling.mac.C.boxed_span(
-            rolling.mac.C.class(c"NSValue"), rolling.mac.C.sel(c"valueWithCMTimeRange:"), span(from, long)
-        )
-        let _ = rolling.mac.C.with(
-            output,
-            rolling.mac.C.sel(c"resetForReadingTimeRanges:"),
-            rolling.mac.C.with(rolling.mac.C.class(c"NSArray"), rolling.mac.C.sel(c"arrayWithObject:"), where_to),
-        )
-    }
-    // It can only be sent somewhere else once all it was sent for has been read.
-    let n: u64 = 0
-    loop {
-        let s = next(output)
-        if s.raw == 0 { break }
-        if n == BACK || rolling.mac.C.sample_image(s).raw == 0 || until > 0.0 && started(s) > until + 0.0005 {
-            rolling.mac.C.cf_release(s)
-            continue
-        }
-        rolling.mac.poke<rolling.mac.Obj>(at + PICTURES + n * 8, s)
-        n += 1
-        if until <= 0.0 { break }
-    }
-    rolling.mac.poke<u64>(at + COUNT, n)
-}
-
 /// Reading this many pictures forward is quicker than starting again from a key frame.
 const STRIDE: u64 = 45
 /// The same while it hops about.
 const HOP: u64 = 8
-/// How many are kept for going back a little at a time. To read any of them, the ones since the last
-/// whole picture are read as well, so a few at once take no longer than one.
-const BACK: u64 = 6
-
-/// The stretch of a recording from the picture at `from` on, for `long` seconds. It begins a little inside that
-/// picture, since a moment that is rounded down would begin with the end of the one before.
-fn span(from: f64, long: f64) -> rolling.mac.Span needs { rolling.mac.C } {
-    rolling.mac.Span {
-        start: rolling.mac.C.time_from(from + 0.0001, 60000), length: rolling.mac.C.time_from(long, 60000)
-    }
-}
-
-/// Reads a recording from a moment on, or only a stretch of it, after which it can be sent to another.
-fn reader(
-    asset: rolling.mac.Obj, settings: rolling.mac.Obj, from: f64, only: f64 = 0.0
-) -> (rolling.mac.Obj, rolling.mac.Obj) needs { rolling.mac.C, std.Unsafe } fails { Unreadable } {
-    let tracks = rolling.mac.C.with(asset, rolling.mac.C.sel(c"tracksWithMediaType:"), rolling.mac.string("vide"))
-    if rolling.mac.count(tracks) == 0 {
-        fail Unreadable { why: "The recording has no picture that can be read. Its file may be damaged." }
-    }
-    let err = rolling.mac.C.calloc(1, 8)
-    defer rolling.mac.C.free(err)
-    let r = rolling.mac.C.with_err1(
-        rolling.mac.alloc(c"AVAssetReader"), rolling.mac.C.sel(c"initWithAsset:error:"), asset, err
-    )
-    if r.raw == 0 {
-        fail Unreadable { why: rolling.mac.why(rolling.mac.peek<rolling.mac.Obj>(err), "Couldn't read the recording.") }
-    }
-    let output = rolling.mac.C.with2(
-        rolling.mac.alloc(c"AVAssetReaderTrackOutput"),
-        rolling.mac.C.sel(c"initWithTrack:outputSettings:"),
-        rolling.mac.item(tracks, 0),
-        settings,
-    )
-    rolling.mac.C.set_bool(output, rolling.mac.C.sel(c"setAlwaysCopiesSampleData:"), false)
-    if only > 0.0 { rolling.mac.C.set_bool(output, rolling.mac.C.sel(c"setSupportsRandomAccess:"), true) }
-    let _ = rolling.mac.C.with(r, rolling.mac.C.sel(c"addOutput:"), output)
-    if only > 0.0 {
-        rolling.mac.C.set_span(r, rolling.mac.C.sel(c"setTimeRange:"), span(from, only))
-    } else if from > 0.0 {
-        rolling.mac.C.set_span(r, rolling.mac.C.sel(c"setTimeRange:"), span(from, 1_000_000.0))
-    }
-    if !rolling.mac.C.get_bool(r, rolling.mac.C.sel(c"startReading")) {
-        fail Unreadable {
-            why: rolling.mac.why(rolling.mac.C.get(r, rolling.mac.C.sel(c"error")), "Couldn't read the recording.")
-        }
-    }
-    (r, output)
-}
-
-/// Stops a reader and lets it go.
-fn end(reader: rolling.mac.Obj, output: rolling.mac.Obj) needs { rolling.mac.C } {
-    let _ = rolling.mac.C.get(reader, rolling.mac.C.sel(c"cancelReading"))
-    rolling.mac.C.release(output)
-    rolling.mac.C.release(reader)
-}
-
-fn next(output: rolling.mac.Obj) -> rolling.mac.Obj needs { rolling.mac.C } {
-    rolling.mac.C.get(output, rolling.mac.C.sel(c"copyNextSampleBuffer"))
-}
-
-/// Why reading stopped, when it was not at the end: macOS drops readers as it sleeps, say.
-fn broke(reader: rolling.mac.Obj) -> str needs { rolling.mac.C, std.Unsafe } {
-    // AVAssetReaderStatusFailed
-    if rolling.mac.C.get_i64(reader, rolling.mac.C.sel(c"status")) != 3 { return "" }
-    rolling.mac.why(rolling.mac.C.get(reader, rolling.mac.C.sel(c"error")), "macOS stopped reading the recording.")
-}
-
-fn started(sample: rolling.mac.Obj) -> f64 needs { rolling.mac.C } {
-    rolling.mac.C.time_seconds(rolling.mac.C.sample_pts(sample))
-}
+/// The same for a reader that comes late while playing, and how many seconds it has to catch up. It does so on its
+/// queue, and what it gets to on the way is shown. On a busy Mac starting another can take seconds, and that one would
+/// come too late as well.
+const FAR: u64 = 240
+const GRACE: f64 = 1.0
+/// How many seconds a reader rests after a hop before it is sent on another, and how many may be resting. macOS notes
+/// where a reader is to go in a list that nothing guards. A queue of its own still takes the last place out of that a
+/// moment after the reader has said it is done, up to 0.05 s on a busy Mac. Sent on in that moment, about once in a
+/// thousand times both let go of the same thing, and the whole app goes down. When none has rested, one is started.
+const REST: f64 = 0.15
+const RESTING: u64 = 5
+/// How many pictures are unpacked ahead while playing, and how many of them at once at most: that is how many there is
+/// room for at `PICTURES`. They see it through moments when the Mac is busy, and each takes as much memory as the
+/// recording is large.
+const AHEAD: u64 = 8
+const ROOM: u64 = 6
+/// How many a reader comes with that was sent for before it is needed.
+const EARLY: u64 = 4
+/// How many seconds one that is due may be missing. Then the newest there is does instead, and the video goes on.
+/// Waiting for it, and for all those before it, would hold up the window and leave the next one later still.
+const MISSING: f64 = 0.012
 
 pub fn open(path: str) -> Reel needs { rolling.mac.C, std.Unsafe } fails { Unreadable } {
     let pool = rolling.mac.C.pool_push()
@@ -228,7 +120,11 @@ pub fn open(path: str) -> Reel needs { rolling.mac.C, std.Unsafe } fails { Unrea
     let cut = broke(r)
     rolling.mac.C.release(output)
     rolling.mac.C.release(r)
-    if !cut.is_empty() { fail Unreadable { why: cut } }
+    if !cut.is_empty() {
+        fail Unreadable {
+            why: "The recording couldn't be read to its end. Its file may be damaged or only partly there. macOS says: $cut"
+        }
+    }
     if starts.is_empty() { fail Unreadable { why: "The recording is empty." } }
     // They are stored in the order they are unpacked in, where one can come before those it follows.
     starts.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
@@ -267,12 +163,148 @@ fn Reel.let_go(mut r: Reel) needs { rolling.mac.C } {
     r.kept.clear()
 }
 
-fn Reel.stop(mut r: Reel) needs { rolling.mac.C } {
+fn Reel.stop(mut r: Reel) needs { rolling.mac.C, std.Unsafe } {
     r.let_go()
     if r.now.raw != 0 { rolling.mac.C.cf_release(r.now) }
-    if r.reader.raw != 0 { end(r.reader, r.output) }
+    for k in r.ready { rolling.mac.C.cf_release(k.1) }
+    r.ready.clear()
+    if r.reader.raw != 0 { r.leave(r.reader, r.output) }
+    // The next one gets a queue of its own, and needn't wait for this one to end.
+    if r.runner.raw != 0 { rolling.mac.C.release(r.runner) }
+    r.runner = rolling.mac.NIL
+    r.running = 0
     r.now = rolling.mac.NIL
     r.reader = rolling.mac.NIL
+    r.ran_out = false
+    r.late = 0.0
+    r.settles = false
+}
+
+/// Has a reader end, on the queue it is read from. macOS can take long over that.
+fn Reel.leave(
+    mut r: Reel, reader: rolling.mac.Obj, output: rolling.mac.Obj
+) needs { rolling.mac.C, std.Unsafe } {
+    if r.work == 0 {
+        end(reader, output)
+        return
+    }
+    let is_read = reader.raw == r.reader.raw
+    let at = rolling.mac.C.calloc(1, BYTES)
+    rolling.mac.poke<u64>(at + TASK, BE_DONE)
+    rolling.mac.poke<rolling.mac.Obj>(at + READER, reader)
+    rolling.mac.poke<rolling.mac.Obj>(at + OUTPUT, output)
+    if is_read {
+        rolling.mac.poke<u64>(at + BEFORE, r.running)
+        rolling.mac.poke<u64>(at + COUNT, r.taken)
+    }
+    let queue = if is_read && r.runner.raw != 0 { rolling.mac.C.retain(r.runner) } else {
+        rolling.mac.C.queue_new(c"video.rolling.ending", 0)
+    }
+    rolling.mac.C.async(queue, at, r.work)
+    rolling.mac.C.release(queue)
+}
+
+/// Takes over the pictures that were unpacked ahead since the last time. With `wait`, there is at least one more
+/// afterwards, or it is known that there are none.
+fn Reel.gather(mut r: Reel, wait: bool) needs { rolling.mac.C, std.Unsafe } {
+    let first = wait
+    while r.running != 0 {
+        let flag = rolling.mac.peek<rolling.mac.Obj>(r.running + FLAG)
+        if rolling.mac.C.sem_wait(flag, if first { std.u64.MAX } else { 0 }) != 0 { return }
+        first = false
+        let s = rolling.mac.peek<rolling.mac.Obj>(r.running + PICTURES + r.taken * 8)
+        r.taken += 1
+        if s.raw == 0 { r.ran_out = true } else { r.ready.push((showing(r.starts, started(s) + 0.0005), s)) }
+        if r.ran_out || r.taken == rolling.mac.peek<u64>(r.running + COUNT) {
+            rolling.mac.C.release(flag)
+            rolling.mac.C.free(r.running)
+            r.running = 0
+        }
+    }
+}
+
+/// Has the next few pictures unpacked on the queue, unless enough are there or on their way.
+fn Reel.run_on(mut r: Reel) needs { rolling.mac.C, std.Unsafe } {
+    if r.work == 0 || r.reader.raw == 0 || r.running != 0 || r.ran_out || r.ready.len() >= AHEAD { return }
+    if r.runner.raw == 0 {
+        r.runner = rolling.mac.C.queue_new(
+            c"video.rolling.running", rolling.mac.C.queue_kind(0, rolling.mac.AT_ONCE, 0)
+        )
+    }
+    let at = rolling.mac.C.calloc(1, BYTES)
+    rolling.mac.poke<u64>(at + TASK, READ_ON)
+    rolling.mac.poke<rolling.mac.Obj>(at + OUTPUT, r.output)
+    rolling.mac.poke<u64>(at + COUNT, std.num.min(ROOM, AHEAD - r.ready.len()))
+    rolling.mac.poke<rolling.mac.Obj>(at + FLAG, rolling.mac.C.sem_new(0))
+    r.running = at
+    r.taken = 0
+    rolling.mac.C.async(r.runner, at, r.work)
+}
+
+/// The next picture of the reader, from those unpacked ahead if there are any.
+fn Reel.following(mut r: Reel) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } {
+    if r.ready.is_empty() { r.gather(true) }
+    if !r.ready.is_empty() {
+        let s = r.ready[0].1
+        let _ = r.ready.remove(0) catch { NotFound { .. } => r.ready[0] }
+        return s
+    }
+    if r.ran_out { rolling.mac.NIL } else { next(r.output) }
+}
+
+/// Whether the reader has got to a picture that is due while playing, or to one that does. It goes on meanwhile.
+fn Reel.is_reached(mut r: Reel, want: u64) -> bool needs { rolling.mac.C, std.Unsafe } {
+    r.gather(false)
+    // So far behind that there is no room for it, or they were all cut out: apart from the newest, those before it won't
+    // be shown any more.
+    let newest = if r.ready.is_empty() { want } else { r.ready[r.ready.len() - 1].0 }
+    let past = newest < want && (r.ready.len() >= AHEAD || newest < r.floor)
+    while past && r.ready.len() > 1 {
+        r.let_go()
+        r.at = r.ready[0].0
+        let s = r.following()
+        r.turn_to(s, false)
+    }
+    let there = r.ran_out || r.ready.any({ k => k.0 >= want })
+    r.run_on()
+    if there {
+        r.late = 0.0
+        return true
+    }
+    let now = rolling.mac.C.now()
+    if r.late == 0.0 { r.late = now }
+    if now - r.late > MISSING { r.does_for(want) } else { false }
+}
+
+/// Whether the newest picture that was unpacked ahead does for one that is due and isn't there.
+fn Reel.does_for(mut r: Reel, want: u64) -> bool {
+    if r.ready.is_empty() { return false }
+    let newest = r.ready[r.ready.len() - 1].0
+    r.settles = newest < want && newest >= r.floor
+    r.settles
+}
+
+/// While playing, the same for one that another reader has been sent for. This one goes on until that is there.
+fn Reel.fills_in(mut r: Reel, want: u64) -> bool needs { rolling.mac.C, std.Unsafe } {
+    if r.now.raw == 0 || r.reader.raw == 0 || want <= r.at || r.floor > r.at + STRIDE { return false }
+    r.gather(false)
+    r.run_on()
+    r.does_for(want)
+}
+
+/// Goes on to the newest picture that was unpacked ahead, which comes before the one that is due.
+fn Reel.make_do(mut r: Reel, want: u64) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } {
+    r.let_go()
+    while !r.ready.is_empty() {
+        r.at = r.ready[0].0
+        let s = r.following()
+        r.turn_to(s, false)
+    }
+    r.back = r.at
+    r.late = 0.0
+    r.short = true
+    r.stood_for = want
+    rolling.mac.C.sample_image(r.now)
 }
 
 /// Goes on to the next picture, keeping the one before it or letting it go.
@@ -286,6 +318,9 @@ fn Reel.turn_to(mut r: Reel, sample: rolling.mac.Obj, keeping: bool) needs { rol
     }
     r.now = sample
 }
+
+/// Whether a reader that came late can still catch up with the video. What was cut out is not read through for that.
+fn Reel.catches_up(r: Reel, from: u64, want: u64) -> bool { from >= r.floor && from <= want && want - from <= FAR }
 
 /// Whether a reader that begins at one picture soon gets to another.
 fn Reel.leads_to(r: Reel, from: u64, want: u64) -> bool {
@@ -313,16 +348,21 @@ fn Reel.take_in(mut r: Reel) needs { rolling.mac.C, std.Unsafe } {
     let n = rolling.mac.peek<u64>(at + COUNT)
     let got = [rolling.mac.peek<rolling.mac.Obj>(at + PICTURES + i * 8) for i in 0..n]
     if r.coming_hop {
-        r.glance = reader
-        r.glance_output = output
         r.drop_caught()
         r.caught = [(showing(r.starts, started(g)), g) for g in got]
-        r.failed = got.is_empty()
+        if reader.raw != 0 {
+            if broke(reader).is_empty() { r.rest(reader, output) } else {
+                r.drop_caught()
+                r.leave(reader, output)
+            }
+        }
+        r.failed = r.caught.is_empty()
     } else {
         r.drop_spare()
         r.spare = reader
         r.spare_output = output
         r.spare_first = if n > 0 { got[0] } else { rolling.mac.NIL }
+        r.spare_more = [(showing(r.starts, started(got[i]) + 0.0005), got[i]) for i in 1..std.num.max(n, 1)]
         r.spare_at = r.coming_at
         r.failed = reader.raw == 0
     }
@@ -332,18 +372,21 @@ fn Reel.take_in(mut r: Reel) needs { rolling.mac.C, std.Unsafe } {
 }
 
 /// Writes down what is to be read: from one picture on, or, to hop there, only up to another.
-fn Reel.plan(mut r: Reel, from: u64, until: Option<u64>) needs { rolling.mac.C, std.Unsafe } {
+fn Reel.plan(mut r: Reel, from: u64, until: Option<u64>, many: u64 = 1) needs { rolling.mac.C, std.Unsafe } {
     let pool = rolling.mac.C.pool_push()
     let at = rolling.mac.C.calloc(1, BYTES)
     rolling.mac.poke<rolling.mac.Obj>(at + ASSET, r.asset)
     rolling.mac.poke<rolling.mac.Obj>(at + SETTINGS, rolling.mac.C.retain(r.wants()))
     rolling.mac.poke<f64>(at + FROM, if from == 0 { 0.0 } else { r.starts[from] })
+    rolling.mac.poke<u64>(at + BEFORE, many)
     if until is .Some(u) {
         // The first picture can begin at 0, which would mean reading on.
         rolling.mac.poke<f64>(at + UNTIL, std.f64.max(r.starts[u], 0.0001))
-        rolling.mac.poke<rolling.mac.Obj>(at + READER, r.glance)
-        rolling.mac.poke<rolling.mac.Obj>(at + OUTPUT, r.glance_output)
-        r.glance = rolling.mac.NIL
+        if !r.resting.is_empty() && rolling.mac.C.now() - r.resting[0].2 >= REST {
+            rolling.mac.poke<rolling.mac.Obj>(at + READER, r.resting[0].0)
+            rolling.mac.poke<rolling.mac.Obj>(at + OUTPUT, r.resting[0].1)
+            r.resting = r.resting.slice(1, r.resting.len())
+        }
     }
     r.coming = at
     r.coming_hop = until.is_some()
@@ -352,9 +395,9 @@ fn Reel.plan(mut r: Reel, from: u64, until: Option<u64>) needs { rolling.mac.C, 
 }
 
 /// Has that done on the queue.
-fn Reel.send_for(mut r: Reel, from: u64, until: Option<u64>) needs { rolling.mac.C, std.Unsafe } {
+fn Reel.send_for(mut r: Reel, from: u64, until: Option<u64>, many: u64 = 1) needs { rolling.mac.C, std.Unsafe } {
     if r.queue.raw == 0 { r.queue = rolling.mac.C.queue_new(c"video.rolling.reading", 0) }
-    r.plan(from, until)
+    r.plan(from, until, many)
     rolling.mac.poke<rolling.mac.Obj>(r.coming + FLAG, rolling.mac.C.sem_new(0))
     rolling.mac.C.async(r.queue, r.coming, r.work)
 }
@@ -365,7 +408,7 @@ fn Reel.drop_caught(mut r: Reel) needs { rolling.mac.C } {
 }
 
 /// Shows a picture a hop came back with, and keeps those before it. `false` when it isn't among them.
-fn Reel.land(mut r: Reel, want: u64) -> bool needs { rolling.mac.C } {
+fn Reel.land(mut r: Reel, want: u64) -> bool needs { rolling.mac.C, std.Unsafe } {
     if !r.caught.any({ c => c.0 == want }) { return false }
     r.stop()
     for c in r.caught {
@@ -385,17 +428,33 @@ fn Reel.read_from(mut r: Reel, want: u64) needs { rolling.mac.C, std.Unsafe } fa
     // It is well on its way by now, and starting another would take longer than waiting for it.
     r.collect(r.coming != 0 && !r.coming_hop && r.leads_to(r.coming_at, want))
     if r.spare.raw != 0 && r.leads_to(r.spare_at, want) {
-        r.reader = r.spare
-        r.output = r.spare_output
-        r.now = r.spare_first
-        r.spare = rolling.mac.NIL
-        r.spare_first = rolling.mac.NIL
+        r.take_over()
     } else {
         let (reader, output) = pictures(r, want)?
         r.reader = reader
         r.output = output
     }
     r.at = want
+}
+
+/// Goes on with the reader that waits, from its first picture.
+fn Reel.take_over(mut r: Reel) needs { rolling.mac.C, std.Unsafe } {
+    r.stop()
+    r.reader = r.spare
+    r.output = r.spare_output
+    r.now = r.spare_first
+    r.at = r.spare_at
+    r.ready = std.mem.take(mut r.spare_more)
+    r.spare = rolling.mac.NIL
+    r.spare_first = rolling.mac.NIL
+}
+
+/// The same while playing. The video may be further on by now, and this one catches up on its queue, not while the
+/// window waits.
+fn Reel.go_over(mut r: Reel, want: u64) -> bool needs { rolling.mac.C, std.Unsafe } {
+    r.take_over()
+    r.grace = rolling.mac.C.now() + GRACE
+    want == r.at || r.is_reached(want)
 }
 
 /// What the pictures should be like when they come out.
@@ -421,20 +480,28 @@ fn Reel.leap(mut r: Reel, from: u64, want: u64) -> bool needs { rolling.mac.C, s
     r.plan(from, .Some(want))
     fetch(r.coming)
     r.take_in()
-    if r.glance.raw != 0 && broke(r.glance).is_empty() && r.land(want) { return true }
+    if r.land(want) { return true }
     r.drop_caught()
-    r.drop_glance()
     false
 }
 
-fn Reel.drop_glance(mut r: Reel) needs { rolling.mac.C } {
-    if r.glance.raw == 0 { return }
-    end(r.glance, r.glance_output)
-    r.glance = rolling.mac.NIL
+/// Puts a reader that is done with a hop aside for a later one, the one that has rested longest first.
+fn Reel.rest(mut r: Reel, reader: rolling.mac.Obj, output: rolling.mac.Obj) needs { rolling.mac.C, std.Unsafe } {
+    r.resting.push((reader, output, rolling.mac.C.now()))
+    r.keep_resting(RESTING)
 }
 
-/// Has a reader waiting to go on from the picture that is shown, when none is.
+/// Ends the readers that have rested longest, down to so many.
+fn Reel.keep_resting(mut r: Reel, most: u64) needs { rolling.mac.C, std.Unsafe } {
+    while r.resting.len() > most {
+        r.leave(r.resting[0].0, r.resting[0].1)
+        r.resting = r.resting.slice(1, r.resting.len())
+    }
+}
+
+/// Has a reader waiting to go on from the picture that is shown, when none is. Hopping about is over by then.
 pub fn Reel.settle(mut r: Reel) needs { rolling.mac.C, std.Unsafe } {
+    r.keep_resting(1)
     if r.now.raw != 0 && r.reader.raw == 0 { r.expect(r.starts[r.at]) }
 }
 
@@ -448,7 +515,7 @@ pub fn Reel.expect(mut r: Reel, t: f64) needs { rolling.mac.C, std.Unsafe } {
     if r.spare.raw != 0 && r.spare_at == want || r.coming != 0 { return }
     r.drop_spare()
     if r.work != 0 {
-        r.send_for(want, .None)
+        r.send_for(want, .None, EARLY)
         return
     }
     // What can't be read now is said when it is needed.
@@ -458,11 +525,13 @@ pub fn Reel.expect(mut r: Reel, t: f64) needs { rolling.mac.C, std.Unsafe } {
     r.spare_at = want
 }
 
-fn Reel.drop_spare(mut r: Reel) needs { rolling.mac.C } {
+fn Reel.drop_spare(mut r: Reel) needs { rolling.mac.C, std.Unsafe } {
     if r.spare_first.raw != 0 { rolling.mac.C.cf_release(r.spare_first) }
     r.spare_first = rolling.mac.NIL
+    for k in r.spare_more { rolling.mac.C.cf_release(k.1) }
+    r.spare_more.clear()
     if r.spare.raw == 0 { return }
-    end(r.spare, r.spare_output)
+    r.leave(r.spare, r.spare_output)
     r.spare = rolling.mac.NIL
 }
 
@@ -478,25 +547,54 @@ fn Reel.learn(mut r: Reel, t: f64) needs { rolling.mac.C } {
 
 /// Whether the picture for `t` can be had without anything waiting for it. When it can't, a reader is on its way
 /// to it, or to where it was wanted before, and this is asked again. Always so for one that reads while others wait.
-pub fn Reel.is_there(mut r: Reel, t: f64, playing: bool) -> bool needs { rolling.mac.C, std.Unsafe } {
+///
+/// While playing, one from a little before does for one that is late, but none from before `floor`.
+pub fn Reel.is_there(
+    mut r: Reel, t: f64, playing: bool, floor: f64 = 0.0
+) -> bool needs { rolling.mac.C, std.Unsafe } {
+    r.floor = showing(r.starts, floor)
     r.awaited = !(r.work == 0 || r.has(t, playing))
     if !r.awaited { r.asked_when = 0.0 }
-    !r.awaited
+    !r.awaited || playing && r.fills_in(showing(r.starts, t))
 }
 
 fn Reel.has(mut r: Reel, t: f64, playing: bool) -> bool needs { rolling.mac.C, std.Unsafe } {
     let want = showing(r.starts, t)
-    if r.now.raw != 0 && want == r.at || r.kept.any({ k => k.0 == want }) { return true }
+    r.settles = false
+    if r.now.raw != 0 && want == r.at || r.kept.any({ k => k.0 == want }) {
+        if playing {
+            r.gather(false)
+            r.run_on()
+        }
+        return true
+    }
     r.hops = !playing
     if !playing {
         r.lead = 0.0
         r.asked_when = 0.0
     }
-    if r.now.raw != 0 && r.reader.raw != 0 && r.leads_to(r.at, want) { return true }
+    if r.now.raw != 0 && r.reader.raw != 0 {
+        let near = r.leads_to(r.at, want)
+        if !playing && near { return true }
+        if playing && (near || rolling.mac.C.now() < r.grace && r.catches_up(r.at, want)) {
+            r.gather(false)
+            r.collect(false)
+            // One that waits behind a cut is there at once. This one would read all that was left out first.
+            let over = r.spare_first.raw != 0
+                && r.leads_to(r.spare_at, want)
+                && r.spare_at > r.at
+                && !r.ready.any({ k => k.0 >= r.spare_at })
+            return if over { r.go_over(want) } else { r.is_reached(want) }
+        }
+    }
     let from = r.first_for(want)
     r.collect(false)
     r.learn(t)
-    if r.caught.any({ c => c.0 == want }) || r.spare.raw != 0 && r.leads_to(r.spare_at, from) { return true }
+    if r.caught.any({ c => c.0 == want }) { return true }
+    if r.spare.raw != 0 && (r.leads_to(r.spare_at, from) || playing && r.catches_up(r.spare_at, from)) {
+        if !playing || r.spare_first.raw == 0 { return true }
+        return r.go_over(want)
+    }
     if r.coming != 0 { return false }
     // Reading it the other way says what is wrong.
     if r.failed {
@@ -521,9 +619,14 @@ fn Reel.has(mut r: Reel, t: f64, playing: bool) -> bool needs { rolling.mac.C, s
     false
 }
 
-/// The picture on screen at `t`. It stays valid until the next call.
+/// The picture on screen at `t`. It stays valid until the next call. While playing it can be one from a little before,
+/// when `is_there` said so and that one still isn't there. Then `short` is set.
 pub fn Reel.picture(mut r: Reel, t: f64) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } fails { Unreadable } {
     let want = showing(r.starts, t)
+    let settles = r.settles
+    r.settles = false
+    // A frame can ask for the same one twice, and gets the same.
+    if r.short && r.stood_for == want && r.now.raw != 0 { return rolling.mac.C.sample_image(r.now) }
     if r.now.raw != 0 && want == r.at {
         r.back = want
         return rolling.mac.C.sample_image(r.now)
@@ -534,13 +637,19 @@ pub fn Reel.picture(mut r: Reel, t: f64) -> rolling.mac.Obj needs { rolling.mac.
             return rolling.mac.C.sample_image(k.1)
         }
     }
+    if settles {
+        r.gather(false)
+        if !r.ready.is_empty() && r.ready[r.ready.len() - 1].0 < want { return r.make_do(want) }
+    }
     let from = r.first_for(want)
     r.collect(false)
     if r.land(want) { return rolling.mac.C.sample_image(r.now) }
     // A reader that waits further on than this one has got is there sooner, unless it is only a few more.
     let ready = r.spare.raw != 0 && r.leads_to(r.spare_at, from)
     let on_ = r.now.raw != 0 && want >= r.at && want - r.at <= if r.hops { HOP } else { STRIDE }
-    let near = on_ && !(ready && r.spare_at > r.at && want - r.at > HOP)
+    // One that has unpacked it already has it, however far that was.
+    let has = r.now.raw != 0 && want >= r.at && (r.ran_out || r.ready.any({ k => k.0 >= want }))
+    let near = has || on_ && !(ready && r.spare_at > r.at && want - r.at > HOP)
     if !near && r.hops && !ready && r.leap(from, want) { return rolling.mac.C.sample_image(r.now) }
     if !near || r.reader.raw == 0 {
         r.read_from(from)?
@@ -548,7 +657,7 @@ pub fn Reel.picture(mut r: Reel, t: f64) -> rolling.mac.Obj needs { rolling.mac.
     let again = false
     loop {
         if r.now.raw != 0 && started(r.now) + 0.0005 >= r.starts[want] { break }
-        let s = next(r.output)
+        let s = r.following()
         if s.raw == 0 {
             // The last picture stays up when the recording runs out, but not when reading it failed.
             let why = broke(r.reader)
@@ -572,6 +681,7 @@ pub fn Reel.picture(mut r: Reel, t: f64) -> rolling.mac.Obj needs { rolling.mac.
     }
     r.at = want
     r.back = want
+    r.late = 0.0
     if r.now.raw == 0 { fail Unreadable { why: "The recording stops before this point." } }
     rolling.mac.C.sample_image(r.now)
 }
@@ -580,192 +690,9 @@ pub fn Reel.close(mut r: Reel) needs { rolling.mac.C, std.Unsafe } {
     r.stop()
     r.collect(true)
     if r.queue.raw != 0 { rolling.mac.C.release(r.queue) }
+    if r.runner.raw != 0 { rolling.mac.C.release(r.runner) }
     r.drop_spare()
     r.drop_caught()
-    r.drop_glance()
+    r.keep_resting(0)
     rolling.mac.C.release(r.asset)
-}
-
-/// Every picture a take's video can need: its recording, and what was put in beside it.
-pub struct Shelf {
-    dir: str
-    film: Reel
-    movies: Vec<(str, Reel)>
-    /// The movies `welcome` has tried to open.
-    welcomed: Vec<str> = []
-    /// Pictures, which stay in memory.
-    stills: Vec<(str, rolling.mac.Obj)>
-    /// The pictures given out that something may still be drawn from. macOS reads later ones into the same
-    /// memory as soon as nobody has hold of them, and an image made from one doesn't count as holding it.
-    lent: rolling.mac.Obj = rolling.mac.NIL
-    /// What starts readers behind the window's back, or 0. See `Reel.work`.
-    work: u64 = 0
-}
-
-/// Has readers started on a queue from now on, by `on_read_fn`.
-pub fn Shelf.read_behind(mut s: Shelf, work: u64) {
-    s.work = work
-    s.film.work = work
-    for m in mut s.movies { m.1.work = work }
-}
-
-fn Shelf.lend(mut s: Shelf, picture: rolling.mac.Obj) needs { rolling.mac.C } {
-    if s.lent.raw == 0 { s.lent = rolling.mac.make(c"NSMutableArray") }
-    let _ = rolling.mac.C.with(s.lent, rolling.mac.C.sel(c"addObject:"), picture)
-}
-
-/// The recorded pictures given out since the last time, to let go of once what was drawn from them is finished.
-pub fn Shelf.lending(mut s: Shelf) -> rolling.mac.Obj {
-    let all = s.lent
-    s.lent = rolling.mac.NIL
-    all
-}
-
-pub fn shelf(dir: str) -> Shelf needs { rolling.mac.C, std.Unsafe } fails { Unreadable } {
-    let film = open(rolling.take.movie(dir))?
-    // Rolling's own recordings have nothing see-through in them.
-    film.stored = true
-    Shelf { dir: dir.clone(), film, movies: [], stills: [] }
-}
-
-/// The recording's picture at a moment. It stays valid until the next call.
-pub fn Shelf.frame(mut s: Shelf, t: f64) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } fails { Unreadable } {
-    let picture = s.film.picture(t)?
-    s.lend(picture)
-    picture
-}
-
-/// The recording's picture at a moment will be wanted soon.
-pub fn Shelf.expect(mut s: Shelf, t: f64) needs { rolling.mac.C, std.Unsafe } { s.film.expect(t) }
-
-/// Whether what it is asked for next may be anywhere, rather than what comes after.
-pub fn Shelf.hop(mut s: Shelf, on: bool) {
-    s.film.hops = on
-    for m in mut s.movies { m.1.hops = on }
-}
-
-/// Has the recording ready to go on from the picture that is shown.
-pub fn Shelf.settle(mut s: Shelf) needs { rolling.mac.C, std.Unsafe } { s.film.settle() }
-
-/// Which of the recording's pictures that was.
-pub fn Shelf.number(s: Shelf) -> u64 { s.film.back }
-
-/// Which of the movies a file is, opening it the first time. That takes longer than a frame may.
-fn Shelf.movie(mut s: Shelf, file: str) -> u64 needs { rolling.mac.C, std.Unsafe } fails { Unreadable } {
-    for i in 0..s.movies.len() { if s.movies[i].0 == file { return i } }
-    // One laid on top goes by its file and a number, so as to be read apart from any other of that file.
-    let own = file[0..file.find("#") ?? file.len()].clone()
-    let r = open(std.path.join(s.dir, own)) catch {
-        Unreadable { .. } => fail Unreadable { why: "Couldn't open $own, which was put in this video." }
-    }
-    r.work = s.work
-    s.movies.push((file.clone(), move r))
-    s.movies.len() - 1
-}
-
-/// Opens one of the movies in these clips that isn't open yet, so that playing doesn't stop for it.
-pub fn Shelf.welcome(mut s: Shelf, clips: Vec<rolling.edit.Clip>) needs { rolling.mac.C, std.Unsafe } {
-    for c in clips {
-        if !(c.kind is .Video) || s.welcomed.contains(c.file) { continue }
-        s.welcomed.push(c.file.clone())
-        // What can't be opened is said when it is to be shown.
-        let _ = s.movie(c.file) ?? 0
-        return
-    }
-}
-
-/// The same for the videos laid on top.
-pub fn Shelf.welcome_over(mut s: Shelf, all: Vec<rolling.edit.Overlay>) needs { rolling.mac.C, std.Unsafe } {
-    let names = rolling.edit.readers(all)
-    for k in 0..all.len() {
-        if !(all[k].kind is .Video) || s.welcomed.contains(names[k]) { continue }
-        s.welcomed.push(names[k].clone())
-        let _ = s.movie(names[k]) ?? 0
-        return
-    }
-}
-
-/// Whether one of those can be had without waiting, `t` seconds into it.
-pub fn Shelf.has_laid(mut s: Shelf, name: str, t: f64, playing: bool) -> bool needs { rolling.mac.C, std.Unsafe } {
-    for m in mut s.movies { if m.0 == name { return m.1.is_there(t, playing) } }
-    true
-}
-
-/// What one of the movies shows at a moment. Which of them it was is said when it breaks off.
-fn Shelf.shown(
-    mut s: Shelf, at: u64, t: f64
-) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } fails { Unreadable } {
-    s.movies[at].1.picture(t) catch {
-        Unreadable { .. } => {
-            let own = s.movies[at].0[0..s.movies[at].0.find("#") ?? s.movies[at].0.len()].clone()
-            fail Unreadable {
-                why: "$own, which was put in this video, can't be read any further than ${rolling.numbers.clock(t)}. The file may be damaged or only partly there: take it out, and put it in again."
-            }
-        }
-    }
-}
-
-/// What an overlay shows `t` seconds into it, with its corner at 0. The caller holds the pool.
-pub fn Shelf.laid(
-    mut s: Shelf, o: rolling.edit.Overlay, name: str, t: f64
-) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } fails { Unreadable } {
-    if o.kind is .Picture { return s.still(o.file)? }
-    let at = s.movie(name)?
-    let b = s.shown(at, t)?
-    s.lend(b)
-    rolling.image.turned(rolling.image.from_buffer(b), s.movies[at].1.turned)
-}
-
-/// Whether what a clip shows was filmed on its side, as phones do.
-pub fn Shelf.is_turned(s: Shelf, c: rolling.edit.Clip) -> bool {
-    for m in s.movies { if m.0 == c.file { return m.1.turned != 1 } }
-    false
-}
-
-/// A picture, opened the first time.
-fn Shelf.still(mut s: Shelf, file: str) -> rolling.mac.Obj needs { rolling.mac.C } fails { Unreadable } {
-    for i in s.stills { if i.0 == file { return i.1 } }
-    let i = rolling.image.upright(std.path.join(s.dir, file))
-    if i.raw == 0 { fail Unreadable { why: "Couldn't open $file, which was put in this video." } }
-    s.stills.push((file.clone(), rolling.mac.C.retain(i)))
-    i
-}
-
-/// Whether what a clip shows at `t` can be had without waiting. See `Reel.is_there`.
-pub fn Shelf.is_there(
-    mut s: Shelf, c: rolling.edit.Clip, t: f64, playing: bool
-) -> bool needs { rolling.mac.C, std.Unsafe } {
-    if c.kind is .Film { return s.film.is_there(t, playing) }
-    if c.kind is .Video {
-        for m in mut s.movies { if m.0 == c.file { return m.1.is_there(rolling.edit.into(t), playing) } }
-    }
-    true
-}
-
-/// A moment of one of these clips will be wanted soon.
-pub fn Shelf.expect_of(
-    mut s: Shelf, c: rolling.edit.Clip, t: f64
-) needs { rolling.mac.C, std.Unsafe } {
-    if c.kind is .Film { s.film.expect(t) } else if c.kind is .Video {
-        for m in mut s.movies { if m.0 == c.file { m.1.expect(rolling.edit.into(t)) } }
-    }
-}
-
-/// What a clip from elsewhere shows at a moment, with its corner at 0. The caller holds the pool.
-pub fn Shelf.guest(
-    mut s: Shelf, c: rolling.edit.Clip, t: f64
-) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } fails { Unreadable } {
-    if c.kind is .Picture { return s.still(c.file)? }
-    let at = s.movie(c.file)?
-    let b = s.shown(at, rolling.edit.into(t))?
-    s.lend(b)
-    rolling.image.turned(rolling.image.from_buffer(b), s.movies[at].1.turned)
-}
-
-pub fn Shelf.close(mut s: Shelf) needs { rolling.mac.C, std.Unsafe } {
-    let lent = s.lending()
-    if lent.raw != 0 { rolling.mac.C.release(lent) }
-    s.film.close()
-    for m in mut s.movies { m.1.close() }
-    for i in s.stills { rolling.mac.C.release(i.1) }
 }

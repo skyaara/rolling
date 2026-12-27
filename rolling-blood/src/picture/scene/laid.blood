@@ -138,7 +138,7 @@ fn Scene.covered(
 
 /// Whether the videos laid over frame `i` can be drawn without waiting for any.
 fn Scene.has_laid(
-    s: Scene, i: u64, playing: bool, mut shelf: rolling.reel.Shelf
+    s: Scene, i: u64, playing: bool, mut shelf: rolling.reel.Shelf, since: u64
 ) -> bool needs { rolling.mac.C, std.Unsafe } {
     let t = i.to_f64() / s.look.fps.to_f64()
     let all = true
@@ -146,7 +146,13 @@ fn Scene.has_laid(
         if !(s.overlays[k].kind is .Video) { continue }
         // Each is asked, so that all of them are on their way at once.
         if over_at(s.time, s.overlays[k], t) is .Some((into, _, _)) {
-            if !shelf.has_laid(s.names[k], into, playing) { all = false }
+            let floor = if since > i { 0.0 } else {
+                match over_at(s.time, s.overlays[k], since.to_f64() / s.look.fps.to_f64()) {
+                    .Some((was, _, _)) => was
+                    .None => 0.0
+                }
+            }
+            if !shelf.has_laid(s.names[k], into, playing, floor) { all = false }
         }
     }
     all

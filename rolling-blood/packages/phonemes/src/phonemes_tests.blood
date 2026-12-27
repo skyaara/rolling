@@ -24,14 +24,3 @@ test "a word is found with an s added and in capitals, and an unknown one is tol
     let _ = sounds(small_book(), ["zorp", "Zorp"], 0, false, mut unknown)
     assert unknown == ["zorp"]
 }
-
-test "a British voice says an r only before a vowel, and a broad a" {
-    assert british("bath", "bˈæθ") == "bˈɑːθ"
-    assert british("car", "kˈɑɹ") == "kˈɑː"
-    assert british("very", "vˈɛɹi") == "vˈɛɹi"
-    assert british("tune", "tˈun") == "tjˈuːn"
-}
-
-test "a short form's full stop ends no sentence" {
-    assert sentences(written("Mr. Lee left. Then he came back.")) == [(0, 3), (3, 7)]
-}

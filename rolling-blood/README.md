@@ -75,7 +75,8 @@ Every lane is there from the start, and an empty one says how to put something o
 moment go one above the other. Drag the edge of the timeline, of any lane, or of a side panel to resize it.
 
 - **The needle** has a handle in the times over the timeline: drag it, or press anywhere there. The arrows go a
-  frame along, with shift a second. The buttons beside play, and ↑ and ↓, go from cut to cut.
+  frame along, with shift a second. The buttons beside play, and ↑ and ↓, go from cut to cut. With all of
+  the video on show, a swipe over the timeline goes through it too.
 - **Snapping** (N) lands what is dragged on the needle, a cut, the ends of anything else and the beats of the
   music. A yellow line says so.
 - **+**, **-** and the slider bring the timeline closer, as does pinching or a swipe with ⌘. **0** shows all of it

@@ -153,16 +153,6 @@ fn rect_said(w: ui.Scene<Msg>, words: str) -> ui.Rect {
 }
 fn said(w: ui.Scene<Msg>, words: str) -> bool { rect_said(w, words).w > 0.0 }
 
-/// The same in the bar along the top.
-fn title_at(w: ui.Scene<Msg>, words: str) -> ui.Rect {
-    let d = w.slab.v.decl
-    for i in 0..d.len() {
-        let r = w.slab.shown.presented[i]
-        if says(d, i) == words && r.w > 0.0 && r.bottom() <= BAR { return r }
-    }
-    ui.Rect.zero()
-}
-
 /// What is wrong with how this Studio is laid out, or nothing.
 fn wrong(s: State) -> Vec<str> {
     let w = drawn(s)

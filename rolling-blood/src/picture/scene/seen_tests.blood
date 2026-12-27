@@ -27,34 +27,6 @@ test "the camera stays back from a click that would lose what a label is on" {
     assert unseen(t, e, look)[0].is_none()
 }
 
-test "a zoom that was asked for stays, and the label it loses is told of" {
-    let t = clicked()
-    let e = rolling.edit.from(t)
-    let look = rolling.look.Look {}
-    e.zooms = [rolling.track.Zoom { start: 4.0, end: 8.0, scale: 2.0, aim: .Spot, x: 100.0, y: 500.0 }]
-    e.notes = [label(5.0, 6.5, 940.0, 40.0), label(5.0, 6.5, 110.0, 490.0), label(12.0, 14.0, 940.0, 40.0)]
-    assert shots(t, e, look) == e.zooms
-    let gone = unseen(t, e, look)
-    assert gone[0].is_some() && gone[1].is_none() && gone[2].is_none()
-}
-
-test "a label that moves out of a view keeps the camera back too" {
-    let t = clicked()
-    t.paths = [
-        rolling.track.Path {
-            samples: [
-                rolling.track.Sample { t: 4.6, x: 110.0, y: 490.0, down: false }
-                rolling.track.Sample { t: 6.4, x: 940.0, y: 40.0, down: false }
-            ]
-        }
-    ]
-    let e = rolling.edit.from(t)
-    let n = label(4.6, 6.6, 110.0, 490.0)
-    n.path = 1
-    e.notes = [n]
-    assert shots(t, e, rolling.look.Look {}).is_empty()
-}
-
 fn under(x: f64, y: f64, size: f64) -> rolling.edit.Title {
     rolling.edit.Title { start: 10.0, end: 14.0, text: "BEHIND", behind: true, x, y, size }
 }

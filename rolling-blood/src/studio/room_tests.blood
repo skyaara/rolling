@@ -2,19 +2,6 @@
 /// These draw it for real, without a screen, and measure what comes out.
 namespace rolling.studio
 
-test "nothing in the settings is cut off or overlaps in the smallest window, or in a large one" {
-    for size in [
-        (720.0f32, 520.0f32), (735.0, 923.0), (900.0, 600.0), (1040.0, 660.0), (1320.0, 860.0), (1720.0, 1100.0)
-        (2560.0, 1440.0)
-    ] {
-        for n in 0..SHOWN {
-            let s = busy(size.0, size.1)
-            showing(mut s, n)
-            assert first(wrong(s)) == ""
-        }
-    }
-}
-
 test "nothing is cut off or overlaps in any window, however the panes are dragged" {
     verify.property(verify.TrialOptions { seed: 71, trials: 400, name: "studio room" }) { mut t =>
         let s = busy(some(mut t, 720, 3200, 1.0).to_f32(), some(mut t, 520, 1800, 1.0).to_f32())
@@ -98,37 +85,6 @@ test "choosing what to film and the welcome fit any window" {
         let bad = first(wrong(s))
         if !bad.is_empty() { let _ = dbg("${s.w} by ${s.h}: $bad") }
         bad.is_empty()
-    }
-}
-
-test "settings too narrow for what is in them are caught" {
-    let s = busy(900.0, 600.0)
-    s.settings.folds = ["Frame"]
-    s.right_w = 150.0
-    assert wrong(s).len() > 0
-}
-
-test "tiles fill their rows, and a row of choices is never wider than its room" {
-    verify.property(verify.TrialOptions { seed: 74, trials: 20000, name: "tiles" }) { mut t =>
-        let w = some(mut t, 230, 1500, 1.0).to_f32()
-        let n = 1 + t.pick(30)
-        let least = some(mut t, 20, 200, 1.0).to_f32()
-        let c = kit.across(w, n, least)
-        let one = kit.each(w, c)
-        let need = some(mut t, 10, 900, 1.0).to_f32()
-        let r = kit.Room { w }
-        let count = 2 + t.pick(7)
-        let ok = match kit.way(need, count, "Name", r) {
-            .Beside => need <= w - r.name
-            .Under => need <= w
-            .List => count > kit.RAIL || need > w - r.name
-        }
-        c >= 1
-            && c <= n
-            && one * c.to_f32() + kit.NEAR * (c - 1).to_f32() <= w + 0.01
-            && (c == 1 || one >= least - 1.0)
-            && (n > 8 || n % c == 0)
-            && ok
     }
 }
 

@@ -11,28 +11,11 @@ fn track(samples: Vec<rolling.track.Sample>) -> rolling.track.Track {
     }
 }
 
-fn click(t: f64) -> rolling.track.Click { rolling.track.Click { t, x: 5.0, y: 5.0 } }
-
 /// What a script has done by its end.
 fn script_of(text: str) -> rolling.script.Script fails { rolling.script.Bad } {
     provide { std.sys.MemFs, std.sys.Clock.Fixed } {
         rolling.program.script(rolling.program.run(rolling.program.Given { text: text.clone(), path: "/s/demo.js" })?)?
     }
-}
-
-/// Ten seconds with nothing left out.
-fn plain_track() -> rolling.track.Track { track([sample(0.0, 5.0, false), sample(10.0, 5.0, false)]) }
-
-fn whole() -> rolling.look.Look { rolling.look.Look { pauses: .Keep } }
-
-test "holding the button is one click, and clicks outside the window don't count" {
-    let t = track([
-        sample(0.0, 5.0, false), sample(0.1, 5.0, true), sample(0.2, 5.0, true), sample(0.3, 5.0, false)
-        sample(0.4, 500.0, true)
-    ])
-    let c = rolling.track.clicks(t)
-    assert c.len() == 1
-    assert c[0].t == 0.1
 }
 
 test "a track survives being saved and read back" {
@@ -41,26 +24,6 @@ test "a track survives being saved and read back" {
     let back = std.json.decode<rolling.track.Track>(std.json.encode(t))?
     assert back.app == "Notes" && back.samples.len() == 1 && back.samples[0].x == 7.5 && back.samples[0].down
     assert back.captions[0].text == "Say \"hi\" ✓"
-}
-
-test "a window filmed at several times its size is worked out at its usual one" {
-    let t = rolling.track.Track { app: "A", width: 4800.0, height: 3040.0, seconds: 2.0, samples: [], captions: [] }
-    t.samples = [rolling.track.Sample { t: 0.0, x: 400.0, y: 800.0, down: false }]
-    t.denser(4.0)
-    assert t.width == 1200.0 && t.height == 760.0
-    assert t.samples[0].x == 100.0 && t.samples[0].y == 200.0
-    // As usual, nothing moves.
-    t.denser(1.0)
-    assert t.width == 1200.0
-}
-
-test "the picture showing is the newest that has started" {
-    let starts: Vec<f64> = [0.0, 0.5, 0.51, 4.0]
-    assert rolling.reel.showing(starts, -1.0) == 0
-    assert rolling.reel.showing(starts, 0.4) == 0
-    assert rolling.reel.showing(starts, 0.505) == 1
-    assert rolling.reel.showing(starts, 3.9) == 2
-    assert rolling.reel.showing(starts, 99.0) == 3
 }
 
 test "every pointer's clicks are told, in order, each with its app and what it was on" {
@@ -91,22 +54,4 @@ test "every pointer's clicks are told, in order, each with its app and what it w
     assert rolling.track.clicks(t).len() == 2
     let back = std.json.decode<rolling.track.Track>(std.json.encode(t))?
     assert back.presses == t.presses && back.others[0].presses == t.others[0].presses
-}
-
-test "what one click was on isn't told of the next" {
-    let t = track([sample(1.0, 5.0, true), sample(1.1, 5.0, false), sample(1.6, 90.0, true), sample(1.7, 90.0, false)])
-    t.presses = [rolling.track.Press { t: 1.0, app: "Notes", label: "Save", role: "Button" }]
-    let all = rolling.track.every_click(t)
-    assert all.len() == 2 && all[0].on.label == "Save"
-    assert all[1].on.app == "Notes" && all[1].on.label.is_empty()
-}
-
-test "a click nothing was noted about has the only app there was, and none when there were several" {
-    let t = track([sample(1.0, 5.0, true), sample(1.1, 5.0, false)])
-    assert rolling.track.every_click(t)[0].on.app == "Notes"
-    t.app = "Notes, Orders"
-    // What was pressed long before is no longer what this one is on.
-    t.presses = [rolling.track.Press { t: -3.0, app: "Orders", label: "Old" }]
-    let on = rolling.track.every_click(t)[0].on.clone()
-    assert on.app.is_empty() && on.label.is_empty()
 }

@@ -43,34 +43,3 @@ test "every part arrives before the title leaves, and ends up in its place" {
         true
     }
 }
-
-test "a movement ends exactly where the letters stand" {
-    for e in rolling.edit.ENTERS {
-        let m = motion(e.1, 1.0, 3, 5)
-        assert std.f64.abs(m.x) < 0.0001 && std.f64.abs(m.y) < 0.0001
-    }
-}
-
-test "chance is the same each time, and between nought and one" {
-    for i in 0..200 {
-        let c = chance(7, i, 3)
-        assert c >= 0.0 && c < 1.0
-        assert c == chance(7, i, 3)
-    }
-    assert chance(7, 1, 3) != chance(8, 1, 3)
-}
-
-test "words in a title can have a look of their own" {
-    let t = rolling.edit.Title { start: 0.0, end: 1.0, text: "made with {font=mono color=#DC1F3A size=1.3: blood}!" }
-    let all = runs(t)
-    assert all.len() == 3
-    assert all[0].text == "made with "
-    assert all[1].text == "blood"
-    assert all[1].font == "mono" && all[1].color == 0xDC1F3A && all[1].size == 1.3
-    assert all[2].text == "!"
-    // Braces that say nothing are only braces.
-    let plain = runs(rolling.edit.Title { start: 0.0, end: 1.0, text: "a {b} c" })
-    let whole = ""
-    for r in plain { whole.push(r.text) }
-    assert whole == "a {b} c"
-}

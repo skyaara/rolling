@@ -72,8 +72,8 @@ fn closer(mut s: State, to: f64, share: f64) {
 }
 
 /// A swipe over the timeline goes along it, or up and down when there are more lanes than fit. With
-/// command or option held it goes in and out.
-fn swipe(mut s: State, dx: f32, dy: f32, x: f32, wide: f32, near: bool) {
+/// command or option held it goes in and out. With all of the video on show it goes through the video.
+fn swipe(mut s: State, dx: f32, dy: f32, x: f32, wide: f32, near: bool) needs { rolling.mac.C } {
     if near {
         closer(mut s, s.close * std.f64.exp(0.0 - dy.to_f64() * 0.01), (x / std.f32.max(1.0, wide)).to_f64())
         return
@@ -83,7 +83,22 @@ fn swipe(mut s: State, dx: f32, dy: f32, x: f32, wide: f32, near: bool) {
         return
     }
     let by = if std.f32.abs(dx) > std.f32.abs(dy) { dx } else { dy }
-    s.view_to += (by / std.f32.max(1.0, wide)).to_f64() * s.view_long
+    // Fingers that only touch the trackpad send one too.
+    if by == 0.0 { return }
+    let gone = (by / std.f32.max(1.0, wide)).to_f64() * s.view_long
+    if s.close <= 1.0 {
+        // What is left of a swipe doesn't stop a video that was started since.
+        let same = s.now - s.swiped < 0.15
+        s.swiped = s.now
+        if s.playing && same { return }
+        if s.playing && s.player.len() > 0 {
+            s.player[0].pause()
+            s.playing = false
+        }
+        go(mut s, s.at + gone)
+        return
+    }
+    s.view_to += gone
     let most = std.f64.max(0.0, s.seconds - s.seconds / s.close)
     s.view_to = std.f64.clamp(s.view_to, 0.0, most)
     // Under the fingers it follows at once.

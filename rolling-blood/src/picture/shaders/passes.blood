@@ -177,14 +177,6 @@ pub fn into_texture(
     let _ = rolling.mac.C.with(place, rolling.mac.C.sel(c"setColorSpace:"), space)
     // Metal counts rows from the top.
     rolling.mac.C.set_bool(place, rolling.mac.C.sel(c"setFlipped:"), true)
-    let _ = rolling.mac.C.begin(
-        context,
-        rolling.mac.C.sel(c"startTaskToRender:fromRect:toDestination:atPoint:error:"),
-        picture,
-        rolling.mac.Rect { x: 0.0, y: 0.0, w: w.to_f64(), h: h.to_f64() },
-        place,
-        rolling.mac.Point { x: 0.0, y: 0.0 },
-        0,
-    )
+    let _ = rolling.mac.draw_into(context, picture, place, w.to_f64(), h.to_f64())
     rolling.mac.C.release(place)
 }

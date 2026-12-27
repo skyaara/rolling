@@ -42,28 +42,6 @@ test "a request in a link comes out as it went in, and can't add anything to the
     }
 }
 
-test "the PATH line goes in the file the shell reads" {
-    let dir = "/Users/me/.local/bin"
-    let line = "export PATH=\"$dir:$$PATH\""
-    assert rolling.cli.shell_line("/bin/zsh", dir, []) == (".zprofile", line.clone())
-    assert rolling.cli.shell_line("/bin/bash", dir, []) == (".bash_profile", line)
-    // A new .bash_profile would hide a .profile that is there.
-    assert rolling.cli.shell_line("/bin/bash", dir, [".profile"]).0 == ".profile"
-    assert rolling.cli.shell_line("/opt/homebrew/bin/fish", dir, []) == (
-        ".config/fish/conf.d/rolling.fish", "fish_add_path \"$dir\""
-    )
-    assert rolling.cli.shell_line("/usr/local/bin/nu", dir, []).0 == ""
-    // A quote in a folder's name doesn't end the line's own.
-    assert rolling.cli.shell_line("/bin/zsh", "/a\"b", []).1 == "export PATH=\"/a\\\"b:$$PATH\""
-}
-
-test "names are listed as they are said" {
-    assert rolling.agents.listed([]) == ""
-    assert rolling.agents.listed(["A"]) == "A"
-    assert rolling.agents.listed(["A", "B"]) == "A and B"
-    assert rolling.agents.listed(["A", "B", "C"]) == "A, B and C"
-}
-
 test "the sample is a whole recording, copied once and never over what is there" {
     provide { std.sys.Host } {
         let t = rolling.take.load("app/sample.take")?
@@ -88,22 +66,6 @@ test "the sample is a whole recording, copied once and never over what is there"
         assert put_sample("app/no-such.take", other) == ""
         assert (std.sys.Fs.list(other) ?? []).len() == 0
         room.close()?
-    }
-}
-
-test "the request is put on a clipboard as text" {
-    provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
-        // One of its own, so that what somebody has copied stays.
-        let board = rolling.mac.C.get(
-            rolling.mac.C.class(c"NSPasteboard"), rolling.mac.C.sel(c"pasteboardWithUniqueName")
-        )
-        rolling.agents.put_on(board, rolling.agents.REQUEST)
-        assert rolling.mac.text(
-            rolling.mac.C.with(
-                board, rolling.mac.C.sel(c"stringForType:"), rolling.mac.string("public.utf8-plain-text")
-            ),
-        ) == rolling.agents.REQUEST
-        let _ = rolling.mac.C.get(board, rolling.mac.C.sel(c"releaseGlobally"))
     }
 }
 

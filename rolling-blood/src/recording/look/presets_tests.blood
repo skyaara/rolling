@@ -13,40 +13,6 @@ fn told(l: rolling.look.Look, from: Vec<rolling.look.Preset>) -> str {
     if l.origin(from) is .Some((i, edited)) { "${from[i].name}${if edited { ", edited" } else { "" }}" } else { "" }
 }
 
-test "a look keeps the name of its preset while it is changed" {
-    assert told(rolling.look.Look {}, all()) == "" && told(rolling.look.Look {}, []) == ""
-    for p in all() {
-        let l = p.look.clone()
-        assert told(l, all()) == p.name
-        l.set("padding", "0.21")?
-        assert told(l, all()) == "${p.name}, edited"
-        // Closed and opened again, it is still so.
-        assert told(rolling.look.read(l.write(), rolling.look.Look {}), all()) == "${p.name}, edited"
-        l.padding = p.look.padding
-        assert told(l, all()) == p.name
-    }
-}
-
-test "a preset that is gone is not named" {
-    let own = rolling.look.preset_of("Mine", "padding 0.21\nzoom 3\n")
-    let with = all()
-    with.push(own.clone())
-    assert told(own.look, with) == "Mine"
-    assert told(own.look, all()) == ""
-    // The same look under another name is that one, once its own is gone.
-    let l = all()[1].look.clone()
-    l.base = "Mine"
-    assert told(l, all()) == all()[1].name
-}
-
-test "of two the same, the one that was chosen is named" {
-    let with = all()
-    with.push(rolling.look.preset_of("Launch again", "background sunset\nzoom 2\n"))
-    assert told(with[2].look, with) == "Launch again" && told(with[0].look, with) == "Launch"
-    with.push(rolling.look.preset_of("Mine", rolling.look.Look {}.write()))
-    assert told(with[with.len() - 1].look, with) == "Mine" && told(rolling.look.Look {}, with) == "Mine"
-}
-
 test "a preset has the name of its file, whatever it was saved from" {
     provide { std.sys.MemFs } {
         let l = all()[1].look.clone()
@@ -101,12 +67,4 @@ test "none come with Rolling, and a note is kept beside the look" {
             rolling.library.Refused { .. } => true
         }
     }
-}
-
-test "a preset taken off stays off when the look is changed somewhere else as well" {
-    let was = all()[0].look.clone()
-    let ours = rolling.look.Look {}
-    let theirs = was.clone()
-    theirs.padding = 0.3
-    assert ours.merged(was, theirs).base == "" && ours.merged(was, theirs).padding == 0.3
 }

@@ -38,7 +38,7 @@ fn timeline(s: State, mut v: ui.View<Msg>, wide: f32) {
                         }
                         .Move => .Send(.Slip(e.x, e.y, e.rect.w))
                         .Up { button: _ } => .Send(.Let_go)
-                        .Cancel => .Send(.Let_go)
+                        .Cancel => .Send(.Broken_off)
                         .Leave => .Send(.Away)
                         .Wheel { dx, dy, precise: _ } => .Send(.Swipe(dx, dy, e.x, e.rect.w, e.mods.cmd || e.mods.opt))
                         _ => .Pass

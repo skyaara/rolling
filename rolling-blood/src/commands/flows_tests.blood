@@ -1,0 +1,183 @@
+/// The whole way from a recording to its video, as somebody goes it by command: a copy of the sample is changed, the
+/// video is made, and then opened, looked at and listened to.
+namespace rolling.cli
+
+/// All of the sample, with what is said and played in it, copied to where it can be changed.
+fn a_sample(room: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = std.path.join(room, "One.take")
+    std.sys.Fs.make_dir_all(dir)?
+    for e in std.sys.Fs.list("app/sample.take")? {
+        let _ = std.sys.Fs.copy_file("app/sample.take/${e.name}", std.path.join(dir, e.name))?
+    }
+    dir
+}
+
+/// What `rolling render` or `rolling sync` says is wrong, or nothing.
+fn went_wrong(verb: str, args: Vec<str>) -> str needs {
+    rolling.mac.C
+    rolling.control.Signals
+    std.sys.Env
+    std.sys.Fs
+    std.sys.Stdio
+    std.Unsafe
+} {
+    try {
+        let w = read(args)?
+        if verb == "sync" { sync(mut w)? } else { render(mut w, "")? }
+        ""
+    } catch {
+        Usage { why } => why
+        Oops { why } => why
+        rolling.export.Failed { why } => why
+        std.sys.IoError { .. } => "Couldn't write."
+    }
+}
+
+/// How far two pictures are from each other, from 0 to 255: all over, and in the part where they are furthest apart.
+fn apart(context: rolling.mac.Obj, a: str, b: str) -> (f64, f64) needs { rolling.mac.C, std.Unsafe } {
+    let x = rolling.stills.picture(context, a, 160, 90)
+    let y = rolling.stills.picture(context, b, 160, 90)
+    if x.is_empty() || x.len() != y.len() { return (255.0, 255.0) }
+    let parts: Vec<f64> = [0.0 for _ in 0..144u64]
+    for i in 0..x.len() {
+        parts[i / 4 / 160 / 10 * 16 + i / 4 % 160 / 10] += std.f64.abs(x[i].to_f64() - y[i].to_f64()) / 400.0
+    }
+    let all: f64 = 0.0
+    let most: f64 = 0.0
+    for p in parts {
+        all += p / 144.0
+        most = std.f64.max(most, p)
+    }
+    (all, most)
+}
+
+fn names_in(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let all: Vec<str> = [e.name.clone() for e in std.sys.Fs.list(folder)?]
+    all.sort()
+    all
+}
+
+test "a recording that is cut and labelled becomes a video that shows and says just that" {
+    provide { std.sys.Host, rolling.mac.C, rolling.control.Signals, rolling.follow.Pixels, std.Unsafe } {
+        let room = std.r#test.TempDir.with_prefix("flow")?
+        defer room.close() ?? ()
+        let dir = a_sample(room.path())?
+        assert commanded("cut", [dir.clone(), "--start", "5", "--end", "13"]) == ""
+        let box = "200,100,300,120"
+        assert commanded("note", [dir.clone(), "Right here", "--on", box, "--at", "2", "--for", "3"]) == ""
+        let film = std.path.join(room.path(), "film.mp4")
+        let how: Vec<str> = ["--size", "640x360", "--fps", "30"]
+        let args: Vec<str> = [dir.clone(), film.clone()]
+        for h in how { args.push(h.clone()) }
+        assert went_wrong("render", args) == ""
+        // It is beside its subtitles, and nothing it was made with is left.
+        assert names_in(room.path())? == ["One.take", "film.mp4", "film.srt", "film.vtt"]
+
+        // As long as what was left, with a picture for every moment of it.
+        let made = rolling.reel.open(film)?
+        assert made.starts.len() == 240
+        for i in 0..made.starts.len() { assert std.f64.abs(made.starts[i] - i.to_f64() / 30.0) < 0.002 }
+        made.close()
+
+        // Each line is heard when it should be, and the subtitles are those of this version.
+        assert went_wrong("sync", [dir.clone(), film.clone()]) == ""
+
+        // It shows what the same moment is drawn as by itself, the label with it, and not some other moment.
+        let track = rolling.take.load(dir)?
+        let edit = rolling.take.edit(dir, track)
+        let look = rolling.take.look(dir)
+        look.width = 640
+        look.height = 360
+        look.fps = 30
+        let context = rolling.mac.make(c"CIContext")
+        let bare = edit.clone()
+        bare.notes = []
+        let shown = std.path.join(room.path(), "shown.png")
+        let drawn = std.path.join(room.path(), "drawn.png")
+        // In the middle of a picture, so that it is clear which one that is.
+        for t in [0.517f64, 3.517, 7.017] {
+            assert rolling.stills.moment(film, t, shown)
+            rolling.export.still(dir, track, edit, look, t, drawn)?
+            assert apart(context, shown, drawn).0 < 3.0
+        }
+        assert rolling.stills.moment(film, 3.517, shown)
+        rolling.export.still(dir, track, edit, look, 3.517, drawn)?
+        let with = apart(context, shown, drawn)
+        rolling.export.still(dir, track, bare, look, 3.517, drawn)?
+        let without = apart(context, shown, drawn)
+        assert without.1 > with.1 * 2.0
+        rolling.export.still(dir, track, edit, look, 0.517, drawn)?
+        assert apart(context, shown, drawn).0 > with.0 * 2.0
+        rolling.mac.C.release(context)
+
+        // Changed since, it is told to be from another version.
+        assert commanded("cut", [dir.clone(), "0", "1"]) == ""
+        assert went_wrong("sync", [dir.clone(), film.clone()]).contains("makes it again")
+    }
+}
+
+test "a video that is stopped or can't be made leaves the one from before as it was" {
+    provide { std.sys.Host, rolling.mac.C, rolling.control.Signals, rolling.follow.Pixels, std.Unsafe } {
+        let room = std.r#test.TempDir.with_prefix("halfway")?
+        defer room.close() ?? ()
+        let dir = a_sample(room.path())?
+        let film = std.path.join(room.path(), "film.mp4")
+        std.sys.write_text(film, "the one from before")?
+        let track = rolling.take.load(dir)?
+        let look = rolling.take.look(dir)
+        look.width = 640
+        look.height = 360
+        let far: f64 = 0.0
+        let why = try {
+            let _ = rolling.export.run(dir, track, rolling.take.edit(dir, track), look, film, .None) { share =>
+                far = share
+                share < 0.05
+            }?
+            ""
+        } catch { rolling.export.Failed { why } => why }
+        assert why == rolling.export.STOPPED && far >= 0.05 && far < 0.5
+        assert names_in(room.path())? == ["One.take", "film.mp4"]
+        assert std.sys.Fs.read_text(film)? == "the one from before"
+        // By command it isn't replaced unless that is asked for.
+        assert went_wrong("render", [dir.clone(), film.clone(), "--size", "640x360"]).contains("--force")
+        // A recording that is only half there.
+        let whole = std.sys.Fs.read(rolling.take.movie(dir))?
+        std.sys.Fs.write(rolling.take.movie(dir), whole.slice(0, whole.len() / 2))?
+        assert went_wrong("render", [
+            dir.clone(), film.clone(), "--size", "640x360", "--force"
+        ]).contains("couldn't be read")
+        assert std.sys.Fs.read_text(film)? == "the one from before"
+        assert names_in(room.path())? == ["One.take", "film.mp4"]
+    }
+}
+
+test "every kind of video there is to choose is made and can be opened" {
+    provide { std.sys.Host, rolling.mac.C, rolling.control.Signals, rolling.follow.Pixels, std.Unsafe } {
+        let room = std.r#test.TempDir.with_prefix("kinds")?
+        defer room.close() ?? ()
+        let dir = a_sample(room.path())?
+        assert commanded("cut", [dir.clone(), "--start", "5", "--end", "6"]) == ""
+        let kinds: Vec<(str, Vec<str>)> = [
+            ("hevc.mp4", ["--codec", "hevc"]), ("h264.mp4", ["--codec", "h264"]), ("prores.mov", ["--codec", "prores"])
+            ("clear.mov", ["--background", "none"]), ("tall.mp4", ["--shape", "9:16"])
+        ]
+        for k in kinds {
+            let film = std.path.join(room.path(), k.0)
+            let args: Vec<str> = [dir.clone(), film.clone(), "--fps", "24"]
+            if k.0 != "tall.mp4" { for x in ["--size", "640x360"] { args.push(x.clone()) } }
+            for x in k.1 { args.push(x.clone()) }
+            assert went_wrong("render", args) == ""
+            let made = rolling.reel.open(film)?
+            assert made.starts.len() == 24
+            made.close()
+            let png = std.path.join(room.path(), "one.png")
+            assert rolling.stills.moment(film, 0.5, png)
+            let size = rolling.image.extent(rolling.image.upright(png))
+            if k.0 == "tall.mp4" { assert size.h > size.w } else { assert size.w == 640.0 && size.h == 360.0 }
+        }
+        // One that a kind of file can't hold is refused before anything is made.
+        let wrong = std.path.join(room.path(), "wrong.mp4")
+        assert went_wrong("render", [dir.clone(), wrong.clone(), "--codec", "prores"]).contains(".mov")
+        assert !std.sys.Fs.exists(wrong)?
+    }
+}

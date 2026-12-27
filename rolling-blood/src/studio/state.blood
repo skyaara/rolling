@@ -43,7 +43,7 @@ enum Msg {
     Preset(u64), NoPreset, NotePreset, ResetPreset, KeepPreset, Noted(ui.FieldChange)
     Type(Typing), Typed(ui.FieldChange), Accept, Dismiss
     Undo, Redo
-    Press(f32, f32, u32, f32), Slip(f32, f32, f32), Let_go, Away
+    Press(f32, f32, u32, f32), Slip(f32, f32, f32), Let_go, Broken_off, Away
     Swipe(f32, f32, f32, f32, bool), Closer(f64)
     /// To the cut before this moment or the one after it, whether things snap, and the bar that goes
     /// along the timeline: how far along, and whether it was just taken hold of.
@@ -307,6 +307,10 @@ struct State {
 
     pick: Pick = .Nothing
     grab: Grab = .Nothing
+    /// Whether the window lost the pointer while the needle was held, as when another app comes to the front.
+    loose: bool = false
+    /// When a swipe last went through the video.
+    swiped: f64 = -1.0
     /// Where a drag began, and what it moves as it was then.
     grab_x: f32 = 0.0
     grab_t: f64 = 0.0

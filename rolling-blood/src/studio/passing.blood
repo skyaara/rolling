@@ -75,6 +75,8 @@ fn tick(mut s: State) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Pr
         s.at = s.player[0].at
         s.playing = s.player[0].playing
     }
+    // Nothing says that the button came up once another app is at the front.
+    if s.loose && !rolling.bar.is_pressed() { let_go(mut s) }
     hello_tick(mut s)
     if s.sheet is .Access { hello_allowed(mut s) }
     if !(s.screen is .Studio) || !(s.sheet is .Nothing) { unaim(mut s) }

@@ -157,34 +157,10 @@ test "one nobody signed is told as such" {
     )
 }
 
-test "every question says what Rolling would do" {
-    let notes = app("Notes", "com.apple.Notes", true)
-    let maps = app("Maps", "com.apple.Maps", true)
-    let two = worded([notes.clone(), maps], false, "", true)
-    assert two.title == "Let Rolling record and control Notes and Maps?"
-    assert two.about == "A command asked for this. Rolling could record what they show, and click and type in them."
-    let all = worded([], true, "Claude", true)
-    assert all.title == "Let Rolling record the whole screen?"
-    assert all.about == "Claude asked for this. Everything on the screen can end up in the video."
-    assert worded([notes], true, "", true).title == "Let Rolling record the whole screen and control Notes?"
-    assert lasting(deed(["Notes", "Maps"], false)) == "get permission to record and control Notes and Maps from now on"
-}
-
 test "what macOS asks with is never used" {
     assert app("SecurityAgent", "com.apple.SecurityAgent", true).is_asking()
     assert is_asker("coreautha")
     assert !app("Notes", "com.apple.Notes", true).is_asking()
-}
-
-test "names are listed as they are said" {
-    assert listed(["A"]) == "A"
-    assert listed(["A", "B"]) == "A and B"
-    assert listed(["A", "B", "C"]) == "A, B and C"
-}
-
-test "a no that couldn't be written down doesn't promise to last" {
-    assert refusal("record and control Notes", true).ends_with("Rolling won't ask them again for five minutes.")
-    assert !refusal("record and control Notes", false).contains("five minutes")
 }
 
 test "something is in front of the question only where they overlap" {

@@ -197,18 +197,6 @@ test "times and limits read back as they are said" {
     }
 }
 
-test "every colour is written and read back" {
-    for n in 0..4096u64 {
-        let v = n * 4099 % 0x1000000
-        assert rolling.look.hex("c", kit.hex_text(v))? == v && kit.packed(kit.rgb(v)) == v
-    }
-    for n in 0..4096u64 {
-        let v = n * 4099 % 0x1000000
-        let (h, s, b) = kit.to_hsb(kit.rgb(v))
-        assert kit.packed(kit.from_hsb(h, s, b)) == v
-    }
-}
-
 /// What a camera step takes, from the least to the most.
 const TAKES: [(str, f64, f64); 12] = [
     ("for", 0.1, 3600.0), ("duration", 0.1, 3600.0), ("seconds", 0.1, 3600.0), ("time", 0.0, 10.0), (

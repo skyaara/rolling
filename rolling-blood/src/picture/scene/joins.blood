@@ -33,20 +33,35 @@ fn Scene.freeze(
     s.frozen.push((c, b))
 }
 
-/// Whether frame `n` can be drawn without waiting for a picture. See `Reel.is_there`.
+/// The moment of what is on at frame `i` from which on it has gone on without a break, when the video itself has since
+/// frame `since`. What comes before that isn't seen, or not any more.
+fn Scene.unbroken(s: Scene, i: u64, since: u64) -> f64 {
+    let fps = s.look.fps.to_f64()
+    let k = s.time.piece(i.to_f64() / fps)
+    while k > 0
+            && s.time.pieces[k - 1].clip == s.time.pieces[k].clip
+            && std.f64.abs(s.time.pieces[k].from - s.time.pieces[k - 1].to) < 0.001 {
+        k -= 1
+    }
+    if since <= i && since.to_f64() / fps > s.time.pieces[k].at { s.moment(since) } else { s.time.pieces[k].from }
+}
+
+/// Whether frame `n` can be drawn without waiting for a picture. See `Reel.is_there`. The video was last sent
+/// somewhere at frame `since`.
 pub fn Scene.is_there(
-    mut s: Scene, n: u64, playing: bool, mut shelf: rolling.reel.Shelf
+    mut s: Scene, n: u64, playing: bool, mut shelf: rolling.reel.Shelf, since: u64 = 0
 ) -> bool needs { rolling.mac.C, std.Unsafe } {
     let i = std.num.min(n, s.views.len() - 1)
     if s.unfrozen(i) is .Some(last) {
-        if !shelf.is_there(s.clip_on(last), s.moment(last), playing) { return false }
+        // It is kept for all of the join, so no other does for it.
+        if !shelf.is_there(s.clip_on(last), s.moment(last), playing, std.u32.MAX.to_f64()) { return false }
         let pool = rolling.mac.C.pool_push()
         defer rolling.mac.C.pool_pop(pool)
         // What can't be read is said when the frame itself is drawn.
         try { s.freeze(i, mut shelf)? } catch { rolling.reel.Unreadable { .. } => return true }
     }
-    let over = s.has_laid(i, playing, mut shelf)
-    shelf.is_there(s.clip_on(i), s.moment(i), playing) && over
+    let over = s.has_laid(i, playing, mut shelf, since)
+    shelf.is_there(s.clip_on(i), s.moment(i), playing, s.unbroken(i, since)) && over
 }
 
 /// The clip that is on at frame `i`.

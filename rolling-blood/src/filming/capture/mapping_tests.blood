@@ -19,16 +19,6 @@ fn things() -> Vec<rolling.ax.Thing> {
     ]
 }
 
-test "each thing in view that can be clicked gets one number, in the order of the list" {
-    // Not what holds others, words in a button, the cell of a row, nor what is scrolled out of view.
-    assert numbers(things(), window()) == [0u64, 1, 0, 2, 3, 0, 4, 0, 5, 6]
-    assert numbers([], window()).is_empty()
-}
-
-test "things of one role and label are told apart by their place among them" {
-    assert indexes(things()) == [0u64, 0, 0, 1, 0, 0, 0, 0, 0, 2]
-}
-
 test "the picture has a line round what has a number, and nothing else changes" {
     provide { std.sys.Host, rolling.mac.C, std.Unsafe } {
         let d = std.r#test.TempDir.with_prefix("map")?

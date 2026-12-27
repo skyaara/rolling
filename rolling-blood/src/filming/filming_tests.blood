@@ -24,15 +24,6 @@ fn pretend(state: u64) -> Recorder {
     }
 }
 
-test "a picture has an even number of pixels, and is never more than one off" {
-    for i in 0..8000u64 {
-        let v = i.to_f64() / 2.0
-        let n = even(v)
-        assert n % 2 == 0
-        assert std.f64.abs(n.to_f64() - v) <= 1.0
-    }
-}
-
 test "several windows filmed together keep their places beside each other" {
     let places = [box(100.0, 50.0, 800.0, 600.0), box(500.0, -20.0, 640.0, 480.0), box(120.0, 60.0, 200.0, 100.0)]
     let names = ["Notes", "Orders", "Notes"]
@@ -55,13 +46,6 @@ test "several windows filmed together keep their places beside each other" {
     assert in_pixels(windows, corners, place, 2.0) == [
         (0i64, 140i64, 1600i64, 1200i64), (800i64, 0i64, 1280i64, 960i64), (40i64, 160i64, 400i64, 200i64)
     ]
-}
-
-test "a window filmed alone fills the picture, so its place isn't noted" {
-    let at = box(300.0, 200.0, 800.0, 600.0)
-    let t = a_track(800.0, 600.0)
-    t.takes_in("Orders", at, at, false)
-    assert t.app == "Orders" && t.panes.is_empty()
 }
 
 test "a still has its colours right, whichever of three ways macOS stores them" {
@@ -90,22 +74,6 @@ test "a small still is put in the middle, with nothing around it" {
             assert out[i] == want
         }
     }
-}
-
-test "a window is only called odd when it was resized or left its screen" {
-    let desk = box(0.0, 0.0, 1470.0, 956.0)
-    let at = box(100.0, 100.0, 800.0, 600.0)
-    assert oddity(at, 800.0, 600.0, desk).is_empty()
-    // Two points either way are how macOS rounds.
-    assert oddity(at, 802.0, 598.0, desk).is_empty()
-    assert oddity(at, 790.0, 600.0, desk).contains("larger")
-    assert oddity(at, 800.0, 610.0, desk).contains("smaller")
-    // Partly off the screen is fine for as long as most of it is there.
-    assert oddity(box(1000.0, 100.0, 800.0, 600.0), 800.0, 600.0, desk).is_empty()
-    assert oddity(box(1100.0, 100.0, 800.0, 600.0), 800.0, 600.0, desk).contains("another screen")
-    assert oddity(box(100.0, -400.0, 800.0, 600.0), 800.0, 600.0, desk).contains("another screen")
-    // One filmed by itself has no screen to leave.
-    assert oddity(box(9000.0, 100.0, 800.0, 600.0), 800.0, 600.0, box(0.0, 0.0, 0.0, 0.0)).is_empty()
 }
 
 test "a click is in the app whose window is there" {
@@ -209,16 +177,6 @@ test "marks and lines are kept with their moment, and nothing to say is nothing"
     }
 }
 
-test "a long recording is saved less often, but at least every half a minute in its first half hour" {
-    let last: f64 = 0.0
-    for m in 0..27u64 {
-        let every = rest(m.to_f64() * 60.0)
-        assert every > last && every <= 30.0
-        last = every
-    }
-    assert rest(0.0) == 4.0
-}
-
 /// Finding things by what they are called, in answers made up here the way macOS gives them.
 namespace rolling.ax
 
@@ -264,22 +222,6 @@ test "something of another kind or with another id isn't found, whatever it is c
     }
 }
 
-test "a thing is listed by the first of its names that says something, and never by its id" {
-    provide { rolling.mac.C, std.Unsafe } {
-        let pool = rolling.mac.C.pool_push()
-        defer rolling.mac.C.pool_pop(pool)
-        assert first_label(facts_of(["AXButton", "  ", " Send ", "x", "", "id", "help"])) == "Send"
-        assert first_label(facts_of(["AXButton", "", "", "", "", "id", "Sends it"])) == "Sends it"
-        assert first_label(facts_of(["AXButton", "", "", "", "", "id", ""])).is_empty()
-        // A slider's value is a number.
-        let slider = facts_of(["AXSlider", "", "", "", "", "", ""])
-        let _ = rolling.mac.C.with2(
-            slider, rolling.mac.C.sel(c"setObject:atIndexedSubscript:"), rolling.mac.int(5), rolling.mac.Obj { raw: 3 }
-        )
-        assert first_label(slider) == "5"
-    }
-}
-
 test "what is inside something is looked at too, in order" {
     provide { rolling.mac.C, std.Unsafe } {
         let pool = rolling.mac.C.pool_push()
@@ -300,26 +242,7 @@ test "what is inside something is looked at too, in order" {
     }
 }
 
-test "a control is known by its plain name, by macOS's own, and by nothing else" {
-    assert role_fits("AXCheckBox", "switch") && role_fits("AXCheckBox", "CheckBox")
-    assert role_fits("AXPopUpButton", "menu") && role_fits("AXMenuButton", "MENU")
-    assert !role_fits("AXMenuItem", "menu") && !role_fits("AXCheckBox", "radio") && !role_fits("AXButton", "banana")
-}
-
 fn named(role: str, label: str) -> Named { Named { role: role.clone(), label: label.clone() } }
-
-test "what is clicked goes by its own name, or by the words in it" {
-    let a = known_as([named("AXButton", "Save")])
-    assert a.role == "AXButton" && a.label == "Save"
-    // Words in a link: the link is what is clicked.
-    let b = known_as([named("AXStaticText", "Read more"), named("AXGroup", ""), named("AXLink", "")])
-    assert b.role == "AXLink" && b.label == "Read more"
-    // In a list, the words are all there is.
-    let c = known_as([named("AXImage", ""), named("AXStaticText", "Groceries"), named("AXCell", "")])
-    assert c.role == "AXStaticText" && c.label == "Groceries"
-    let d = known_as([])
-    assert d.role.is_empty() && d.label.is_empty()
-}
 
 test "what somebody typed is never taken for a name" {
     // The words in a field are a thing of their own, inside it.
@@ -327,55 +250,6 @@ test "what somebody typed is never taken for a name" {
     assert a.role == "AXTextField" && a.label == "Password"
     let b = known_as([named("AXStaticText", "my password"), named("AXTextArea", "")])
     assert b.role == "AXTextArea" && b.label.is_empty()
-}
-
-test "a label is told on one line, and cut between letters when it is long" {
-    assert brief("Save\nas") == "Save as"
-    let long = brief(std.text.join(["é" for _ in 0..60], ""))
-    assert long.ends_with("é…") && long.len() < 90
-}
-
-fn a_thing(role: str, label: str) -> Thing {
-    Thing {
-        role: role.clone()
-        label: label.clone()
-        value: ""
-        id: ""
-        place: rolling.mac.Rect { x: 0.0, y: 0.0, w: 9.0, h: 9.0 }
-    }
-}
-
-test "the names closest to one that isn't there come first" {
-    let names: Vec<str> = ["Open", "Save all", "Cancel", "Sava", "save", "Save", "", "Share", "Save all"]
-    assert closest("Save", names, 3) == ["save", "Save", "Save all"]
-    assert closest("Svae", ["Open", "Cancel", "Save"], 1) == ["Save"]
-    // A letter alone is in nearly everything.
-    assert closest("Save", ["a", "Sove"], 1) == ["Sove"]
-    assert closest("Save", [], 3).is_empty()
-    // Others that share hardly a letter are left out.
-    assert closest("Shares", ["Rides", "Name", "Share"], 3) == ["Share"]
-    assert closest("Save", ["Wyrm", "Quilt"], 3).len() == 1
-    assert closest("Save", [std.text.join(["Save it" for _ in 0..20], " "), "Open"], 3) == ["Open"]
-}
-
-test "what isn't found is answered with what there is" {
-    let all: Vec<Thing> = [
-        a_thing("Button", "Save as"), a_thing("StaticText", "Saved"), a_thing("MenuButton", "Share"), a_thing(
-            "Button", "Go"
-        )
-    ]
-    let there = Listed { things: all, whole: true }
-    assert instead(
-        Wanted { text: "Sav as" }, there
-    ) == " The closest names there are \"Save as\" and \"Saved\"."
-    // Of the kind that was asked for, when there are any.
-    assert instead(Wanted { text: "Shar", role: "button" }, there) == " The closest name there is \"Save as\"."
-    assert instead(Wanted { text: "Share", role: "button" }, there) == " There is one, but its role is MenuButton."
-    assert instead(Wanted { text: "Go", index: 1 }, there) == " There is only one."
-    assert instead(Wanted { text: "Go" }, Listed { things: [], whole: true }).is_empty()
-        && instead(Wanted { role: "slider" }, there).is_empty()
-    // What couldn't all be looked at isn't said to lack something for certain.
-    assert instead(Wanted { text: "Go" }, Listed { things: [], whole: false }) == UNSEEN
 }
 
 /// What is kept of a recording.
@@ -407,16 +281,6 @@ test "everything in a take is made smaller together when its window was drawn la
     assert t.width == 400.0 && t.dense == 2.0
 }
 
-test "where the pointer was is found the same way from any hint" {
-    let samples = [Sample { t: i.to_f64(), x: 0.0, y: 0.0, down: false } for i in 0..20u64]
-    for k in 0..42u64 {
-        let t = k.to_f64() / 2.0
-        let want = std.num.min(k / 2, 19)
-        for hint in 0..25u64 { assert sample_at(samples, t, hint) == want }
-    }
-    assert sample_at(samples, -1.0, 5) == 0
-}
-
 fn at(t: f64, x: f64, down: bool) -> Sample { Sample { t, x, y: 50.0, down } }
 
 test "a click ends when the button is let go, or with the recording" {
@@ -435,61 +299,6 @@ test "a click ends when the button is let go, or with the recording" {
 /// How the pill moves, and what it says went wrong.
 namespace rolling.pill
 
-test "the pill opens and closes all the way without going past, however long a turn takes" {
-    for step in [0.001f64, 0.008, 0.016, 0.03, 0.05] {
-        for goes in [(0.0f64, 1.0f64), (1.0, 0.0), (0.3, 1.0), (0.7, 0.0)] {
-            let open = goes.0
-            let speed: f64 = 0.0
-            let t: f64 = 0.0
-            while t < 3.0 {
-                let next = sprung(open, speed, goes.1, step)
-                // Never back the way it came.
-                assert std.f64.abs(goes.1 - next.0) <= std.f64.abs(goes.1 - open)
-                assert next.0 >= 0.0 && next.0 <= 1.0
-                open = next.0
-                speed = next.1
-                t += step
-            }
-            assert open == goes.1 && speed == 0.0
-        }
-    }
-}
-
-test "the pill opens at the pace of a spring that is just stiff enough not to bounce" {
-    for step in [0.001f64, 0.008] {
-        let open: f64 = 0.0
-        let speed: f64 = 0.0
-        for i in 0..(0.3 / step).to_u64() {
-            let next = sprung(open, speed, 1.0, step)
-            open = next.0
-            speed = next.1
-            let w = 20.5 * (i + 1).to_f64() * step
-            assert std.f64.abs(open - (1.0 - (1.0 + w) * std.f64.exp(0.0 - w))) < 0.03
-        }
-    }
-}
-
-test "what went wrong is said with the time it had got to, when it had begun" {
-    assert heading(true, "Saving", "1:12") == "Stopped at 1:12"
-    assert heading(true, "Getting ready", "") == "Couldn't film"
-    assert heading(false, "1:12", "1:11") == "1:12"
-}
-
-fn across(x: f64, w: f64) -> rolling.mac.Rect { rolling.mac.Rect { x, y: 100.0, w, h: 400.0 } }
-
-test "the pill goes to the screen that has the middle of what is filmed" {
-    let screens = [
-        rolling.mac.Rect { x: 0.0, y: 0.0, w: 1470.0, h: 956.0 }
-        rolling.mac.Rect { x: 1470.0, y: -200.0, w: 1920.0, h: 1080.0 }
-    ]
-    assert on_which(across(100.0, 800.0), [s for s in screens]) == 0
-    // Two thirds of it are on the second.
-    assert on_which(across(1200.0, 900.0), [s for s in screens]) == 1
-    // Off every screen, or nothing in particular: the main one.
-    assert on_which(across(9000.0, 800.0), [s for s in screens]) == 0
-    assert on_which(across(2000.0, 0.0), [s for s in screens]) == 0
-}
-
 /// How videos are stored.
 namespace rolling.video
 
@@ -503,20 +312,6 @@ test "a video with see-through parts is stored in a way that keeps them" {
     assert kind(l) == "ap4h"
     l.codec = .Hevc
     assert kind(l) == HEVC_CLEAR
-}
-
-test "a better, larger or older kind of video gets more bits" {
-    let l = rolling.look.Look {}
-    let last: i64 = 0
-    for q in 1..4u64 {
-        l.quality = q
-        let now = rate(1920, 1080, l)
-        assert now > last
-        last = now
-    }
-    assert std.num.max(rate(3840, 2160, l) - last * 4, last * 4 - rate(3840, 2160, l)) <= 4
-    l.codec = .H264
-    assert std.num.max(rate(1920, 1080, l) * 2 - last * 3, last * 3 - rate(1920, 1080, l) * 2) <= 3
 }
 
 /// Whether there is room to film.

@@ -23,6 +23,9 @@ pub struct Player {
     pub tall: u64
     pub pixels: Vec<u8>
     drawn: Option<u64>
+    /// Whether that was made with a picture from a little before. Then it is drawn again once the right one is there,
+    /// also when the video has stopped by then.
+    unsure: bool = false
     /// The frame whose picture is being read while nothing plays. It is shown even when another is wanted by the
     /// time it is there, or nothing would be seen while the needle is dragged.
     sought: Option<u64> = .None
@@ -32,6 +35,8 @@ pub struct Player {
     /// Seconds into the video.
     pub at: f64
     pub playing: bool
+    /// Where the video was when it was last sent somewhere or started.
+    since: f64 = 0.0
     /// Seconds a moving background has been going, for one that goes on while the video starts over.
     pub flow: Option<f64> = .None
     asked: f64
@@ -217,6 +222,7 @@ pub fn Player.play(mut p: Player) needs { rolling.mac.C, std.Unsafe } {
     if p.at >= p.time.seconds - 0.05 { p.at = 0.0 }
     if !p.silent { p.sound() }
     p.playing = true
+    p.since = p.at
     p.asked = rolling.mac.C.now()
     p.went = p.asked
     p.began = p.at
@@ -271,6 +277,7 @@ pub fn Player.pause(mut p: Player) needs { rolling.mac.C } {
 
 pub fn Player.seek(mut p: Player, t: f64) needs { rolling.mac.C } {
     p.at = std.f64.clamp(t, 0.0, p.time.seconds)
+    p.since = p.at
     if p.playing {
         if !p.silent { p.point_at(p.at) }
         p.asked = rolling.mac.C.now()
@@ -412,7 +419,7 @@ fn Player.wanted(mut p: Player, at: f64) -> Option<u64> needs { rolling.mac.C, s
     p.trouble = if p.scene[0].trouble.is_empty() { p.missing.clone() } else { p.scene[0].trouble.clone() }
     let n = std.num.min(due(at * p.look.fps.to_f64(), if p.playing { p.drawn } else { .None }), p.scene[0].frames() - 1)
     // What moves by itself can have moved on where the video hasn't.
-    if p.drawn == Option.Some(n) && p.flow == p.flown {
+    if p.drawn == Option.Some(n) && p.flow == p.flown && !p.unsure {
         p.sought = .None
         return .None
     }
@@ -429,7 +436,7 @@ pub fn Player.is_ready(mut p: Player) -> bool needs { rolling.mac.C, std.sys.Fs,
     let .Some(due) = p.wanted(p.ahead()) else { return true }
     let n = p.next(due)
     p.sought = .Some(n)
-    p.scene[0].is_there(n, p.playing, mut p.shelf)
+    p.scene[0].is_there(n, p.playing, mut p.shelf, (p.since * p.look.fps.to_f64()).to_u64())
 }
 
 /// Which frame is due `at` frames into the video, once `last` has been drawn. A screen that shows as
@@ -468,6 +475,7 @@ pub fn Player.start(
         p.scene[0].start(drawn, into, p.shelf.lending())
     }
     p.drawn = .Some(n)
+    p.unsure = p.shelf.fell_short()
     p.flown = p.flow
     .Some(move job)
 }

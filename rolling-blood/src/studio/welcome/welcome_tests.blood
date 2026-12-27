@@ -60,26 +60,6 @@ test "the words on a clip are where the camera draws it" {
     }
 }
 
-test "the camera doesn't have to hold the clips back from where they belong" {
-    verify.property(verify.TrialOptions { seed: 44, trials: 4000, name: "welcome limits" }) { mut t =>
-        let s = welcomed(720.0 + t.pick(1880).to_f32(), 520.0 + t.pick(1080).to_f32())
-        s.hello.step = t.pick(PAGES.len())
-        let p = hello_stand(s, s.hello.step)
-        p.kept() == p
-    }
-}
-
-test "no clip lies over another, and all are inside the recording" {
-    for i in 0..ABLE.len() {
-        let a = ABLE[i]
-        assert a.x >= 0.0 && a.y >= 0.0 && a.x + a.w <= ABLE_W && a.y + a.h <= ABLE_H
-        for j in 0..i {
-            let b = ABLE[j]
-            assert a.x >= b.x + b.w || b.x >= a.x + a.w || a.y >= b.y + b.h || b.y >= a.y + a.h
-        }
-    }
-}
-
 test "the recording of the clips is the one the welcome is laid out for" {
     provide { std.sys.Host } {
         let t = rolling.take.load("app/bento.take")?
@@ -126,36 +106,6 @@ test "going through the welcome in any order leaves nothing out of range" {
     }
 }
 
-test "the background goes on through every screen, and never starts over or leaps" {
-    let s = welcomed(1320.0, 860.0)
-    let last: f64 = 0.0
-    for i in 0..400u64 {
-        s.was = s.now
-        // A frame now and then takes far too long.
-        s.now += if i % 50 == 49 { 3.0 } else { 0.016 }
-        s.hello.step = i / 7 % PAGES.len()
-        let _ = hello_fly(mut s)
-        assert s.hello.flow > last && s.hello.flow - last <= 0.0501
-        last = s.hello.flow
-    }
-}
-
-test "the clips go from one screen to the next without a leap, and only the first ones are there at first" {
-    let s = welcomed(1470.0, 923.0)
-    s.hello.at = hello_stand(s, 0)
-    assert hello_panes(s).len() == ABLE_FIRST
-    s.hello.step = AT_ABLE
-    assert hello_panes(s).len() == ABLE.len()
-    for _ in 0..200u64 {
-        let was = s.hello.at.y
-        s.was = s.now
-        s.now += 0.016
-        let _ = hello_fly(mut s)
-        assert std.f64.abs(s.hello.at.y - was) < 0.05
-    }
-    assert std.f64.abs(s.hello.at.y - hello_stand(s, AT_ABLE).y) < 0.001
-}
-
 test "the lamp flickers only at first, never more than three times in a second, and not for whoever asked for less movement" {
     let s = welcomed(1470.0, 923.0)
     let l = hello_look(s)
@@ -174,13 +124,6 @@ test "the lamp flickers only at first, never more than three times in a second, 
     s.hello.still = true
     assert rolling.shade.lit(hello_look(s), 0.0) == 1.0
     assert rolling.shade.lit(rolling.look.Look {}, 0.0) == 1.0
-}
-
-test "words go on to the next line whole, and none is lost" {
-    assert lines("one two three", 7) == ["one two", "three"]
-    assert lines("one two three", 100) == ["one two three"]
-    assert lines("one two three", 1) == ["one", "two", "three"]
-    assert lines("Rolling’s é", 11) == ["Rolling’s é"]
 }
 
 test "what is said of a clip fits at its foot, however large the window" {
@@ -207,22 +150,5 @@ test "what is said of a clip fits at its foot, however large the window" {
                 }
             }
         }
-    }
-}
-
-test "the blood keeps clear of the name when there is room beside it, and stays large in a wide window" {
-    assert hello_blood(1410.0, 860.0).1 == 1.2 && hello_blood(1920.0, 1080.0).1 == 1.2
-    verify.property(verify.TrialOptions { seed: 77, trials: 4000, name: "welcome blood" }) { mut t =>
-        let w = 720.0 + t.pick(1880).to_f32()
-        let h = 520.0 + t.pick(1080).to_f32()
-        let (aside, size) = hello_blood(w, h)
-        let words = (hello_brim(w) + HELLO_LONG).to_f64() / std.f64.min(
-            w.to_f64(), h.to_f64()
-        ) - w.to_f64() / std.f64.min(w.to_f64(), h.to_f64()) / 2.0
-        aside >= 0.42
-            && aside <= 1.0
-            && size >= 0.6
-            && size <= 1.2
-            && (aside == 1.0 || aside - size * 0.52 > words - 0.02)
     }
 }

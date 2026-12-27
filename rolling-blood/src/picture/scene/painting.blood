@@ -14,6 +14,7 @@ fn new_buffer(w: u64, h: u64) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsa
 fn paint_with(
     context: rolling.mac.Obj, space: rolling.mac.Obj, image: rolling.mac.Obj, into: rolling.mac.Obj, w: f64, h: f64
 ) needs { rolling.mac.C } {
+    rolling.mac.settle()
     rolling.mac.C.render(
         context,
         rolling.mac.C.sel(c"render:toCVPixelBuffer:bounds:colorSpace:"),
@@ -32,6 +33,8 @@ pub struct Job {
     held: rolling.mac.Obj = rolling.mac.NIL
     passes: rolling.mac.Obj = rolling.mac.NIL
     begun: bool = true
+    /// Signalled once it has been sent, when that is done on a queue. Until then there is nothing to wait for yet.
+    gone: rolling.mac.Obj = rolling.mac.NIL
 }
 
 /// Whether it is finished, without waiting to see.
@@ -43,6 +46,11 @@ pub fn Job.is_done(j: Job) -> bool needs { rolling.mac.C } {
 /// Waits until it is finished. The answer is whether all of it was drawn: macOS stops work that takes too long.
 pub fn Job.wait(j: Job) -> bool needs { rolling.mac.C } {
     let good = j.begun
+    if j.gone.raw != 0 {
+        let _ = rolling.mac.C.sem_wait(j.gone, std.u64.MAX)
+        // It can be asked again.
+        let _ = rolling.mac.C.sem_signal(j.gone)
+    }
     if j.task.raw != 0 {
         good = rolling.mac.C.with(
             j.task, rolling.mac.C.sel(c"waitUntilCompletedAndReturnError:"), rolling.mac.NIL
@@ -63,6 +71,7 @@ pub fn Job.close(j: Job) needs { rolling.mac.C } {
     if j.task.raw != 0 { rolling.mac.C.release(j.task) }
     if j.mark.raw != 0 { rolling.mac.C.release(j.mark) }
     if j.held.raw != 0 { rolling.mac.C.release(j.held) }
+    if j.gone.raw != 0 { rolling.mac.C.release(j.gone) }
 }
 
 /// Starts drawing `image` into a buffer, and comes back at once. `held` is what the shelf lent for it.
@@ -73,31 +82,25 @@ pub fn Scene.start(
         rolling.mac.alloc(c"CIRenderDestination"), rolling.mac.C.sel(c"initWithPixelBuffer:"), into
     )
     let _ = rolling.mac.C.with(place, rolling.mac.C.sel(c"setColorSpace:"), s.space)
-    let task = rolling.mac.C.begin(
-        s.context,
-        rolling.mac.C.sel(c"startTaskToRender:fromRect:toDestination:atPoint:error:"),
-        image,
-        rolling.mac.Rect { x: 0.0, y: 0.0, w: s.w, h: s.h },
-        place,
-        rolling.mac.Point { x: 0.0, y: 0.0 },
-        0,
-    )
+    let task = rolling.mac.draw_into(s.context, image, place, s.w, s.h)
     rolling.mac.C.release(place)
     let mark = rolling.mac.NIL
     if s.queue.raw != 0 {
         // Work on one queue is finished in order, so this is done when the frame is.
         mark = rolling.mac.C.retain(rolling.mac.C.get(s.queue, rolling.mac.C.sel(c"commandBuffer")))
-        let _ = rolling.mac.C.get(mark, rolling.mac.C.sel(c"commit"))
+        rolling.mac.commit(mark)
     }
     Job {
         task: if task.raw == 0 { task } else { rolling.mac.C.retain(task) }
         mark
         held
         passes: rolling.mac.sent()
-        begun: task.raw != 0
+        begun: task.raw != 0 || rolling.mac.is_aside()
+        gone: rolling.mac.all_sent()
     }
 }
 
 pub fn Scene.paint_bytes(s: Scene, image: rolling.mac.Obj, mut into: Vec<u8>) needs { rolling.mac.C, std.Unsafe } {
+    rolling.mac.settle()
     rolling.image.bytes(s.context, s.space, image, s.w, s.h, mut into)
 }

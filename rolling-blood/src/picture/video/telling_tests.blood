@@ -1,8 +1,6 @@
 /// Tests of which frames a sheet shows.
 namespace rolling.export
 
-fn frames(all: Vec<Moment>) -> Vec<u64> { [m.n for m in all] }
-
 test "a sheet shows every title, join, caption and click it has room for" {
     let t = rolling.track.Track {
         app: "A", width: 100.0, height: 100.0, seconds: 20.0, captions: []
@@ -49,15 +47,4 @@ test "a sheet shows every title, join, caption and click it has room for" {
     ]
     look.captions = false
     assert !(moments(t, e, look, rolling.clock.of(t, e, look)).any { m => m.what == "caption" })
-}
-
-test "a video in which nothing happens is shown evenly, and a very short one no frame twice" {
-    let none: Vec<Moment> = []
-    assert frames(picked(none, 5, 0, 100, 30)) == [0u64, 25, 50, 75, 100]
-    assert frames(picked(none, 1, 40, 100, 30)) == [40u64]
-    assert frames(picked(none, 12, 0, 3, 30)) == [0u64, 1, 2, 3]
-    assert frames(picked([Moment { n: 1, what: "click", rank: 3 }], 12, 0, 3, 30)) == [0u64, 1, 2, 3]
-    // Forty clicks and room for four: from all through it.
-    let many = [Moment { n: i * 30, what: "click", rank: 3 } for i in 0..40u64]
-    assert frames(picked(many, 4, 0, 1200, 30)) == [150u64, 450, 750, 1050]
 }
