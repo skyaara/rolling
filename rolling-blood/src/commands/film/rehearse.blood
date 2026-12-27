@@ -95,16 +95,20 @@ fn judged(
 /// An app's window as it is, or why there is none to look at.
 fn glanced(
     a: rolling.script.App
-) -> (Option<rolling.capture.Window>, str) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } fails {
+) -> (Option<rolling.capture.Window>, str) needs {
+    rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Process, std.Unsafe
+} fails {
     rolling.direct.Lost, rolling.capture.Failed
 } {
     let id = std.num.parse_u64(a.app) ?? 0
     let (pid, own) = rolling.direct.running(a.app)
     let may = rolling.mac.C.may_record()
     let all = if may { rolling.capture.windows()? } else { [] }
-    if id > 0 { for w in all { if w.id.to_u64() == id { return (.Some(w.clone()), "") } } }
-    let found = rolling.direct.pick(all, a, own)
-    if found.is_none() && may && pid > 0 { found = rolling.direct.pick(rolling.capture.panels()?, a, own) }
+    if id > 0 {
+        for w in all { if w.id.to_u64() == id && rolling.allow.may_use(w.pid) { return (.Some(w.clone()), "") } }
+    }
+    let found = rolling.direct.pick_allowed(all, a, own)
+    if found.is_none() && may && pid > 0 { found = rolling.direct.pick_allowed(rolling.capture.panels()?, a, own) }
     if found.is_some() {
         return if rolling.mac.C.ax_trusted() { (found, "") } else { (.None, "Accessibility is off") }
     }
@@ -148,9 +152,11 @@ fn is_there(app: rolling.mac.Obj, window: rolling.mac.Obj, s: Sought) -> bool ne
 /// Looks for all a script names, and says how it reads. `reads` is whether it goes on by what it finds in the app.
 fn rehearsed(
     script: rolling.script.Script, setup: rolling.script.Setup, reads: bool
-) -> str needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } fails {
+) -> str needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Process, std.Unsafe } fails {
     Oops, rolling.direct.Lost, rolling.capture.Failed
 } {
+    // One that isn't open isn't opened, so there is nothing to ask about it.
+    if rolling.mac.C.may_record() { rolling.direct.let_in(setup.apps, [], false, true)? }
     let all = all_sought(script)
     let there: Vec<bool> = [false for _ in 0..all.len()]
     let resized: Vec<bool> = []

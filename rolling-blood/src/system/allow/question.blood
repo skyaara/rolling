@@ -1,0 +1,205 @@
+/// Asks whoever is at the Mac whether Rolling may use an app for whatever asked. The window is put up by the very
+/// program that waits for the answer, so there is nothing on the way that could be made to say yes.
+namespace rolling.allow
+
+/// How long a question stays up, and how long there is to show who you are.
+const PATIENCE: f64 = 120.0
+const PROOF: i64 = 60
+/// Seconds in which nobody can have read it.
+const TOO_SOON: f64 = 1.0
+
+@derive(Copy, Eq, Show)
+pub enum Said {
+    No
+    /// The time ran out.
+    Nothing
+    Once
+    Hour
+    Always
+}
+
+/// What a question says, and the answers beside no.
+@derive(Eq, Show)
+pub struct Question { pub title: str, pub about: str, pub yes: Vec<(str, Said)> }
+
+/// Names one after another, as they are said.
+pub fn listed(names: Vec<str>) -> str {
+    let n = names.len()
+    if n == 0 { return "" }
+    if n == 1 { return names[0].clone() }
+    "${std.text.join(names.slice(0, n - 1), ", ")} and ${names[n - 1]}"
+}
+
+/// What Rolling would do, as it goes after "Let Rolling" and "whether it may".
+pub fn deed(names: Vec<str>, screen: bool) -> str {
+    let who = listed(names)
+    if !screen { return "record and control $who" }
+    if names.is_empty() { "record the whole screen" } else { "record the whole screen and control $who" }
+}
+
+/// Puts it in words. `by` is the app that asked, if that is known, and `provable` whether this Mac can tell its owner.
+pub fn worded(apps: Vec<App>, screen: bool, by: str, provable: bool) -> Question {
+    let names: Vec<str> = []
+    for a in apps { if !names.contains(a.name) { names.push(a.name.clone()) } }
+    let title = "Let Rolling ${deed(names, screen)}?"
+    let about = if by.is_empty() {
+        "A command asked for this."
+    } else {
+        "$by asked for this."
+    }
+    if screen { about.push(" Everything on the screen can end up in the video.") }
+    if !apps.is_empty() {
+        about.push(
+            if names.len() == 1 {
+                " Rolling could record what ${names[0]} shows, and click and type in it."
+            } else {
+                " Rolling could record what they show, and click and type in them."
+            },
+        )
+    }
+    let guarded = screen
+    for a in apps {
+        if a.is_guarded() { guarded = true }
+        if !a.signed { about.push("\n\nmacOS can't tell who made ${a.name}, which is at ${plain_path(a.path)}.") }
+    }
+    let yes: Vec<(str, Said)> = []
+    if guarded {
+        yes.push(("Allow Once", .Once))
+    } else {
+        yes.push(("Allow for an Hour", .Hour))
+        if provable { yes.push(("Always Allow…", .Always)) }
+    }
+    Question { title, about, yes }
+}
+
+/// A path as one line, by its end when it is long.
+fn plain_path(path: str) -> str {
+    let out = ""
+    for c in path.chars() { if c >= 32 && c != 0x7F && !(c >= 0x200B && c <= 0x206F) { out.push_char(c) } }
+    if out.len() <= 90 { return out }
+    "…${out[out.floor_char_boundary(out.len() - 88)..out.len()]}"
+}
+
+/// Whether nobody could answer: the Mac is locked, or this runs where there is no screen.
+fn is_alone() -> bool needs { rolling.mac.C } {
+    let s = rolling.mac.C.session()
+    if s.raw == 0 { return true }
+    rolling.mac.C.cf_release(s)
+    is_locked()
+}
+
+/// Whether the screen is locked.
+pub fn is_locked() -> bool needs { rolling.mac.C } {
+    let s = rolling.mac.C.session()
+    if s.raw == 0 { return false }
+    let v = rolling.mac.C.with(s, rolling.mac.C.sel(c"objectForKey:"), rolling.mac.string("CGSSessionScreenIsLocked"))
+    let yes = v.raw != 0 && rolling.mac.C.get_bool(v, rolling.mac.C.sel(c"boolValue"))
+    rolling.mac.C.cf_release(s)
+    yes
+}
+
+/// LAPolicyDeviceOwnerAuthentication: a finger, a watch, or the password.
+const OWNER: i64 = 2
+
+fn is_provable() -> bool needs { rolling.mac.C } {
+    let c = rolling.mac.make(c"LAContext")
+    if c.raw == 0 { return false }
+    let yes = rolling.mac.C.can_prove(c, rolling.mac.C.sel(c"canEvaluatePolicy:error:"), OWNER, 0)
+    rolling.mac.C.release(c)
+    yes
+}
+
+/// macOS asking whoever is there to show that this is their Mac, where no other program can answer.
+@derive(Copy)
+pub struct Proof { asks: rolling.mac.Obj, answer: rolling.mac.Reply, since: f64 }
+
+/// Has macOS ask, `to` do what, and goes on at once. Nothing when this Mac can't tell its owner.
+pub fn prove(to: str) -> Option<Proof> needs { rolling.mac.C, std.Unsafe } {
+    if !is_provable() { return .None }
+    let c = rolling.mac.make(c"LAContext")
+    if c.raw == 0 { return .None }
+    let answer = rolling.mac.Reply.yes()
+    rolling.mac.C.prove(
+        c, rolling.mac.C.sel(c"evaluatePolicy:localizedReason:reply:"), OWNER, rolling.mac.string(to), answer.block
+    )
+    .Some(Proof { asks: c, answer, since: rolling.mac.C.now() })
+}
+
+/// Waits up to `seconds` for the answer, and says what it was once there is one. Too late is no. Not to be asked again
+/// after that.
+pub fn Proof.heard(p: Proof, seconds: i64) -> Option<bool> needs { rolling.mac.C, std.Unsafe } {
+    let there = p.answer.wait(seconds)
+    if !there && rolling.mac.C.now() - p.since < PROOF.to_f64() { return .None }
+    let yes = there && p.answer.agreed()
+    // Takes the question down if it is still up.
+    let _ = rolling.mac.C.get(p.asks, rolling.mac.C.sel(c"invalidate"))
+    rolling.mac.C.release(p.asks)
+    .Some(yes)
+}
+
+fn is_owner(to: str) -> bool needs { rolling.mac.C, std.Unsafe } {
+    let .Some(p) = prove(to) else { return false }
+    loop { if p.heard(PROOF) is .Some(yes) { return yes } }
+}
+
+/// Puts the question up and waits for the answer.
+fn put_up(q: Question, apps: Vec<App>) -> Said needs { rolling.mac.C, std.Unsafe } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let app = rolling.mac.C.get(rolling.mac.C.class(c"NSApplication"), rolling.mac.C.sel(c"sharedApplication"))
+    // Has windows, and no place in the Dock.
+    let _ = rolling.mac.C.set_i64(app, rolling.mac.C.sel(c"setActivationPolicy:"), 1)
+    // Until then nothing can be read out by VoiceOver, nor pressed with it.
+    let _ = rolling.mac.C.get(app, rolling.mac.C.sel(c"finishLaunching"))
+    let box = rolling.mac.C.get(rolling.mac.make(c"NSAlert"), rolling.mac.C.sel(c"autorelease"))
+    let _ = rolling.mac.C.with(box, rolling.mac.C.sel(c"setMessageText:"), rolling.mac.string(q.title))
+    let _ = rolling.mac.C.with(box, rolling.mac.C.sel(c"setInformativeText:"), rolling.mac.string(q.about))
+    if apps.len() == 1 {
+        let shop = rolling.mac.C.get(rolling.mac.C.class(c"NSWorkspace"), rolling.mac.C.sel(c"sharedWorkspace"))
+        let icon = rolling.mac.C.with(shop, rolling.mac.C.sel(c"iconForFile:"), rolling.mac.string(apps[0].path))
+        if icon.raw != 0 { let _ = rolling.mac.C.with(box, rolling.mac.C.sel(c"setIcon:"), icon) }
+    }
+    let add = rolling.mac.C.sel(c"addButtonWithTitle:")
+    let press = rolling.mac.C.sel(c"setKeyEquivalent:")
+    // It can come up in the middle of typing, so Return does nothing, and Escape says no.
+    let no = rolling.mac.C.with(box, add, rolling.mac.string("Don't Allow"))
+    let _ = rolling.mac.C.with(no, press, rolling.mac.string("\u{1b}"))
+    for y in q.yes {
+        let b = rolling.mac.C.with(box, add, rolling.mac.string(y.0))
+        let _ = rolling.mac.C.with(b, press, rolling.mac.string(""))
+    }
+    let window = rolling.mac.C.get(box, rolling.mac.C.sel(c"window"))
+    // On whichever desktop is in front, and in nobody's film. macOS puts it over other windows by itself.
+    let _ = rolling.mac.C.set_i64(window, rolling.mac.C.sel(c"setCollectionBehavior:"), 257)
+    let _ = rolling.mac.C.set_i64(window, rolling.mac.C.sel(c"setSharingType:"), 0)
+    let modes = rolling.mac.C.with(
+        rolling.mac.C.class(c"NSArray"),
+        rolling.mac.C.sel(c"arrayWithObject:"),
+        rolling.mac.string("NSModalPanelRunLoopMode"),
+    )
+    rolling.mac.C.later(
+        app,
+        rolling.mac.C.sel(c"performSelector:withObject:afterDelay:inModes:"),
+        rolling.mac.C.sel(c"abortModal"),
+        rolling.mac.NIL,
+        PATIENCE,
+        modes,
+    )
+    rolling.mac.C.set_bool(app, rolling.mac.C.sel(c"activateIgnoringOtherApps:"), true)
+    // A yes that comes at once was meant for whatever was there before, so the question stays.
+    let shown = rolling.mac.C.now()
+    let said = rolling.mac.C.get_i64(box, rolling.mac.C.sel(c"runModal"))
+    while said > 1000 && rolling.mac.C.now() - shown < TOO_SOON {
+        said = rolling.mac.C.get_i64(box, rolling.mac.C.sel(c"runModal"))
+    }
+    let _ = rolling.mac.C.with(
+        rolling.mac.C.class(c"NSObject"), rolling.mac.C.sel(c"cancelPreviousPerformRequestsWithTarget:"), app
+    )
+    let _ = rolling.mac.C.with(window, rolling.mac.C.sel(c"orderOut:"), rolling.mac.NIL)
+    // The window goes once macOS is given a turn.
+    for _ in 0..5u64 { let _ = rolling.mac.C.turn(rolling.mac.string("kCFRunLoopDefaultMode"), 0.02, false) }
+    // 1000 is the first button, which is no, and those after it count up.
+    if said == 1000 { return .No }
+    if said > 1000 && (said - 1001).to_u64() < q.yes.len() { return q.yes[(said - 1001).to_u64()].1 }
+    .Nothing
+}

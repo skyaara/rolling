@@ -21,7 +21,7 @@ Package {
             frameworks: [
                 "Foundation", "AppKit", "ApplicationServices", "CoreGraphics", "CoreText", "QuartzCore"
                 "CoreImage", "CoreMedia", "CoreVideo", "AVFoundation", "ScreenCaptureKit", "UniformTypeIdentifiers"
-                "Metal", "CoreML", "Carbon", "Security", "Vision"
+                "Metal", "CoreML", "Carbon", "Security", "LocalAuthentication", "Vision"
             ]
         }
     }

@@ -21,7 +21,9 @@ fn hello_top(step: u64, w: f32, h: f32) -> f32 {
     } else if step == AT_HELLO {
         std.f32.round((h - hello_type(step, h) - HELLO_UNDER - hello_drop(h) - hello_row(w, h)) / 2.0)
     } else {
-        std.f32.round((h - hello_type(step, h) - hello_air(h) - hello_needs_h(h) - HELLO_BELOW - HELLO_ROW) / 2.0)
+        std.f32.round(
+            (h - hello_type(step, h) - hello_air(h) - YOURS_ROW - hello_needs_h(h) - HELLO_BELOW - HELLO_ROW) / 2.0
+        )
     }
 }
 /// What is under the name: a space, the line, what goes on from it, another and the button.
@@ -43,6 +45,8 @@ fn hello_high(w: f32, h: f32) -> f32 {
     let middle = std.f32.round((h - words - hello_grid(w, h) - HELLO_BELOW - HELLO_ROW) / 2.0)
     std.f32.min(std.f32.max(HELLO_HEAD, middle), std.f32.floor(above - words - 2.0))
 }
+/// The line under the last heading, with the space below it.
+const YOURS_ROW: f32 = 35.0
 /// The space over the row of buttons, and the least there is over a heading.
 const HELLO_BELOW: f32 = 14.0
 const HELLO_HEAD: f32 = 30.0

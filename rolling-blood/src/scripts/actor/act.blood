@@ -160,7 +160,7 @@ fn work(
         .Glide => glide(mut s, mut a, false, fresh, age)
         .Carry => glide(mut s, mut a, true, fresh, age)
         .Down => press_noted(mut s, mut a, fresh)?
-        .Up => let_go(mut s, mut a)
+        .Up => let_go(mut s, mut a)?
         .Front => before_typing(mut s, mut a, t, fresh, age)?
         .Letters => type_on(mut s, mut a, t, fresh, age)?
         .Chord => strike(mut s, mut a, false, t)?

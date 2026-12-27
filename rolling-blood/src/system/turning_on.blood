@@ -1,0 +1,469 @@
+/// The window that shows how Rolling is turned on in System Settings. macOS has a list there of who may record the
+/// screen, and one of who may click and type, and it takes any app that is dragged in. So this opens the page and
+/// floats beside it with Rolling's icon, to be dragged across. Without it macOS would first ask in a window of its own,
+/// which only sends people to the same page.
+///
+/// It is a program of its own, so that a command can leave it up and be done.
+namespace rolling.turning
+
+pub extern service Native {
+    fn window(
+        o: rolling.mac.Obj, s: rolling.mac.Sel, move at: rolling.mac.Rect, style: u64, backing: u64, later: bool
+    ) -> rolling.mac.Obj = "objc_msgSend"
+    fn next(
+        o: rolling.mac.Obj, s: rolling.mac.Sel, kinds: u64, until: rolling.mac.Obj, mode: rolling.mac.Obj, take: bool
+    ) -> rolling.mac.Obj = "objc_msgSend"
+    fn place(o: rolling.mac.Obj, s: rolling.mac.Sel, move at: rolling.mac.Point) = "objc_msgSend"
+    fn drawn_at(o: rolling.mac.Obj, s: rolling.mac.Sel, move at: rolling.mac.Rect, what: rolling.mac.Obj) =
+    "objc_msgSend"
+    @c_symbol("rolling_turning_press") fn on_press_fn() -> std.ffi.CFn<fn(
+        rolling.mac.Obj, rolling.mac.Sel, rolling.mac.Obj
+    ) -> ()>
+    @c_symbol("rolling_turning_kinds") fn on_kinds_fn() -> std.ffi.CFn<fn(
+        rolling.mac.Obj, rolling.mac.Sel, rolling.mac.Obj, i64
+    ) -> u64>
+    @c_symbol("rolling_turning_open") fn on_open_fn() -> std.ffi.CFn<fn(
+        rolling.mac.Obj, rolling.mac.Sel, rolling.mac.Obj, bool
+    ) -> bool>
+    @c_symbol("rolling_turning_first") fn on_first_fn() -> std.ffi.CFn<fn(
+        rolling.mac.Obj, rolling.mac.Sel, rolling.mac.Obj
+    ) -> bool>
+}
+
+const WIDE: f64 = 300.0
+const TALL: f64 = 270.0
+const ICON: f64 = 88.0
+/// How far it stays from the window of System Settings and from the edges of the screen.
+const APART: f64 = 12.0
+/// Seconds it waits for that window before it shows by itself, and how long it stays up at most.
+const COMES: f64 = 3.0
+const PATIENCE: f64 = 600.0
+
+/// The permissions, as they are named to this program.
+pub const FILMS: str = "films"
+pub const WORKS: str = "works"
+/// What these permissions leave to whoever gives them.
+pub const YOURS: str = "You control which apps Rolling can record, click and type in."
+/// Says that whoever started this doesn't wait for it, so that it stays up without them.
+pub const STAYS: str = "stays"
+
+fn name_of(which: str) -> str { if which == FILMS { "Screen Recording" } else { "Accessibility" } }
+
+/// What is said when something can't be done because it is off.
+pub fn off(which: str) -> str {
+    "${name_of(which)} is off. Turn it on in System Settings, Privacy & Security, then try again."
+}
+
+/// The page of System Settings where that is turned on.
+pub fn page(which: str) -> str {
+    "x-apple.systempreferences:com.apple.preference.security?${if which == FILMS { "Privacy_ScreenCapture" } else { "Privacy_Accessibility" }}"
+}
+
+/// Starts a drag of the app, the same as one out of Finder.
+@c_fn("rolling_turning_press")
+pub fn on_press(this: rolling.mac.Obj, cmd: rolling.mac.Sel, event: rolling.mac.Obj) {
+    provide { std.Unsafe, rolling.mac.C, Native } {
+        // Which app is kept as the view's name.
+        let path = rolling.mac.C.get(this, rolling.mac.C.sel(c"identifier"))
+        let url = rolling.mac.C.with(rolling.mac.C.class(c"NSURL"), rolling.mac.C.sel(c"fileURLWithPath:"), path)
+        let one = rolling.mac.C.get(
+            rolling.mac.C.with(
+                rolling.mac.alloc(c"NSDraggingItem"), rolling.mac.C.sel(c"initWithPasteboardWriter:"), url
+            ),
+            rolling.mac.C.sel(c"autorelease"),
+        )
+        Native.drawn_at(
+            one,
+            rolling.mac.C.sel(c"setDraggingFrame:contents:"),
+            rolling.mac.C.get_rect(this, rolling.mac.C.sel(c"bounds")),
+            rolling.mac.C.get(this, rolling.mac.C.sel(c"image")),
+        )
+        let _ = rolling.mac.C.with3(
+            this,
+            rolling.mac.C.sel(c"beginDraggingSessionWithItems:event:source:"),
+            rolling.mac.C.with(rolling.mac.C.class(c"NSArray"), rolling.mac.C.sel(c"arrayWithObject:"), one),
+            event,
+            this,
+        )
+    }
+}
+
+/// What may be done with it where it lands: copy it, link to it, or whatever they like. Never to move it.
+@c_fn("rolling_turning_kinds")
+pub fn on_kinds(this: rolling.mac.Obj, cmd: rolling.mac.Sel, drag: rolling.mac.Obj, where_: i64) -> u64 { 7 }
+
+/// The window is never in front, and a press on the icon counts all the same.
+@c_fn("rolling_turning_first")
+pub fn on_first(this: rolling.mac.Obj, cmd: rolling.mac.Sel, event: rolling.mac.Obj) -> bool { true }
+
+/// Somebody opened Rolling, and macOS took this program for it, being the same app. Remembered until the next turn.
+@c_fn("rolling_turning_open")
+pub fn on_open(this: rolling.mac.Obj, cmd: rolling.mac.Sel, app: rolling.mac.Obj, shows: bool) -> bool {
+    provide { std.Unsafe, rolling.mac.C } { rolling.mac.poke<u64>(asked_open(), 1) }
+    false
+}
+
+/// Where it is kept that somebody did.
+fn asked_open() -> u64 needs { rolling.mac.C } { rolling.mac.C.extra_bytes(rolling.mac.C.class(c"RollingLead")) }
+
+/// Has macOS tell this program when somebody opens Rolling.
+fn hear_opens(app: rolling.mac.Obj) needs { rolling.mac.C, Native, std.Unsafe } {
+    let k = rolling.mac.C.new_class(rolling.mac.C.class(c"NSObject"), c"RollingLead", 8)
+    if k.raw == 0 { return }
+    let _ = rolling.mac.C.add_method(
+        k,
+        rolling.mac.C.sel(c"applicationShouldHandleReopen:hasVisibleWindows:"),
+        Native.on_open_fn().raw(),
+        c"B@:@B",
+    )
+    rolling.mac.C.register_class(k)
+    let _ = rolling.mac.C.with(app, rolling.mac.C.sel(c"setDelegate:"), rolling.mac.make(c"RollingLead"))
+}
+
+fn icon_view(app: str) -> rolling.mac.Obj needs { rolling.mac.C, Native, std.Unsafe } {
+    let k = rolling.mac.C.new_class(rolling.mac.C.class(c"NSImageView"), c"RollingIcon", 0)
+    if k.raw != 0 {
+        let _ = rolling.mac.C.add_method(k, rolling.mac.C.sel(c"mouseDown:"), Native.on_press_fn().raw(), c"v@:@")
+        let _ = rolling.mac.C.add_method(
+            k,
+            rolling.mac.C.sel(c"draggingSession:sourceOperationMaskForDraggingContext:"),
+            Native.on_kinds_fn().raw(),
+            c"Q@:@q",
+        )
+        let _ = rolling.mac.C.add_method(
+            k, rolling.mac.C.sel(c"acceptsFirstMouse:"), Native.on_first_fn().raw(), c"B@:@"
+        )
+        rolling.mac.C.register_class(k)
+    }
+    let view = rolling.mac.make(c"RollingIcon")
+    let shop = rolling.mac.C.get(rolling.mac.C.class(c"NSWorkspace"), rolling.mac.C.sel(c"sharedWorkspace"))
+    let icon = rolling.mac.C.with(shop, rolling.mac.C.sel(c"iconForFile:"), rolling.mac.string(app))
+    rolling.mac.C.set_size(icon, rolling.mac.C.sel(c"setSize:"), rolling.mac.Size { w: ICON, h: ICON })
+    let _ = rolling.mac.C.with(view, rolling.mac.C.sel(c"setImage:"), icon)
+    let _ = rolling.mac.C.with(view, rolling.mac.C.sel(c"setIdentifier:"), rolling.mac.string(app))
+    let _ = rolling.mac.C.with(
+        view,
+        rolling.mac.C.sel(c"setAccessibilityLabel:"),
+        rolling.mac.string(
+            "Rolling's icon. Drag it into the list in System Settings, or press the add button there and choose Rolling."
+        ),
+    )
+    view
+}
+
+/// Words in the middle of the window, `y` up from its bottom.
+fn words(
+    into: rolling.mac.Obj, text: str, y: f64, h: f64, size: f64, strong: bool
+) -> rolling.mac.Obj needs { rolling.mac.C } {
+    let one = rolling.mac.C.with(
+        rolling.mac.C.class(c"NSTextField"), rolling.mac.C.sel(c"wrappingLabelWithString:"), rolling.mac.string(text)
+    )
+    let fonts = rolling.mac.C.class(c"NSFont")
+    let font = rolling.mac.C.set_f64(
+        fonts, if strong {
+            rolling.mac.C.sel(c"boldSystemFontOfSize:")
+        } else {
+            rolling.mac.C.sel(c"systemFontOfSize:")
+        }, size
+    )
+    let _ = rolling.mac.C.with(one, rolling.mac.C.sel(c"setFont:"), font)
+    // 1 is in the middle.
+    let _ = rolling.mac.C.set_i64(one, rolling.mac.C.sel(c"setAlignment:"), 1)
+    rolling.mac.C.set_bool(one, rolling.mac.C.sel(c"setSelectable:"), false)
+    rolling.mac.C.put_rect(
+        one, rolling.mac.C.sel(c"setFrame:"), rolling.mac.Rect { x: 20.0, y, w: WIDE - 40.0, h }
+    )
+    let _ = rolling.mac.C.with(into, rolling.mac.C.sel(c"addSubview:"), one)
+    one
+}
+
+/// Where the window goes on `screen`: beside that of System Settings, on whichever side there is room, or else in the
+/// corner. All of it is measured from the bottom left.
+pub fn beside(screen: rolling.mac.Rect, settings: rolling.mac.Rect) -> rolling.mac.Point {
+    let right = settings.x + settings.w + APART
+    let left = settings.x - APART - WIDE
+    let most = screen.x + screen.w - WIDE - APART
+    let x = if settings.w <= 0.0 {
+        most
+    } else if right <= most {
+        right
+    } else if left >= screen.x + APART {
+        left
+    } else {
+        most
+    }
+    let y = if settings.w <= 0.0 { screen.y + APART } else { settings.y + (settings.h - TALL) / 2.0 }
+    rolling.mac.Point {
+        x, y: std.f64.max(screen.y + APART, std.f64.min(y, screen.y + screen.h - TALL - APART))
+    }
+}
+
+/// The program that is System Settings, or 0.
+fn settings_pid() -> i32 needs { rolling.mac.C } {
+    let all = rolling.mac.C.with(
+        rolling.mac.C.class(c"NSRunningApplication"),
+        rolling.mac.C.sel(c"runningApplicationsWithBundleIdentifier:"),
+        rolling.mac.string("com.apple.systempreferences"),
+    )
+    if rolling.mac.count(all) == 0 { return 0 }
+    rolling.mac.C.get_i32(rolling.mac.item(all, 0), rolling.mac.C.sel(c"processIdentifier"))
+}
+
+/// The box around the largest window of that program, from the top left of the main display, or an empty one.
+fn window_of(pid: i32) -> rolling.mac.Rect needs { rolling.mac.C, std.Unsafe } {
+    let best = rolling.mac.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    // On screen only, without the desktop.
+    let all = rolling.mac.C.window_info(17, 0)
+    if all.raw == 0 { return best }
+    defer rolling.mac.C.cf_release(all)
+    let out = rolling.mac.C.calloc(1, 32)
+    defer rolling.mac.C.free(out)
+    let key = rolling.mac.C.sel(c"objectForKey:")
+    for i in 0..rolling.mac.count(all) {
+        let w = rolling.mac.item(all, i)
+        let whose = rolling.mac.C.with(w, key, rolling.mac.string("kCGWindowOwnerPID"))
+        if whose.raw == 0 || rolling.mac.C.get_i32(whose, rolling.mac.C.sel(c"intValue")) != pid { continue }
+        let bounds = rolling.mac.C.with(w, key, rolling.mac.string("kCGWindowBounds"))
+        if bounds.raw == 0 || !rolling.mac.C.rect_from(bounds, out) { continue }
+        let r = rolling.mac.peek<rolling.mac.Rect>(out)
+        if r.h > 200.0 && r.w * r.h > best.w * best.h { best = r }
+    }
+    best
+}
+
+/// The window, and what it knows from one turn to the next.
+struct Lead {
+    app: rolling.mac.Obj
+    panel: rolling.mac.Obj
+    title: rolling.mac.Obj
+    stays: bool
+    /// The permission it is about, and since when.
+    which: str = ""
+    since: f64 = 0.0
+    looked: f64 = -1.0
+    /// Another copy of the program, asked whether Rolling may record: macOS tells a running one only what was so when
+    /// it started.
+    probe: Option<rolling.helper.Job> = .None
+    probed: f64 = 0.0
+    shown: bool = false
+    seen: bool = false
+    /// When the Studio was last opened from here.
+    opened: f64 = -100.0
+    /// Where System Settings was when this was put beside it.
+    by: rolling.mac.Rect = rolling.mac.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+}
+
+/// Shows it for each permission in `args` that is off, one after the other.
+pub fn run(args: Vec<str>) needs {
+    rolling.mac.C, Native, std.sys.Env, std.sys.Fs, std.sys.Process, std.Unsafe
+} {
+    let home = rolling.update.home()
+    if home.is_empty() { return }
+    let .Some(turn) = alone() else { return }
+    lead(home, args)
+    turn.release()
+}
+
+/// Sees to it that there is one at a time. The one before may be on its way out.
+fn alone() -> Option<std.sys.Fs.Lock> needs { rolling.mac.C, std.sys.Env, std.sys.Fs } {
+    try {
+        std.sys.Fs.make_dir_all(rolling.settings.home())?
+        for _ in 0..20u64 {
+            let file = std.path.join(rolling.settings.home(), "turning-on.lock")
+            if std.sys.Fs.try_lock_path(file)? is .Some(l) { return .Some(l) }
+            let _ = rolling.mac.C.usleep(100_000)
+        }
+        .None
+    } catch { std.sys.IoError { .. } => .None }
+}
+
+fn lead(
+    home: str, args: Vec<str>
+) needs { rolling.mac.C, Native, std.sys.Process, std.Unsafe } {
+    let app = rolling.mac.C.get(rolling.mac.C.class(c"NSApplication"), rolling.mac.C.sel(c"sharedApplication"))
+    // An accessory: no Dock icon and no menu bar.
+    let _ = rolling.mac.C.set_i64(app, rolling.mac.C.sel(c"setActivationPolicy:"), 1)
+    hear_opens(app)
+    let _ = rolling.mac.C.get(app, rolling.mac.C.sel(c"finishLaunching"))
+    // 1, 2 and 128: a title, a close button, and that it can be used without its program coming forward.
+    let panel = Native.window(
+        rolling.mac.alloc(c"NSPanel"),
+        rolling.mac.C.sel(c"initWithContentRect:styleMask:backing:defer:"),
+        rolling.mac.Rect { x: 0.0, y: 0.0, w: WIDE, h: TALL },
+        1 + 2 + 128,
+        2,
+        false,
+    )
+    let _ = rolling.mac.C.with(panel, rolling.mac.C.sel(c"setTitle:"), rolling.mac.string("Rolling"))
+    rolling.mac.C.set_bool(panel, rolling.mac.C.sel(c"setReleasedWhenClosed:"), false)
+    rolling.mac.C.set_bool(panel, rolling.mac.C.sel(c"setHidesOnDeactivate:"), false)
+    // 1 and 2 are the buttons to put it in the Dock and to make it larger, which it can't do.
+    for i in 1..3u64 {
+        rolling.mac.C.set_bool(
+            rolling.mac.C.at(panel, rolling.mac.C.sel(c"standardWindowButton:"), i),
+            rolling.mac.C.sel(c"setHidden:"),
+            true,
+        )
+    }
+    // Over other windows, on every desktop and over full-screen apps.
+    let _ = rolling.mac.C.set_i64(panel, rolling.mac.C.sel(c"setLevel:"), 3)
+    let _ = rolling.mac.C.set_i64(panel, rolling.mac.C.sel(c"setCollectionBehavior:"), 1 + 256)
+    let view = rolling.mac.C.get(panel, rolling.mac.C.sel(c"contentView"))
+    let title = words(view, "", TALL - 36.0, 20.0, 14.0, true)
+    let icon = icon_view(home)
+    rolling.mac.C.put_rect(
+        icon,
+        rolling.mac.C.sel(c"setFrame:"),
+        rolling.mac.Rect { x: (WIDE - ICON) / 2.0, y: 94.0, w: ICON, h: ICON },
+    )
+    let _ = rolling.mac.C.with(view, rolling.mac.C.sel(c"addSubview:"), icon)
+    let _ = words(
+        view, "Drag this icon into the list in System Settings, and make sure it is on.", 46.0, 34.0, 13.0, false
+    )
+    let yours = words(view, YOURS, TALL - 74.0, 32.0, 12.0, false)
+    let small = words(view, "Already in the list? Just turn it on.", 16.0, 16.0, 11.0, false)
+    for one in [yours, small] {
+        let _ = rolling.mac.C.with(
+            one,
+            rolling.mac.C.sel(c"setTextColor:"),
+            rolling.mac.C.get(rolling.mac.C.class(c"NSColor"), rolling.mac.C.sel(c"secondaryLabelColor")),
+        )
+    }
+    let l = Lead { app, panel, title, stays: args.contains(STAYS) }
+    let mode = rolling.mac.C.retain(rolling.mac.string("kCFRunLoopDefaultMode"))
+    for which in [FILMS, WORKS] {
+        if !args.contains(which) || is_on_now(which) { continue }
+        l.about(which)
+        loop {
+            match l.turn(mode) {
+                .Waiting => {}
+                .On => break
+                .Closed => return
+            }
+        }
+    }
+}
+
+fn is_on_now(which: str) -> bool needs { rolling.mac.C } {
+    if which == FILMS { rolling.mac.C.may_record() } else { rolling.mac.C.ax_trusted() }
+}
+
+@derive(Copy, Eq)
+enum Came { Waiting, On, Closed }
+
+/// Turns to a permission, and opens the page where it is.
+fn Lead.about(mut l: Lead, which: str) needs { rolling.mac.C } {
+    l.which = which.clone()
+    l.since = rolling.mac.C.now()
+    let _ = rolling.mac.C.with(
+        l.title, rolling.mac.C.sel(c"setStringValue:"), rolling.mac.string("Turn on ${name_of(which)}")
+    )
+    rolling.helper.open_link(page(which))
+}
+
+/// Waits a moment for an event, and looks at how things are.
+fn Lead.turn(
+    mut l: Lead, mode: rolling.mac.Obj
+) -> Came needs { rolling.mac.C, Native, std.sys.Process, std.Unsafe } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let until = rolling.mac.C.set_f64(
+        rolling.mac.C.class(c"NSDate"), rolling.mac.C.sel(c"dateWithTimeIntervalSinceNow:"), 0.1
+    )
+    let event = Native.next(
+        l.app,
+        rolling.mac.C.sel(c"nextEventMatchingMask:untilDate:inMode:dequeue:"),
+        rolling.mac.EVERY,
+        until,
+        mode,
+        true,
+    )
+    if event.raw != 0 { let _ = rolling.mac.C.with(l.app, rolling.mac.C.sel(c"sendEvent:"), event) }
+    if rolling.mac.peek<u64>(asked_open()) != 0 {
+        rolling.mac.poke<u64>(asked_open(), 0)
+        l.step_aside()
+    }
+    let now = rolling.mac.C.now()
+    if now - l.looked < 0.1 { return .Waiting }
+    l.looked = now
+    if l.shown && !rolling.mac.C.get_bool(l.panel, rolling.mac.C.sel(c"isVisible")) { return .Closed }
+    if now - l.since > PATIENCE || !l.stays && rolling.control.input_closed() { return .Closed }
+    if l.is_on(now) { return .On }
+    let pid = settings_pid()
+    // Whoever quits System Settings is done with it.
+    if l.seen && pid == 0 { return .Closed }
+    if pid != 0 { l.seen = true }
+    // Never while a button is down, as that may be the icon on its way.
+    if !rolling.mac.C.button_down(0, 0) { l.follow(if pid == 0 { l.by } else { window_of(pid) }, now) }
+    .Waiting
+}
+
+/// Gives whoever opened Rolling the Studio.
+fn Lead.step_aside(mut l: Lead) needs { rolling.mac.C, std.sys.Process, std.Unsafe } {
+    let home = rolling.update.home()
+    let me = std.sys.Process.pid().to_i32()
+    let all = rolling.mac.C.with(
+        rolling.mac.C.class(c"NSRunningApplication"),
+        rolling.mac.C.sel(c"runningApplicationsWithBundleIdentifier:"),
+        rolling.mac.C.get(
+            rolling.mac.C.get(rolling.mac.C.class(c"NSBundle"), rolling.mac.C.sel(c"mainBundle")),
+            rolling.mac.C.sel(c"bundleIdentifier"),
+        ),
+    )
+    // Coming forward made it an app with an icon in the Dock.
+    let _ = rolling.mac.C.set_i64(l.app, rolling.mac.C.sel(c"setActivationPolicy:"), 1)
+    let _ = rolling.mac.C.get(l.app, rolling.mac.C.sel(c"deactivate"))
+    for i in 0..rolling.mac.count(all) {
+        let one = rolling.mac.item(all, i)
+        let pid = rolling.mac.C.get_i32(one, rolling.mac.C.sel(c"processIdentifier"))
+        // 0 is one with an icon in the Dock, which of Rolling's programs only the Studio has.
+        if pid != me && rolling.mac.C.get_u64(one, rolling.mac.C.sel(c"activationPolicy")) == 0 {
+            rolling.helper.bring_forward(pid)
+            return
+        }
+    }
+    let now = rolling.mac.C.now()
+    if now - l.opened < 5.0 { return }
+    l.opened = now
+    let _ = rolling.helper.launch("/usr/bin/open", ["-n", home], true)
+}
+
+/// Whether the permission is on by now.
+fn Lead.is_on(mut l: Lead, now: f64) -> bool needs { rolling.mac.C, std.sys.Process, std.Unsafe } {
+    if is_on_now(l.which) { return true }
+    if l.which != FILMS { return false }
+    if l.probe is .Some(j) {
+        if j.is_running() { return false }
+        l.probe = .None
+        return j.worked()
+    }
+    if now - l.probed > 1.0 {
+        l.probed = now
+        l.probe = rolling.helper.start(["allowed"])
+    }
+    false
+}
+
+/// Goes where System Settings goes, and shows once that is there.
+fn Lead.follow(mut l: Lead, settings: rolling.mac.Rect, now: f64) needs { rolling.mac.C, Native } {
+    let there = settings.w > 0.0
+    if l.shown && (!there || settings == l.by) { return }
+    if !there && now - l.since < COMES { return }
+    let screens = rolling.mac.C.get(rolling.mac.C.class(c"NSScreen"), rolling.mac.C.sel(c"screens"))
+    if rolling.mac.count(screens) == 0 { return }
+    let tall = rolling.mac.C.get_rect(rolling.mac.item(screens, 0), rolling.mac.C.sel(c"frame")).h
+    let box = rolling.mac.Rect { x: settings.x, y: tall - settings.y - settings.h, w: settings.w, h: settings.h }
+    let screen = rolling.mac.C.get_rect(rolling.mac.item(screens, 0), rolling.mac.C.sel(c"visibleFrame"))
+    let cx = box.x + box.w / 2.0
+    let cy = box.y + box.h / 2.0
+    for i in 0..rolling.mac.count(screens) {
+        let f = rolling.mac.C.get_rect(rolling.mac.item(screens, i), rolling.mac.C.sel(c"visibleFrame"))
+        if there && cx >= f.x && cx < f.x + f.w && cy >= f.y && cy < f.y + f.h { screen = f }
+    }
+    l.by = settings
+    Native.place(l.panel, rolling.mac.C.sel(c"setFrameOrigin:"), beside(screen, box))
+    if !l.shown {
+        l.shown = true
+        let _ = rolling.mac.C.get(l.panel, rolling.mac.C.sel(c"orderFrontRegardless"))
+    }
+}

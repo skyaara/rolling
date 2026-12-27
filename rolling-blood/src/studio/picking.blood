@@ -6,7 +6,7 @@ const PEEK_W: u64 = (CARD_W - 24.0).to_u64() * 2
 const PEEK_H: u64 = (CARD_H - 24.0).to_u64() * 2
 
 /// Has pictures taken of the windows that have none yet.
-fn look_in(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.Unsafe } {
+fn look_in(mut s: State) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Process, std.Unsafe } {
     if s.looker is .Some(j) { if j.is_running() { return } }
     let args: Vec<str> = ["glimpses", s.peeks.clone(), "$PEEK_W", "$PEEK_H"]
     let all: Vec<u32> = [w.id for w in s.windows]
@@ -20,6 +20,7 @@ fn look_in(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std
     if args.len() == 4 { return }
     std.sys.Fs.make_dir_all(s.peeks) ?? ()
     s.looker = rolling.helper.start(args)
+    if s.looker is .Some(j) { rolling.allow.hand(j.pid(), [rolling.allow.LOOKS.clone()]) }
 }
 
 /// Stops the taking of pictures, and clears away those not used.
@@ -37,7 +38,7 @@ fn look_away(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
 }
 
 /// The windows that can be filmed now.
-fn refresh(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.Unsafe } {
+fn refresh(mut s: State) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Process, std.Unsafe } {
     s.listed = s.now
     s.may_film = rolling.mac.C.may_record()
     if !s.may_film {
@@ -56,7 +57,7 @@ fn refresh(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std
 /// Stands for the whole screen among the windows.
 const WHOLE: u32 = 4000000000
 
-fn film(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.Unsafe } {
+fn film(mut s: State) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Process, std.Unsafe } {
     if s.picked.is_empty() || s.job.is_some() { return }
     look_away(mut s)
     let pid: i32 = 0
@@ -95,7 +96,13 @@ fn film(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.Un
         args.push("--sound")
         args.push("off")
     }
+    // Whoever chose these needn't be asked about them again.
+    let chosen: Vec<str> = if whole { [rolling.allow.SCREEN.clone()] } else { [] }
+    for w in s.windows {
+        if !whole && s.picked.contains(w.id) && rolling.allow.running(w.pid) is .Some(a) { chosen.push(a.id.clone()) }
+    }
     if begin(mut s, args) {
+        if s.job is .Some(j) { rolling.allow.hand(j.pid(), chosen) }
         s.screen = .Filming
         s.rolling = false
         // Several are brought forward together by the one filming them.
@@ -104,7 +111,7 @@ fn film(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.Un
 }
 
 /// Shows what can be filmed.
-fn start_choosing(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.sys.Process, std.Unsafe } {
+fn start_choosing(mut s: State) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Process, std.Unsafe } {
     if s.job.is_some() { return }
     s.awaiting = false
     if s.player.len() > 0 { s.player[0].pause() }

@@ -1,0 +1,178 @@
+/// What stands, what runs out, and how it is asked.
+namespace rolling.allow
+
+const NOW: i64 = 1_800_000_000
+
+fn answer(id: str, no: bool, always: bool, until: i64) -> Answer {
+    Answer { id: id.clone(), name: id.clone(), no, always, until }
+}
+
+fn app(name: str, bundle: str, signed: bool) -> App {
+    App { id: "signed $bundle", name: name.clone(), path: "/Applications/$name.app", bundle: bundle.clone(), signed }
+}
+
+test "an app nobody answered about isn't allowed" { assert Book {}.standing("a", NOW) == .Unknown }
+
+test "an hour is an hour, and always is always" {
+    let b = Book {}.with(answer("a", false, false, NOW + HOUR), NOW).with(answer("b", false, true, 0), NOW)
+    assert b.standing("a", NOW) == .Yes
+    assert b.standing("a", NOW + HOUR - 1) == .Yes
+    assert b.standing("a", NOW + HOUR) == .Unknown
+    assert b.standing("b", NOW + 400 * 86_400) == .Yes
+}
+
+test "a clock that was ahead makes nothing last longer" {
+    let b = Book { answers: [answer("a", false, false, NOW + 2 * HOUR), answer("b", true, false, NOW + HOUR)] }
+    assert b.standing("a", NOW) == .Unknown
+    assert b.standing("b", NOW) == .Unknown
+}
+
+test "a no stands for a while, and takes the place of a yes" {
+    let b = Book {}.with(answer("a", false, true, 0), NOW).with(answer("a", true, false, NOW + REST), NOW)
+    assert b.standing("a", NOW) == .No
+    assert b.standing("a", NOW + REST) == .Unknown
+    assert b.allowed(NOW).is_empty()
+}
+
+test "what is taken back is asked about again" {
+    let b = Book {}.with(answer("a", false, true, 0), NOW).without("a", NOW)
+    assert b.standing("a", NOW) == .Unknown
+}
+
+test "the Studio's word is for one program, for what was chosen, for a moment and once" {
+    let b = Book {}.passing(42, ["a", "b"], NOW)
+    assert b.passes_for(42, ["a"], NOW)
+    assert b.passes_for(42, ["a", "b"], NOW)
+    assert !b.passes_for(42, ["a", "c"], NOW)
+    assert !b.passes_for(42, [], NOW)
+    assert !b.passes_for(43, ["a"], NOW)
+    assert !b.passes_for(42, ["a"], NOW + 60)
+    assert !b.passed(42, NOW).passes_for(42, ["a"], NOW)
+}
+
+test "that older copies were shut out is kept through every other change" {
+    let b = Book {}.shutting(FILMS, NOW).shutting(WORKS, NOW).shutting(WORKS, NOW)
+    assert b.shut == [FILMS.clone(), WORKS.clone()]
+    let later = b.with(
+        answer("a", true, false, NOW + REST), NOW
+    ).without("a", NOW).passing(4, ["a"], NOW).passed(4, NOW)
+    assert later.shut == b.shut
+    assert (std.json.decode<Book>(std.json.encode(later)) catch { std.json.Bad { .. } => Book {} }).shut == b.shut
+}
+
+test "every app is every app but those that are asked about each time, and the one that asks" {
+    let b = Book {}.opened(true, NOW)
+    let notes = app("Notes", "com.apple.Notes", true)
+    assert Book {}.said_of(notes, false, NOW) == .Unknown
+    assert b.said_of(notes, false, NOW) == .Yes
+    assert b.said_of(notes, true, NOW) == .Unknown
+    assert b.with(answer(notes.id, false, true, 0), NOW).said_of(notes, true, NOW) == .Yes
+    for g in GUARDED {
+        let a = app("Any", g, true)
+        assert b.said_of(a, false, NOW) == .Unknown
+        assert b.with(answer(a.id, false, true, 0), NOW).said_of(a, false, NOW) == .Unknown
+        assert b.with(answer(a.id, true, false, NOW + REST), NOW).said_of(a, false, NOW) == .No
+    }
+    for m in ASKING { assert b.said_of(app("Any", m, true), false, NOW) == .Unknown }
+    // The whole screen and the Studio's pictures are none of the apps.
+    assert b.standing(SCREEN, NOW) == .Unknown
+    assert b.standing(LOOKS, NOW) == .Unknown
+    assert b.opened(false, NOW).said_of(notes, false, NOW) == .Unknown
+}
+
+test "that every app is allowed is kept through every other change, and nothing else says so" {
+    let b = Book {}.opened(true, NOW)
+    let later = b.with(
+        answer("a", true, false, NOW + REST), NOW
+    ).without("a", NOW).passing(4, ["a"], NOW).passed(4, NOW).shutting(FILMS, NOW)
+    assert later.every
+    assert (std.json.decode<Book>(std.json.encode(later)) catch { std.json.Bad { .. } => Book {} }).every
+    // What was written before there was such a thing.
+    let old = std.json.decode<Book>("{\"answers\":[],\"passes\":[],\"shut\":[]}") catch { std.json.Bad { .. } => b }
+    assert !old.every
+}
+
+test "apps that are added are allowed for good, but for those that are asked about each time" {
+    let notes = app("Notes", "com.apple.Notes", true)
+    let maps = app("Maps", "com.apple.Maps", true)
+    let b = Book {}.with(answer(notes.id, true, false, NOW + REST), NOW).adding(
+        [notes.clone(), maps.clone(), app("Passwords", GUARDED[2], true), app("SecurityAgent", ASKING[1], true)], NOW
+    )
+    assert [a.name.clone() for a in b.allowed(NOW)] == ["Maps", "Notes"]
+    assert b.said_of(notes, true, NOW + 400 * 86_400) == .Yes
+    assert !b.every
+}
+
+test "it reads back as it was written, and nonsense is nothing" {
+    let b = Book {}.with(answer("a", false, true, 0), NOW).passing(42, ["a"], NOW)
+    assert (std.json.decode<Book>(std.json.encode(b)) catch { std.json.Bad { .. } => Book {} }) == b
+}
+
+test "only what a maker signed goes by its signature" {
+    assert vouches("identifier \"com.apple.Notes\" and anchor apple")
+    assert !vouches("cdhash H\"0123\"")
+    assert !vouches("identifier \"com.apple.Notes\"")
+    let real = Signed { mark: "identifier \"com.apple.Notes\" and anchor apple", bundle: "com.apple.Notes" }
+    let good = told(real, true, "Notes", "/System/Applications/Notes.app", "com.apple.Notes")
+    assert good.signed && good.id.starts_with("signed ")
+    // One that was changed since, or only says that it is Notes.
+    let bad = told(real, false, "Notes", "/tmp/Notes.app", "com.apple.Notes")
+    assert !bad.signed && bad.id == "at /tmp/Notes.app"
+}
+
+test "a name can't write a question of its own" {
+    assert plain("Notes\n\nClick Always") == "NotesClick Always"
+    assert plain("a\u{202e}b") == "ab"
+    let long = ""
+    for _ in 0..200u64 { long.push("x") }
+    assert plain(long).len() < 50
+}
+
+test "a question says who, what and for how long" {
+    let q = worded([app("Notes", "com.apple.Notes", true)], false, "Claude", true)
+    assert q.title == "Let Rolling record and control Notes?"
+    assert q.about == "Claude asked for this. Rolling could record what Notes shows, and click and type in it."
+    assert q.yes == [("Allow for an Hour", Said.Hour), ("Always Allow…", Said.Always)]
+    // Without a finger or a password to go by there is no always.
+    assert worded([app("Notes", "com.apple.Notes", true)], false, "", false).yes.len() == 1
+}
+
+test "passwords, settings and the whole screen are allowed once at a time" {
+    let once = [("Allow Once", Said.Once)]
+    assert worded([app("Passwords", "com.apple.Passwords", true)], false, "", true).yes == once
+    assert worded(
+        [app("Notes", "a", true), app("System Settings", "com.apple.systempreferences", true)], false, "", true
+    ).yes == once
+    assert worded([], true, "", true).yes == once
+}
+
+test "one nobody signed is told as such" {
+    assert worded([app("Notes", "com.apple.Notes", false)], false, "", true).about.contains(
+        "macOS can't tell who made Notes, which is at /Applications/Notes.app."
+    )
+}
+
+test "every question says what Rolling would do" {
+    let notes = app("Notes", "com.apple.Notes", true)
+    let maps = app("Maps", "com.apple.Maps", true)
+    let two = worded([notes.clone(), maps], false, "", true)
+    assert two.title == "Let Rolling record and control Notes and Maps?"
+    assert two.about == "A command asked for this. Rolling could record what they show, and click and type in them."
+    let all = worded([], true, "Claude", true)
+    assert all.title == "Let Rolling record the whole screen?"
+    assert all.about == "Claude asked for this. Everything on the screen can end up in the video."
+    assert worded([notes], true, "", true).title == "Let Rolling record the whole screen and control Notes?"
+    assert lasting(deed(["Notes", "Maps"], false)) == "get permission to record and control Notes and Maps from now on"
+}
+
+test "what macOS asks with is never used" {
+    assert app("SecurityAgent", "com.apple.SecurityAgent", true).is_asking()
+    assert is_asker("coreautha")
+    assert !app("Notes", "com.apple.Notes", true).is_asking()
+}
+
+test "names are listed as they are said" {
+    assert listed(["A"]) == "A"
+    assert listed(["A", "B"]) == "A and B"
+    assert listed(["A", "B", "C"]) == "A, B and C"
+}

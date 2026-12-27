@@ -121,7 +121,7 @@ pub fn play(
     }
     // Stopped half way through a click or a drag, the button would stay down.
     for a in mut acts {
-        if a.down && !a.quiet { click(s, a, if a.step.right { RIGHT_UP } else { LEFT_UP }, 1) }
+        if a.down && !a.quiet { let _ = release(s, mut a, 1) }
         a.down = false
         if a.holding is .Some(c) { key_up(s.reach(a.who), c) }
         a.holding = .None

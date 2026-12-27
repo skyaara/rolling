@@ -82,12 +82,22 @@ pub struct Recorder {
 
 fn even(v: f64) -> i64 { std.f64.round(v / 2.0).to_i64() * 2 }
 
+const UNASKED: str = "Nobody at this Mac was asked about that, so it isn't filmed."
+
 /// Starts filming into the take at `dir`, which is marked as unfinished until `rolling.take.finished`.
 /// Returns once frames are arriving.
-pub fn start(plan: Plan, dir: str) -> Recorder needs { rolling.mac.C, Callbacks, std.Unsafe } fails { Failed } {
+pub fn start(
+    plan: Plan, dir: str
+) -> Recorder needs { rolling.mac.C, Callbacks, std.sys.Process, std.Unsafe } fails { Failed } {
     let content = shareable()?
     let targets = asked_for(content, plan)?
     let whole = plan.kind is .Screen
+    // Whatever led here has asked by now. Nothing is filmed that nobody was asked about.
+    if whole && !rolling.allow.may(rolling.allow.SCREEN) { fail Failed { why: UNASKED } }
+    for t in targets {
+        let one = described(t, rolling.mac.C.get_rect(t, rolling.mac.C.sel(c"frame")))
+        if !whole && !rolling.allow.may_use(one.pid) { fail Failed { why: UNASKED } }
+    }
     let (screen, place) = framed(content, plan, targets)?
     let everyone = rolling.mac.C.get(content, rolling.mac.C.sel(c"applications"))
     let me = ourselves(content, plan.hidden)
@@ -360,12 +370,14 @@ fn listening(
     screen: rolling.mac.Obj,
     delegate: rolling.mac.Obj,
     queue: rolling.mac.Obj,
-) -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } fails { Failed } {
+) -> rolling.mac.Obj needs { rolling.mac.C, std.sys.Process, std.Unsafe } fails { Failed } {
     let heard: Vec<rolling.mac.Obj> = []
     for i in 0..rolling.mac.count(everyone) {
         let a = rolling.mac.item(everyone, i)
         let name = rolling.mac.text(rolling.mac.C.get(a, rolling.mac.C.sel(c"applicationName")))
-        for s in names { if std.text.eq_ignore_ascii_case(s, name) { heard.push(a) } }
+        let meant = false
+        for s in names { if std.text.eq_ignore_ascii_case(s, name) { meant = true } }
+        if meant && rolling.allow.may_use(rolling.mac.C.get_i32(a, rolling.mac.C.sel(c"processID"))) { heard.push(a) }
     }
     if heard.is_empty() { fail Failed { why: "None of the apps to hear is open." } }
     let list = rolling.mac.C.get(content, rolling.mac.C.sel(c"displays"))

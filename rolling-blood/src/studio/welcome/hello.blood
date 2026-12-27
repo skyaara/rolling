@@ -156,6 +156,8 @@ fn hello_page(s: State, mut v: ui.View<Msg>) {
         } else {
             if step == AT_READY {
                 v.spacer("under title", .Fill, .Fixed(hello_air(s.h)))
+                told(mut v, "yours", rolling.turning.YOURS, HELLO_TEXT, s.w - hello_brim(s.w) * 2.0, kit.SOFT)
+                v.spacer("under yours", .Fill, .Fixed(YOURS_ROW - led(HELLO_TEXT)))
                 hello_needs(s, mut v)
             } else { v.spacer("clips", .Fill, .Fixed(hello_air(s.h) + hello_grid(s.w, s.h))) }
             v.spacer("over next", .Fill, .Fixed(HELLO_BELOW))

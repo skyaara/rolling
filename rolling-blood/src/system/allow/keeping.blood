@@ -1,0 +1,120 @@
+/// Where the answers are kept: in the Keychain, since a file could be changed by whoever is asking.
+///
+/// macOS notes with each entry who put it there, and lets nobody else read it unasked. One that another program put
+/// there or changed can't be read without a question, and Rolling has macOS ask none, so to Rolling there is nothing
+/// there. The worst that can be done to the answers from outside is to lose them.
+///
+/// It is always the login Keychain, where macOS says this person's is. Whoever starts Rolling can have macOS look in
+/// others as well, or say that home is elsewhere, and could write anything into a Keychain of their own.
+namespace rolling.allow
+
+fn entry() -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } {
+    let d = rolling.mac.dict()
+    let put = rolling.mac.C.sel(c"setObject:forKey:")
+    let _ = rolling.mac.C.with2(d, put, word(rolling.mac.C.sec_password()), word(rolling.mac.C.sec_kind()))
+    let _ = rolling.mac.C.with2(d, put, rolling.mac.string("Rolling allowed apps"), word(rolling.mac.C.sec_service()))
+    let _ = rolling.mac.C.with2(d, put, rolling.mac.string("apps"), word(rolling.mac.C.sec_account()))
+    d
+}
+fn word(at: std.ffi.Ptr<u8>) -> rolling.mac.Obj needs { std.Unsafe } { rolling.mac.peek<rolling.mac.Obj>(at.raw()) }
+
+/// Where in `struct passwd` the home is.
+const HOME: u64 = 48
+
+/// The login Keychain, or nil.
+fn chain() -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } {
+    let who = rolling.mac.C.person(rolling.mac.C.my_number())
+    if who == 0 { return rolling.mac.NIL }
+    let home = std.ffi.Ptr.from_raw<u8>(rolling.mac.peek<u64>(who + HOME))
+    if home.is_null() { return rolling.mac.NIL }
+    let raw_home: Vec<u8> = []
+    for i in 0..rolling.mac.C.strlen(home) { raw_home.push(home.read_at(i)) }
+    let path = rolling.mac.string("${std.text.from_utf8(raw_home) ?? ""}/Library/Keychains/login.keychain-db")
+    let out = rolling.mac.C.calloc(1, 8)
+    defer rolling.mac.C.free(out)
+    let raw = rolling.mac.C.get_ptr(path, rolling.mac.C.sel(c"UTF8String")).raw()
+    taken(rolling.mac.C.open_keychain(raw, out), out)
+}
+
+/// The entry in that Keychain and no other, or nil when it can't be told.
+fn only() -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } {
+    let c = chain()
+    if c.raw == 0 { return c }
+    let list = rolling.mac.C.with(rolling.mac.C.class(c"NSArray"), rolling.mac.C.sel(c"arrayWithObject:"), c)
+    let d = entry()
+    let _ = rolling.mac.C.with2(d, rolling.mac.C.sel(c"setObject:forKey:"), list, word(rolling.mac.C.sec_among()))
+    d
+}
+
+/// What is in the entry, or nothing when it isn't there or isn't ours.
+fn kept() -> str needs { rolling.mac.C, std.Unsafe } {
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let _ = rolling.mac.C.may_ask_secrets(0)
+    defer rolling.mac.C.may_ask_secrets(1)
+    let d = only()
+    if d.raw == 0 { return "" }
+    let _ = rolling.mac.C.with2(
+        d, rolling.mac.C.sel(c"setObject:forKey:"), rolling.mac.yes(), word(rolling.mac.C.sec_give())
+    )
+    let out = rolling.mac.C.calloc(1, 8)
+    defer rolling.mac.C.free(out)
+    if rolling.mac.C.find_secret(d, out) != 0 { return "" }
+    let data = rolling.mac.C.cf_autorelease(rolling.mac.peek<rolling.mac.Obj>(out))
+    let n = rolling.mac.C.get_u64(data, rolling.mac.C.sel(c"length"))
+    if n > 1_000_000 { return "" }
+    let from = rolling.mac.C.get_u64(data, rolling.mac.C.sel(c"bytes"))
+    let raw: Vec<u8> = Vec.with_capacity(n)
+    for i in 0..n { raw.push(rolling.mac.peek<u8>(from + i)) }
+    std.text.from_utf8(raw) ?? ""
+}
+
+/// Puts `text` there, and says whether that is what can be read back.
+fn put(text: str) -> bool needs { rolling.mac.C, std.Unsafe } {
+    let ours = !kept().is_empty()
+    let pool = rolling.mac.C.pool_push()
+    defer rolling.mac.C.pool_pop(pool)
+    let into = chain()
+    if into.raw == 0 { return false }
+    let _ = rolling.mac.C.may_ask_secrets(0)
+    let raw = std.bytes.of_str(text)
+    let data = rolling.mac.C.cf_autorelease(rolling.mac.C.cf_data(0, raw, raw.len().to_i64()))
+    let key = rolling.mac.C.sel(c"setObject:forKey:")
+    let done = false
+    if ours {
+        // Changed where it is, so that nobody who looks meanwhile finds nothing.
+        let to = rolling.mac.dict()
+        let _ = rolling.mac.C.with2(to, key, data, word(rolling.mac.C.sec_value()))
+        done = rolling.mac.C.change_secret(only(), to) == 0
+    }
+    if !done {
+        let _ = rolling.mac.C.drop_secret(only())
+        let d = entry()
+        let _ = rolling.mac.C.with2(d, key, data, word(rolling.mac.C.sec_value()))
+        let _ = rolling.mac.C.with2(d, key, into, word(rolling.mac.C.sec_into()))
+        let _ = rolling.mac.C.keep_secret(d, 0)
+    }
+    let _ = rolling.mac.C.may_ask_secrets(1)
+    kept() == text
+}
+
+pub fn book() -> Book needs { rolling.mac.C, std.Unsafe } {
+    std.json.decode<Book>(kept()) catch { std.json.Bad { .. } => Book {} }
+}
+
+/// Changes the answers, one program at a time. `false` when they couldn't be kept.
+fn change(how: |Book, i64| -> Book) -> bool needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } {
+    try {
+        std.sys.Fs.make_dir_all(rolling.settings.home())?
+        let file = std.path.join(rolling.settings.home(), "allowed.lock")
+        for _ in 0..60u64 {
+            if std.sys.Fs.try_lock_path(file)? is .Some(lock) {
+                let good = put(std.json.encode(how(book(), rolling.mac.C.wall(0))))
+                lock.release()
+                return good
+            }
+            let _ = rolling.mac.C.usleep(50_000)
+        }
+        false
+    } catch { std.sys.IoError { .. } => false }
+}

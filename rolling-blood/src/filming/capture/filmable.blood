@@ -2,12 +2,7 @@
 namespace rolling.capture
 
 fn allowed() needs { rolling.mac.C } fails { Failed } {
-    if !rolling.mac.C.may_record() {
-        let _ = rolling.mac.C.ask_record()
-        fail Failed {
-            why: "Screen Recording is off. Turn it on in System Settings, Privacy & Security, then try again."
-        }
-    }
+    if !rolling.mac.C.may_record() { fail Failed { why: rolling.turning.off(rolling.turning.FILMS) } }
 }
 
 fn shareable() -> rolling.mac.Obj needs { rolling.mac.C, std.Unsafe } fails { Failed } {

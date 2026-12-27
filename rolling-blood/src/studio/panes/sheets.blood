@@ -152,6 +152,14 @@ fn access(s: State, mut v: ui.View<Msg>) {
     let again = h.films && !s.may_film
     kit.sheet(mut v, "access", s.sheet is .Access, 440.0, .Dismiss) { mut v =>
         kit.card_name(mut v, access_says(h, again))
+        if s.renewed {
+            kit.prose(
+                mut v,
+                "why",
+                "This version asks you before a command records or controls an app. Older ones didn't, so macOS has to allow Rolling once more.",
+                kit.SOFT,
+            )
+        }
         v.col("rows", ui.Box { gap: kit.NEAR }) { mut v =>
             if h.lacks_film {
                 lacked(
@@ -165,7 +173,7 @@ fn access(s: State, mut v: ui.View<Msg>) {
                     } else if h.films {
                         "Allowed"
                     } else if h.asked_film {
-                        "Turn on Rolling in the list"
+                        "Drag Rolling into the list"
                     } else {
                         "Rolling can't film any windows"
                     },
@@ -183,7 +191,7 @@ fn access(s: State, mut v: ui.View<Msg>) {
                     if h.presses {
                         "Allowed"
                     } else if h.asked_press {
-                        "Turn on Rolling in the list"
+                        "Drag Rolling into the list"
                     } else {
                         "Scripts can't click or type"
                     },

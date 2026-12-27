@@ -32,7 +32,7 @@ fn hello_allowed(mut s: State) needs { rolling.mac.C, std.sys.Process, std.Unsaf
 /// Says which permissions are off and what doesn't work without them, when any is, and unless that was
 /// not to be said again. The answer is whether it does.
 fn ask_access(mut s: State) -> bool needs { rolling.mac.C } {
-    if !s.settings.asks { return false }
+    if !s.settings.asks && !s.renewed { return false }
     s.may_film = rolling.mac.C.may_record()
     s.hello.films = s.hello.films || s.may_film
     s.hello.presses = rolling.mac.C.ax_trusted()
@@ -43,27 +43,23 @@ fn ask_access(mut s: State) -> bool needs { rolling.mac.C } {
     true
 }
 
-/// Asks macOS for a permission, and opens the page where it is given.
-fn allow(which: u64) needs { rolling.mac.C } {
+/// Opens the page where a permission is given, and shows how. Only the first time does it start anew: after that it may
+/// have been turned on a moment ago.
+fn allow(mut s: State, which: u64, first: bool) needs { rolling.mac.C, std.sys.Process, std.Unsafe } {
     if which == 2 {
         rolling.helper.open_link("x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders")
         return
     }
-    if which == 0 {
-        let _ = rolling.mac.C.ask_record()
-        rolling.helper.open_link("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
-    } else {
-        // Asking is also what puts Rolling on the list there.
-        let _ = rolling.mac.C.ax_ask(
-            rolling.mac.C.with2(
-                rolling.mac.C.class(c"NSDictionary"),
-                rolling.mac.C.sel(c"dictionaryWithObject:forKey:"),
-                rolling.mac.yes(),
-                rolling.mac.string("AXTrustedCheckOptionPrompt"),
-            ),
-        )
-        rolling.helper.open_link("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
-    }
+    no_guide(mut s)
+    s.hello.guide = rolling.allow.show_how(
+        [if which == 0 { rolling.turning.FILMS.clone() } else { rolling.turning.WORKS.clone() }], false, first
+    )
+}
+
+/// Takes down the window that shows how, if it is still up.
+fn no_guide(mut s: State) needs { rolling.mac.C } {
+    if s.hello.guide is .Some(j) { if j.is_running() { j.kill() } }
+    s.hello.guide = .None
 }
 
 /// Hands the request over once the command and the skill are in.

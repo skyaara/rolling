@@ -34,6 +34,7 @@ pub extern service C {
     // Whose program macOS holds this one to be part of, and starting one that is nobody's but its own.
     fn answers_for(pid: i32) -> i32 = "responsibility_get_pid_responsible_for_pid"
     fn path_of(pid: i32, @ptr mut into: [u8], most: u32) -> i32 = "proc_pidpath"
+    fn facts_of(pid: i32, what: i32, arg: u64, into: u64, most: i32) -> i32 = "proc_pidinfo"
     fn set_env(name: std.ffi.CStr, value: u64, over: i32) -> i32 = "setenv"
     fn environment() -> u64 = "_NSGetEnviron"
     fn spawn_plan(at: u64) -> i32 = "posix_spawnattr_init"
@@ -274,12 +275,42 @@ pub extern service C {
     fn keep_secret(what: Obj, out: u64) -> i32 = "SecItemAdd"
     fn find_secret(what: Obj, out: u64) -> i32 = "SecItemCopyMatching"
     fn drop_secret(what: Obj) -> i32 = "SecItemDelete"
+    fn change_secret(which: Obj, to: Obj) -> i32 = "SecItemUpdate"
+    /// One Keychain by where it is, and who somebody is to this Mac, whatever the environment says.
+    fn open_keychain(path: u64, out: u64) -> i32 = "SecKeychainOpen"
+    fn my_number() -> u32 = "getuid"
+    fn person(number: u32) -> u64 = "getpwuid"
+    @c_symbol("kSecUseKeychain") fn sec_into() -> std.ffi.Ptr<u8>
+    @c_symbol("kSecMatchSearchList") fn sec_among() -> std.ffi.Ptr<u8>
+    /// Whether macOS may put up a question about the Keychain, which it does when what is there isn't ours.
+    fn may_ask_secrets(on: u8) -> i32 = "SecKeychainSetUserInteractionAllowed"
     @c_symbol("kSecClass") fn sec_kind() -> std.ffi.Ptr<u8>
     @c_symbol("kSecClassGenericPassword") fn sec_password() -> std.ffi.Ptr<u8>
     @c_symbol("kSecAttrService") fn sec_service() -> std.ffi.Ptr<u8>
     @c_symbol("kSecAttrAccount") fn sec_account() -> std.ffi.Ptr<u8>
     @c_symbol("kSecValueData") fn sec_value() -> std.ffi.Ptr<u8>
     @c_symbol("kSecReturnData") fn sec_give() -> std.ffi.Ptr<u8>
+
+    // Who signed a program, whether it is still as they signed it, and what macOS would know it by.
+    fn code_self(flags: u32, out: u64) -> i32 = "SecCodeCopySelf"
+    fn code_of(host: Obj, which: Obj, flags: u32, out: u64) -> i32 = "SecCodeCopyGuestWithAttributes"
+    fn code_holds(code: Obj, flags: u32, asked: Obj) -> i32 = "SecCodeCheckValidity"
+    fn code_on_disk(code: Obj, flags: u32, out: u64) -> i32 = "SecCodeCopyStaticCode"
+    fn code_at(url: Obj, flags: u32, out: u64) -> i32 = "SecStaticCodeCreateWithPath"
+    fn code_holds_at(code: Obj, flags: u32, asked: Obj) -> i32 = "SecStaticCodeCheckValidity"
+    fn code_mark(code: Obj, flags: u32, out: u64) -> i32 = "SecCodeCopyDesignatedRequirement"
+    fn code_mark_text(mark: Obj, flags: u32, out: u64) -> i32 = "SecRequirementCopyString"
+    fn code_facts(code: Obj, flags: u32, out: u64) -> i32 = "SecCodeCopySigningInformation"
+    /// Which app an element is in, and whatever has the keyboard, in any app.
+    fn ax_pid(e: Obj, out: u64) -> i32 = "AXUIElementGetPid"
+    fn ax_all() -> Obj = "AXUIElementCreateSystemWide"
+    /// The number of the window that a click at a place would go to.
+    fn window_hit(o: Obj, s: Sel, move at: Point, below: i64) -> i64 = "objc_msgSend"
+    /// Has whoever owns this Mac show that it is them.
+    fn can_prove(o: Obj, s: Sel, how: i64, err: u64) -> bool = "objc_msgSend"
+    fn prove(o: Obj, s: Sel, how: i64, why: Obj, done: Obj) = "objc_msgSend"
+    /// Has a method called later, in these modes.
+    fn later(o: Obj, s: Sel, what: Sel, with: Obj, seconds: f64, modes: Obj) = "objc_msgSend"
 
     @c_symbol("kCIFormatRGBA8") fn rgba8_at() -> std.ffi.Ptr<u8>
     @c_symbol("_NSConcreteGlobalBlock") fn block_isa() -> std.ffi.Ptr<u8>
@@ -288,6 +319,7 @@ pub extern service C {
     @c_symbol("rolling_on_spoken") fn on_spoken_fn() -> std.ffi.CFn<fn(Obj, Sel, Obj, Obj) -> ()>
     @c_symbol("rolling_on_marks") fn on_marks_fn() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, Obj) -> ()>
     @c_symbol("rolling_on_end") fn on_end_fn() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>) -> ()>
+    @c_symbol("rolling_on_yes") fn on_yes_fn() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, bool, Obj) -> ()>
     @c_symbol("rolling_on_done") fn on_done_fn() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, Obj) -> ()>
 }
 
@@ -386,6 +418,15 @@ fn keep(o: Obj) -> Obj needs { C } { if o.raw == 0 { o } else { C.retain(o) } }
 pub fn on_value(block: std.ffi.Ptr<u8>, value: Obj, error: Obj) {
     provide { std.Unsafe, C } {
         poke<Obj>(block.raw() + VALUE, keep(value))
+        poke<Obj>(block.raw() + ERROR, keep(error))
+        let _ = C.sem_signal(peek<Obj>(block.raw() + READY))
+    }
+}
+
+@c_fn("rolling_on_yes")
+pub fn on_yes(block: std.ffi.Ptr<u8>, yes: bool, error: Obj) {
+    provide { std.Unsafe, C } {
+        poke<u64>(block.raw() + VALUE, if yes { 1 } else { 0 })
         poke<Obj>(block.raw() + ERROR, keep(error))
         let _ = C.sem_signal(peek<Obj>(block.raw() + READY))
     }
@@ -532,6 +573,10 @@ fn reply(function: u64) -> Reply needs { C, std.Unsafe } {
 pub fn Reply.value() -> Reply needs { C, std.Unsafe } { reply(C.on_value_fn().raw()) }
 /// For handlers taking `(error)`.
 pub fn Reply.done() -> Reply needs { C, std.Unsafe } { reply(C.on_done_fn().raw()) }
+/// For handlers taking `(yes, error)`. `Reply.agreed` has the answer.
+pub fn Reply.yes() -> Reply needs { C, std.Unsafe } { reply(C.on_yes_fn().raw()) }
+/// Whether the answer was yes. Only that is: nothing yet, or anything else, is no.
+pub fn Reply.agreed(r: Reply) -> bool needs { std.Unsafe } { peek<u64>(r.block.raw + VALUE) == 1 }
 /// For handlers taking nothing.
 pub fn Reply.end() -> Reply needs { C, std.Unsafe } { reply(C.on_end_fn().raw()) }
 
@@ -568,6 +613,15 @@ pub fn program_of(pid: i32) -> str needs { C } {
     let n = C.path_of(pid, mut b.items.slice_mut(0, 4096), 4096)
     if n <= 0 { return "" }
     std.text.from_utf8_slice(b[0..n.to_u64()]) ?? ""
+}
+
+/// The number of the program that started another, or 0 when that can't be told.
+pub fn parent_of(pid: i32) -> i32 needs { C, std.Unsafe } {
+    // PROC_PIDT_SHORTBSDINFO, which macOS also tells of programs that are somebody else's. Its second number is it.
+    let into = C.calloc(1, 64)
+    defer C.free(into)
+    if C.facts_of(pid, 13, 0, into, 64) != 64 { return 0 }
+    peek<u32>(into + 4).to_i32()
 }
 
 /// Bytes free where `folder` is.

@@ -123,8 +123,11 @@ fn centred(
 /// Saves a small still of each window as `FOLDER/ID`, for `rolling glimpses FOLDER WIDE TALL ID…`.
 /// The app window asks for them this way because a program that has taken stills keeps hold of
 /// macOS's recorder, and one it then starts to film gets no answer.
-pub fn glimpses(args: Vec<str>) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
-    if args.len() < 4 { return }
+pub fn glimpses(args: Vec<str>) needs {
+    rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Process, std.Unsafe
+} {
+    // They are of every window there is, so they are for the app window alone.
+    if args.len() < 4 || !rolling.allow.is_handed([rolling.allow.LOOKS.clone()]) { return }
     let wide = std.num.parse_u64(args[1]) ?? 0
     let tall = std.num.parse_u64(args[2]) ?? 0
     for i in 3..args.len() {

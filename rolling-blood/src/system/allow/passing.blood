@@ -1,0 +1,314 @@
+/// The one way to another app: whatever is to be seen, heard or worked through Rolling goes past here first.
+namespace rolling.allow
+
+@derive(Show)
+pub struct Refused { pub why: str }
+
+const CLEARED: str = "rolling.allow.cleared "
+
+fn clear(ids: Vec<str>) needs { rolling.mac.C } {
+    for id in ids { rolling.mac.put(memory(), "$CLEARED$id", rolling.mac.yes()) }
+}
+
+fn is_clear(id: str) -> bool needs { rolling.mac.C } {
+    rolling.mac.C.with(memory(), rolling.mac.C.sel(c"objectForKey:"), rolling.mac.string("$CLEARED$id")).raw != 0
+}
+
+/// Whether this program may use the app that runs as `pid`. Who that is gets looked at again each time.
+pub fn may_use(pid: i32) -> bool needs { rolling.mac.C, std.sys.Process, std.Unsafe } {
+    if !is_lending() { return true }
+    let .Some(a) = running(pid) else { return false }
+    is_clear(a.id)
+}
+
+/// Whether this program may film the whole screen, or take the Studio's small pictures.
+pub fn may(what: str) -> bool needs { rolling.mac.C, std.sys.Process, std.Unsafe } { !is_lending() || is_clear(what) }
+
+/// Whether agents were allowed an app, without asking anybody.
+pub fn is_known(b: Book, pid: i32) -> bool needs { rolling.mac.C, std.sys.Process, std.Unsafe } {
+    if !is_lending() { return true }
+    let .Some(a) = running(pid) else { return false }
+    !is_ourselves(a) && b.said_of(a, is_asker_of(a), rolling.mac.C.wall(0)) == .Yes
+}
+
+/// Whether an app is Rolling, which can do all that this is here to ask about.
+fn is_ourselves(a: App) -> bool needs { rolling.mac.C, std.sys.Process, std.Unsafe } {
+    let mine = ourselves()
+    a.bundle == "video.rolling.mac"
+        || !mine.mark.is_empty() && a.id == "signed ${mine.mark}"
+        || a.path == rolling.update.home()
+        || a.path == (std.sys.Process.self_path() ?? "")
+}
+
+/// Whether the Studio started this program and somebody there chose all of these. It is started a moment before that
+/// is written down.
+fn is_chosen(
+    ids: Vec<str>
+) -> bool needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    let boss = rolling.mac.program_of(rolling.mac.C.parent_pid())
+    if boss.is_empty() || boss != (std.sys.Process.self_path() ?? "") { return false }
+    let me = rolling.mac.C.my_pid().to_i64()
+    for _ in 0..30u64 {
+        if book().passes_for(me, ids, rolling.mac.C.wall(0)) {
+            // Good once: the number this program has goes to another in time.
+            let _ = change() { b, now => b.passed(me, now) }
+            return true
+        }
+        let _ = rolling.mac.C.usleep(100_000)
+    }
+    false
+}
+
+/// Whether the Studio started this program for these, or it has nothing of Rolling's to lend.
+pub fn is_handed(
+    ids: Vec<str>
+) -> bool needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    if !is_lending() { return true }
+    if !is_chosen(ids) { return false }
+    clear(ids)
+    true
+}
+
+/// Lets one program that the Studio started use what somebody chose there.
+pub fn hand(pid: i32, ids: Vec<str>) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Process, std.Unsafe } {
+    if !is_lending() || ids.is_empty() { return }
+    let _ = change() { b, now => b.passing(pid.to_i64(), ids, now) }
+}
+
+/// Takes back that agents may use an app.
+pub fn take_back(id: str) -> bool needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } {
+    change() { b, now => b.without(id, now) }
+}
+
+/// Allows every app from now on, but for those that are asked about each time, or no longer. Only the Studio does, once
+/// the owner has shown who they are: no command has a way here.
+pub fn open_up(every: bool) -> bool needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } {
+    change() { b, now => b.opened(every, now) }
+}
+
+/// Why an app can't be allowed ahead of being asked about, or nothing when it can.
+pub fn why_not(a: App) -> str needs { rolling.mac.C, std.sys.Process, std.Unsafe } {
+    if is_ourselves(a) { return "Rolling can't be allowed to control itself." }
+    if a.is_asking() { return "macOS asks you for permission with ${a.name}, so Rolling can never control it." }
+    if a.is_guarded() { return "Rolling asks about ${a.name} every time, so it can't be added." }
+    ""
+}
+
+/// What macOS says somebody confirms with Touch ID or their password. It puts "Rolling is trying to" before that.
+pub fn lasting(what: str) -> str { "get permission to $what from now on" }
+
+/// Allows these for good. As with every app, only the Studio does, once the owner has shown who they are.
+pub fn allow_always(apps: Vec<App>) -> bool needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } {
+    change() { b, now => b.adding(apps, now) }
+}
+
+/// The app that whoever runs this is part of, such as an agent's, if that can be told.
+fn asker() -> Option<App> needs { rolling.mac.C, std.Unsafe } {
+    let boss = rolling.mac.C.parent_pid()
+    if boss <= 1 { return .None }
+    let whose = rolling.mac.C.answers_for(boss)
+    running(if whose > 0 { whose } else { boss })
+}
+
+const ABOVE: str = "rolling.allow.above "
+
+/// Whether what runs this was started from that app, however many programs are in between. They are looked at once,
+/// as none can come in between later.
+fn is_asker_of(a: App) -> bool needs { rolling.mac.C, std.Unsafe } {
+    let has = rolling.mac.C.sel(c"objectForKey:")
+    if rolling.mac.C.with(memory(), has, rolling.mac.string(ABOVE)).raw == 0 {
+        rolling.mac.put(memory(), ABOVE, rolling.mac.yes())
+        let pid = rolling.mac.C.parent_pid()
+        for _ in 0..64u64 {
+            if pid <= 1 { break }
+            for one in [pid, rolling.mac.C.answers_for(pid)] {
+                if running(one) is .Some(by) { rolling.mac.put(memory(), "$ABOVE${by.id}", rolling.mac.yes()) }
+            }
+            pid = rolling.mac.parent_of(pid)
+        }
+    }
+    rolling.mac.C.with(memory(), has, rolling.mac.string("$ABOVE${a.id}")).raw != 0
+}
+
+fn mutter(line: str) needs { rolling.mac.C } {
+    let raw = std.bytes.of_str("$line\n")
+    let _ = rolling.mac.C.write_to(2, raw, raw.len())
+}
+
+/// What a question that is open says it is about.
+fn topic() -> str needs { std.sys.Env } { std.path.join(rolling.settings.home(), "asking") }
+
+/// What Rolling is asking about on the screen right now, for whoever wonders why a command stands still. Nothing when
+/// no question is open: what one that was cut short left behind doesn't count.
+pub fn asking_about() -> str needs { std.sys.Env, std.sys.Fs } {
+    try {
+        if !std.sys.Fs.exists(topic())? { return "" }
+        // Whoever asks holds this for as long as the question is up.
+        if std.sys.Fs.try_lock_path(std.path.join(rolling.settings.home(), "asking.lock"))? is .Some(l) {
+            l.release()
+            return ""
+        }
+        std.sys.Fs.read_text(topic())?
+    } catch { std.sys.IoError { .. } | std.Malformed { .. } => "" }
+}
+
+/// Waits for a turn to ask, so that two questions are never up at once.
+fn in_turn() -> Option<std.sys.Fs.Lock> needs { rolling.mac.C, std.sys.Env, std.sys.Fs } {
+    try {
+        std.sys.Fs.make_dir_all(rolling.settings.home())?
+        let file = std.path.join(rolling.settings.home(), "asking.lock")
+        let until = rolling.mac.C.now() + PATIENCE + PROOF.to_f64()
+        while rolling.mac.C.now() < until {
+            if std.sys.Fs.try_lock_path(file)? is .Some(l) { return .Some(l) }
+            let _ = rolling.mac.C.usleep(200_000)
+        }
+        .None
+    } catch { std.sys.IoError { .. } => .None }
+}
+
+/// Goes on only when agents may use all of these, and film the whole `screen` if that is asked for. Whatever nobody
+/// has answered about yet is asked about now, all of it in one question.
+pub fn pass(
+    apps: Vec<App>, screen: bool
+) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Process, std.Unsafe } fails { Refused } {
+    if !is_lending() { return }
+    let left: Vec<App> = []
+    for a in apps {
+        let there = false
+        for x in left { if x.id == a.id { there = true } }
+        if !there && !is_clear(a.id) { left.push(a.clone()) }
+    }
+    let whole = screen && !is_clear(SCREEN)
+    if left.is_empty() && !whole { return }
+    for a in left {
+        if a.is_asking() {
+            fail Refused {
+                why: "${a.name} is where macOS asks people something. Leave it to whoever is at the Mac to answer."
+            }
+        }
+    }
+    let ids = [a.id.clone() for a in left]
+    if whole { ids.push(SCREEN.clone()) }
+    if is_chosen(ids) {
+        clear(ids)
+        return
+    }
+    for a in left {
+        if is_ourselves(a) {
+            fail Refused { why: "Rolling can't be used through Rolling. Film it from its own window instead." }
+        }
+    }
+    if settled(mut left, whole)? && !whole { return }
+    if is_alone() {
+        fail Refused {
+            why: "Nobody can be asked whether Rolling may ${doing(left, whole)}: the screen is locked, or there is none. Try again once someone is at the Mac."
+        }
+    }
+    let .Some(turn) = in_turn() else {
+        fail Refused {
+            why: "Another question from Rolling is still open on the screen. Have it answered, then try again."
+        }
+    }
+    let done = try ask(mut left, whole)
+    turn.release()
+    done?
+}
+
+/// What it would do with these, in words.
+fn doing(apps: Vec<App>, screen: bool) -> str {
+    let all: Vec<str> = []
+    for a in apps { if !all.contains(a.name) { all.push(a.name.clone()) } }
+    deed(all, screen)
+}
+
+/// What it is about, for `rolling status`.
+fn called(apps: Vec<App>, screen: bool) -> str {
+    let all: Vec<str> = []
+    for a in apps { if !all.contains(a.name) { all.push(a.name.clone()) } }
+    if screen { all.push("the whole screen") }
+    listed(all)
+}
+
+/// Clears those there is a yes for, and leaves the others. Whether that was all of them. A no to the `whole` screen
+/// stands as one to an app does, and a yes to it never does.
+fn settled(mut left: Vec<App>, whole: bool) -> bool needs { rolling.mac.C, std.Unsafe } fails { Refused } {
+    let b = book()
+    let now = rolling.mac.C.wall(0)
+    if whole && b.standing(SCREEN, now) == .No { fail Refused { why: refusal(deed([], true)) } }
+    let open: Vec<App> = []
+    for a in left {
+        match b.said_of(a, is_asker_of(a), now) {
+            .Yes => clear([a.id.clone()])
+            .No => fail Refused { why: refusal(deed([a.name.clone()], false)) }
+            _ => open.push(a.clone())
+        }
+    }
+    left = open
+    left.is_empty()
+}
+
+fn refusal(what: str) -> str {
+    "Whoever is at this Mac said no when Rolling asked to $what. Leave it at that, and ask them before you try again. Rolling won't ask them again for five minutes."
+}
+
+fn ask(
+    mut left: Vec<App>, whole: bool
+) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } fails { Refused } {
+    // Another program may have asked the same while this one waited.
+    if settled(mut left, whole)? && !whole { return }
+    let what = doing(left, whole)
+    mutter("Rolling is asking on the screen whether it may $what. Waiting up to two minutes for the answer.")
+    std.sys.write_text(topic(), called(left, whole)) ?? ()
+    defer std.sys.Fs.remove(topic()) ?? ()
+    let q = worded(left, whole, if asker() is .Some(by) { by.name } else { "" }, is_provable())
+    let said = put_up(q, left)
+    if said == .Always {
+        mutter("They chose to always allow that. Waiting up to a minute for Touch ID or their password.")
+    }
+    if said == .Always && !is_owner(lasting(doing(left, false))) {
+        fail Refused {
+            why: "They didn't confirm with Touch ID or a password that Rolling may always $what, so it isn't allowed. Ask whoever is at the Mac before you try again."
+        }
+    }
+    match said {
+        .Nothing => fail Refused {
+            why: "Nobody answered whether Rolling may $what, and that counts as a no. Tell whoever is at the Mac that Rolling asks on the screen, then try again."
+        }
+        .No => {
+            for a in left { let _ = note(a, .No) }
+            if whole { let _ = note(App { id: SCREEN.clone(), name: "The whole screen", path: "" }, .No) }
+            fail Refused { why: refusal(what) }
+        }
+        _ => {
+            clear([a.id.clone() for a in left])
+            if whole { clear([SCREEN.clone()]) }
+            if said == .Once {
+                mutter("They let Rolling $what, this once.")
+                return
+            }
+            let good = true
+            for a in left { if !note(a, said) { good = false } }
+            mutter(
+                if !good {
+                    "They let Rolling $what, but the Keychain couldn't keep that, so Rolling will ask again next time."
+                } else if said == .Always {
+                    "They let Rolling $what until they take it back."
+                } else {
+                    "They let Rolling $what for an hour."
+                },
+            )
+        }
+    }
+}
+
+fn note(a: App, said: Said) -> bool needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.Unsafe } {
+    change() { b, now =>
+        b.with(
+            Answer {
+                id: a.id.clone(), name: a.name.clone(), no: said == .No, always: said == .Always
+                until: now + if said == .No { REST } else { HOUR }
+            },
+            now,
+        )
+    }
+}

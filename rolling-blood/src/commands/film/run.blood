@@ -326,6 +326,8 @@ pub fn run(
         return ""
     }
     can_begin(spot, limits.keep_free)?
+    rolling.direct.has_hands()?
+    rolling.direct.let_in(setup.apps, plan.sound_from, plan.kind is .Screen)?
 
     let ears = rolling.control.ears(watched)
     let turn = rolling.control.begin(std.text.join([a.called() for a in setup.apps], ", "), "", limits.max_length)?

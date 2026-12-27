@@ -95,6 +95,7 @@ fn tick(mut s: State) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.sys.Pr
         }
     }
     hear_back(mut s)
+    hear_proof(mut s)
     hear_updater(mut s)
     // Never in the middle of filming, or of making something.
     if !s.updated.is_empty() && s.job.is_none() && s.talk.is_none() && s.changer.is_none() {

@@ -27,6 +27,9 @@ enum Typing { Nothing, Take, Preset, Note, Fresh, Line(u64), Caption(u64), Title
 @derive(Copy, Eq)
 enum Staged { Nothing, Spot, Title(u64), Label(u64), Overlay(u64), Camera }
 
+/// What commands may do once the owner has shown who they are: use every app, or these.
+enum Wanted { Nothing, Every, Apps(Vec<rolling.allow.App>) }
+
 enum Msg {
     Tick
     Open(u64), Folder, Rename, Trash, Reveal
@@ -72,6 +75,8 @@ enum Msg {
     Sample
     /// Takes away a picture or a shader, a font or a preset that was added, and turns the settings to a page.
     Forget(str), DropFont(str), DropSaved(str), Page(u64)
+    /// Takes back that agents may use an app, allows every app or no longer does, and allows some that are chosen.
+    Disallow(str), Every(bool), AddApps
 }
 
 const NOBODY: u64 = 999999
@@ -217,6 +222,15 @@ struct State {
     again: bool = false
     /// Whether there is an ElevenLabs key, and whether its voices are in the list.
     eleven: bool = false
+    /// The apps agents may use, as they were at a time.
+    allowed: Vec<rolling.allow.Answer> = []
+    allowed_at: i64 = 0
+    /// Whether every app is, and macOS asking whose Mac this is before what is wanted is so.
+    every: bool = false
+    proof: Option<rolling.allow.Proof> = .None
+    wanted: Wanted = .Nothing
+    /// Whether macOS was just made to forget what it allowed older copies, and this one with them.
+    renewed: bool = false
     theirs: bool = false
     /// Something chosen on the timeline whose settings gave way to a page.
     aside: Pick = .Nothing

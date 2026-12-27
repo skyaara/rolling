@@ -106,10 +106,16 @@ pub fn status(
     let json = w.has("json")
     w.done()?
     let free = std.f64.max(0.0, rolling.mac.free(standing(home())))
+    let asking = rolling.allow.asking_about()
+    if !json && !asking.is_empty() {
+        out(
+            "Rolling is asking about $asking on the screen. A command is waiting for the answer.",
+        )
+    }
     let .Some(n) = rolling.control.now() else {
         out(
             if json {
-                "{\"filming\":false,\"free\":$free}"
+                "{\"filming\":false,\"asking\":${std.json.encode(asking)},\"free\":$free}"
             } else {
                 "Nothing is being filmed. ${size(free)} free for recordings."
             },
@@ -122,7 +128,7 @@ pub fn status(
     let left = if filming && n.limit > 0.0 { std.f64.max(0.0, n.limit - secs.to_f64()) } else { 0.0 }
     if json {
         out(
-            "{\"filming\":true,\"phase\":${std.json.encode(n.phase)},\"app\":${std.json.encode(n.app)},\"folder\":${std.json.encode(n.folder)},\"seconds\":$secs,\"limit\":${n.limit},\"left\":$left,\"percent\":${n.percent},\"bytes\":$bytes,\"free\":$free}",
+            "{\"filming\":true,\"phase\":${std.json.encode(n.phase)},\"app\":${std.json.encode(n.app)},\"folder\":${std.json.encode(n.folder)},\"seconds\":$secs,\"limit\":${n.limit},\"left\":$left,\"percent\":${n.percent},\"bytes\":$bytes,\"asking\":${std.json.encode(asking)},\"free\":$free}",
         )
         return
     }

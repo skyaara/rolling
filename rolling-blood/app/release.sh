@@ -31,7 +31,8 @@ codesign -d -r- "$app" 2>/dev/null | grep -q "anchor apple" || { echo "That app 
 who=$(codesign -dvv "$app" 2>&1 | sed -n 's/^Authority=//p' | head -1)
 
 # Signs FILE again with the time from Apple, which notarizing asks for.
-stamp() { codesign --force --options runtime --timestamp --sign "$who" "$1"; }
+# What macOS is to know the app by stays as bundle.sh wrote it.
+stamp() { codesign --force --options runtime --timestamp --preserve-metadata=requirements --sign "$who" "$1"; }
 # Has Apple check FILE, an app's zip or a disk image, and waits.
 notarize() {
   local said
@@ -44,6 +45,7 @@ notarize() {
 
 if [ "$notary" != skip ]; then
   stamp "$app"
+  codesign -d -r- "$app" 2>/dev/null | grep -q RollingAsks || { echo "That app isn't marked as one that asks, so older copies would share its permissions. Make it with bundle.sh." >&2; exit 1; }
   ditto -c -k --keepParent "$app" "$work/app.zip"
   echo "Apple is checking the app" >&2
   notarize "$work/app.zip"

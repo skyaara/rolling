@@ -9,12 +9,21 @@ fn sorts(kind: str) -> (Vec<str>, Vec<str>) {
         "sound" => (["public.audio"], [])
         "font" => (["public.font"], [])
         "script" => ([], ["js", "mjs", "ts"])
+        "app" => (["com.apple.application-bundle"], [])
         _ => ([], [kind.clone()])
     }
 }
 
 /// Asks for a file or folder: "folder", "picture", "media" for a picture or video, "sound", "script" or "wgsl". Empty when it's called off.
 pub fn choose(kind: str, start: str = "") -> str needs { rolling.mac.C, std.Unsafe } {
+    let all = asked_for(kind, start, false)
+    if all.is_empty() { "" } else { all[0].clone() }
+}
+
+/// Asks for apps, as many as are wanted. None when it's called off.
+pub fn choose_apps() -> Vec<str> needs { rolling.mac.C, std.Unsafe } { asked_for("app", "/Applications", true) }
+
+fn asked_for(kind: str, start: str, many: bool) -> Vec<str> needs { rolling.mac.C, std.Unsafe } {
     let pool = rolling.mac.C.pool_push()
     defer rolling.mac.C.pool_pop(pool)
     let panel = rolling.mac.C.get(rolling.mac.C.class(c"NSOpenPanel"), rolling.mac.C.sel(c"openPanel"))
@@ -23,9 +32,6 @@ pub fn choose(kind: str, start: str = "") -> str needs { rolling.mac.C, std.Unsa
         rolling.mac.C.set_bool(panel, rolling.mac.C.sel(c"setCanChooseFiles:"), false)
         rolling.mac.C.set_bool(panel, rolling.mac.C.sel(c"setCanCreateDirectories:"), true)
         let _ = rolling.mac.C.with(panel, rolling.mac.C.sel(c"setPrompt:"), rolling.mac.string("Choose"))
-        if !start.is_empty() {
-            let _ = rolling.mac.C.with(panel, rolling.mac.C.sel(c"setDirectoryURL:"), rolling.mac.file_url(start))
-        }
     } else {
         let types = rolling.mac.C.class(c"UTType")
         let all = rolling.mac.C.get(rolling.mac.C.class(c"NSMutableArray"), rolling.mac.C.sel(c"array"))
@@ -42,9 +48,17 @@ pub fn choose(kind: str, start: str = "") -> str needs { rolling.mac.C, std.Unsa
             let _ = rolling.mac.C.with(panel, rolling.mac.C.sel(c"setAllowedContentTypes:"), all)
         }
     }
+    if !start.is_empty() {
+        let _ = rolling.mac.C.with(panel, rolling.mac.C.sel(c"setDirectoryURL:"), rolling.mac.file_url(start))
+    }
+    rolling.mac.C.set_bool(panel, rolling.mac.C.sel(c"setAllowsMultipleSelection:"), many)
     // NSModalResponseOK
-    if rolling.mac.C.get_i64(panel, rolling.mac.C.sel(c"runModal")) != 1 { return "" }
-    rolling.mac.text(rolling.mac.C.get(rolling.mac.C.get(panel, rolling.mac.C.sel(c"URL")), rolling.mac.C.sel(c"path")))
+    if rolling.mac.C.get_i64(panel, rolling.mac.C.sel(c"runModal")) != 1 { return [] }
+    let picked = rolling.mac.C.get(panel, rolling.mac.C.sel(c"URLs"))
+    [
+        rolling.mac.text(rolling.mac.C.get(rolling.mac.item(picked, i), rolling.mac.C.sel(c"path")))
+        for i in 0..rolling.mac.count(picked)
+    ]
 }
 
 /// Asks for something nobody should see, such as a key. What is typed shows as dots, and never goes
