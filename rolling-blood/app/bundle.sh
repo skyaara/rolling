@@ -45,7 +45,8 @@ cp "$here/Credits.html" "$made/Contents/Resources/Credits.html"
 cp "$root/packages/psychoscript/LICENSE" "$made/Contents/Resources/Psychoscript LICENSE.txt"
 
 # So does Blood, whose library and tables are part of the program.
-blood=$(dirname "$(readlink -f "$(command -v blood)")")
+pinned=$(sed -n 's/^ *toolchain: "\(.*\)"$/\1/p' "$root/../workspace.blood")
+blood="$HOME/.blood/toolchains/v$pinned"
 cp "$blood/LICENSE" "$made/Contents/Resources/Blood LICENSE.txt"
 cp "$blood/THIRD-PARTY-NOTICES.md" "$made/Contents/Resources/Blood THIRD-PARTY-NOTICES.txt"
 cp "$blood/UNICODE-LICENSE.txt" "$made/Contents/Resources/Unicode LICENSE.txt"

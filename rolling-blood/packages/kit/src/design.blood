@@ -171,22 +171,22 @@ pub fn over(c: u64) -> u64 { if is_light(c) { PIT } else { WHITE } }
 
 // How things move. Most answer at once and settle without a wobble. Only what is flipped or
 // arrives has a little life in it.
-fn soft(seconds: f32) -> ui.motion.Spring { ui.motion.Spring { duration: seconds, bounce: 0.0 } }
-fn lively(seconds: f32, bounce: f32) -> ui.motion.Spring { ui.motion.Spring { duration: seconds, bounce } }
+fn soft(seconds: f32) -> motion.Spring { motion.Spring { duration: seconds, bounce: 0.0 } }
+fn lively(seconds: f32, bounce: f32) -> motion.Spring { motion.Spring { duration: seconds, bounce } }
 /// Something held under the pointer, or a number that changed.
-pub fn follow() -> ui.motion.Token { ui.motion.Token { enter: soft(0.13), exit: soft(0.13) } }
+pub fn follow() -> motion.Token { motion.Token { enter: soft(0.13), exit: soft(0.13) } }
 /// Lighting up under the pointer: quick to come, slower to go.
-pub fn touch() -> ui.motion.Token { ui.motion.Token { enter: soft(0.12), exit: soft(0.28) } }
-pub fn flip() -> ui.motion.Token { ui.motion.Token { enter: lively(0.32, 0.24), exit: lively(0.32, 0.24) } }
+pub fn touch() -> motion.Token { motion.Token { enter: soft(0.12), exit: soft(0.28) } }
+pub fn flip() -> motion.Token { motion.Token { enter: lively(0.32, 0.24), exit: lively(0.32, 0.24) } }
 /// A menu: there at once, and gone as fast.
-pub fn pop() -> ui.motion.Token { ui.motion.Token { enter: soft(0.16), exit: soft(0.1) } }
+pub fn pop() -> motion.Token { motion.Token { enter: soft(0.16), exit: soft(0.1) } }
 /// A card: arrives with a little spring, leaves quickly.
-pub fn arrive() -> ui.motion.Token { ui.motion.Token { enter: lively(0.34, 0.2), exit: soft(0.18) } }
+pub fn arrive() -> motion.Token { motion.Token { enter: lively(0.34, 0.2), exit: soft(0.18) } }
 /// Panels and anything large.
-pub fn slide() -> ui.motion.Token { ui.motion.Token { enter: soft(0.4), exit: soft(0.34) } }
+pub fn slide() -> motion.Token { motion.Token { enter: soft(0.4), exit: soft(0.34) } }
 // A highlight's leading edge goes first and the other catches up, so it stretches as it travels.
-fn right_edge() -> ui.motion.Token { ui.motion.Token { enter: soft(0.2), exit: lively(0.36, 0.14) } }
-fn left_edge() -> ui.motion.Token { ui.motion.Token { enter: lively(0.36, 0.14), exit: soft(0.2) } }
+fn right_edge() -> motion.Token { motion.Token { enter: soft(0.2), exit: lively(0.36, 0.14) } }
+fn left_edge() -> motion.Token { motion.Token { enter: lively(0.36, 0.14), exit: soft(0.2) } }
 /// A picture that has loaded, or a symbol that takes another's place.
 pub fn appear() -> ui.Transition { .Curve(soft(0.25)) }
 

@@ -56,16 +56,16 @@ fn told(mut v: ui.View<Msg>, key: str, text: str, size: f32, w: f32, rgb: u64) {
 }
 
 /// What comes in later is a little slower, so a screen arrives from the top down.
-fn coming(after: f32) -> ui.Transition { .Curve(ui.motion.Spring { duration: 0.42 + after, bounce: 0.0 }) }
+fn coming(after: f32) -> ui.Transition { .Curve(motion.Spring { duration: 0.42 + after, bounce: 0.0 }) }
 
 fn hello(s: State, mut v: ui.View<Msg>) {
     v.stack("hello", ui.Box {
         h: .Fill, style: v.style(ui.Style { bg: .Some(kit.ink(kit.PIT)), clip_children: true })
     }) { mut v =>
         let seen = ui.clamp01(
-            v.spring("opening", if s.picture.raw != 0 { 1.0 } else { 0.0 }, ui.motion.Token {
-                enter: ui.motion.Spring { duration: 0.9, bounce: 0.0 }
-                exit: ui.motion.Spring { duration: 0.2, bounce: 0.0 }
+            v.spring("opening", if s.picture.raw != 0 { 1.0 } else { 0.0 }, motion.Token {
+                enter: motion.Spring { duration: 0.9, bounce: 0.0 }
+                exit: motion.Spring { duration: 0.2, bounce: 0.0 }
             }),
         )
         if s.picture.raw != 0 {

@@ -182,7 +182,7 @@ fn digits(mut v: ui.View<Msg>, text: str) {
                     font: ui.Font.aligned(
                         kit.DISPLAY, ui.FACE_LIGHT, .Center
                     ), color: .Some(kit.ink(kit.INK)), fade_enter: true, enter_dy: 14.0
-                    transition: .Curve(ui.motion.Spring { duration: 0.34, bounce: 0.1 })
+                    transition: .Curve(motion.Spring { duration: 0.34, bounce: 0.1 })
                 }))
             }
         }
