@@ -144,13 +144,14 @@ test "it can be dragged right after it has played, and played again right after 
             let shown: u64 = 0
             loop {
                 let went = rolling.mac.C.now() - begun
-                // On a busy Mac the first ones can take longer.
+                // On a busy Mac the first ones can take longer. It goes over the same again until then, as nothing
+                // more is shown once the needle stands still.
                 if went > 2.0 && shown > 2 { break }
                 assert went < 20.0
                 p.at = if playing {
-                    46.0 + std.f64.min(went, 6.0)
+                    46.0 + went - std.f64.floor(went / 6.0) * 6.0
                 } else {
-                    6.0 + (leg * 10).to_f64() + std.f64.min(went, 2.0) * 12.0
+                    6.0 + (leg * 10).to_f64() + (went - std.f64.floor(went / 2.0) * 2.0) * 12.0
                 }
                 if playing { p.look_ahead() }
                 if p.is_behind() && p.is_ready() {
@@ -164,6 +165,45 @@ test "it can be dragged right after it has played, and played again right after 
             }
         }
         for b in all { rolling.mac.C.cf_release(b) }
+        p.close()
+    }
+}
+
+extern service Slow { @c_symbol("rolling_read_slowly") fn on_slow_fn() -> std.ffi.CFn<fn(u64) -> ()> }
+
+/// Takes as long to start reading as on a Mac that is very busy.
+@c_fn("rolling_read_slowly")
+fn on_slow(at: u64) {
+    provide { rolling.mac.C } { let _ = rolling.mac.C.usleep(2_000_000) }
+    rolling.reel.on_read(at)
+}
+
+test "it is seen to play where a reader starts too slowly to keep up with it" {
+    provide { std.sys.Host, rolling.mac.C, Slow, std.Unsafe } {
+        let p = open("app/sample.take")?
+        p.read_behind(Slow.on_slow_fn().raw())
+        p.silent = true
+        p.dress(rolling.take.look("app/sample.take"), 640, 360)
+        let b = rolling.scene.new_buffer(640, 360)
+        p.at = 10.0
+        p.play()
+        let begun = rolling.mac.C.now()
+        let shown: u64 = 0
+        while shown < 3 {
+            let went = rolling.mac.C.now() - begun
+            // Two that come too late, and what a busy Mac adds to that.
+            assert went < 20.0
+            p.at = 10.0 + went
+            if p.is_behind() && p.is_ready() {
+                if p.start(b)? is .Some(j) {
+                    while !j.is_done() { let _ = rolling.mac.C.usleep(500) }
+                    j.close()
+                    shown += 1
+                }
+            }
+            let _ = rolling.mac.C.usleep(3000)
+        }
+        rolling.mac.C.cf_release(b)
         p.close()
     }
 }
