@@ -1,7 +1,7 @@
 /// The command line.
 namespace rolling
 
-pub const VERSION: str = "2.0.0"
+pub const VERSION: str = "2.0.1"
 
 pub fn main() -> u8 {
     provide {
