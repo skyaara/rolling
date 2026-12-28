@@ -183,15 +183,18 @@ fn hello_fly(mut s: State) -> bool {
 /// As its settings go.
 fn hundredths(x: f32) -> f64 { std.f64.round(x.to_f64() * 100.0) / 100.0 }
 
-/// How wide the words under the name are.
+/// How wide the words under the name are. They start where the clips do, but may go on past them, or in a low window
+/// they would need a line more than there is room for.
 const HELLO_LONG: f32 = 590.0
+fn hello_long(w: f32, h: f32) -> f32 { std.f32.min(HELLO_LONG, w - hello_side(AT_HELLO, w, h) - hello_brim(w)) }
 /// How far to the side the blood keeps and how large it is, so that it is clear of the name and the
 /// line under it. The less room there is beside them, the smaller it is.
 fn hello_blood(w: f32, h: f32) -> (f64, f64) {
     let small = std.f32.max(1.0, std.f32.min(w, h))
     let edge = w / small / 2.0
     let words = (hello_side(AT_HELLO, w, h) + std.f32.max(HELLO_LONG, hello_type(AT_HELLO, h) * 3.42)) / small - edge
-    let size = std.f32.clamp((edge - words) * 1.6, 0.6, 1.2)
+    // It can't be further aside than 1, so where the words end far to the right it has to be smaller as well.
+    let size = std.f32.clamp(std.f32.min((edge - words) * 1.6, (1.0 - words) / 0.52), 0.6, 1.2)
     (hundredths(std.f32.clamp(words + size * 0.52, 0.42, 1.0)), hundredths(size))
 }
 

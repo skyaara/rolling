@@ -131,6 +131,22 @@ test "the lamp flickers only at first, never more than three times in a second, 
     assert rolling.shade.lit(rolling.look.Look {}, 0.0) == 1.0
 }
 
+test "the words under the name have room and the blood keeps clear of them, however large the window" {
+    for w in 72..260u64 {
+        for h in 52..160u64 {
+            let (wide, high) = (w.to_f32() * 10.0, h.to_f32() * 10.0)
+            let long = hello_long(wide, high)
+            // OpenMono is six tenths as wide as it is tall, and there is room for one line and two.
+            assert lines(HELLO_LINE, std.f32.floor(long / (0.6 * HELLO_LEAD)).to_u64()).len() == 1
+            assert lines(HELLO_MORE, std.f32.floor(long / (0.6 * HELLO_BODY)).to_u64()).len() <= 2
+            let small = std.f32.min(wide, high)
+            let (aside, size) = hello_blood(wide, high)
+            let starts = wide / 2.0 + (aside - size * 0.52).to_f32() * small
+            assert starts > hello_side(AT_HELLO, wide, high) + long - small * 0.012
+        }
+    }
+}
+
 test "what is said of a clip fits at its foot, however large the window" {
     // OpenMono is six tenths as wide as it is tall.
     let wide: f32 = 0.6

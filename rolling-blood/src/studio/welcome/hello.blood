@@ -122,7 +122,11 @@ fn hello_page(s: State, mut v: ui.View<Msg>) {
             blocks_input: false
             opacity: clear
             pad: ui.Insets {
-                left: side, top: hello_top(step, s.w, s.h), right: side, bottom: HELLO_FOOT
+                left: side, top: hello_top(step, s.w, s.h), right: if step == AT_HELLO {
+                    hello_brim(s.w)
+                } else {
+                    side
+                }, bottom: HELLO_FOOT
             }
         })
     }) { mut v =>
@@ -139,7 +143,7 @@ fn hello_page(s: State, mut v: ui.View<Msg>) {
         if step == AT_HELLO {
             // While it fades in it is cut at its own edges, so there has to be room for a tail.
             v.spacer("under name", .Fill, .Fixed(20.0))
-            let wide = std.f32.min(HELLO_LONG, s.w - side * 2.0)
+            let wide = hello_long(s.w, s.h)
             v.col("say", ui.Box {
                 w: .Fixed(wide)
                 h: .Fixed(HELLO_SAYS)
