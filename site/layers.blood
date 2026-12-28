@@ -217,7 +217,7 @@ fn eyed(mut s: Page, now: f64, w: f32, h: f32, told: [f32], mut out: [f32]) -> b
         for i in 0..CLIPS.len() + 3 { out[VIEWED + (if i < 10 { CARDS + i * 4 } else { SPARE + (i - 10) * 4 }) + 3] = 0.0 }
         out[bare + BUTTONS + 1] = 0.0 - AWAY_
     }
-    if !m.has[METAL] { for i in 0..16 { out[bare + POOLS + i * 4] = 60.0; out[bare + POOLS + 96 + i] = 0.0 }; out[bare + SPARE + 11] = 0.0 }
+    if !m.has[METAL] { for i in 0..16 { out[bare + POOLS + i * 4] = 60.0; out[bare + POOLS + 96 + i] = 0.0 }; out[bare + SPARE + 15] = 0.0 }
     if !m.has[HEADING] { for i in 0..3 { out[bare + LEVELS + i * 4] = 0.0 - AWAY_ }; out[bare + 11] = 0.0 }
     let drawn: [f32; 16] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
     let of_all: [f32; 6] = [m.shown, m.street, m.studio, m.bulb, std.f32.round(m.letters * 10.0), m.to[2]]

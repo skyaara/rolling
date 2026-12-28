@@ -33,7 +33,7 @@ struct Able { name: str, what: str, brief: str, x: f64, y: f64, w: f64, h: f64 =
 
 /// The first row is for the first screen and the others for the second, with room between so that the
 /// two are never in view together.
-const ABLE: [Able; 8] = [
+const ABLE: [Able; 9] = [
     Able {
         name: "Agent-first CLI"
         what: "Edit one thing or a whole batch in a script, read the timeline as JSON, and check it on a sheet of frames."
@@ -91,12 +91,20 @@ const ABLE: [Able; 8] = [
         w: 354.0
     }
     Able {
-        name: "Scripts in Psychoscript"
-        what: "Loops, functions and variables of your own, in a script that can click, type and read what is on screen."
-        brief: "Your own loops and functions"
+        name: "Psychoscript"
+        what: "Scripts that loop, read, click and type for you."
+        brief: "Your own loops"
         x: 756.0
         y: 1108.0
-        w: 732.0
+        w: 354.0
+    }
+    Able {
+        name: "App permissions"
+        what: "Rolling asks before an agent uses an app."
+        brief: "Rolling asks first"
+        x: 1134.0
+        y: 1108.0
+        w: 354.0
     }
 ]
 /// How many of them are on the first screen.

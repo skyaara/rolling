@@ -6,7 +6,7 @@ import { load, renderer } from './ui/render.js'
 import { semantics, ensureOverlayCanvases, ensureHostStyle } from './ui/host.js'
 import { liquid } from './liquid.js'
 
-const SCROLLED = 100, TOOK = 101, TOLD = 1052, TUBE = 12
+const SCROLLED = 100, TOOK = 101, TOLD = 1056, TUBE = 12
 // The pictures by their numbers, after the clips: the icon twice, and then these, past them an arrow each, and
 // then the dots under each link that leads to another site.
 const SIGN = 19, ICON = 20, MARKS = ['claude', 'codex', 'opencode', 'grok', 'cursor', 'github', 'x']

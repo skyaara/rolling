@@ -27,7 +27,7 @@ const vec3 DARK = vec3(0.0353, 0.0275, 0.0314);
 const vec3 RED = vec3(0.8471, 0.0627, 0.1686);
 const vec3 SHINE = vec3(1.0, 0.8314, 0.4784);
 
-layout(std140) uniform Told { vec4 _group_0_binding_0_fs[263]; };
+layout(std140) uniform Told { vec4 _group_0_binding_0_fs[264]; };
 
 uniform highp sampler2D mould;
 
@@ -198,7 +198,7 @@ vec3 pools(vec2 p_3) {
             }
         }
     }
-    vec4 _e178 = card_at(12);
+    vec4 _e178 = card_at(13);
     if ((_e178.w > 0.0)) {
         float _e185 = _group_0_binding_0_fs[0].x;
         float _e189 = _group_0_binding_0_fs[0].y;
@@ -1575,7 +1575,7 @@ float under_cards(vec2 p_42, vec2 from) {
         }
         loop_init_11 = false;
         int _e6 = i_24;
-        if ((_e6 < 12)) {
+        if ((_e6 < 13)) {
         } else {
             break;
         }
@@ -1795,7 +1795,7 @@ vec4 all_on(int card_1, vec2 px_5, vec3 edge_2, vec3 face) {
     vec4 c_11 = vec4(0.0);
     float _e7 = _group_0_binding_0_fs[1].z;
     vec2 p_46 = (px_5 / vec2(_e7));
-    if ((card_1 < 12)) {
+    if ((card_1 < 13)) {
         vec3 _e15 = on_line(p_46, edge_2);
         vec4 _e17 = laid(px_5, (face + _e15));
         c_11 = _e17;
@@ -1808,7 +1808,7 @@ vec4 all_on(int card_1, vec2 px_5, vec3 edge_2, vec3 face) {
 vec3 edge_of(int card_2, vec2 px_6) {
     float _e5 = _group_0_binding_0_fs[1].z;
     vec4 _e8 = card_at(card_2);
-    vec3 _e14 = in_box((px_6 / vec2(_e5)), _e8, ((card_2 < 12) ? 10.0 : 8.0));
+    vec3 _e14 = in_box((px_6 / vec2(_e5)), _e8, ((card_2 < 13) ? 10.0 : 8.0));
     return _e14;
 }
 
@@ -1829,7 +1829,7 @@ void main() {
         }
         loop_init_15 = false;
         int _e23 = i_2;
-        if ((_e23 < 12)) {
+        if ((_e23 < 13)) {
         } else {
             break;
         }

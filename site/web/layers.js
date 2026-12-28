@@ -7,7 +7,7 @@ import { openWindow } from './ui/window.js'
 import { load, renderer } from './ui/render.js'
 import { semantics, ensureOverlayCanvases, ensureHostStyle } from './ui/host.js'
 
-const WIDE = 1280, TALL = 800, SKIN = 1.5, TOLD = 1052, VIEWED = 76, CARDS = 44, MORE = 1036, LOOSE = 1272, ALL = VIEWED + TOLD * 2
+const WIDE = 1280, TALL = 800, SKIN = 1.5, TOLD = 1056, VIEWED = 76, CARDS = 44, MORE = 1036, LOOSE = 1272, ALL = VIEWED + TOLD * 2
 // The keys that move a slider, as Blood numbers them.
 const KEYS = { ArrowUp: 0xF700, ArrowDown: 0xF701, ArrowLeft: 0xF702, ArrowRight: 0xF703, Home: 0xF729, End: 0xF72B }
 const make = (kind, id, inside) => { const made = Object.assign(document.createElement(kind), { id }); inside.append(made); return made }
@@ -179,7 +179,7 @@ async function take({ blood }) {
     // Card by card, as on the site.
     const p = run.beginRenderPass({ colorAttachments: [{ view: pictures.gleam.createView(), loadOp: 'clear', storeOp: 'store' }] })
     p.setPipeline(shines); p.setBindGroup(0, groups.shines)
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 13; i++) {
       const [x, y, wide, tall] = all.subarray(VIEWED + (i < 10 ? CARDS + i * 4 : MORE + (i - 10) * 4))
       const left = Math.max(0, Math.floor(x * SKIN)), top = Math.max(0, Math.floor(y * SKIN)), right = Math.min(w, Math.ceil((x + wide) * SKIN)), foot = Math.min(h, Math.ceil((y + tall) * SKIN))
       if (tall <= 0 || right <= left || foot <= top) continue

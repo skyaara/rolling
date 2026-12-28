@@ -4,6 +4,18 @@ namespace rolling.studio
 
 /// How far everything is from the window's sides and its foot, and how tall the row of buttons is.
 fn hello_brim(w: f32) -> f32 { if w < 1200.0 { 40.0 } else { 72.0 } }
+/// The same at a screen, where its clips may be narrower than the window has room for, as they are never taller than
+/// fits. There is then as much on one side as on the other, and everything on it keeps to the clips' own edges.
+fn hello_side(step: u64, w: f32, h: f32) -> f32 {
+    let across = if step == AT_HELLO {
+        hello_row(w, h) * (ABLE_W / ABLE[0].h).to_f32()
+    } else if step == AT_ABLE {
+        hello_grid(w, h) * (ABLE_W / ABLE_REST).to_f32()
+    } else {
+        w
+    }
+    std.f32.max(hello_brim(w), std.f32.round((w - across) / 2.0))
+}
 const HELLO_FOOT: f32 = 16.0
 const HELLO_ROW: f32 = 40.0
 
@@ -71,7 +83,7 @@ fn hello_natural(s: State) -> f64 {
 fn hello_stand(s: State, step: u64) -> rolling.space.Pose {
     let w = std.f64.max(1.0, s.w.to_f64())
     let h = std.f64.max(1.0, s.h.to_f64())
-    let brim = hello_brim(s.w).to_f64()
+    let side = hello_side(if step == AT_HELLO { AT_HELLO } else { AT_ABLE }, s.w, s.h).to_f64()
     let (top, across) = if step == AT_HELLO {
         let row = hello_row(s.w, s.h)
         (
@@ -86,7 +98,7 @@ fn hello_stand(s: State, step: u64) -> rolling.space.Pose {
     }
     // The camera counts up from the middle.
     let y = 0.5 - (top.to_f64() + across * ABLE_H / ABLE_W / 2.0) / h
-    rolling.space.Pose { x: (brim + across / 2.0) / w - 0.5, y, size: across / hello_natural(s), lens: 35.0 }
+    rolling.space.Pose { x: (side + across / 2.0) / w - 0.5, y, size: across / hello_natural(s), lens: 35.0 }
 }
 
 /// Where they are on the way from one screen to the next.
@@ -117,7 +129,7 @@ fn hello_pair(w: f32) -> (f32, f32) {
     let wide = w - hello_brim(w) * 2.0
     if wide < PAIR { return (0.0, wide) }
     let gap = std.f32.round(wide * (ABLE_GAP / ABLE_W).to_f32())
-    (gap, std.f32.min(760.0, (wide - gap) / 2.0))
+    (gap, (wide - gap) / 2.0)
 }
 
 /// How tall the cards of the last screen are.
@@ -171,15 +183,18 @@ fn hello_fly(mut s: State) -> bool {
 /// As its settings go.
 fn hundredths(x: f32) -> f64 { std.f64.round(x.to_f64() * 100.0) / 100.0 }
 
-/// How wide the words under the name are.
+/// How wide the words under the name are. They start where the clips do, but may go on past them, or in a low window
+/// they would need a line more than there is room for.
 const HELLO_LONG: f32 = 590.0
+fn hello_long(w: f32, h: f32) -> f32 { std.f32.min(HELLO_LONG, w - hello_side(AT_HELLO, w, h) - hello_brim(w)) }
 /// How far to the side the blood keeps and how large it is, so that it is clear of the name and the
 /// line under it. The less room there is beside them, the smaller it is.
 fn hello_blood(w: f32, h: f32) -> (f64, f64) {
     let small = std.f32.max(1.0, std.f32.min(w, h))
     let edge = w / small / 2.0
-    let words = (hello_brim(w) + std.f32.max(HELLO_LONG, hello_type(AT_HELLO, h) * 3.42)) / small - edge
-    let size = std.f32.clamp((edge - words) * 1.6, 0.6, 1.2)
+    let words = (hello_side(AT_HELLO, w, h) + std.f32.max(HELLO_LONG, hello_type(AT_HELLO, h) * 3.42)) / small - edge
+    // It can't be further aside than 1, so where the words end far to the right it has to be smaller as well.
+    let size = std.f32.clamp(std.f32.min((edge - words) * 1.6, (1.0 - words) / 0.52), 0.6, 1.2)
     (hundredths(std.f32.clamp(words + size * 0.52, 0.42, 1.0)), hundredths(size))
 }
 
@@ -218,7 +233,7 @@ fn hello_edit(s: State) -> rolling.edit.Edit {
     let arrives = s.hello.fresh && !s.hello.still
     e.titles.push(rolling.edit.Title {
         start: if arrives { s.hello.since } else { 0.0 }, end: 1000.0, text: PAGES[step].0.clone()
-        x: hello_brim(s.w).to_f64() / s.w.to_f64(), hold: .Left, side: .Left, y: (
+        x: hello_side(step, s.w, s.h).to_f64() / s.w.to_f64(), hold: .Left, side: .Left, y: (
             hello_top(step, s.w, s.h).to_f64() + tall * 0.5
         ) / s.h.to_f64()
         size: tall / small, font: HEADING, weight: 2, color: kit.ACCENT

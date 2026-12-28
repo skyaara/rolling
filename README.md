@@ -35,6 +35,12 @@ type('Hello')
 say('That is a note.')
 ```
 
+## You choose the apps
+
+The first time a command or an agent uses an app, Rolling asks you on the screen whether it may record and control
+it: for an hour, always, or not at all. It asks about the whole screen, System Settings and password managers every time.
+Settings > App access in the Studio shows what you allowed, and is where you take it back.
+
 ## What is here
 
 | Folder | What is in it |

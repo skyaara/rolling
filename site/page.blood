@@ -72,7 +72,7 @@ const LINE: str = "An agent-first CLI for producing Mac app videos."
 const MORE: str = "Record multiple real app windows in real time with HiDPI support, then cut, zoom and add titles, narration and music from the same command line, without recording again."
 
 /// The clips: what each shows, and a few words on it. They are the welcome's own, from its recording.
-const CLIPS: [(str, str); 9] = [
+const CLIPS: [(str, str); 10] = [
     ("Agent-first CLI", "Record, edit and review an entire video from the terminal, with a whole batch of edits in one script and a timeline your agent can read back as JSON.")
     ("Studio", "Edit the same timeline by hand, and watch the changes your agent makes appear as it works. You can open it here in your browser and try it on a sample recording.")
     ("Zoom on every click", "The camera moves in on each click, and can follow an element as it moves across the window.")
@@ -81,14 +81,16 @@ const CLIPS: [(str, str); 9] = [
     ("Animated titles", "Titles can melt, type or slam into place, either as a whole or one letter at a time.")
     ("Custom backgrounds", "Set the window against one of ten animated shaders, a picture or a plain colour, or write your own in WGSL.")
     ("Custom cuts", "Join clips with a whip, a dive, a burn or a pour of liquid metal, or write a cut of your own in WGSL.")
-    ("Scripts in Psychoscript", "Click, type and narrate your way through an app with a script that can read what is on screen and follows the same steps on every take.")
+    ("Psychoscript", "Click, type and narrate your way through an app, with a script that does the same on every take.")
+    ("App permissions", "Rolling asks before a command or an agent uses an app. Allow it for an hour, always, or not at all.")
 ]
-/// The last of them, which is a wide one.
-const LAST: u64 = CLIPS.len() - 1
-/// Which of the browser's clips each plays. They are numbered as they were made, and the feedback came last.
-fn reel(i: u64) -> u32 { if i < 3 { i.to_u32() } else if i == 3 { 8 } else { i.to_u32() - 1 } }
+/// The one about the scripts, whose name leads to their language.
+const SCRIPTS: u64 = 8
+/// Which of the browser's clips each plays. They are numbered as they were made: 8 is the feedback, and there is no 7,
+/// which was a wide one of the scripts that browsers may still have.
+fn reel(i: u64) -> u32 { if i < 3 { i.to_u32() } else if i == 3 { 8 } else if i < SCRIPTS { i.to_u32() - 1 } else { i.to_u32() + 1 } }
 /// How wide each is against its height, without the room for words at its foot.
-fn shape(i: u64) -> f32 { if i <= 1 || i == LAST { 732.0 / 280.0 } else { 354.0 / 280.0 } }
+fn shape(i: u64) -> f32 { if i <= 1 { 732.0 / 280.0 } else { 354.0 / 280.0 } }
 
 /// The agents that look where the skill is put, by their makers' own pages.
 pub const AGENTS: [str; 6] = ["Claude", "Codex", "OpenCode", "Grok Build", "Cursor", "Any other agent"]
@@ -184,28 +186,24 @@ pub fn plan(w: f32, h: f32) -> Plan {
         }
         y -= gap
     } else if w < 1100.0 {
-        // Three pairs and a wide one.
+        // Four pairs.
         for i in 2..CLIPS.len() {
-            let own = if i == LAST { wide } else { pair }
-            let t = own / shape(i) + (if i == LAST { foot(i, own) } else { std.f32.max(foot(i / 2 * 2, own), foot(i / 2 * 2 + 1, own)) })
-            clips.push(Spot { x: if i % 2 == 0 { brim } else { brim + pair + gap }, y, w: own, h: t })
-            if i == LAST || i % 2 == 1 { y += t + gap }
+            let t = pair / shape(i) + std.f32.max(foot(i / 2 * 2, pair), foot(i / 2 * 2 + 1, pair))
+            clips.push(Spot { x: if i % 2 == 0 { brim } else { brim + pair + gap }, y, w: pair, h: t })
+            if i % 2 == 1 { y += t + gap }
         }
         y -= gap
     } else {
-        // Four narrow ones, and then two and a wide one.
+        // Two rows of four.
         let narrow = (wide - gap * 3.0) / 4.0
-        let long = narrow * 2.0 + gap
-        let x = brim
-        let words: f32 = 0.0
-        for i in 2..6 { words = std.f32.max(words, foot(i, narrow)) }
-        let t = narrow / shape(2) + words
-        for i in 2..6 { clips.push(Spot { x, y, w: narrow, h: t }); x += narrow + gap }
-        y += t + gap
-        x = brim
-        t = long / shape(LAST) + std.f32.max(foot(LAST, long), std.f32.max(foot(6, narrow), foot(7, narrow)))
-        for i in 6..CLIPS.len() { let own = if i == LAST { long } else { narrow }; clips.push(Spot { x, y, w: own, h: t }); x += own + gap }
-        y += t
+        for first in [2u64, 6] {
+            let words: f32 = 0.0
+            for i in first..first + 4 { words = std.f32.max(words, foot(i, narrow)) }
+            let t = narrow / shape(first) + words
+            for i in 0..4u64 { clips.push(Spot { x: brim + (narrow + gap) * i.to_f32(), y, w: narrow, h: t }) }
+            y += t + gap
+        }
+        y -= gap
     }
 
     let third = std.f32.round(y + (if small { 112.0 } else { 170.0 }))
@@ -442,10 +440,10 @@ fn sheet(mut v: ui.View<Msg>, s: Page, p: Plan) {
         let at = c.y + c.w / shape(i) + FOOT_IN
         title(mut v, "name $i", CLIPS[i].0, c.x + side, at, room)
         // Two are about something with a page of its own.
-        if i == 1 || i == LAST {
+        if i == 1 || i == SCRIPTS {
             let long = CLIPS[i].0.len().to_f32() * NAME * EACH
             drawn(mut v, "its mark $i", if i == 1 { AWAY + 11 } else { AWAY }, Spot { x: c.x + side + long + 9.0, y: at + 7.0, w: ARROW, h: ARROW })
-            if i == LAST { dotted(mut v, "its dots", AWAY, c.x + side, at + 22.0, long) }
+            if i == SCRIPTS { dotted(mut v, "its dots", AWAY, c.x + side, at + 22.0, long) }
             put(mut v, "its page $i", Spot { x: c.x + side - 8.0, y: at - 4.0, w: long + ARROW + 25.0, h: 32.0 }, ui.Style {}) { mut v =>
                 v.button_box("press", if i == 1 { "Open the Studio in your browser" } else { "Psychoscript on GitHub" }, .Fill, .Fill, v.style(ui.Style {
                     color: .Some(ui.Color.clear()), radius: 8.0

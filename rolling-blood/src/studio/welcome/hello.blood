@@ -90,7 +90,9 @@ fn hello(s: State, mut v: ui.View<Msg>) {
             justify: .End
             gap: kit.CLEAR
             style: v.style(ui.Style {
-                blocks_input: false, pad: ui.Insets { left: 0.0, top: 0.0, right: hello_brim(s.w), bottom: 0.0 }
+                blocks_input: false, pad: ui.Insets {
+                    left: 0.0, top: 0.0, right: hello_side(step, s.w, s.h), bottom: 0.0
+                }
             })
         }) { mut v =>
             if step == AT_HELLO {
@@ -113,13 +115,18 @@ fn hello(s: State, mut v: ui.View<Msg>) {
 fn hello_page(s: State, mut v: ui.View<Msg>) {
     let step = s.hello.step
     let clear = hello_clear(s)
+    let side = hello_side(step, s.w, s.h)
     v.col("page $step", ui.Box {
         h: .Fill
         style: v.style(ui.Style {
             blocks_input: false
             opacity: clear
             pad: ui.Insets {
-                left: hello_brim(s.w), top: hello_top(step, s.w, s.h), right: hello_brim(s.w), bottom: HELLO_FOOT
+                left: side, top: hello_top(step, s.w, s.h), right: if step == AT_HELLO {
+                    hello_brim(s.w)
+                } else {
+                    side
+                }, bottom: HELLO_FOOT
             }
         })
     }) { mut v =>
@@ -136,7 +143,7 @@ fn hello_page(s: State, mut v: ui.View<Msg>) {
         if step == AT_HELLO {
             // While it fades in it is cut at its own edges, so there has to be room for a tail.
             v.spacer("under name", .Fill, .Fixed(20.0))
-            let wide = std.f32.min(HELLO_LONG, s.w - hello_brim(s.w) * 2.0)
+            let wide = hello_long(s.w, s.h)
             v.col("say", ui.Box {
                 w: .Fixed(wide)
                 h: .Fixed(HELLO_SAYS)
@@ -156,7 +163,7 @@ fn hello_page(s: State, mut v: ui.View<Msg>) {
         } else {
             if step == AT_READY {
                 v.spacer("under title", .Fill, .Fixed(hello_air(s.h)))
-                told(mut v, "yours", rolling.turning.YOURS, HELLO_TEXT, s.w - hello_brim(s.w) * 2.0, kit.SOFT)
+                told(mut v, "yours", rolling.turning.YOURS, HELLO_TEXT, s.w - side * 2.0, kit.SOFT)
                 v.spacer("under yours", .Fill, .Fixed(YOURS_ROW - led(HELLO_TEXT)))
                 hello_needs(s, mut v)
             } else { v.spacer("clips", .Fill, .Fixed(hello_air(s.h) + hello_grid(s.w, s.h))) }

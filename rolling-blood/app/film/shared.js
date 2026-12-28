@@ -29,9 +29,9 @@ export function words(text, { at = 0, to = long, x = 0.038, y, color, size = 0.0
   title(text, { at, for: to - at, font: 'mono', weight, size, color, place: [x, y], hold: 'left', side: 'left', enter: 'still', leave: 'still', shadow: 0 })
 }
 
-// A letter of the code is this much of a wide clip across. A title starts at its first letter, so a
+// How tall a letter of the code is, and how wide in a narrow clip. A title starts at its first letter, so a
 // line that is further in has to be put there.
-const letter = 0.04 * 0.6 * 560 / 1464
+const size = 0.04, letter = size * 0.6 * 560 / 708
 
 /// Lines of code, each lit for as long as it runs: { text, on: [[from, to], ...] }.
 export function code(lines, { top, step, lit = paper }) {

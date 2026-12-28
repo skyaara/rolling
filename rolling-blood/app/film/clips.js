@@ -78,16 +78,17 @@ const clips = {
     const at = clicks(), each = run => at.map((_, i) => run(i))
     const next = i => i + 1 < at.length ? at[i + 1] - 0.5 : at[i] + 1.6
     code([
-      { text: `const rides = ['River ride', 'Sunday hills',`, on: [[0.1, 0.4]] },
-      { text: `               'Evening walk']`, on: [[0.1, 0.4]] },
-      { text: `app('Longway')`, on: [[0.4, 0.75]] },
+      { text: `app('Longway')`, on: [[0.1, 0.75]] },
       { text: 'for (const ride of rides) {', on: each(i => [i ? at[i] - 0.5 : 0.75, at[i] - 0.25]) },
       { text: '  click(ride)', on: each(i => [at[i] - 0.25, at[i] + 0.15]) },
       { text: '  pause(1.4)', on: each(i => [at[i] + 0.15, next(i)]) },
       { text: '}' },
-    ], { top: 0.17, step: 0.11 })
-    dress({ ...wide, padding: 0.09, cameraX: 0.231 })
+    ], { top: 0.075, step: 0.066 })
+    dress({ ...narrow, padding: 0.09, cameraY: -0.165, cameraSize: 0.76 })
   },
+
+  // What Rolling does once it may. film.sh puts the question before it.
+  ask() { const from = start(); keep([from, from + 4.4]); dress({ ...narrow, padding: 0.08 }) },
 }
 
 clips[args.clip]()

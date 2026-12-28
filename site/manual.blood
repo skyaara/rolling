@@ -194,12 +194,19 @@ fn shade(uv: vec2f, px: vec2f) -> vec4f {
             ("rolling settings border off", "Hides the line around the window that's being recorded.")
             ("rolling settings reset", "Restores the default settings.")
         ] }
+        Section { name: "App access", about: "Commands and agents can only use the apps you allow. The first time one needs an app, Rolling asks you on the screen, and the command waits up to two minutes for your answer. Apps that you pick in the Studio yourself aren't asked about.", rows: [
+            ("Allow for an Hour", "Lets Rolling record and control the app for an hour. If it is still recording the app when the hour is over, it stops and saves what it has.")
+            ("Always Allow", "Rolling won't ask about the app again. You confirm this with Touch ID or your password.")
+            ("Don't Allow", "The command stops, and Rolling won't ask about the app again for five minutes. If nobody answers, the command stops as well.")
+            ("Allow Once", "The whole screen, System Settings and password managers can only be allowed once at a time, so Rolling asks about them every time.")
+            ("Settings, App access", "Shows the apps you allowed in the Studio's settings. There you can remove one, add apps before anything asks, or allow every app. Even then, it still asks about the whole screen, System Settings, password managers and the app the command is run from.")
+            ("rolling windows", "Lists the open windows, and leaves out the titles of those whose apps you haven't allowed.")
+            ("rolling status", "Says which app Rolling is asking about, while a question is open.")
+        ] }
         Section { name: "For agents", about: "These make Rolling's output easy for a program to read. Errors go to standard error, so they are never mixed with the results.", rows: [
             ("--json", "Returns the output as JSON. It is available for windows, displays, elements, status, list, edit, settings, voices, preset list, preset show and shader list.")
             ("Exit 0, 1 or 2", "The exit code is 0 for success, 1 if the command could not be completed and 2 if the command was invalid.")
             ("rolling status --json", "Run this first, because only one recording can be made at a time. It also says when Rolling is waiting for an answer about an app.")
-            ("Asked first", "The first time a command uses an app, Rolling asks you on the screen: allow it for an hour, always, or not at all. The command waits up to two minutes. The whole screen, System Settings and password managers are asked about every time.")
-            ("App access", "This page of the Studio's settings lists the apps you allowed. There you can take one back, add apps ahead of being asked, or allow every app.")
             ("rolling skill show", "Prints the page that teaches an agent how to use Rolling.")
         ] }
     ]
@@ -371,7 +378,7 @@ for (const name of names) {
             ("rolling run ride.js --set names=Ana,Ben", "Runs the script with your own value for args.names.")
             ("import list from './names.json'", "Brings in another script or a .json file.")
         ] }
-        Section { name: "Several apps", about: "One video can include several apps. When actions happen in two of them at once, each has a pointer in its own colour.", rows: [
+        Section { name: "Several apps", about: "One video can include several apps. When actions happen in two of them at once, each has a pointer in its own colour. Rolling asks about all the apps you haven't allowed yet in one question, before it starts.", rows: [
             (r#"apps('Terminal', 'Safari')
 set({ layout: 'row' })
 

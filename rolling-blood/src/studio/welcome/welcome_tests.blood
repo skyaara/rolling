@@ -20,6 +20,8 @@ test "each screen shows its own clips whole, between its heading and its buttons
         let button = hello_top(AT_HELLO, s.w, s.h) + hello_type(AT_HELLO, s.h) + HELLO_UNDER
         if s.hello.step == AT_HELLO && hello_top(AT_HELLO, s.w, s.h) < 28.0 { return false }
         let good = true
+        let first = s.w
+        let last: f32 = 0.0
         for i in 0..hello_panes(s).len() {
             let a = ABLE[i]
             let (x, y, w, h) = hello_spot(s, a.x, a.y, a.w, a.h)
@@ -30,12 +32,15 @@ test "each screen shows its own clips whole, between its heading and its buttons
                 (hello_under(AT_ABLE, s.w, s.h) - 0.1, s.h - HELLO_FOOT - HELLO_ROW)
             }
             if mine {
+                first = std.f32.min(first, x)
+                last = std.f32.max(last, x + w)
                 if x < brim - 0.1 || x + w > s.w - brim + 0.1 || y < over || y + h > under { good = false }
             } else if y + h > 0.0 {
                 good = false
             }
         }
-        good
+        // As much room on one side as on the other.
+        good && (s.hello.step == AT_READY || std.f32.abs(first - (s.w - last)) <= 1.1)
     }
 }
 
@@ -124,6 +129,22 @@ test "the lamp flickers only at first, never more than three times in a second, 
     s.hello.still = true
     assert rolling.shade.lit(hello_look(s), 0.0) == 1.0
     assert rolling.shade.lit(rolling.look.Look {}, 0.0) == 1.0
+}
+
+test "the words under the name have room and the blood keeps clear of them, however large the window" {
+    for w in 72..260u64 {
+        for h in 52..160u64 {
+            let (wide, high) = (w.to_f32() * 10.0, h.to_f32() * 10.0)
+            let long = hello_long(wide, high)
+            // OpenMono is six tenths as wide as it is tall, and there is room for one line and two.
+            assert lines(HELLO_LINE, std.f32.floor(long / (0.6 * HELLO_LEAD)).to_u64()).len() == 1
+            assert lines(HELLO_MORE, std.f32.floor(long / (0.6 * HELLO_BODY)).to_u64()).len() <= 2
+            let small = std.f32.min(wide, high)
+            let (aside, size) = hello_blood(wide, high)
+            let starts = wide / 2.0 + (aside - size * 0.52).to_f32() * small
+            assert starts > hello_side(AT_HELLO, wide, high) + long - small * 0.012
+        }
+    }
 }
 
 test "what is said of a clip fits at its foot, however large the window" {
