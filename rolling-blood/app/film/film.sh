@@ -4,7 +4,7 @@
 # only starts what they film and joins what comes out.
 #
 #   app/film/film.sh BINARY shoot      films hills.js, loop.js and studio.js into .build/film/raw
-#   app/film/film.sh BINARY cut        makes the eight clips with clips.js, then app/bento.take for the
+#   app/film/film.sh BINARY cut        makes the nine clips with clips.js, then app/bento.take for the
 #                                      welcome, and a file for each in .build/film/site for the site
 #   app/film/film.sh BINARY cut zoom   only that one anew, and then the same
 #   app/film/film.sh BINARY try zoom   only that one, into .build/film/clips
@@ -23,8 +23,8 @@
 #   +----------------+--------+--------+
 #   | zoom           | camera | words  |
 #   +--------+-------+--------+--------+
-#   | scenes | cuts  | script          |
-#   +--------+-------+-----------------+
+#   | scenes | cuts  | script | ask    |
+#   +--------+-------+--------+--------+
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); app=$(dirname "$here"); root=$(dirname "$app")
 rolling=$(cd "$(dirname "$1")" && pwd)/$(basename "$1"); what=$2; shift 2
@@ -32,7 +32,7 @@ work="$root/.build/film"; raw="$work/raw"; mkdir -p "$work/app" "$work/clips" "$
 long=8
 # The cards' own ground, which is SLATE in the kit, as Rolling writes it into a video.
 ground=090608
-clips="agent studio zoom camera words scenes cuts script"
+clips="agent studio zoom camera words scenes cuts script ask"
 
 # Films a script, and only once that worked puts it in the place of the last one, which is kept.
 film() {
@@ -91,10 +91,33 @@ clip() {
   "$rolling" render "$at.take" "$at.mp4" --sound off --voice off --force | tail -1
 }
 
+# Rolling asks, is let, and goes on. The question keeps itself out of recordings, so ask.swift draws it, and it is
+# laid over the window it is about, which stands still and in the dark until then. Nothing is darker
+# than the cards' own ground, or its edge would show.
+ask() {
+  local at="$work/clips/ask-parts" tall=500 left=150 top=30 said=3.6
+  mkdir -p "$at"; clip ask hills; mv "$work/clips/ask.mp4" "$at/after.mp4"
+  [ "$work/app/ask" -nt "$here/ask.swift" ] || swiftc -O "$here/ask.swift" -o "$work/app/ask"
+  "$work/app/ask" "${ROLLING_APP:-/Applications/Rolling.app}" "$at"
+  # The pointer comes up to Allow for an Hour, and its tip is five points into its picture.
+  local k="(1-pow(1-clip((t-1.7)/1.2,0,1),3))"
+  ffmpeg -v error -y -i "$at/after.mp4" -loop 1 -framerate 60 -t $long -i "$at/ask.png" -loop 1 -framerate 60 -t $long -i "$at/pressed.png" \
+    -loop 1 -framerate 60 -t $long -i "$at/pointer.png" -filter_complex "[0]fps=60,tpad=start_mode=clone:start_duration=$said:stop_mode=clone:stop_duration=$long,trim=duration=$long,setpts=PTS-STARTPTS,scale=in_color_matrix=bt709,format=gbrp,split[lit][dim];
+      [dim]lutrgb=r=val*0.34:g=val*0.34:b=val*0.34,format=gbrap,fade=t=in:st=0.35:d=0.3:alpha=1,fade=t=out:st=$said:d=0.35:alpha=1[dark];
+      [1]scale=-2:$tall:flags=lanczos,format=gbrap,fade=t=in:st=0.45:d=0.2:alpha=1,fade=t=out:st=$said:d=0.2:alpha=1[question];
+      [2]scale=-2:$tall:flags=lanczos,format=gbrap[pressed];
+      [3]scale=44:-2:flags=lanczos,format=gbrap,fade=t=in:st=1.5:d=0.2:alpha=1,fade=t=out:st=$said:d=0.2:alpha=1[pointer];
+      [lit][dark]overlay=format=gbrp[a];[a][question]overlay=$left:$top:format=gbrp[b];
+      [b][pressed]overlay=$left:$top:format=gbrp:enable='between(t,3.25,3.45)'[c];
+      [c][pointer]overlay=x='620+(396-620)*$k':y='545+(424-545)*$k':format=gbrp,lutrgb=r=max(val\,11):g=max(val\,8):b=max(val\,10),scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[v]" \
+    -map "[v]" -t $long -c:v hevc_videotoolbox -b:v 40M -tag:v hvc1 -colorspace bt709 -color_primaries bt709 -color_trc bt709 "$work/clips/ask.mp4"
+}
+
 make() {
   case $1 in
     studio) clip studio studio;;
     script) clip script loop;;
+    ask) ask;;
     scenes) for part in 0 1 2 3; do clip scenes hills $part; done
       ffmpeg -v error -y -i "$work/clips/scenes0.mp4" -i "$work/clips/scenes1.mp4" -i "$work/clips/scenes2.mp4" -i "$work/clips/scenes3.mp4" \
         -filter_complex "[0][1][2][3]concat=n=4:v=1:a=0" -c:v hevc_videotoolbox -b:v 40M -tag:v hvc1 "$work/clips/scenes.mp4";;
@@ -154,11 +177,12 @@ fi
 in=(); join=""; n=0
 for c in $clips; do
   in+=(-i "$work/clips/$c.mp4")
-  wide=708; case $c in studio|agent|zoom|script) wide=1464;; esac
+  wide=708; case $c in studio|agent|zoom) wide=1464;; esac
   even="fps=60,scale=$wide:560,setsar=1,tpad=stop_mode=clone:stop_duration=$long,trim=duration=$long,setpts=PTS-STARTPTS,fade=t=in:d=0.35:color=0x$ground,fade=t=out:st=$(echo "$long - 0.35" | bc):d=0.35:color=0x$ground"
   join+="[$n:v]$even,split[a$n][b$n];"
-  if [ $n = 0 ]; then join+="[b0]nullsink;[a0]null[t0];"; else
-    join+="[a$n]trim=start=$n,setpts=PTS-STARTPTS[c$n];[b$n]trim=duration=$n,setpts=PTS-STARTPTS[d$n];[c$n][d$n]concat=n=2:v=1:a=0[t$n];"; fi
+  s=$((n % long))
+  if [ $s = 0 ]; then join+="[b$n]nullsink;[a$n]null[t$n];"; else
+    join+="[a$n]trim=start=$s,setpts=PTS-STARTPTS[c$n];[b$n]trim=duration=$s,setpts=PTS-STARTPTS[d$n];[c$n][d$n]concat=n=2:v=1:a=0[t$n];"; fi
   # The site's have more room at the foot, and start at the start.
   ffmpeg -v error -y -i "$work/clips/$c.mp4" -vf "$even,pad=iw:ih+180:0:0:0x$ground,format=yuv420p" -an -c:v libx264 -preset slow -profile:v high -crf 20 -g 120 -movflags +faststart "$work/site/$n.mp4"
   # The still before it plays is what stands there longest. A picture has other numbers for its colours.
@@ -166,11 +190,11 @@ for c in $clips; do
   n=$((n + 1))
 done
 side="pad=iw+48:ih:0:0:black"; foot="pad=iw:ih+224:0:0:0x$ground"
-for i in 0 2 3 5 6; do join+="[t$i]$side[u$i];"; done
-join+="[u0][t1]hstack=2,$foot,pad=iw:ih+600:0:0:black[x];[u2][u3][t4]hstack=3,$foot,pad=iw:ih+48:0:0:black[y];[u5][u6][t7]hstack=3,$foot[z];[x][y][z]vstack=3,trim=duration=$long,format=yuv420p[v]"
+for i in 0 2 3 5 6 7; do join+="[t$i]$side[u$i];"; done
+join+="[u0][t1]hstack=2,$foot,pad=iw:ih+600:0:0:black[x];[u2][u3][t4]hstack=3,$foot,pad=iw:ih+48:0:0:black[y];[u5][u6][u7][t8]hstack=4,$foot[z];[x][y][z]vstack=3,trim=duration=$long,format=yuv420p[v]"
 take="$app/bento.take"; mkdir -p "$take"
 ffmpeg -v error -y "${in[@]}" -filter_complex "$join" -map "[v]" -an -c:v hevc_videotoolbox -q:v "${QUALITY:-52}" -g 60 -tag:v hvc1 -colorspace bt709 -color_primaries bt709 -color_trc bt709 "$take/recording.mov"
-panes=""; for p in "0 0 732" "756 0 732" "0 692 732" "756 692 354" "1134 692 354" "0 1108 354" "378 1108 354" "756 1108 732"; do set -- $p; panes+=",{\"x\":$1.0,\"y\":$2.0,\"w\":$3.0,\"h\":392.0}"; done
+panes=""; for p in "0 0 732" "756 0 732" "0 692 732" "756 692 354" "1134 692 354" "0 1108 354" "378 1108 354" "756 1108 354" "1134 1108 354"; do set -- $p; panes+=",{\"x\":$1.0,\"y\":$2.0,\"w\":$3.0,\"h\":392.0}"; done
 cat > "$take/track.json" <<JSON
 {"app":"Rolling","width":1488.0,"height":1500.0,"seconds":$long.0,"samples":[],"captions":[],"panes":[${panes:1}],"dense":2.0}
 JSON

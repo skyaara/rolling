@@ -20,6 +20,8 @@ test "each screen shows its own clips whole, between its heading and its buttons
         let button = hello_top(AT_HELLO, s.w, s.h) + hello_type(AT_HELLO, s.h) + HELLO_UNDER
         if s.hello.step == AT_HELLO && hello_top(AT_HELLO, s.w, s.h) < 28.0 { return false }
         let good = true
+        let first = s.w
+        let last: f32 = 0.0
         for i in 0..hello_panes(s).len() {
             let a = ABLE[i]
             let (x, y, w, h) = hello_spot(s, a.x, a.y, a.w, a.h)
@@ -30,12 +32,15 @@ test "each screen shows its own clips whole, between its heading and its buttons
                 (hello_under(AT_ABLE, s.w, s.h) - 0.1, s.h - HELLO_FOOT - HELLO_ROW)
             }
             if mine {
+                first = std.f32.min(first, x)
+                last = std.f32.max(last, x + w)
                 if x < brim - 0.1 || x + w > s.w - brim + 0.1 || y < over || y + h > under { good = false }
             } else if y + h > 0.0 {
                 good = false
             }
         }
-        good
+        // As much room on one side as on the other.
+        good && (s.hello.step == AT_READY || std.f32.abs(first - (s.w - last)) <= 1.1)
     }
 }
 

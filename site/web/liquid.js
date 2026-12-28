@@ -2,7 +2,7 @@
 // in each strip of the window, is Blood's to say (look.blood, bands.blood), and so is the shader (shader.blood).
 const BANDS = 984, STRIPS = 988, EVERY = 15, LAYERS = 4, LAMPS = 488, CARDS = 44, MORE = 1036, TUBE = 12
 // Of the boxes that light falls on, the one that is none: the footer. After it comes the button by the tube.
-const FOOTER = 12, BOXES = 14
+const FOOTER = 13, BOXES = 15
 
 export async function liquid(blood, behind, shine, plain = false) {
   shine.hidden = plain
@@ -18,7 +18,7 @@ const anew = canvas => { const other = canvas.cloneNode(); canvas.replaceWith(ot
 // Where the cards are that the lights shine on, in the pixels of `shine`, and what that and the lights come to: it is the
 // same from one picture to the next unless the page moves or a light does, and is then left as it is.
 function cardsIn(look, shine) {
-  const sharp = look[6], cards = [...look.subarray(CARDS, CARDS + 40), ...look.subarray(MORE, MORE + 16)], at = []
+  const sharp = look[6], cards = [...look.subarray(CARDS, CARDS + 40), ...look.subarray(MORE, MORE + 20)], at = []
   // Only the lamps that are lit: the bulbs always swing, but mostly in the dark.
   const lit = [0, 1, 2, 3].map(i => look.subarray(LAMPS + i * 8, LAMPS + i * 8 + 8)).map(lamp => lamp[2] > 0 ? lamp.join() : '')
   // The tube goes down the page with it, and a little brighter or not makes no difference.

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Makes the two clips that only the site has, out of the ride that ../rolling-blood/app/film/film.sh films. The
-# others in web/clips are that script's, by the same numbers.
+# others in web/clips are that script's, by the same numbers, but for its 7 and 8, which are 9 and 10 here.
 #
 #   tools/film.sh ROLLING HILLS.take WORK    writes 2 (the zoom) and 8 (the feedback) into web/clips
 set -euo pipefail

@@ -29,8 +29,9 @@ Claude, Codex or Cursor, which open with it typed in but not sent. For OpenCode 
 your agent makes then opens in the Studio.
 
 The first time a command films an app, lists what is in it or works it, Rolling asks on the screen whether it may
-record and control that app: for an hour, always, or not at all. Always takes Touch ID or your password. The whole screen, System
-Settings and password managers are asked about every time. Settings > App access lists what is allowed and takes it back,
+record and control that app: for an hour, always, or not at all. Always takes Touch ID or your password, and
+after a no it doesn't ask about that app for five minutes. The whole screen, System Settings and password managers are
+asked about every time. Settings > App access lists what is allowed and takes it back,
 and **Add apps** there allows the ones you choose before anything asks. It can also allow every app at once: any command
 on the Mac can then film and work your apps through Rolling unasked, but for those asked about every time and the app the
 command is run from. When Rolling can't tell which app that is, it asks. Both take Touch ID or your password. While a question is open, `rolling status` says what it is about.

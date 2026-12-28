@@ -569,8 +569,9 @@ rolling skill install [--claude] [--agents] [--dir DIR]
 
 The first time an app is filmed, listed or used by a script, Rolling asks on the screen whether it may. The
 command waits up to two minutes for the answer, which is no, yes for an hour, or always, and always takes Touch ID
-or the password. The whole screen, System Settings and password managers are asked about each time. Until an app is
-allowed, `rolling windows` leaves out its titles. What is allowed is in the Studio's settings, under App access,
+or the password. A no stands for five minutes, and until then nothing asks about that app again. The whole screen,
+System Settings and password managers are asked about each time. Until an app is allowed, `rolling windows` leaves
+out its titles. What is allowed is in the Studio's settings, under App access,
 where you can add apps ahead of being asked. While a question is open, `rolling status` says what it is about. What
 you pick in the Studio yourself isn't asked about. Those settings can allow every app at once, but for those asked
 about each time and the app the command is run from. No command can. Filming an app stops when the hour is over or
