@@ -113,14 +113,19 @@ async function poured(blood, behind, shine) {
   device.queue.submit([warm.finish()])
   await device.queue.onSubmittedWorkDone()
   unseen.destroy()
-  // How long the card took over the last picture it was asked about, which is one at a time.
-  let took = 0, asked = false
+  // How soon the browser says that the card is done, with nothing to do. One that only looks now and then can't be gone by.
+  let soon = 1000
+  for (let i = 0; i < 2; i++) { const since = performance.now(); device.queue.submit([]); await device.queue.onSubmittedWorkDone(); soon = Math.min(soon, performance.now() - since) }
+  // How long the card took over the last picture it was done with, and how many it still has to do.
+  let took = 0, waiting = 0
   let lost = false
   device.lost.then(() => { lost = true })
   return {
     kind: 'WebGPU', get lost() { return lost }, cast,
     // Told once.
     get took() { const last = took; took = 0; return last },
+    // More pictures than this would only wait for the card, and the page would be shown later and later.
+    get busy() { return waiting > 1 && soon < 30 && !lost },
     draw(look) {
       device.queue.writeBuffer(told, 0, look)
       sized(look[BANDS + 1], look[BANDS + 2])
@@ -139,10 +144,9 @@ async function poured(blood, behind, shine) {
       p.end()
       panes(run, look)
       device.queue.submit([run.finish()])
-      if (asked) return
-      asked = true
+      waiting++
       const since = performance.now()
-      device.queue.onSubmittedWorkDone().then(() => { took = performance.now() - since; asked = false }, () => {})
+      device.queue.onSubmittedWorkDone().then(() => { took = performance.now() - since; waiting-- }, () => { waiting-- })
     },
   }
 }

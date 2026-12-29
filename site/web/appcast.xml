@@ -7,11 +7,11 @@
     <link>https://rolling.aakashreddy.com/</link>
     <language>en</language>
     <item>
-      <title>Rolling 2.0.0</title>
+      <title>Rolling 2.0.1</title>
       <link>https://rolling.aakashreddy.com/</link>
       <description>Rolling 2 is a new app. Download it from the site and put it in place of this one.</description>
-      <sparkle:version>2000</sparkle:version>
-      <sparkle:shortVersionString>2.0.0</sparkle:shortVersionString>
+      <sparkle:version>2001</sparkle:version>
+      <sparkle:shortVersionString>2.0.1</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
       <sparkle:informationalUpdate></sparkle:informationalUpdate>
     </item>
