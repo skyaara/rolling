@@ -12,7 +12,7 @@ Rolling's welcome screen as a web page, written in Blood and run in the browser 
 - `setup.blood`: the prompt people copy, and the guide it sends their agent to, at `setup.md`.
 - `tools/words.mjs`: writes the same words beside the page for agents, as `llms.txt`, `cli.md`, `scripting.md`, `skill.md`, `setup.md`, `terms.md` and `privacy.md`. `build.sh` runs it.
 - `pace.blood`: how finely the metal is drawn, by how well the graphics card keeps up. `web/webgl.js` draws it where there is no WebGPU, with the same shader written out into `web/webgl/` by `tools/webgl.sh`, which needs Rust and is only run when the shader has changed.
-- `web/appcast.xml`: where installed copies up to 1.0.4 look for a newer one. It tells them that 2.0.0 is out, so the site is only deployed once that is the latest release on GitHub.
+- `web/appcast.xml`: where installed copies up to 1.0.4 look for a newer one. It tells them which version is out, so the site is only deployed once that is the latest release on GitHub.
 - `tools/mark.sh`: makes `web/mark.png`, the app's icon without the tile it sits on, from `../rolling-blood/app/icon.swift`. Run it again when the icon changes.
 - `tools/font.sh`: makes `web/OpenMono.woff2` from the app's OpenMono, with only the characters the site uses. Run it again if the words need new ones.
 - `web/`: what WebAssembly can't do for itself: `main.js` passes on the browser's events, plays the clips and opens links, and `liquid.js` hands the shader and its numbers to the GPU, or draws the headings flat where there is no WebGPU. `marks/` has the agents' logos, from Lobe Icons (MIT), GitHub's and X's, and the arrow and the dots of links that lead away.

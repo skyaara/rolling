@@ -278,6 +278,8 @@ async function run() {
   }
   function shows(t) {
     if (document.hidden) return
+    // While the card is behind, the whole page waits for it, so that the headings and the cards move as one.
+    if (metal?.busy && t - drawn < 100) return
     // Safari goes on past either end, and springs back.
     const end = Math.max(0, tall - height), now = Math.max(0, Math.min(scrollY, end))
     lifted(Math.max(0, Math.min(scrollY - end, height - innerHeight)))
