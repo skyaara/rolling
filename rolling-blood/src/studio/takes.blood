@@ -10,6 +10,14 @@ fn open_listed(mut s: State, i: u64) needs { rolling.mac.C, std.sys.Fs, std.Unsa
     if s.takes[i].dir != s.chosen { open_take(mut s, s.takes[i].dir.clone()) }
 }
 
+/// Closes the open recording, which leaves all of them to choose from.
+fn show_library(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    if s.screen is .Filming | .Hello { return }
+    s.screen = .Studio
+    s.over_take = NOBODY
+    close_take(mut s)
+}
+
 /// The same for one that has only moved: what was done to it can still be undone.
 fn reopen_take(
     mut s: State, dir: str, past: Vec<Moment>, future: Vec<Moment>
@@ -226,6 +234,7 @@ fn rename_open(mut s: State, said: str) -> bool needs { rolling.mac.C, std.sys.F
         let at = s.at
         // The poster goes with it to its new name.
         for p in mut s.posters { if p.0 == s.chosen { p.0 = there.clone() } }
+        for p in mut s.covers { if p.0 == s.chosen { p.0 = there.clone() } }
         if s.work == s.chosen { s.work = there.clone() }
         s.chosen = ""
         s.takes = []
@@ -256,6 +265,7 @@ fn trash_open(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
     if rolling.library.trash(dir) {
         // The next one filmed may have its name.
         s.posters = s.posters.filter { p => p.0 != dir }
+        s.covers = s.covers.filter { p => p.0 != dir }
         relist(mut s)
         if !next.is_empty() { open_take(mut s, next) }
         tell(mut s, "Moved the recording to the Trash", "")

@@ -32,7 +32,7 @@ enum Wanted { Nothing, Every, Apps(Vec<rolling.allow.App>) }
 
 enum Msg {
     Tick
-    Open(u64), Folder, Rename, Trash, Reveal
+    Open(u64), Library, Folder, Rename, Trash, Reveal
     New, Leave, Choose(u32), Film, Stop, Hearing
     Play, Step(f64), Leap(f64), Stage(f32, f32, u32), StageDone, StagePull(f32)
     Render, Cancel
@@ -104,7 +104,9 @@ struct State {
     looked: bool = false
     shut_out: bool = false
     /// A small picture of each recording, by its folder.
+    /// The recordings' pictures by their folders: small for the list, and large for the library.
     posters: Vec<(str, ui.ImageId)> = []
+    covers: Vec<(str, ui.ImageId)> = []
     /// The open recording's folder, or empty.
     chosen: str = ""
 
@@ -425,6 +427,9 @@ struct State {
 }
 
 fn is_open(s: State) -> bool { !s.chosen.is_empty() }
+
+/// Whether the list is beside the recording. The library has every recording in it, so there it isn't.
+fn is_listed(s: State) -> bool { s.left && is_open(s) }
 
 /// Puts away whatever hangs from a button.
 fn shut(mut s: State) {

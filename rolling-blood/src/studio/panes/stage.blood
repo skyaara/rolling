@@ -6,12 +6,12 @@ fn title(mut v: ui.View<Msg>, text: str) { kit.words(mut v, "title", text, kit.T
 
 fn stage(s: State, mut v: ui.View<Msg>, left: f32, right: f32) {
     let open = s.takes.filter { e => e.dir == s.chosen }
-    stage_head(s, mut v, open, left, right)
-    kit.rule(mut v, "header-edge")
     if open.is_empty() {
-        stage_bare(s, mut v, left, right)
+        browsing(s, mut v, left, right)
         return
     }
+    stage_head(s, mut v, open[0], left, right)
+    kit.rule(mut v, "header-edge")
     let board = v.style(ui.Style { bg: .Some(kit.ink(kit.PIT)), clip_children: true })
     v.col("stage", ui.Box { h: .Fill, align: .Center, justify: .Center, style: board }) { mut v =>
         screen(s, mut v, left, right)
@@ -27,18 +27,18 @@ fn stage(s: State, mut v: ui.View<Msg>, left: f32, right: f32) {
 }
 
 /// The bar over the video: the recording's name, and what can be done to it.
-fn stage_head(s: State, mut v: ui.View<Msg>, open: Vec<rolling.library.Entry>, left: f32, right: f32) {
-    let to = if has_panel(s) || open.is_empty() { EDGE } else { BRIM }
+fn stage_head(s: State, mut v: ui.View<Msg>, open: rolling.library.Entry, left: f32, right: f32) {
+    let to = if has_panel(s) { EDGE } else { BRIM }
     kit.bar(mut v, "header", kit.TIGHT, header_from(s, left), to) { mut v =>
         list_back(s, mut v)
         // In the middle of the video under it, whichever panes are open, unless buttons are there.
-        let name = if open.is_empty() { "Rolling" } else { open[0].name.clone() }
+        let name = open.name.clone()
         let wide = v.measure_text(name, ui.Font.sized(kit.TEXT, MONO)) + 1.0
         let from = past(left) + header_from(s, left) + list_took(s)
         let room = s.w - right - to - from
         // The name matters most. In a narrow window what can be done to the recording goes into a menu.
-        let few = (kit.ROW + kit.TIGHT) * if open.is_empty() { 1.0 } else if has_panel(s) { 2.0 } else { 3.0 }
-        let most = few + if !open.is_empty() && open[0].rendered { kit.ROW + kit.TIGHT } else { 0.0 }
+        let few = (kit.ROW + kit.TIGHT) * if has_panel(s) { 2.0 } else { 3.0 }
+        let most = few + if open.rendered { kit.ROW + kit.TIGHT } else { 0.0 }
         let all = room - most >= wide + kit.TIGHT * 3.0
         let free = std.f32.max(0.0, room - (if all { most } else { few }) - kit.TIGHT * 3.0)
         let w = std.f32.min(wide, free)
@@ -59,25 +59,23 @@ fn stage_head(s: State, mut v: ui.View<Msg>, open: Vec<rolling.library.Entry>, l
             }
         }
         v.space()
-        if !open.is_empty() {
-            if all {
-                if open[0].rendered {
-                    kit.icon(mut v, "reveal", "Show video in Finder", "arrow.up.forward.square", .Bare, false, .Reveal)
-                }
-                kit.icon(
-                    mut v, "trash", "Move recording to Trash", "trash", .Bare, s.rendering && s.work == s.chosen, .Trash
-                )
-            } else { kit.icon(mut v, "more", "More for this recording", "ellipsis", .Bare, false, .More) }
-        }
+        if all {
+            if open.rendered {
+                kit.icon(mut v, "reveal", "Show video in Finder", "arrow.up.forward.square", .Bare, false, .Reveal)
+            }
+            kit.icon(
+                mut v, "trash", "Move recording to Trash", "trash", .Bare, s.rendering && s.work == s.chosen, .Trash
+            )
+        } else { kit.icon(mut v, "more", "More for this recording", "ellipsis", .Bare, false, .More) }
         kit.icon(mut v, "settings", "Settings", "gearshape", .Bare, false, .Open_sheet(.Settings))
-        if !open.is_empty() && !has_panel(s) {
+        if !has_panel(s) {
             kit.icon(mut v, "look", "Show settings", "sidebar.right", .Bare, false, .Fold(false))
         }
     }
 }
 
-/// What is there while no recording is open.
-fn stage_bare(s: State, mut v: ui.View<Msg>, left: f32, right: f32) {
+/// What is there while there is no recording to show.
+fn stage_bare(s: State, mut v: ui.View<Msg>) {
     let board = v.style(ui.Style { bg: .Some(kit.ink(kit.PIT)), clip_children: true })
     if s.shut_out {
         v.col("shut", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: kit.APART, style: board }) { mut v =>
@@ -102,18 +100,9 @@ fn stage_bare(s: State, mut v: ui.View<Msg>, left: f32, right: f32) {
         return
     }
     v.col("empty", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: kit.APART, style: board }) { mut v =>
-        kit.words(
-            mut v,
-            "say",
-            if s.takes.is_empty() { "Film a window to begin" } else { "Choose a recording" },
-            kit.TEXT,
-            ui.FACE_REGULAR,
-            kit.SOFT,
-        )
-        if s.takes.is_empty() {
-            kit.button(mut v, "first", "New recording", .Main(s.settings.accent), .Hug, s.job.is_some(), .New)
-            kit.button(mut v, "sample", "Open the sample", .Soft, .Hug, false, .Sample)
-        }
+        kit.words(mut v, "say", "Film a window to begin", kit.TEXT, ui.FACE_REGULAR, kit.SOFT)
+        kit.button(mut v, "first", "New recording", .Main(s.settings.accent), .Hug, s.job.is_some(), .New)
+        kit.button(mut v, "sample", "Open the sample", .Soft, .Hug, false, .Sample)
     }
 }
 

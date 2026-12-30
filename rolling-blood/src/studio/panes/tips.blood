@@ -76,12 +76,14 @@ fn labelled(s: State, mut v: ui.View<Msg>) {
 }
 
 /// The key that does what a button does, as the menus write it.
-const KEYS: [(str, str); 18] = [
+const KEYS: [(str, str); 19] = [
     ("Play", "Space"), ("Pause", "Space"), ("Previous cut", "↑"), ("Next cut", "↓"), ("Undo", "⌘Z"), ("Redo", "⇧⌘Z")
     ("Turn snapping off", "N"), ("Turn snapping on", "N"), ("Split the clip here", "S"), ("Remove what is chosen", "⌫")
     ("Show the whole video", "0")
     ("Add a zoom here", "Z"), ("Add a camera move here", "C"), ("Add a title here", "T")
-    ("New recording", "⌘N"), ("Settings", "⌘,"), ("Open recordings folder", "⇧⌘O"), ("Move recording to Trash", "⌘⌫")
+    ("New recording", "⌘N"), ("Settings", "⌘,"), ("Show library", "⌘L"), ("Open recordings folder", "⇧⌘O"), (
+        "Move recording to Trash", "⌘⌫"
+    )
 ]
 fn keys_for(said: str) -> str {
     for k in KEYS { if k.0 == said { return k.1.clone() } }

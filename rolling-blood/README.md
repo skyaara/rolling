@@ -47,6 +47,9 @@ The `rolling` command needs no step of its own. The first time the app opens fro
 it puts the command in `~/.local/bin`, and adds a line to your shell's settings if new terminal windows
 wouldn't look there. `rolling uninstall-cli` takes it out again, and it then stays out.
 
+Rolling opens on your library, with every recording as a card. Click one to open it. **View > Show library** (⌘L), or the
+four squares over the list, brings you back.
+
 A recording says **New** until you open it, and **Rendered** once it has a video. The sample always comes
 with Rolling: **File > Open the sample** puts a fresh copy in your recordings if you threw it away.
 

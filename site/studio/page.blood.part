@@ -68,6 +68,7 @@ fn elsewhere(msg: Msg) -> str {
         .Film => "Rolling films windows on your Mac"
         .Sample => "This is the sample recording"
         .Folder => "Recordings are kept in a folder on your Mac"
+        .Library => "Your library is in the Mac app"
         .Reveal => "Finished videos are saved on your Mac"
         .Trash => "This recording comes with the page"
         .Rename => "This recording comes with the page"
@@ -105,6 +106,7 @@ fn ordered(what: str) -> str {
         "trash" => elsewhere(.Trash)
         "new" => elsewhere(.New)
         "folder" => elsewhere(.Folder)
+        "library" => elsewhere(.Library)
         "sample" => elsewhere(.Sample)
         "script" => elsewhere(.BrowseScript)
         "add media" => elsewhere(.Browse)

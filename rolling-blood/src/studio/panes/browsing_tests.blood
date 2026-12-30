@@ -1,0 +1,42 @@
+/// Tests for the library: what it shows, and going from it to a recording and back.
+namespace rolling.studio
+
+test "a press on a card opens that recording, and the library comes back with what was changed kept" {
+    provide { std.sys.Host, rolling.mac.C, rolling.bar.Native, std.Unsafe } {
+        let room = std.r#test.TempDir.with_prefix("rolling-library")?
+        defer room.close_quiet()
+        assert !put_sample("app/sample.take", room.path()).is_empty()
+        let s = State {}
+        s.w = 1410.0
+        s.h = 860.0
+        s.folder = room.path()
+        s.left = true
+        s.right = true
+        relist(mut s)
+        arrange(mut s)
+        // Nothing is open, and what is only about an open recording isn't there.
+        let w = drawn(s)
+        assert said(w, "Library") && said(w, "New recording")
+        assert !said(w, "Hide recordings") && !said(w, "Show recordings") && !said(w, "Show library")
+        let r = rect_said(w, called(s, s.takes[0]))
+        assert r.w > 0.0
+        for m in sent_by(s, r.x + r.w / 2.0, r.y + r.h / 2.0) { if m is .Open(k) { on(mut s, .Open(k)) } }
+        assert s.takes.len() == 1 && s.chosen == s.takes[0].dir && s.player.len() == 1
+        // The way back is there with the list on show and without it.
+        for left in [true, false] {
+            s.left = left
+            arrange(mut s)
+            let now = drawn(s)
+            assert said(now, "Show library") && !said(now, "Library")
+        }
+        on(mut s, .Put("padding", "0.2"))
+        let changed = s.look.write()
+        on(mut s, .Library)
+        assert !is_open(s) && s.player.is_empty() && s.screen is .Studio && !s.note.bad
+        assert rolling.take.look(s.takes[0].dir).write() == changed
+        // Filming goes on being shown.
+        s.screen = .Filming
+        on(mut s, .Library)
+        assert s.screen is .Filming
+    }
+}

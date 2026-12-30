@@ -15,7 +15,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         }
         // The panes slide; what is between them takes up the room.
         let pace = if s.pulling || s.sizing { kit.follow() } else { kit.slide() }
-        let left = v.spring("left", if s.left { s.left_w } else { 0.0 }, pace)
+        let left = v.spring("left", if is_listed(s) { s.left_w } else { 0.0 }, pace)
         let right = v.spring(
             "right",
             if has_panel(s) { s.right_w } else { 0.0 },
