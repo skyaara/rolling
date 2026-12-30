@@ -1,0 +1,112 @@
+/// The library: every recording as a card, to open one from. It is what the app opens on. The cards
+/// themselves, and the rows they are laid in, are here too.
+namespace rolling.studio
+
+/// The narrowest a card gets. They share the width of the stage between them.
+const CARD_W: f32 = 208.0
+
+/// How many cards go beside each other in `room`, and how wide each is then: to half a point, so that
+/// the last one ends where the bar above does.
+fn cards_across(room: f32) -> (u64, f32) {
+    let each = std.num.max(1u64, ((room + EDGE) / (CARD_W + EDGE)).to_u64())
+    (each, std.f32.floor((room - EDGE * (each - 1).to_f32()) / each.to_f32() * 2.0) / 2.0)
+}
+
+/// `n` cards in rows, over whatever height is left, which scroll when there are more.
+@inline
+fn cards(mut v: ui.View<Msg>, key: str, n: u64, room: f32, card: |mut ui.View<Msg>, u64, f32| -> ()) {
+    let (each, wide) = cards_across(room)
+    v.scroll(key, ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(kit.ink(kit.PIT)) }) }) { mut v =>
+        v.col("cards", ui.Box { gap: kit.WIDE, style: v.style(ui.Style { pad: ui.Insets.all(EDGE) }) }) { mut v =>
+            for row in 0..(n + each - 1) / each {
+                v.row_ix(row, ui.Box { gap: EDGE }) { mut v =>
+                    for i in row * each..std.num.min(n, row * each + each) { card(mut v, i, wide) }
+                }
+            }
+        }
+    }
+}
+
+/// One card: what `picture` draws, in a frame `high` points tall, and under it a name and what `about`
+/// says. It is one button, called `said` aloud.
+@inline
+fn card(
+    mut v: ui.View<Msg>,
+    key: str,
+    name: str,
+    said: str,
+    on: bool,
+    wide: f32,
+    high: f32,
+    move msg: Msg,
+    picture: |mut ui.View<Msg>| -> (),
+    about: |mut ui.View<Msg>| -> (),
+) {
+    v.stack(key, ui.Box {
+        w: .Fixed(wide), style: v.style(ui.Style { fade_enter: true, enter_dy: 10.0, transition: kit.appear() })
+    }) { mut v =>
+        let press = v.scope_id().child("pick")
+        let glow = ui.clamp01(v.spring("lit", if v.is_hovered(press) { 1.0 } else { 0.0 }, kit.touch()))
+        let k = ui.clamp01(v.spring("on", if on { 1.0 } else { 0.0 }, kit.touch()))
+        v.col("inside", ui.Box { gap: kit.NEAR }) { mut v =>
+            v.col("frame", ui.Box {
+                h: .Fixed(high), align: .Center, justify: .Center, style: v.style(ui.Style {
+                    radius: kit.OUTER, bg: .Some(
+                        kit.mix(kit.SHELL, kit.FILL, std.f32.max(glow, k))
+                    ), clip_children: true
+                    border_w: 1.0 + k, border: .Some(
+                        kit.blend(kit.mix(kit.LINE, kit.EDGE_OVER, glow), kit.ink(kit.INK), k)
+                    )
+                })
+            }) { mut v =>
+                v.decorative()
+                picture(mut v)
+            }
+            kit.cut(mut v, "name", name, kit.TEXT, ui.FACE_MEDIUM, kit.INK)
+            about(mut v)
+        }
+        kit.press(mut v, "pick", said, kit.OUTER, move msg)
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+    }
+}
+
+/// A picture on a card, which comes up once it is there.
+fn card_picture(mut v: ui.View<Msg>, w: f32, h: f32, picture: ui.ImageId) {
+    v.image_styled(
+        "picture", ui.Size { w, h }, picture, v.style(ui.Style { fade_enter: true, transition: kit.appear() })
+    )
+}
+
+fn browsing(s: State, mut v: ui.View<Msg>, left: f32, right: f32) {
+    kit.bar(mut v, "header", kit.TIGHT, header_from(s, left), EDGE) { mut v =>
+        title(mut v, "Library")
+        v.space()
+        if s.news is .Some(r) {
+            kit.icon(mut v, "update", "Update to ${r.version}", "arrow.down.circle", .Bare, false, .Open_sheet(.Update))
+        }
+        kit.icon(mut v, "folder", "Open recordings folder", "folder", .Bare, false, .Folder)
+        kit.icon(mut v, "settings", "Settings", "gearshape", .Bare, false, .Open_sheet(.Settings))
+        // Without any recordings it is in the middle, where it can't be missed.
+        if !s.takes.is_empty() {
+            kit.button(mut v, "new", "New recording", .Main(s.settings.accent), .Hug, s.job.is_some(), .New)
+        }
+    }
+    kit.rule(mut v, "header-edge")
+    if s.shut_out || s.takes.is_empty() {
+        stage_bare(s, mut v)
+        return
+    }
+    cards(mut v, "library", s.takes.len(), s.w - past(left) - right - EDGE * 2.0) { mut v, i, wide =>
+        take_card(s, mut v, i, wide)
+    }
+}
+
+fn take_card(s: State, mut v: ui.View<Msg>, i: u64, wide: f32) {
+    let e = s.takes[i].clone()
+    let high = std.f32.floor(wide * COVER.1.to_f32() / COVER.0.to_f32())
+    let cover = ui.ImageId.none()
+    for p in s.covers { if p.0 == e.dir { cover = p.1 } }
+    card(mut v, "take ${e.dir}", e.name, called(s, e), false, wide, high, .Open(i),
+        { mut v => if cover.raw != 0 { card_picture(mut v, wide, high, cover) } },
+        { mut v => take_about(s, mut v, e, true) })
+}

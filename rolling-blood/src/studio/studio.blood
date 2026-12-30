@@ -55,7 +55,7 @@ fn marks(s: State) -> Marks {
     }
 }
 
-/// Opens the studio on the recordings folder, or on one recording. The first time, and when asked
+/// Opens the studio on the library, or on one recording. The first time, and when asked
 /// for, it opens on the welcome.
 /// `first` is the screen to begin with: "welcome" or "".
 pub fn open(
@@ -196,7 +196,7 @@ fn wake(
         open_take(mut s, take)
     } else if greets {
         hello_open(mut s, s.settings.welcome_at)
-    } else if s.takes.len() > 0 { open_take(mut s, s.takes[0].dir.clone()) }
+    }
     command_first(mut s)
     // Only the app is asked for them, and only when nothing else was wanted of it.
     if take.is_empty() && first.is_empty() && s.screen is .Studio && !rolling.update.home().is_empty() {

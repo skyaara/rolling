@@ -517,6 +517,12 @@ async function supplies(device, textures) {
   for (const k of [0, 1]) textures.set(k, texture(device, ...FILM, 'rgba8unorm'))
   const strip = await createImageBitmap(await (await load('studio/strip.jpg')).blob())
   for (let i = 0; i < 21; i++) put(strip, i % 7 * 336, Math.floor(i / 7) * 224, STILLS + i, 336, 224)
+  // The recording's card in the library. It is made as large as it is shown, for the graphics card leaves out pixels
+  // when it draws a large picture small.
+  const w = Math.min(1568, Math.round((innerWidth < 480 ? innerWidth : 240) * Math.min(devicePixelRatio || 1, 3))), h = Math.round(w * 9 / 14)
+  const cover = await createImageBitmap(await (await load('studio/stills/10.jpg')).blob(), { resizeWidth: w, resizeHeight: h, resizeQuality: 'high' })
+  put(cover, 0, 0, STILLS + 21, w, h)
+  cover.close()
 }
 
 export let film = null

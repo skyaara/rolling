@@ -61,7 +61,7 @@ test "nothing is cut off or overlaps in any window, however the panes are dragge
     }
 }
 
-test "choosing what to film and the welcome fit any window" {
+test "the library, choosing what to film and the welcome fit any window" {
     verify.property(verify.TrialOptions { seed: 72, trials: 200, name: "other screens" }) { mut t =>
         let s = busy(some(mut t, 720, 2600, 1.0).to_f32(), some(mut t, 520, 1500, 1.0).to_f32())
         s.left = t.bool()
@@ -72,6 +72,12 @@ test "choosing what to film and the welcome fit any window" {
             some_agents(mut s, mut t)
             if t.bool() { s.hello.agent = .Done }
             if t.pick(4) == 0 { s.hello.copied = .Some(t.pick(4)) }
+        } else if t.bool() {
+            s.chosen = ""
+            if t.pick(4) == 0 { s.takes = [] }
+            s.shut_out = t.pick(6) == 0
+            if t.bool() { s.news = .Some(rolling.update.Release { version: "12.10.10" }) }
+            arrange(mut s)
         } else {
             s.screen = .Choosing
             s.may_film = t.pick(4) > 0

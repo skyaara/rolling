@@ -7,6 +7,7 @@ fn on(
     match move msg {
         .Tick => tick(mut s)
         .Open(i) => open_listed(mut s, i)
+        .Library => show_library(mut s)
         .Folder => {
             let _ = std.sys.Fs.make_dir_all(s.folder) ?? ()
             rolling.helper.open_folder(s.folder)

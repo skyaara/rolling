@@ -17,47 +17,56 @@ struct Page {
     y: f32 = 0.0
     /// Something was done since the video was last drawn.
     stirred: bool = false
+    /// How the recording was left when it was last closed, as its files would say it.
+    edit: str = SAMPLE_EDIT
+    look: str = SAMPLE_LOOK
 }
 struct Face3 { room: rolling.mac.Obj, w: u64, h: u64 }
 
 const FOLDER: str = "/Documents/Rolling"
 const TAKE: str = "/Documents/Rolling/Longway.take"
-/// The numbers the page's own pictures begin at: the film strip's, then the recording's in the list.
+/// The numbers the page's own pictures begin at: the film strip's, then the recording's in the list and in the library.
 const STILLS: u32 = 1048576
 
 /// The files of the recording and the presets saved so far, put back in memory for as long as something needs them.
-fn lay_files(saved: Vec<rolling.look.Preset>) needs { std.sys.Fs } {
+fn lay_files(edit: str, look: str, saved: Vec<rolling.look.Preset>) needs { std.sys.Fs } {
     std.sys.Fs.make_dir_all(TAKE) ?? ()
     std.sys.write_text(std.path.join(TAKE, "track.json"), SAMPLE_TRACK) ?? ()
-    std.sys.write_text(rolling.take.changes(TAKE), SAMPLE_EDIT) ?? ()
-    std.sys.write_text(rolling.take.saved_look(TAKE), SAMPLE_LOOK) ?? ()
+    std.sys.write_text(rolling.take.changes(TAKE), edit) ?? ()
+    std.sys.write_text(rolling.take.saved_look(TAKE), look) ?? ()
     for p in saved { let _ = rolling.library.save_preset(FOLDER, p.name, p.look, p.note) catch { rolling.library.Refused { .. } => "" } }
 }
 
 fn sample(w: f32, h: f32, easel: u64) -> State needs { std.Unsafe } {
     let s = State {}
+    // As in a window that fills the screen, there are no window buttons to make room for.
+    s.full = true
     s.left = w >= BOTH
     s.w = w
     s.h = h
     s.folder = FOLDER
     s.takes = [rolling.library.Entry { dir: TAKE, name: "Longway", app: "Longway", seconds: 0.0, rendered: true, sample: true, opened: true }]
     s.posters = [(TAKE, ui.ImageId { raw: STILLS + STRIP.to_u32() })]
+    s.covers = [(TAKE, ui.ImageId { raw: STILLS + STRIP.to_u32() + 1 })]
     for c in rolling.look.CURVES { s.curves.push(rolling.motion.traced(c.1, 40)) }
     provide { rolling.mac.C.Quiet(0.0, easel), std.sys.MemFs } {
-        lay_files([])
+        lay_files(SAMPLE_EDIT, SAMPLE_LOOK, [])
+        // How long it is says its card in the library, which is what the page opens on.
         open_take(mut s, TAKE)
+        if s.player.len() > 0 { s.takes[0].seconds = s.player[0].time.seconds }
+        show_library(mut s)
         arrange(mut s)
-        // Its first moment is only a background. This is where the title is up.
-        go(mut s, 2.0)
-    }
-    if s.player.len() > 0 {
-        s.player[0].silent = true
-        s.takes[0].seconds = s.player[0].time.seconds
     }
     s.strip = [ui.ImageId { raw: STILLS + i.to_u32() } for i in 0..STRIP]
-    s.strip_done = STRIP
     s.seen = true
     s
+}
+/// What the page adds to the recording once it is open: its sound, and the film strip, which is there already.
+fn opened(mut s: State) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
+    s.player[0].silent = true
+    s.strip_done = STRIP
+    // Its first moment is only a background. This is where the title is up.
+    go(mut s, 2.0)
 }
 
 /// What only the Mac app can do, in a few words, or nothing.
@@ -152,8 +161,16 @@ fn web_do(mut o: Page, move msg: Msg) needs { std.Unsafe } {
         return
     }
     provide { rolling.mac.C.Quiet(o.page.now, o.easel), rolling.bar.Native.Quiet(0.0), std.sys.MemFs, std.sys.Env.Empty, std.sys.Process.Test } {
-        lay_files(o.page.presets)
+        lay_files(o.edit, o.look, o.page.presets)
+        let was = is_open(o.page)
         on(mut o.page, move msg)
+        if !was && !o.page.player.is_empty() { opened(mut o.page) }
+        if was && !is_open(o.page) {
+            // It opens again as it was left.
+            o.edit = std.json.encode(o.page.edit)
+            o.look = o.page.look.write()
+            o.page.takes[0].seconds = o.page.seconds
+        }
         hold_clips(mut o.page)
     }
     // A double click on a row that takes files has the Mac ask for one.
@@ -180,7 +197,7 @@ fn web_menu(mut o: Page) needs { std.Unsafe } {
 
 /// Draws the video as it is now, if that is not what is on show. `again` is for the same moment once more.
 fn web_stage(mut o: Page, again: bool) needs { std.Unsafe } {
-    if o.page.player.is_empty() { return }
+    if o.page.player.is_empty() { o.page.busy = false; return }
     provide { rolling.mac.C.Quiet(o.page.now, o.easel), std.sys.MemFs } {
         if again { rolling.easel.anew(o.easel) } else { rolling.easel.between(o.easel) }
         learn(mut o.page)
@@ -320,7 +337,7 @@ pub fn ask_surface(at: u64, x: f32, y: f32) {
     o.app.x = x
     o.app.y = y
     provide { std.Unsafe, rolling.mac.C.Quiet(o.app.page.now, o.app.easel), std.sys.MemFs, std.sys.Env.Empty, std.sys.Process.Test } {
-        lay_files(o.app.page.presets)
+        lay_files(o.app.edit, o.app.look, o.app.page.presets)
         if o.app.page.sheet is .Nothing { ask_at(mut o.app.page, x, y) }
         web_menu(mut o.app)
     }

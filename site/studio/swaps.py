@@ -144,7 +144,14 @@ SWAPS = {
     p.lay(to, jobs, signs, at, flow, lamp)
     to''',
     },
-    'studio': {'menus': '    ()'},
+    'studio': {
+        'menus': '    ()',
+        # The page holds on to what was changed itself.
+        'keep': '    ()',
+        # A browser keeps the rest of the Mac's shortcuts for itself.
+        'keys_for': '''    for k in KEYS { if k.0 == said && (!k.1.contains("⌘") || k.1.ends_with("Z")) { return k.1.clone() } }
+    ""''',
+    },
     'caption': {
         'font': '    rolling.mac.C.face(family, weight, size)',
         'line': '    rolling.mac.C.line(words, font, color)',

@@ -10,7 +10,7 @@ fn point(s: State, text: str) -> f32 { number(text) / s.settings.zoom.to_f32() }
 
 /// A right click at (`x`, `y`): on a recording, or on part of the timeline.
 fn ask_at(mut s: State, x: f32, y: f32) needs { rolling.mac.C, std.sys.Fs, std.Unsafe } {
-    if s.left && x < s.left_w {
+    if is_listed(s) && x < s.left_w {
         if s.over_take >= s.takes.len() { return }
         let dir = s.takes[s.over_take].dir.clone()
         s.screen = .Studio
@@ -60,6 +60,10 @@ fn obey(
     }
     if what == "left" {
         on(mut s, .Fold(true))
+        return
+    }
+    if what == "library" {
+        if !busy { on(mut s, .Library) }
         return
     }
     if what == "right" {
@@ -288,7 +292,9 @@ fn menus(s: State) needs { rolling.mac.C, rolling.bar.Native, std.Unsafe } {
     let here = is_open(s) && s.screen is .Studio && s.sheet is .Nothing
     let there = !(s.screen is .Hello)
     rolling.bar.enable("welcome", there && s.job.is_none())
-    for name in ["settings", "folder", "left", "sample"] { rolling.bar.enable(name, there) }
+    for name in ["settings", "folder", "sample"] { rolling.bar.enable(name, there) }
+    rolling.bar.enable("left", there && is_open(s))
+    rolling.bar.enable("library", here)
     rolling.bar.enable("new", there && s.job.is_none())
     rolling.bar.enable("script", there && s.job.is_none() && s.changer.is_none())
     rolling.bar.enable("update", there && s.can_update && s.updater.is_none())

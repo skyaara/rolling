@@ -417,6 +417,6 @@ fn hello_end(mut s: State) needs { rolling.mac.C, std.sys.Env, std.sys.Fs, std.s
     s.seconds = 0.0
     move_in(mut s)
     // Nobody starts with nothing to look at.
-    if s.takes.len() > 0 { open_take(mut s, s.takes[0].dir.clone()) } else { open_sample(mut s) }
+    if s.takes.is_empty() { open_sample(mut s) }
     s.awaited_over = s.chosen.clone()
 }

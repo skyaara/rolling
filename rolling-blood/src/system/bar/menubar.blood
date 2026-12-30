@@ -201,9 +201,10 @@ fn fill_bar(at: u64, app: rolling.mac.Obj) needs { rolling.mac.C, Native, std.Un
     let view = find_menu(bar, "View")
     if view < rolling.mac.C.get_u64(bar, rolling.mac.C.sel(c"numberOfItems")) {
         let menu = submenu(bar, view)
-        place(at, menu, 0, "Hide recordings", "left", "cmd+ctrl+s")
-        place(at, menu, 1, "Hide settings", "right", "cmd+option+0")
-        place(at, menu, 2, "", "", "")
+        place(at, menu, 0, "Show library", "library", "cmd+l")
+        place(at, menu, 1, "Hide recordings", "left", "cmd+ctrl+s")
+        place(at, menu, 2, "Hide settings", "right", "cmd+option+0")
+        place(at, menu, 3, "", "", "")
         view += 1
     }
 
